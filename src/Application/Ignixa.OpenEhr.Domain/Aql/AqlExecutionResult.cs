@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Collections.Immutable;
+using Ignixa.OpenEhr.Aql.Ast;
 
 namespace Ignixa.OpenEhr.Domain.Aql;
 
@@ -41,6 +42,12 @@ public abstract record AqlExecutionResult
         /// whole (<see cref="AqlNotSupportedScope.Store"/>).
         /// </summary>
         public AqlNotSupportedScope Scope { get; init; } = AqlNotSupportedScope.Query;
+
+        /// <summary>
+        /// Gets the first (in <see cref="AqlFeature"/> order) feature the store does not support, or <see langword="null"/>
+        /// when the refusal is not about a feature.
+        /// </summary>
+        public AqlFeature? Feature { get; init; }
     }
 
     /// <summary>

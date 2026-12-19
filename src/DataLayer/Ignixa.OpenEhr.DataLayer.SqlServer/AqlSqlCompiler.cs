@@ -8,7 +8,9 @@ using System.Data;
 using System.Data.SqlTypes;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using Ignixa.OpenEhr.Aql.Ast;
+using Ignixa.OpenEhr.Aql.Visitors;
 using Ignixa.OpenEhr.Domain.Aql;
 using Ignixa.OpenEhr.Rm;
 using Microsoft.Data.SqlClient;
@@ -81,18 +83,8 @@ internal sealed partial class AqlSqlCompiler
     ];
 
     private readonly AqlQuery _query;
-    private readonly IReadOnlyDictionary<string, object?> _arguments;
+    private readonly ImmutableDictionary<string, object?> _arguments;
     private readonly CancellationToken _cancellationToken;
-    private readonly Dictionary<string, Variable> _variables = new(StringComparer.OrdinalIgnoreCase);
-    private readonly List<SqlParameter> _parameters = [];
-    private readonly List<string> _joins = [];
-    private readonly List<string> _where = [];
-    private readonly List<string> _orderNodes = [];
-    private readonly Dictionary<string, string> _chains = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string> _projectedRepeatedChildren = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, ValueRef> _scalars = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _repeated = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string> _logical = new(StringComparer.Ordinal);
     private readonly DateTimeOffset _now;
 
     /// <summary>The EHR row every query ranges over.</summary>
@@ -103,27 +95,45 @@ internal sealed partial class AqlSqlCompiler
     /// all; a root or EHR-contained EHR_STATUS variable reads this row.
     /// </summary>
     private readonly string _status;
-    private LeafScope? _leaf;
-    private OperandTrace? _trace;
-    private int _aliasCounter;
 
-    /// <summary>
-    /// The parameter a root <c>EHR[ehr_id/value = ...]</c> bound its id to, or null when the query does not name one
-    /// EHR by a GUID. See <see cref="InScope"/>.
-    /// </summary>
-    private string? _ehrIdParameter;
+    // Each pass advances a local reference to a new value. Never capture that reference in a deferred query:
+    // SQL aliases and parameter names are allocated in evaluation order, including inside nested witnesses.
+    private sealed record LoweringState
+    {
+        public int AliasCounter { get; init; }
+        public ImmutableList<ParameterSpec> Parameters { get; init; } = [];
+        public ImmutableList<string> Joins { get; init; } = [];
+        public ImmutableList<string> Where { get; init; } = [];
+        public ImmutableList<string> OrderNodes { get; init; } = [];
+        public ImmutableDictionary<string, Variable> Variables { get; init; } = ImmutableDictionary.Create<string, Variable>(StringComparer.OrdinalIgnoreCase);
+        public ImmutableDictionary<string, string> Chains { get; init; } = ImmutableDictionary.Create<string, string>(StringComparer.Ordinal);
+        public ImmutableDictionary<string, string> ProjectedRepeatedChildren { get; init; } = ImmutableDictionary.Create<string, string>(StringComparer.Ordinal);
+        public ImmutableDictionary<string, ValueRef> Scalars { get; init; } = ImmutableDictionary.Create<string, ValueRef>(StringComparer.Ordinal);
+        public ImmutableHashSet<string> Repeated { get; init; } = ImmutableHashSet.Create<string>(StringComparer.Ordinal);
+        public ImmutableDictionary<string, string> Logical { get; init; } = ImmutableDictionary.Create<string, string>(StringComparer.Ordinal);
+        public LeafScope? Leaf { get; init; }
+        public OperandTrace Trace { get; init; } = new();
 
-    private AqlSqlCompiler(AqlQuery query, IReadOnlyDictionary<string, object?> arguments, CancellationToken cancellationToken)
+        // Only a GUID bound on the root narrows every row source. See InScope.
+        public string? EhrIdParameter { get; init; }
+    }
+
+    private AqlSqlCompiler(
+        AqlQuery query, IReadOnlyDictionary<string, object?> arguments, DateTimeOffset now,
+        string ehr, string status, CancellationToken cancellationToken)
     {
         _query = query;
-        _arguments = arguments;
+        var bindings = ImmutableDictionary.CreateBuilder<string, object?>(StringComparer.Ordinal);
+        query.Accept(new ArgumentSnapshot(arguments, cancellationToken), bindings);
+        _arguments = bindings.ToImmutable();
         _cancellationToken = cancellationToken;
 
         // Read once, to the millisecond AQL date-times carry, so every temporal call in the query agrees.
-        DateTimeOffset now = DateTimeOffset.Now;
         _now = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMillisecond));
-        _ehr = NewAlias("e");
-        _status = NewAlias("s");
+        _ehr = ehr;
+        _status = status;
+        _conditions = new ConditionVisitor(this);
+        _functionOperands = new FunctionOperandVisitor(this);
     }
 
     /// <summary>
@@ -139,18 +149,28 @@ internal sealed partial class AqlSqlCompiler
     // Same-build JSON control for parity and benchmark runs, not a server option.
     internal static CompiledAqlQuery Compile(
         AqlQuery query, IReadOnlyDictionary<string, object?> arguments, int tenantId, long skip, long take,
-        bool jsonOnly, SqlServerAqlOptions? options = null, CancellationToken cancellationToken = default)
+        bool jsonOnly, SqlServerAqlOptions? options = null, CancellationToken cancellationToken = default) =>
+        CompileAt(query, arguments, tenantId, skip, take, jsonOnly, now: null, options, cancellationToken);
+
+    internal static CompiledAqlQuery CompileAt(
+        AqlQuery query, IReadOnlyDictionary<string, object?> arguments, int tenantId, long skip, long take,
+        bool jsonOnly, DateTimeOffset? now, SqlServerAqlOptions? options = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         AqlFeature[] unsupported = [.. query.Features.Where(feature => !Supports(feature)).Order()];
         cancellationToken.ThrowIfCancellationRequested();
         if (unsupported.Length > 0)
         {
-            throw new AqlNotSupportedException($"Unsupported SQL Server AQL features: {string.Join(", ", unsupported)}.");
+            throw new AqlNotSupportedException($"Unsupported SQL Server AQL features: {string.Join(", ", unsupported)}.", unsupported[0]);
         }
 
         new AqlSqlShapeBudget(options ?? new SqlServerAqlOptions()).Check(query, cancellationToken);
-        CompiledAqlQuery compiled = new AqlSqlCompiler(query, arguments, cancellationToken).Build(tenantId, skip, take, jsonOnly);
+        var state = new LoweringState { Parameters = [new ParameterSpec("@tenantId", SqlDbType.Int, tenantId)] };
+        string ehr = NewAlias(ref state, "e");
+        string status = NewAlias(ref state, "s");
+        var compiler = new AqlSqlCompiler(query, arguments, now ?? DateTimeOffset.Now, ehr, status, cancellationToken);
+        state = compiler.Bind(state);
+        CompiledAqlQuery compiled = compiler.Assemble(state, skip, take, jsonOnly ? null : compiler.NumericPopulation(state));
         cancellationToken.ThrowIfCancellationRequested();
         return compiled;
     }
@@ -181,38 +201,39 @@ internal sealed partial class AqlSqlCompiler
         _ => "<=",
     };
 
-    private CompiledAqlQuery Build(int tenantId, long skip, long take, bool jsonOnly)
+    private LoweringState Bind(LoweringState state)
     {
-        _parameters.Add(SqlParameters.Int("@tenantId", tenantId));
         AqlClassExpression from = _query.From;
         bool ehrRoot = from.RmType == "EHR";
         AqlContainment? top = ehrRoot ? from.Contains : from;
         if (ehrRoot && from.Variable is { } ehrVariable)
         {
-            AddVariable(ehrVariable, new Variable(_ehr, VariableKind.Ehr, InsideOr: false, Type: null));
+            AddVariable(ref state, ehrVariable, new Variable(_ehr, VariableKind.Ehr, InsideOr: false, Type: null));
         }
 
         // A root other than EHR stands where the EHR's contents would: it is contained by an implicit EHR.
-        Declare(top, inOr: false, parent: VariableKind.Ehr);
-        _where.Add($"{_ehr}.TenantId = @tenantId");
+        Declare(ref state, top, inOr: false, parent: VariableKind.Ehr);
+        state = state with { Where = state.Where.Add($"{_ehr}.TenantId = @tenantId") };
         if (ehrRoot && from.EhrId is { } ehrPredicate)
         {
-            _where.Add(EhrIdPredicate(ehrPredicate));
+            string predicate = EhrIdPredicate(ref state, ehrPredicate);
+            state = state with { Where = state.Where.Add(predicate) };
         }
 
-        BindChildren(top, anchor: null, chain: [], owner: null);
-        JoinProjectedChains();
+        BindChildren(ref state, top, anchor: null, chain: [], owner: null);
+        JoinProjectedChains(ref state);
         if (_query.Where is { } where)
         {
-            _where.Add(Condition(where));
+            string predicate = Condition(ref state, where);
+            state = state with { Where = state.Where.Add(predicate) };
         }
 
-        return Assemble(skip, take, jsonOnly ? null : NumericPopulation());
+        return state;
     }
 
     // ----- Containment ---------------------------------------------------------------------------------------
 
-    private void Declare(AqlContainment? containment, bool inOr, VariableKind parent)
+    private void Declare(ref LoweringState state, AqlContainment? containment, bool inOr, VariableKind parent)
     {
         _cancellationToken.ThrowIfCancellationRequested();
         switch (containment)
@@ -223,30 +244,30 @@ internal sealed partial class AqlSqlCompiler
                 {
                     string alias = kind switch
                     {
-                        VariableKind.Version => NewAlias("v"),
-                        VariableKind.VersionedObject => NewAlias("o"),
+                        VariableKind.Version => NewAlias(ref state, "v"),
+                        VariableKind.VersionedObject => NewAlias(ref state, "o"),
 
                         // Under EHR it is the current status the FROM clause already joins; under VERSION, that version's row.
                         VariableKind.EhrStatus when parent == VariableKind.Ehr => _status,
-                        VariableKind.EhrStatus => NewAlias("h"),
-                        _ => NewAlias("n"),
+                        VariableKind.EhrStatus => NewAlias(ref state, "h"),
+                        _ => NewAlias(ref state, "n"),
                     };
-                    AddVariable(name, new Variable(alias, kind, inOr, type));
+                    AddVariable(ref state, name, new Variable(alias, kind, inOr, type));
                 }
 
-                Declare(x.Contains, inOr, kind);
+                Declare(ref state, x.Contains, inOr, kind);
                 break;
             case AqlContainmentAnd and:
                 foreach (AqlContainment operand in and.Operands)
                 {
-                    Declare(operand, inOr, parent);
+                    Declare(ref state, operand, inOr, parent);
                 }
 
                 break;
             case AqlContainmentOr or:
                 foreach (AqlContainment operand in or.Operands)
                 {
-                    Declare(operand, inOr: true, parent);
+                    Declare(ref state, operand, inOr: true, parent);
                 }
 
                 break;
@@ -257,13 +278,15 @@ internal sealed partial class AqlSqlCompiler
     /// Variable names are case-insensitive; a second declaration would silently rebind the first to another alias, so
     /// it is rejected here, before any path resolves, whatever produced the AST.
     /// </summary>
-    private void AddVariable(string name, Variable variable)
+    private static void AddVariable(ref LoweringState state, string name, Variable variable)
     {
-        if (!_variables.TryAdd(name, variable))
+        if (state.Variables.ContainsKey(name))
         {
             throw new AqlNotSupportedException(
                 $"The variable '{name}' is declared more than once (names are case-insensitive); each containment variable needs a distinct name.");
         }
+
+        state = state with { Variables = state.Variables.Add(name, variable) };
     }
 
     /// <summary>
@@ -395,20 +418,21 @@ internal sealed partial class AqlSqlCompiler
     /// <paramref name="owner"/> is the containing VERSION or VERSIONED_OBJECT, whose own rows the children must belong
     /// to instead of the EHR's latest live versions.
     /// </summary>
-    private void BindChildren(AqlContainment? containment, string? anchor, IReadOnlyList<Witness> chain, string? owner)
+    private void BindChildren(ref LoweringState state, AqlContainment? containment, string? anchor, IReadOnlyList<Witness> chain, string? owner)
     {
         foreach (AqlContainment child in Flatten(containment))
         {
             if (!HasNamed(child))
             {
-                _where.Add(Subtree(child, anchor, owner));
+                string predicate = Subtree(ref state, child, anchor, owner);
+                state = state with { Where = state.Where.Add(predicate) };
                 continue;
             }
 
             var x = (AqlClassExpression)child;
             if (x.RmType == "EHR_STATUS")
             {
-                BindStatus(x, owner);
+                BindStatus(ref state, x, owner);
                 continue;
             }
 
@@ -416,18 +440,19 @@ internal sealed partial class AqlSqlCompiler
             {
                 // Each contained row belongs to exactly one version and one object, so joining an anonymous one
                 // instead of testing it adds no rows.
-                BindVersion(x, owner);
+                BindVersion(ref state, x, owner);
                 continue;
             }
 
             if (x.Variable is not null)
             {
-                BindNamed(x, anchor, chain, owner);
+                BindNamed(ref state, x, anchor, chain, owner);
                 continue;
             }
 
             // An anonymous class expression above a named one is a witness that must contain it.
-            var witness = new Witness(NewAlias("w"), x);
+            string witness = NewAlias(ref state, "w");
+            List<string> extras = [];
             List<AqlContainment> children = [.. Flatten(x.Contains)];
             AqlContainment[] bearing = [.. children.Where(c => HasNamed(c))];
             if (bearing.Length > 1)
@@ -438,30 +463,30 @@ internal sealed partial class AqlSqlCompiler
 
             foreach (AqlContainment other in children.Where(c => !HasNamed(c)))
             {
-                witness.Extras.Add(Subtree(other, witness.Alias, owner: null));
+                extras.Add(Subtree(ref state, other, witness, owner: null));
             }
 
-            BindChildren(bearing[0], anchor, [.. chain, witness], owner);
+            BindChildren(ref state, bearing[0], anchor, [.. chain, new Witness(witness, x, [.. extras])], owner);
         }
     }
 
-    private void BindNamed(AqlClassExpression x, string? anchor, IReadOnlyList<Witness> chain, string? owner)
+    private void BindNamed(ref LoweringState state, AqlClassExpression x, string? anchor, IReadOnlyList<Witness> chain, string? owner)
     {
-        string alias = _variables[x.Variable!].Alias;
-        _orderNodes.Add(NodeKey(alias));
-        List<string> on = [Match(alias, x)];
+        string alias = state.Variables[x.Variable!].Alias;
+        state = state with { OrderNodes = state.OrderNodes.Add(NodeKey(alias)) };
+        List<string> on = [Match(ref state, alias, x)];
         if (anchor is not null)
         {
-            on.Add(SameVersionAs(alias, anchor));
+            on.Add(SameVersionAs(state, alias, anchor));
         }
         else if (owner is not null)
         {
             // The containing VERSION already chose the version; reapplying latest-live here would drop history.
-            on.Add(SameVersionAs(alias, owner));
+            on.Add(SameVersionAs(state, alias, owner));
         }
         else
         {
-            on.Add($"{InScope(alias)} AND {alias}.EhrId = {_ehr}.EhrId");
+            on.Add($"{InScope(state, alias)} AND {alias}.EhrId = {_ehr}.EhrId");
         }
 
         if (chain.Count == 0)
@@ -473,29 +498,30 @@ internal sealed partial class AqlSqlCompiler
         }
         else
         {
-            on.Add(WitnessChain(chain, 0, anchor, alias));
+            on.Add(WitnessChain(ref state, chain, 0, anchor, alias));
         }
 
-        _joins.Add($"INNER JOIN dbo.Node AS {alias} ON {string.Join(" AND ", on)}");
+        state = state with { Joins = state.Joins.Add($"INNER JOIN dbo.Node AS {alias} ON {string.Join(" AND ", on)}") };
         if (anchor is null && owner is null)
         {
-            string version = NewAlias("v");
-            _joins.Add($"INNER JOIN dbo.ObjectVersion AS {version} ON {LatestLive(version, alias)}");
+            string version = NewAlias(ref state, "v");
+            state = state with { Joins = state.Joins.Add($"INNER JOIN dbo.ObjectVersion AS {version} ON {LatestLive(state, version, alias)}") };
         }
 
-        BindChildren(x.Contains, alias, [], owner: null);
+        BindChildren(ref state, x.Contains, alias, [], owner: null);
     }
 
     /// <summary>
     /// Joins a VERSION or VERSIONED_OBJECT row, named or a witness over named contents, and binds its contents to it.
     /// </summary>
-    private void BindVersion(AqlClassExpression x, string? owner)
+    private void BindVersion(ref LoweringState state, AqlClassExpression x, string? owner)
     {
         bool isVersion = x.RmType == "VERSION";
-        string alias = x.Variable is { } name ? _variables[name].Alias : NewAlias(isVersion ? "v" : "o");
-        _orderNodes.Add(isVersion ? $"{alias}.EhrId, {alias}.ObjectUid, {alias}.TrunkVersion" : $"{alias}.EhrId, {alias}.ObjectUid");
-        _joins.Add($"INNER JOIN {VersionTable(x)} AS {alias} ON {VersionRow(x, alias, owner)}");
-        BindChildren(x.Contains, anchor: null, chain: [], owner: alias);
+        string alias = x.Variable is { } name ? state.Variables[name].Alias : NewAlias(ref state, isVersion ? "v" : "o");
+        state = state with { OrderNodes = state.OrderNodes.Add(isVersion ? $"{alias}.EhrId, {alias}.ObjectUid, {alias}.TrunkVersion" : $"{alias}.EhrId, {alias}.ObjectUid") };
+        string join = $"INNER JOIN {VersionTable(x)} AS {alias} ON {VersionRow(ref state, x, alias, owner)}";
+        state = state with { Joins = state.Joins.Add(join) };
+        BindChildren(ref state, x.Contains, anchor: null, chain: [], owner: alias);
     }
 
     /// <summary>
@@ -503,7 +529,7 @@ internal sealed partial class AqlSqlCompiler
     /// it is that version's own row, so a historical status keeps its own identity and content while the EHR stays
     /// gated by its current status. A version row is unique, so the join adds no rows and no order key.
     /// </summary>
-    private void BindStatus(AqlClassExpression x, string? owner)
+    private void BindStatus(ref LoweringState state, AqlClassExpression x, string? owner)
     {
         if (owner is null)
         {
@@ -511,8 +537,8 @@ internal sealed partial class AqlSqlCompiler
         }
 
         // Named, as it contains nothing that could make an anonymous one bear a name; only a VERSION may own it.
-        string alias = _variables[x.Variable!].Alias;
-        _joins.Add($"INNER JOIN dbo.ObjectVersion AS {alias} ON {SameVersionAs(alias, owner)} AND {StatusOf(alias)}");
+        string alias = state.Variables[x.Variable!].Alias;
+        state = state with { Joins = state.Joins.Add($"INNER JOIN dbo.ObjectVersion AS {alias} ON {SameVersionAs(state, alias, owner)} AND {StatusOf(alias)}") };
     }
 
     /// <summary>The version row <paramref name="version"/> is a version of the EHR's status, not a tombstone.</summary>
@@ -527,9 +553,9 @@ internal sealed partial class AqlSqlCompiler
     /// VERSION those its selector and own-metadata predicate choose. A tombstone is a version too; it only has no
     /// data for a contained class to match.
     /// </summary>
-    private string VersionRow(AqlClassExpression x, string alias, string? owner)
+    private string VersionRow(ref LoweringState state, AqlClassExpression x, string alias, string? owner)
     {
-        List<string> parts = [InScope(alias)];
+        List<string> parts = [InScope(state, alias)];
         VariableKind kind;
         if (x.RmType == "VERSION")
         {
@@ -565,19 +591,19 @@ internal sealed partial class AqlSqlCompiler
             foreach (AqlPredicateComparison comparison in predicate.Comparisons)
             {
                 _cancellationToken.ThrowIfCancellationRequested();
-                parts.Add(MetadataTest(kind, alias, comparison));
+                parts.Add(MetadataTest(ref state, kind, alias, comparison));
             }
         }
 
         return string.Join(" AND ", parts);
     }
 
-    private string WitnessChain(IReadOnlyList<Witness> chain, int index, string? anchor, string final)
+    private string WitnessChain(ref LoweringState state, IReadOnlyList<Witness> chain, int index, string? anchor, string final)
     {
         _cancellationToken.ThrowIfCancellationRequested();
         Witness witness = chain[index];
         string? container = index == 0 ? anchor : chain[index - 1].Alias;
-        List<string> parts = [SameVersionAs(witness.Alias, final), Match(witness.Alias, witness.Expression)];
+        List<string> parts = [SameVersionAs(state, witness.Alias, final), Match(ref state, witness.Alias, witness.Expression)];
         if (container is not null)
         {
             parts.Add(ContainedIn(witness.Alias, container));
@@ -585,12 +611,12 @@ internal sealed partial class AqlSqlCompiler
 
         parts.AddRange(witness.Extras);
         parts.Add(index + 1 < chain.Count
-            ? WitnessChain(chain, index + 1, anchor, final)
+            ? WitnessChain(ref state, chain, index + 1, anchor, final)
             : ContainedIn(final, witness.Alias));
         return $"EXISTS (SELECT 1 FROM dbo.Node AS {witness.Alias} WHERE {string.Join(" AND ", parts)})";
     }
 
-    private string Subtree(AqlContainment containment, string? anchor, string? owner)
+    private string Subtree(ref LoweringState state, AqlContainment containment, string? anchor, string? owner)
     {
         _cancellationToken.ThrowIfCancellationRequested();
         return containment switch
@@ -598,50 +624,61 @@ internal sealed partial class AqlSqlCompiler
             // Every EHR the FROM clause admits has a current, queryable status, so an anonymous one under EHR always holds.
             AqlClassExpression { RmType: "EHR_STATUS" } when owner is null => "1 = 1",
             AqlClassExpression { RmType: "EHR_STATUS" } => $"({StatusOf(owner)})",
-            AqlClassExpression { RmType: "VERSION" or "VERSIONED_OBJECT" } x => ExistsVersion(x, owner),
-            AqlClassExpression x => ExistsClass(x, anchor, owner),
-            AqlContainmentAnd and => "(" + string.Join(" AND ", and.Operands.Select(o => Subtree(o, anchor, owner))) + ")",
-            AqlContainmentOr or => "(" + string.Join(" OR ", or.Operands.Select(o => Subtree(o, anchor, owner))) + ")",
+            AqlClassExpression { RmType: "VERSION" or "VERSIONED_OBJECT" } x => ExistsVersion(ref state, x, owner),
+            AqlClassExpression x => ExistsClass(ref state, x, anchor, owner),
+            AqlContainmentAnd and => "(" + string.Join(" AND ", Subtrees(ref state, and.Operands, anchor, owner)) + ")",
+            AqlContainmentOr or => "(" + string.Join(" OR ", Subtrees(ref state, or.Operands, anchor, owner)) + ")",
             _ => throw new AqlNotSupportedException("Unsupported containment."),
         };
     }
 
-    private string ExistsVersion(AqlClassExpression x, string? owner)
+    private List<string> Subtrees(ref LoweringState state, ImmutableArray<AqlContainment> operands, string? anchor, string? owner)
     {
-        string alias = NewAlias(x.RmType == "VERSION" ? "v" : "o");
-        List<string> parts = [VersionRow(x, alias, owner)];
+        List<string> parts = [];
+        foreach (AqlContainment operand in operands)
+        {
+            parts.Add(Subtree(ref state, operand, anchor, owner));
+        }
+
+        return parts;
+    }
+
+    private string ExistsVersion(ref LoweringState state, AqlClassExpression x, string? owner)
+    {
+        string alias = NewAlias(ref state, x.RmType == "VERSION" ? "v" : "o");
+        List<string> parts = [VersionRow(ref state, x, alias, owner)];
         if (x.Contains is { } contained)
         {
-            parts.Add(Subtree(contained, anchor: null, owner: alias));
+            parts.Add(Subtree(ref state, contained, anchor: null, owner: alias));
         }
 
         return $"EXISTS (SELECT 1 FROM {VersionTable(x)} AS {alias} WHERE {string.Join(" AND ", parts)})";
     }
 
-    private string ExistsClass(AqlClassExpression x, string? anchor, string? owner)
+    private string ExistsClass(ref LoweringState state, AqlClassExpression x, string? anchor, string? owner)
     {
-        string alias = NewAlias("x");
+        string alias = NewAlias(ref state, "x");
         string from = $"dbo.Node AS {alias}";
-        List<string> parts = [Match(alias, x)];
+        List<string> parts = [Match(ref state, alias, x)];
         if (anchor is not null)
         {
-            parts.Add(SameVersionAs(alias, anchor));
+            parts.Add(SameVersionAs(state, alias, anchor));
             parts.Add(ContainedIn(alias, anchor));
         }
         else if (owner is not null)
         {
-            parts.Add(SameVersionAs(alias, owner));
+            parts.Add(SameVersionAs(state, alias, owner));
         }
         else
         {
-            string version = NewAlias("v");
-            from += $" INNER JOIN dbo.ObjectVersion AS {version} ON {LatestLive(version, alias)}";
-            parts.Add($"{InScope(alias)} AND {alias}.EhrId = {_ehr}.EhrId");
+            string version = NewAlias(ref state, "v");
+            from += $" INNER JOIN dbo.ObjectVersion AS {version} ON {LatestLive(state, version, alias)}";
+            parts.Add($"{InScope(state, alias)} AND {alias}.EhrId = {_ehr}.EhrId");
         }
 
         if (x.Contains is { } contained)
         {
-            parts.Add(Subtree(contained, alias, owner: null));
+            parts.Add(Subtree(ref state, contained, alias, owner: null));
         }
 
         return $"EXISTS (SELECT 1 FROM {from} WHERE {string.Join(" AND ", parts)})";
@@ -652,12 +689,12 @@ internal sealed partial class AqlSqlCompiler
     /// only a COMPOSITION's version uid is lowered; any other is refused rather than dropped, which would widen the
     /// match (M1-F11).
     /// </summary>
-    private string Match(string alias, AqlClassExpression x)
+    private string Match(ref LoweringState state, string alias, AqlClassExpression x)
     {
-        string text = $"{alias}.RmType = {Text(x.RmType)}";
+        string text = $"{alias}.RmType = {Text(ref state, x.RmType)}";
         if (x.ArchetypeId is { } archetypeId)
         {
-            string id = Text(NodeId(archetypeId, "archetype id"));
+            string id = Text(ref state, NodeId(archetypeId, "archetype id"));
             text += $" AND {alias}.ArchetypeNodeId = {id} AND DATALENGTH({alias}.ArchetypeNodeId) = DATALENGTH({id})";
         }
 
@@ -670,23 +707,28 @@ internal sealed partial class AqlSqlCompiler
             }
 
             // A composition's uid is the id of the version it was stored as, which only the version row holds.
-            string version = NewAlias("u");
+            string version = NewAlias(ref state, "u");
             ValueRef uid = Stored($"{version}.VersionUid");
-            IEnumerable<string> tests = predicate.Comparisons.Select(c => Compare(uid, c.Operator, Operand(c.Value)));
-            text += $" AND EXISTS (SELECT 1 FROM dbo.ObjectVersion AS {version} WHERE {SameVersionAs(version, alias)} AND {string.Join(" AND ", tests)})";
+            List<string> tests = [];
+            foreach (AqlPredicateComparison c in predicate.Comparisons)
+            {
+                tests.Add(Compare(ref state, uid, c.Operator, Operand(c.Value)));
+            }
+
+            text += $" AND EXISTS (SELECT 1 FROM dbo.ObjectVersion AS {version} WHERE {SameVersionAs(state, version, alias)} AND {string.Join(" AND ", tests)})";
         }
 
         return text;
     }
 
-    private string SameVersionAs(string alias, string other) =>
-        $"{InScope(alias)} AND {alias}.EhrId = {other}.EhrId AND {alias}.ObjectUid = {other}.ObjectUid AND {alias}.TrunkVersion = {other}.TrunkVersion";
+    private static string SameVersionAs(LoweringState state, string alias, string other) =>
+        $"{InScope(state, alias)} AND {alias}.EhrId = {other}.EhrId AND {alias}.ObjectUid = {other}.ObjectUid AND {alias}.TrunkVersion = {other}.TrunkVersion";
 
     private static string ContainedIn(string alias, string ancestor) =>
         $"{alias}.AncestorPath LIKE {ancestor}.AncestorPath + '%' AND {alias}.Ordinal <> {ancestor}.Ordinal";
 
-    private string LatestLive(string version, string node) =>
-        $"{InScope(version)} AND {version}.EhrId = {node}.EhrId AND {version}.ObjectUid = {node}.ObjectUid AND {version}.TrunkVersion = {node}.TrunkVersion AND {version}.IsLatest = 1 AND {version}.DataJson IS NOT NULL";
+    private static string LatestLive(LoweringState state, string version, string node) =>
+        $"{InScope(state, version)} AND {version}.EhrId = {node}.EhrId AND {version}.ObjectUid = {node}.ObjectUid AND {version}.TrunkVersion = {node}.TrunkVersion AND {version}.IsLatest = 1 AND {version}.DataJson IS NOT NULL";
 
     /// <summary>
     /// The tenant of a joined Node, ObjectVersion or VersionedObject row and, when the root names one EHR by a GUID,
@@ -695,9 +737,9 @@ internal sealed partial class AqlSqlCompiler
     /// clustered or parent index, which SQL Server does not reliably derive through an outer join or a correlated
     /// EXISTS. Leaving it out when there is no such root keeps other statements, and their cached plans, unchanged.
     /// </summary>
-    private string InScope(string alias) => _ehrIdParameter is null
+    private static string InScope(LoweringState state, string alias) => state.EhrIdParameter is null
         ? $"{alias}.TenantId = @tenantId"
-        : $"{alias}.TenantId = @tenantId AND {alias}.EhrId = {_ehrIdParameter}";
+        : $"{alias}.TenantId = @tenantId AND {alias}.EhrId = {state.EhrIdParameter}";
 
     private string NodeId(AqlOperand operand, string what)
     {
@@ -717,11 +759,12 @@ internal sealed partial class AqlSqlCompiler
 
     // ----- EHR ------------------------------------------------------------------------------------------------
 
-    private string EhrIdPredicate(AqlEhrIdPredicate predicate)
+    private string EhrIdPredicate(ref LoweringState state, AqlEhrIdPredicate predicate)
     {
         EnsureEhrIdPath(predicate.Path.Segments.Select(s => (s.Attribute, s.Predicate)).ToList());
-        _ehrIdParameter = EhrIdParameter(Operand(predicate.Value));
-        return _ehrIdParameter is null ? "1 = 0" : $"{_ehr}.EhrId = {_ehrIdParameter}";
+        string? parameter = EhrIdParameter(ref state, Operand(predicate.Value));
+        state = state with { EhrIdParameter = parameter };
+        return parameter is null ? "1 = 0" : $"{_ehr}.EhrId = {parameter}";
     }
 
     private static void EnsureEhrIdPath(IReadOnlyList<(string Attribute, AqlPredicate? Predicate)> segments)
@@ -733,7 +776,7 @@ internal sealed partial class AqlSqlCompiler
         }
     }
 
-    private string EhrIdComparison(AqlScalar scalar, AqlComparisonOperator op)
+    private string EhrIdComparison(ref LoweringState state, AqlScalar scalar, AqlComparisonOperator op)
     {
         if (op is not (AqlComparisonOperator.Equal or AqlComparisonOperator.NotEqual))
         {
@@ -741,7 +784,7 @@ internal sealed partial class AqlSqlCompiler
         }
 
         bool equal = op == AqlComparisonOperator.Equal;
-        return EhrIdParameter(scalar) is { } name
+        return EhrIdParameter(ref state, scalar) is { } name
             ? $"{_ehr}.EhrId {(equal ? "=" : "<>")} {name}"
             : equal ? "1 = 0" : "1 = 1";
     }
@@ -750,7 +793,7 @@ internal sealed partial class AqlSqlCompiler
     /// Binds an EHR id as a uniqueidentifier, or returns null for an id that is not a GUID and so names no EHR: = then
     /// matches nothing and != every EHR.
     /// </summary>
-    private string? EhrIdParameter(AqlScalar scalar)
+    private static string? EhrIdParameter(ref LoweringState state, AqlScalar scalar)
     {
         if (scalar is not AqlScalar.TextValue text)
         {
@@ -758,13 +801,13 @@ internal sealed partial class AqlSqlCompiler
         }
 
         return Guid.TryParseExact(text.Value, "D", out Guid guid)
-            ? AddParameter(n => SqlParameters.UniqueIdentifier(n, guid))
+            ? AddParameter(ref state, SqlDbType.UniqueIdentifier, guid)
             : null;
     }
 
     /// <summary>True for exactly <c>e/ehr_id/value</c>, which compares as a GUID rather than as text.</summary>
-    private bool IsEhrId(AqlIdentifiedPath path) =>
-        Lookup(path.Variable).Kind == VariableKind.Ehr && IsPath(path.Path, "ehr_id", "value");
+    private static bool IsEhrId(LoweringState state, AqlIdentifiedPath path) =>
+        Lookup(state, path.Variable).Kind == VariableKind.Ehr && IsPath(path.Path, "ehr_id", "value");
 
     private static bool IsPath(AqlPath? path, params string[] attributes)
     {
@@ -930,20 +973,20 @@ internal sealed partial class AqlSqlCompiler
     }
 
     /// <summary>One comparison of a VERSION or VERSIONED_OBJECT standard predicate, as a test of the row <paramref name="alias"/>.</summary>
-    private string MetadataTest(VariableKind kind, string alias, AqlPredicateComparison comparison)
+    private string MetadataTest(ref LoweringState state, VariableKind kind, string alias, AqlPredicateComparison comparison)
     {
         MetadataValue value = Metadata(kind, alias, alias, comparison.Path);
         AqlScalar scalar = Operand(comparison.Value);
         if (value is MetadataColumn column)
         {
-            return Compare(column.Reference, comparison.Operator, scalar);
+            return Compare(ref state, column.Reference, comparison.Operator, scalar);
         }
 
         var document = (MetadataJson)value;
-        string json = NewAlias("j");
+        string json = NewAlias(ref state, "j");
         var reference = new ValueRef($"{json}.v", $"{json}.t", $"{json}.r", ValueShape.Scalar, null);
-        return $"EXISTS (SELECT 1 FROM ({JsonScalarSelect(document.Document, document.Tail)}) AS {json} "
-            + $"WHERE {Compare(reference, comparison.Operator, scalar)})";
+        return $"EXISTS (SELECT 1 FROM ({JsonScalarSelect(ref state, document.Document, document.Tail)}) AS {json} "
+            + $"WHERE {Compare(ref state, reference, comparison.Operator, scalar)})";
     }
 
     private static ValueRef Stored(string column) =>
@@ -958,9 +1001,9 @@ internal sealed partial class AqlSqlCompiler
 
     // ----- Paths ----------------------------------------------------------------------------------------------
 
-    private Variable Lookup(string name)
+    private static Variable Lookup(LoweringState state, string name)
     {
-        if (!_variables.TryGetValue(name, out Variable? variable))
+        if (!state.Variables.TryGetValue(name, out Variable? variable))
         {
             throw new AqlNotSupportedException($"The variable {name} is not declared in FROM.");
         }
@@ -974,11 +1017,11 @@ internal sealed partial class AqlSqlCompiler
         return variable;
     }
 
-    private ValueRef Resolve(AqlIdentifiedPath path)
+    private ValueRef Resolve(ref LoweringState state, AqlIdentifiedPath path)
     {
         _cancellationToken.ThrowIfCancellationRequested();
         RejectVariablePredicate(path);
-        Variable variable = Lookup(path.Variable);
+        Variable variable = Lookup(state, path.Variable);
         if (variable.Kind != VariableKind.Node)
         {
             MetadataValue value = Metadata(variable.Kind, variable.Alias, path.Variable, path.Path);
@@ -988,7 +1031,7 @@ internal sealed partial class AqlSqlCompiler
             }
 
             var document = (MetadataJson)value;
-            ValueRef json = JsonScalar(document.Row, document.Document, document.Tail);
+            ValueRef json = JsonScalar(ref state, document.Row, document.Document, document.Tail);
             return document.Bare ? json with { Shape = ValueShape.Bare } : json;
         }
 
@@ -1016,17 +1059,18 @@ internal sealed partial class AqlSqlCompiler
             (AqlRmPathType next, bool multiple, bool mayMultiply) = current.Advance(segment.Attribute, segment.Predicate is not null);
             if (segment.Predicate is { } predicate)
             {
-                node = Chain(node, pendingRelative + "/" + segment.Attribute + "[" + PredicateNodeId(segment, predicate) + "]", multiple);
+                node = Chain(ref state, node, pendingRelative + "/" + segment.Attribute + "[" + PredicateNodeId(segment, predicate) + "]", multiple);
                 pendingRelative = string.Empty;
-                if (_leaf is null && mayMultiply)
+                if (state.Leaf is null && mayMultiply)
                 {
                     // Skip singular joins when checking the grain: two multiplying children of the same
                     // repeating ancestor (or FROM binding) would form a Cartesian product.
-                    if (!_projectedRepeatedChildren.TryAdd(repeatedParent, node) && _projectedRepeatedChildren[repeatedParent] != node)
+                    if (state.ProjectedRepeatedChildren.TryGetValue(repeatedParent, out string? child) && child != node)
                     {
                         throw new AqlNotSupportedException($"Independent projected path fan-out from variable {path.Variable} is not supported.");
                     }
 
+                    state = state with { ProjectedRepeatedChildren = state.ProjectedRepeatedChildren.SetItem(repeatedParent, node) };
                     repeatedParent = node;
                 }
             }
@@ -1063,7 +1107,7 @@ internal sealed partial class AqlSqlCompiler
             return WholeNode(node);
         }
 
-        ValueRef scalar = JsonScalar(node, $"{node}.JsonFragment", tail);
+        ValueRef scalar = JsonScalar(ref state, node, $"{node}.JsonFragment", tail);
         return bare ? scalar with { Shape = ValueShape.Bare } : scalar;
     }
 
@@ -1078,9 +1122,9 @@ internal sealed partial class AqlSqlCompiler
     /// Resolves a path that is selected or ordered on. A bare object (a whole node, a repeated attribute or a locatable
     /// attribute) is refused: its JSON is not a value a row can be compared or ordered by.
     /// </summary>
-    private ValueRef Projected(AqlIdentifiedPath path)
+    private ValueRef Projected(ref LoweringState state, AqlIdentifiedPath path)
     {
-        ValueRef reference = Resolve(path);
+        ValueRef reference = Resolve(ref state, path);
         return reference.Shape == ValueShape.Scalar ? reference : throw BareObject(path);
     }
 
@@ -1099,49 +1143,57 @@ internal sealed partial class AqlSqlCompiler
         return NodeId(predicate.ArchetypeNodeId, "node id predicate");
     }
 
-    private string Chain(string parent, string relative, bool repeated)
+    private string Chain(ref LoweringState state, string parent, string relative, bool repeated)
     {
         string key = parent + "\0" + relative;
-        if (_chains.TryGetValue(key, out string? existing))
+        if (state.Chains.TryGetValue(key, out string? existing))
         {
             return existing;
         }
 
-        if (_leaf is { } leaf)
+        if (state.Leaf is { } leaf)
         {
             if (!leaf.Chains.TryGetValue(key, out existing))
             {
-                existing = NewAlias("k");
-                leaf.Joins.Add((existing, ChainJoin(existing, parent, relative)));
-                leaf.Chains[key] = existing;
-                leaf.Aliases.Add(existing);
-                _logical[existing] = LogicalOf(parent) + "\0" + relative;
-                if (repeated)
+                existing = NewAlias(ref state, "k");
+                string sql = ChainJoin(ref state, existing, parent, relative);
+                state = state with
                 {
-                    _repeated.Add(existing);
-                }
+                    Leaf = leaf with
+                    {
+                        Joins = leaf.Joins.Add((existing, sql)),
+                        Chains = leaf.Chains.Add(key, existing),
+                        Aliases = leaf.Aliases.Add(existing),
+                    },
+                    Logical = state.Logical.Add(existing, LogicalOf(state, parent) + "\0" + relative),
+                    Repeated = repeated ? state.Repeated.Add(existing) : state.Repeated,
+                };
             }
 
-            Touch(existing);
+            Touch(ref state, existing);
             return existing;
         }
 
-        string alias = NewAlias("k");
-        _joins.Add(ChainJoin(alias, parent, relative));
-        _orderNodes.Add(NodeKey(alias));
-        _chains[key] = alias;
+        string alias = NewAlias(ref state, "k");
+        string join = ChainJoin(ref state, alias, parent, relative);
+        state = state with
+        {
+            Joins = state.Joins.Add(join),
+            OrderNodes = state.OrderNodes.Add(NodeKey(alias)),
+            Chains = state.Chains.Add(key, alias),
+        };
         return alias;
     }
 
-    private string ChainJoin(string alias, string parent, string relative) =>
-        $"LEFT JOIN dbo.Node AS {alias} ON {SameVersionAs(alias, parent)} AND {alias}.ParentOrdinal = {parent}.Ordinal "
-        + $"AND {alias}.ArchetypePath = CASE WHEN {parent}.ParentOrdinal IS NULL THEN N'' ELSE {parent}.ArchetypePath END + {Text(relative)}";
+    private static string ChainJoin(ref LoweringState state, string alias, string parent, string relative) =>
+        $"LEFT JOIN dbo.Node AS {alias} ON {SameVersionAs(state, alias, parent)} AND {alias}.ParentOrdinal = {parent}.Ordinal "
+        + $"AND {alias}.ArchetypePath = CASE WHEN {parent}.ParentOrdinal IS NULL THEN N'' ELSE {parent}.ArchetypePath END + {Text(ref state, relative)}";
 
     /// <summary>
     /// Resolves every projected path before the WHERE clause, so the chains it joins are the shared ones that WHERE
     /// leaves then reuse. Assemble resolves the same paths again and finds them cached.
     /// </summary>
-    private void JoinProjectedChains()
+    private void JoinProjectedChains(ref LoweringState state)
     {
         foreach (AqlColumn column in _query.Select.Columns)
         {
@@ -1149,16 +1201,16 @@ internal sealed partial class AqlSqlCompiler
             switch (column.Expression)
             {
                 case AqlAggregate { Function: AqlAggregateFunction.Count, Argument: { } argument }:
-                    CountArgument(argument);
+                    CountArgument(ref state, argument);
                     break;
                 case AqlAggregate { Argument: { } argument }:
-                    Resolve(argument);
+                    Resolve(ref state, argument);
                     break;
                 case AqlIdentifiedPath path:
-                    Projected(path);
+                    Projected(ref state, path);
                     break;
                 case AqlFunctionCall call:
-                    JoinCallPaths(call);
+                    JoinCallPaths(ref state, call);
                     break;
             }
         }
@@ -1167,39 +1219,12 @@ internal sealed partial class AqlSqlCompiler
         {
             foreach (AqlOrderBy order in _query.OrderBy)
             {
-                Projected(order.Path);
+                Projected(ref state, order.Path);
             }
         }
     }
 
-    /// <summary>
-    /// Compiles one WHERE leaf as "some occurrence satisfies the test". The chains it joins beyond the projected ones
-    /// live in a correlated <c>EXISTS</c>, over a single dummy row so an absent chain still yields one null row to
-    /// test, and never add rows to the result.
-    /// </summary>
-    private string Leaf(Func<string> test)
-    {
-        var scope = new LeafScope();
-        OperandTrace? outer = _trace;
-        var trace = new OperandTrace();
-        _leaf = scope;
-        _trace = trace;
-        string text;
-        try
-        {
-            text = test();
-        }
-        finally
-        {
-            _leaf = null;
-            _trace = outer;
-        }
-
-        outer?.Keys.UnionWith(trace.Keys);
-        return Witnessed(scope, trace.Aliases, text);
-    }
-
-    private string Witnessed(LeafScope scope, HashSet<string> aliases, string text)
+    private string Witnessed(ref LoweringState state, LeafScope scope, IReadOnlySet<string> aliases, string text)
     {
         List<string> joins = [];
         foreach ((string alias, string sql) in scope.Joins)
@@ -1213,56 +1238,61 @@ internal sealed partial class AqlSqlCompiler
 
         return joins.Count == 0
             ? text
-            : $"EXISTS (SELECT 1 FROM (SELECT 1 AS o) AS {NewAlias("g")}{string.Concat(joins)} WHERE {text})";
+            : $"EXISTS (SELECT 1 FROM (SELECT 1 AS o) AS {NewAlias(ref state, "g")}{string.Concat(joins)} WHERE {text})";
     }
 
     /// <summary>
     /// The scalar at <paramref name="tail"/> inside <paramref name="json"/>, which belongs to the row
     /// <paramref name="row"/>: a node's fragment or a version's commit audit.
     /// </summary>
-    private ValueRef JsonScalar(string row, string json, IReadOnlyList<string> tail)
+    private ValueRef JsonScalar(ref LoweringState state, string row, string json, IReadOnlyList<string> tail)
     {
         string key = json + "\0" + string.Join('.', tail);
-        if (_scalars.TryGetValue(key, out ValueRef? existing))
+        if (state.Scalars.TryGetValue(key, out ValueRef? existing))
         {
             return existing;
         }
 
-        if (_leaf is { } scope && scope.Scalars.TryGetValue(key, out (ValueRef Reference, string Alias) hit))
+        if (state.Leaf is { } scope && scope.Scalars.TryGetValue(key, out (ValueRef Reference, string Alias) hit))
         {
-            Touch(hit.Alias);
+            Touch(ref state, hit.Alias);
             return hit.Reference;
         }
 
-        string alias = NewAlias("a");
-        string join = $"OUTER APPLY ({JsonScalarSelect(json, tail)}) AS {alias}";
+        string alias = NewAlias(ref state, "a");
+        string join = $"OUTER APPLY ({JsonScalarSelect(ref state, json, tail)}) AS {alias}";
         var reference = new ValueRef($"{alias}.v", $"{alias}.t", $"{alias}.r", ValueShape.Scalar, null);
 
         // A scalar reads one row's JSON and yields at most one row, so it only belongs to a leaf when its row does.
-        if (_leaf is { } leaf && leaf.Aliases.Contains(row))
+        if (state.Leaf is { } leaf && leaf.Aliases.Contains(row))
         {
-            leaf.Joins.Add((alias, join));
-            leaf.Scalars[key] = (reference, alias);
-            Touch(alias);
+            state = state with
+            {
+                Leaf = leaf with
+                {
+                    Joins = leaf.Joins.Add((alias, join)),
+                    Scalars = leaf.Scalars.Add(key, (reference, alias)),
+                },
+            };
+            Touch(ref state, alias);
         }
         else
         {
-            _joins.Add(join);
-            _scalars[key] = reference;
+            state = state with { Joins = state.Joins.Add(join), Scalars = state.Scalars.Add(key, reference) };
         }
 
         return reference;
     }
 
     /// <summary>The value (v), JSON type (t) and owner RM type (r) at <paramref name="tail"/>; every key is a bound parameter.</summary>
-    private string JsonScalarSelect(string json, IReadOnlyList<string> tail)
+    private string JsonScalarSelect(ref LoweringState state, string json, IReadOnlyList<string> tail)
     {
         string parent = "$" + string.Concat(tail.Take(tail.Count - 1).Select(attribute => "." + attribute));
 
         // The RM type of the value's owner tells a date-time from a free string; only a "value" attribute has one.
-        string owner = tail[^1] == "value" ? $"JSON_VALUE({json}, {Text(parent + "._type")})" : NoOwnerType;
-        return $"SELECT j.[value] AS v, j.[type] AS t, {owner} AS r FROM OPENJSON({json}, {Text(parent)}) AS j "
-            + $"WHERE j.[key] COLLATE {Bin2} = {Text(tail[^1])}";
+        string owner = tail[^1] == "value" ? $"JSON_VALUE({json}, {Text(ref state, parent + "._type")})" : NoOwnerType;
+        return $"SELECT j.[value] AS v, j.[type] AS t, {owner} AS r FROM OPENJSON({json}, {Text(ref state, parent)}) AS j "
+            + $"WHERE j.[key] COLLATE {Bin2} = {Text(ref state, tail[^1])}";
     }
 
     // ----- Conditions -----------------------------------------------------------------------------------------
@@ -1275,36 +1305,21 @@ internal sealed partial class AqlSqlCompiler
         _ => throw new AqlNotSupportedException($"The operand {operand} is not supported."),
     };
 
-    private string Condition(AqlCondition condition)
+    private string Condition(ref LoweringState state, AqlCondition condition)
     {
         _cancellationToken.ThrowIfCancellationRequested();
-        return condition switch
-        {
-            AqlAnd and => Conjunction(and),
-            AqlOr or => "(" + string.Join(" OR ", or.Operands.Select(Condition)) + ")",
-            AqlNot not => "(NOT " + Condition(not.Operand) + ")",
-            _ => Leaf(() => LeafTest(condition)),
-        };
+        Lowered<string> lowered = condition.Accept(_conditions, state);
+        state = lowered.State;
+        return lowered.Result;
     }
 
-    /// <summary>The unwrapped test of one leaf condition, over whatever scope is current.</summary>
-    private string LeafTest(AqlCondition condition) => condition switch
-    {
-        AqlExists exists => Exists(exists.Path),
-        AqlComparison comparison => Comparison(comparison.Left, comparison.Operator, Operand(comparison.Right)),
-        AqlLike like => Like(like),
-        AqlMatches matches => Matches(matches),
-        AqlFunctionComparison comparison => FunctionComparison(comparison),
-        _ => throw new AqlNotSupportedException($"The condition {condition} is not supported."),
-    };
-
-    private string Matches(AqlMatches matches)
+    private string Matches(ref LoweringState state, AqlMatches matches)
     {
         List<string> tests = [];
         foreach (AqlOperand value in matches.Values)
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            tests.Add(Comparison(matches.Left, AqlComparisonOperator.Equal, Operand(value)));
+            tests.Add(Comparison(ref state, matches.Left, AqlComparisonOperator.Equal, Operand(value)));
         }
 
         return "(" + string.Join(" OR ", tests) + ")";
@@ -1312,31 +1327,31 @@ internal sealed partial class AqlSqlCompiler
 
     private static string Flag(string predicate) => $"(CASE WHEN {predicate} THEN 1 ELSE 0 END = 1)";
 
-    private string Exists(AqlIdentifiedPath path)
+    private string Exists(ref LoweringState state, AqlIdentifiedPath path)
     {
-        ValueRef reference = Resolve(path);
+        ValueRef reference = Resolve(ref state, path);
         return Flag($"{reference.T} IS NOT NULL AND {reference.T} <> 0");
     }
 
-    private string Comparison(AqlIdentifiedPath left, AqlComparisonOperator op, AqlScalar scalar)
+    private string Comparison(ref LoweringState state, AqlIdentifiedPath left, AqlComparisonOperator op, AqlScalar scalar)
     {
-        ValueRef reference = Resolve(left);
-        return IsEhrId(left) ? EhrIdComparison(scalar, op) : Compare(reference, op, scalar);
+        ValueRef reference = Resolve(ref state, left);
+        return IsEhrId(state, left) ? EhrIdComparison(ref state, scalar, op) : Compare(ref state, reference, op, scalar);
     }
 
-    private string Compare(ValueRef reference, AqlComparisonOperator op, AqlScalar scalar)
+    private string Compare(ref LoweringState state, ValueRef reference, AqlComparisonOperator op, AqlScalar scalar)
     {
         string test = scalar switch
         {
             AqlScalar.NumberValue number =>
-                $"{reference.T} = 2 AND {ExactNumber(reference)} {Symbol(op)} {Decimal(number.Value)}",
+                $"{reference.T} = 2 AND {ExactNumber(reference)} {Symbol(op)} {Decimal(ref state, number.Value)}",
             AqlScalar.BooleanValue boolean when op is AqlComparisonOperator.Equal or AqlComparisonOperator.NotEqual =>
-                $"{reference.T} = 3 AND {reference.V} {Symbol(op)} {Text(boolean.Value ? "true" : "false")}",
+                $"{reference.T} = 3 AND {reference.V} {Symbol(op)} {Text(ref state, boolean.Value ? "true" : "false")}",
             AqlScalar.BooleanValue => throw new AqlNotSupportedException("A boolean can only be compared with = or !=."),
-            AqlScalar.TextValue text => TextComparison(reference, op, Text(text.Value)),
+            AqlScalar.TextValue text => TextComparison(reference, op, Text(ref state, text.Value)),
             AqlScalar.InstantValue instant =>
                 $"(CASE WHEN {reference.T} = 1 AND {IsInstantType(reference)} THEN {ExactStoredInstant(reference.V)} END) "
-                + $"{Symbol(op)} {Instant(instant.Value)}",
+                + $"{Symbol(op)} {Instant(ref state, instant.Value)}",
             _ => throw new AqlNotSupportedException("Unsupported comparison operand."),
         };
         return Flag(test);
@@ -1358,7 +1373,7 @@ internal sealed partial class AqlSqlCompiler
     private static string OffsetShape(string v) =>
         $"({v} COLLATE {Bin2} LIKE N'%Z' OR {v} COLLATE {Bin2} LIKE N'%+[0-9][0-9]:[0-9][0-9]' OR {v} COLLATE {Bin2} LIKE N'%-[0-9][0-9]:[0-9][0-9]')";
 
-    private string Like(AqlLike like)
+    private string Like(ref LoweringState state, AqlLike like)
     {
         string pattern = like.Pattern switch
         {
@@ -1368,12 +1383,12 @@ internal sealed partial class AqlSqlCompiler
         };
         CheckLikePatternLength(pattern.Length);
 
-        if (IsEhrId(like.Left))
+        if (IsEhrId(state, like.Left))
         {
             throw new AqlNotSupportedException("LIKE on the EHR id is not supported.");
         }
 
-        ValueRef reference = Resolve(like.Left);
+        ValueRef reference = Resolve(ref state, like.Left);
         var translated = new StringBuilder(pattern.Length);
         foreach (char c in pattern)
         {
@@ -1396,7 +1411,7 @@ internal sealed partial class AqlSqlCompiler
         }
 
         CheckLikePatternLength(translated.Length);
-        return Flag($"{reference.T} = 1 AND {reference.V} COLLATE {Bin2} LIKE {Text(translated.ToString())} COLLATE {Bin2} ESCAPE N'\\'");
+        return Flag($"{reference.T} = 1 AND {reference.V} COLLATE {Bin2} LIKE {Text(ref state, translated.ToString())} COLLATE {Bin2} ESCAPE N'\\'");
     }
 
     private static void CheckLikePatternLength(int codeUnits)
@@ -1409,7 +1424,7 @@ internal sealed partial class AqlSqlCompiler
 
     // ----- Projection, ordering and assembly -------------------------------------------------------------------
 
-    private CompiledAqlQuery Assemble(long skip, long take, NumericCount? numericCount)
+    private CompiledAqlQuery Assemble(LoweringState state, long skip, long take, NumericCount? numericCount)
     {
         _cancellationToken.ThrowIfCancellationRequested();
         AqlColumn[] columns = [.. _query.Select.Columns];
@@ -1432,59 +1447,50 @@ internal sealed partial class AqlSqlCompiler
 
         // Each non-aggregate column in order: a selected path's index, or a literal's bound parameter.
         var outputs = new List<(int Path, string? Literal)>();
+        var visitor = new ProjectionVisitor(this);
         for (int i = 0; i < columns.Length; i++)
         {
             _cancellationToken.ThrowIfCancellationRequested();
             AqlColumn column = columns[i];
             string name = column.Alias ?? "#" + i.ToString(CultureInfo.InvariantCulture);
-            switch (column.Expression)
+            Lowered<Selection> lowered = ((AqlNode)column.Expression).Accept(visitor, state);
+            state = lowered.State;
+            Selection selection = lowered.Result;
+            resultColumns.Add(new AqlResultColumn(name, selection.Path));
+            projections.Add(selection.Projection);
+            if (selection.Reference is { } reference)
             {
-                case AqlAggregate function:
-                    resultColumns.Add(new AqlResultColumn(name, null));
-                    projections.Add(Aggregate(function, select));
-                    break;
-                case AqlLiteral literal:
-                    string parameter = LiteralColumn(literal);
-                    resultColumns.Add(new AqlResultColumn(name, null));
-                    projections.Add(new AqlProjection(AqlProjectionKind.Literal, string.Empty));
-                    if (aggregate)
-                    {
-                        select.Add($"{parameter} AS l{outputs.Count.ToString(CultureInfo.InvariantCulture)}");
-                    }
+                outputs.Add((selectedPaths.Count, null));
+                selectedPaths.Add((selection.Key ?? "#fn" + i.ToString(CultureInfo.InvariantCulture), reference));
+            }
+            else if (selection.Literal is { } parameter)
+            {
+                if (aggregate)
+                {
+                    select.Add($"{parameter} AS l{outputs.Count.ToString(CultureInfo.InvariantCulture)}");
+                }
 
-                    outputs.Add((-1, parameter));
-                    break;
-                case AqlFunctionCall call:
-                    ValueRef result = FunctionColumn(call);
-                    resultColumns.Add(new AqlResultColumn(name, null));
-                    projections.Add(new AqlProjection(AqlProjectionKind.Scalar, string.Empty));
-                    outputs.Add((selectedPaths.Count, null));
-                    selectedPaths.Add(("#fn" + i.ToString(CultureInfo.InvariantCulture), result));
-                    break;
-                default:
-                    var path = (AqlIdentifiedPath)column.Expression;
-                    ValueRef reference = Projected(path);
-                    resultColumns.Add(new AqlResultColumn(name, path.Path is null ? null : "/" + path.Path));
-                    projections.Add(new AqlProjection(AqlProjectionKind.Scalar, string.Empty));
-                    outputs.Add((selectedPaths.Count, null));
-                    selectedPaths.Add((PathKey(path), reference));
-                    break;
+                outputs.Add((-1, parameter));
+            }
+            else
+            {
+                select.AddRange(selection.Fragments);
             }
         }
 
         // Built last: resolving ORDER BY paths below can still add joins.
-        string QueryableEhrs() => $"dbo.Ehr AS {_ehr} INNER JOIN dbo.ObjectVersion AS {_status} ON {InScope(_status)} "
+        string QueryableEhrs() => $"dbo.Ehr AS {_ehr} INNER JOIN dbo.ObjectVersion AS {_status} ON {InScope(state, _status)} "
             + $"AND {_status}.EhrId = {_ehr}.EhrId AND {_status}.ObjectUid = {_ehr}.EhrStatusUid AND {_status}.IsLatest = 1 "
             + $"AND JSON_VALUE({_status}.DataJson, '$.is_queryable') = 'true'";
 
-        string FromClause() => QueryableEhrs() + string.Concat(_joins.Select(j => " " + j));
+        string FromClause() => QueryableEhrs() + string.Concat(state.Joins.Select(j => " " + j));
 
         if (aggregate)
         {
-            string whereAggregate = string.Join(" AND ", _where);
-            CompiledAqlQuery json = Finish(
+            string whereAggregate = string.Join(" AND ", state.Where);
+            CompiledAqlQuery json = Finish(state,
                 $"SELECT {string.Join(", ", select)} FROM {FromClause()} WHERE {whereAggregate}", resultColumns, projections, isAggregate: true);
-            return numericCount is null ? json : NumericStatement(numericCount, json, QueryableEhrs());
+            return numericCount is null ? json : NumericStatement(state, numericCount, json, QueryableEhrs());
         }
 
         bool distinct = _query.Select.Distinct;
@@ -1519,11 +1525,11 @@ internal sealed partial class AqlSqlCompiler
             }
             else
             {
-                AddOrderKey(Projected(order.Path), direction);
+                AddOrderKey(Projected(ref state, order.Path), direction);
             }
         }
 
-        string where = string.Join(" AND ", _where);
+        string where = string.Join(" AND ", state.Where);
 
         // The select list (each path as v{i}, t{i} and each literal as l{k}, in column order) and the names the
         // BACKWARD wrapper reads them back by, so the materializer sees the same columns in either direction.
@@ -1576,7 +1582,7 @@ internal sealed partial class AqlSqlCompiler
         {
             source = $"{FromClause()} WHERE {where}";
             orderKeys.Add($"{_ehr}.EhrId");
-            foreach (string key in _orderNodes)
+            foreach (string key in state.OrderNodes)
             {
                 _cancellationToken.ThrowIfCancellationRequested();
                 orderKeys.Add(key);
@@ -1587,16 +1593,18 @@ internal sealed partial class AqlSqlCompiler
         string selectList = string.Join(", ", list);
         if (!backward)
         {
-            string hint = !distinct && SerialRowSelection() ? SerialHint : string.Empty;
-            return Finish($"SELECT {selectList} FROM {source} ORDER BY {keys} {Paging(skip, take)}{hint}", resultColumns, projections, isAggregate: false);
+            string hint = !distinct && SerialRowSelection(state) ? SerialHint : string.Empty;
+            string page = Paging(ref state, skip, take);
+            return Finish(state, $"SELECT {selectList} FROM {source} ORDER BY {keys} {page}{hint}", resultColumns, projections, isAggregate: false);
         }
 
         // TOP n BACKWARD is the last n rows of the complete stable order, returned in that order: number the rows
         // once, keep the tail, and page within it. The executor's skip and take already slice the n-row window.
-        string count = AddParameter(n => SqlParameters.BigInt(n, _query.Select.Top!.Count));
-        return Finish(
+        string count = AddParameter(ref state, SqlDbType.BigInt, (long)_query.Select.Top!.Count);
+        string paging = Paging(ref state, skip, take);
+        return Finish(state,
             $"SELECT {string.Join(", ", names)} FROM (SELECT {selectList}, ROW_NUMBER() OVER (ORDER BY {keys}) AS rn, COUNT_BIG(*) OVER () AS rc "
-            + $"FROM {source}) AS b WHERE b.rn > b.rc - {count} ORDER BY b.rn {Paging(skip, take)}",
+            + $"FROM {source}) AS b WHERE b.rn > b.rc - {count} ORDER BY b.rn {paging}",
             resultColumns,
             projections,
             isAggregate: false);
@@ -1634,8 +1642,8 @@ internal sealed partial class AqlSqlCompiler
     /// excluded by the caller, and a population or a version history is left to the optimizer, which may do better
     /// in parallel. The hint is a constant, so it changes neither the rows nor the plan-cache key by EHR.
     /// </summary>
-    private bool SerialRowSelection() =>
-        _ehrIdParameter is not null && _orderNodes.Count > 0 && !SelectsAcrossVersions(_query.From.Contains);
+    private bool SerialRowSelection(LoweringState state) =>
+        state.EhrIdParameter is not null && state.OrderNodes.Count > 0 && !SelectsAcrossVersions(_query.From.Contains);
 
     /// <summary>
     /// True when a VERSION in the subtree is not just the latest one: <c>ALL_VERSIONS</c>, or no selector but a
@@ -1656,25 +1664,12 @@ internal sealed partial class AqlSqlCompiler
         };
     }
 
-    private string Paging(long skip, long take) =>
-        $"OFFSET {AddParameter(n => SqlParameters.BigInt(n, skip))} ROWS FETCH NEXT {AddParameter(n => SqlParameters.BigInt(n, take))} ROWS ONLY";
+    private static string Paging(ref LoweringState state, long skip, long take) =>
+        $"OFFSET {AddParameter(ref state, SqlDbType.BigInt, skip)} ROWS FETCH NEXT {AddParameter(ref state, SqlDbType.BigInt, take)} ROWS ONLY";
 
-    /// <summary>
-    /// Binds a SELECT literal as a typed parameter; a string is returned exactly as written, whatever it looks like,
-    /// and a real must be exact in <c>decimal(38,18)</c>, as it would be to compare.
-    /// </summary>
-    private string LiteralColumn(AqlLiteral literal) => literal switch
-    {
-        AqlStringLiteral text => Text(text.Value),
-        AqlIntegerLiteral integer => AddParameter(n => SqlParameters.BigInt(n, integer.Value)),
-        AqlRealLiteral real => Decimal(((AqlScalar.NumberValue)AqlScalar.FromLiteral(real)).Value),
-        AqlBooleanLiteral boolean => Bit(boolean.Value),
-        AqlNullLiteral => AddParameter(n => SqlParameters.NVarCharMax(n, null)),
-        _ => throw new AqlNotSupportedException($"The literal {literal} cannot be selected."),
-    };
-
-    private CompiledAqlQuery Finish(string sql, List<AqlResultColumn> columns, List<AqlProjection> projections, bool isAggregate) =>
-        new(sql, _parameters, columns, projections, isAggregate);
+    private static CompiledAqlQuery Finish(
+        LoweringState state, string sql, List<AqlResultColumn> columns, List<AqlProjection> projections, bool isAggregate) =>
+        new(sql, [.. state.Parameters.Select(p => p.Materialize())], columns, projections, isAggregate);
 
     private static string PathKey(AqlIdentifiedPath path)
     {
@@ -1695,17 +1690,17 @@ internal sealed partial class AqlSqlCompiler
     /// Lowers one aggregate column into <paramref name="select"/> through an explicit mapping per function, so no
     /// function is ever emitted as another (M1-F8).
     /// </summary>
-    private AqlProjection Aggregate(AqlAggregate function, List<string> select) => function.Function switch
+    private AqlProjection Aggregate(ref LoweringState state, AqlAggregate function, List<string> select) => function.Function switch
     {
-        AqlAggregateFunction.Count => Count(function, select),
-        AqlAggregateFunction.Min => Extreme(function.Argument!, "MIN", select),
-        AqlAggregateFunction.Max => Extreme(function.Argument!, "MAX", select),
-        AqlAggregateFunction.Sum => Total(function.Argument!, AqlProjectionKind.Sum, "SUM", select),
-        AqlAggregateFunction.Avg => Total(function.Argument!, AqlProjectionKind.Average, "AVG", select),
+        AqlAggregateFunction.Count => Count(ref state, function, select),
+        AqlAggregateFunction.Min => Extreme(ref state, function.Argument!, "MIN", select),
+        AqlAggregateFunction.Max => Extreme(ref state, function.Argument!, "MAX", select),
+        AqlAggregateFunction.Sum => Total(ref state, function.Argument!, AqlProjectionKind.Sum, "SUM", select),
+        AqlAggregateFunction.Avg => Total(ref state, function.Argument!, AqlProjectionKind.Average, "AVG", select),
         _ => throw new AqlNotSupportedException($"The aggregate function {function.Function} is not supported."),
     };
 
-    private AqlProjection Count(AqlAggregate function, List<string> select)
+    private AqlProjection Count(ref LoweringState state, AqlAggregate function, List<string> select)
     {
         if (function.Argument is null)
         {
@@ -1713,7 +1708,7 @@ internal sealed partial class AqlSqlCompiler
             return new AqlProjection(AqlProjectionKind.Count, "COUNT");
         }
 
-        ValueRef reference = CountArgument(function.Argument);
+        ValueRef reference = CountArgument(ref state, function.Argument);
         string present = $"{reference.T} IS NOT NULL AND {reference.T} <> 0";
         string distinctKey = reference.NodeKey ?? $"CONCAT({reference.T}, N':', DATALENGTH({reference.V}), N':', {reference.V} COLLATE {Bin2})";
         select.Add(function.Distinct
@@ -1722,15 +1717,15 @@ internal sealed partial class AqlSqlCompiler
         return new AqlProjection(AqlProjectionKind.Count, "COUNT");
     }
 
-    private ValueRef AggregatedScalar(AqlIdentifiedPath argument, string name)
+    private ValueRef AggregatedScalar(ref LoweringState state, AqlIdentifiedPath argument, string name)
     {
-        ValueRef target = Resolve(argument);
+        ValueRef target = Resolve(ref state, argument);
         if (target.Shape != ValueShape.Scalar)
         {
             throw new AqlNotSupportedException($"{name} of a bare object is not supported. " + BareObject(argument).Message);
         }
 
-        if (IsEhrId(argument))
+        if (IsEhrId(state, argument))
         {
             throw new AqlNotSupportedException($"{name} of the EHR is not supported; select a scalar path such as {argument.Variable}/ehr_id/value.");
         }
@@ -1738,9 +1733,9 @@ internal sealed partial class AqlSqlCompiler
         return target;
     }
 
-    private AqlProjection Extreme(AqlIdentifiedPath argument, string name, List<string> select)
+    private AqlProjection Extreme(ref LoweringState state, AqlIdentifiedPath argument, string name, List<string> select)
     {
-        ValueRef target = AggregatedScalar(argument, name);
+        ValueRef target = AggregatedScalar(ref state, argument, name);
 
         // Seven columns: the number, text and instant extremes, then how many numbers, strings, instants and others
         // were seen, which tells the materializer what the extremes mean and whether the path mixes kinds.
@@ -1764,9 +1759,9 @@ internal sealed partial class AqlSqlCompiler
     /// can make SQL refuse a total the materializer can return. The materializer adds the two sums exactly and, for
     /// AVG, divides by the count only when the quotient needs no rounding; SQL <c>AVG</c> is never emitted.
     /// </summary>
-    private AqlProjection Total(AqlIdentifiedPath argument, AqlProjectionKind kind, string name, List<string> select)
+    private AqlProjection Total(ref LoweringState state, AqlIdentifiedPath argument, AqlProjectionKind kind, string name, List<string> select)
     {
-        ValueRef target = AggregatedScalar(argument, name);
+        ValueRef target = AggregatedScalar(ref state, argument, name);
         string number = ExactNumber(target);
         select.Add($"SUM(CONVERT(decimal(38, 0), ROUND({number}, 0, 1)))");
         select.Add($"SUM(CONVERT({NumberText}, {number} % 1))");
@@ -1775,15 +1770,15 @@ internal sealed partial class AqlSqlCompiler
         return new AqlProjection(kind, name);
     }
 
-    private ValueRef CountArgument(AqlIdentifiedPath argument)
+    private ValueRef CountArgument(ref LoweringState state, AqlIdentifiedPath argument)
     {
-        Variable variable = Lookup(argument.Variable);
+        Variable variable = Lookup(state, argument.Variable);
         if (variable.Kind == VariableKind.Ehr && argument.Path is null && argument.Predicate is null)
         {
             return EhrIdValue();
         }
 
-        ValueRef reference = Resolve(argument);
+        ValueRef reference = Resolve(ref state, argument);
         return reference.Shape == ValueShape.Bare ? throw BareObject(argument) : reference;
     }
 
@@ -1797,58 +1792,89 @@ internal sealed partial class AqlSqlCompiler
 
     // ----- Parameters and aliases ------------------------------------------------------------------------------
 
-    private string NewAlias(string prefix) => prefix + (++_aliasCounter).ToString(CultureInfo.InvariantCulture);
-
-    private string AddParameter(Func<string, SqlParameter> create)
+    private static string NewAlias(ref LoweringState state, string prefix)
     {
-        if (_parameters.Count >= MaxParameters)
+        state = state with { AliasCounter = state.AliasCounter + 1 };
+        return prefix + state.AliasCounter.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static string AddParameter(ref LoweringState state, SqlDbType type, object value)
+    {
+        if (state.Parameters.Count >= MaxParameters)
         {
             throw new AqlNotSupportedException($"The query needs more than {MaxParameters} bound values.");
         }
 
-        string name = "@p" + _parameters.Count.ToString(CultureInfo.InvariantCulture);
-        _parameters.Add(create(name));
+        string name = "@p" + state.Parameters.Count.ToString(CultureInfo.InvariantCulture);
+        state = state with { Parameters = state.Parameters.Add(new ParameterSpec(name, type, value)) };
         return name;
     }
 
-    private string Text(string value) => AddParameter(n => SqlParameters.NVarCharMax(n, value));
+    private static string Text(ref LoweringState state, string value) => AddParameter(ref state, SqlDbType.NVarChar, value);
 
-    private string Bit(bool value) => AddParameter(n => new SqlParameter(n, SqlDbType.Bit) { Value = value });
+    private static string Bit(ref LoweringState state, bool value) => AddParameter(ref state, SqlDbType.Bit, value);
 
     // Bound as a SqlDecimal already at scale 18: SqlClient rescales a System.Decimal in System.Decimal arithmetic,
     // which overflows for magnitudes of 1e10 and over, while every value in the domain fits decimal(38,18).
-    private string Decimal(decimal value) =>
-        AddParameter(n => new SqlParameter(n, SqlDbType.Decimal)
-        {
-            Precision = 38,
-            Scale = 18,
-            SqlValue = SqlDecimal.ConvertToPrecScale(new SqlDecimal(value), 38, 18),
-        });
+    private static string Decimal(ref LoweringState state, decimal value) =>
+        AddParameter(ref state, SqlDbType.Decimal, SqlDecimal.ConvertToPrecScale(new SqlDecimal(value), 38, 18));
 
-    private string Instant(DateTimeOffset value) =>
-        AddParameter(n => new SqlParameter(n, SqlDbType.DateTimeOffset) { Scale = 7, Value = value });
+    private static string Instant(ref LoweringState state, DateTimeOffset value) =>
+        AddParameter(ref state, SqlDbType.DateTimeOffset, value);
+
+    private sealed record ParameterSpec(string Name, SqlDbType Type, object Value)
+    {
+        public SqlParameter Materialize() => Type switch
+        {
+            SqlDbType.NVarChar => new(Name, Type, -1) { Value = Value },
+            SqlDbType.Decimal => new(Name, Type) { Precision = 38, Scale = 18, SqlValue = Value },
+            SqlDbType.DateTimeOffset => new(Name, Type) { Scale = 7, Value = Value },
+            _ => new(Name, Type) { Value = Value },
+        };
+    }
+
+    // Ask the caller's dictionary for each spelling, preserving its comparer. Leave missing values and type
+    // checks to lowering so the first refusal still comes from the same pass. Shape admission bounds this walk.
+    // The source document must remain valid through capture of its element, not through subsequent lowering.
+    private sealed class ArgumentSnapshot(IReadOnlyDictionary<string, object?> source, CancellationToken cancellationToken)
+        : DefaultAqlExpressionVisitor<ImmutableDictionary<string, object?>.Builder, object?>
+    {
+        public override object? VisitParameter(AqlParameter node, ImmutableDictionary<string, object?>.Builder context)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!context.ContainsKey(node.Name) && source.TryGetValue(node.Name, out object? value))
+            {
+                context.Add(node.Name, value is JsonElement { ValueKind: not JsonValueKind.Undefined } json ? json.Clone() : value);
+            }
+
+            return null;
+        }
+    }
 
     /// <summary>The joins of one scope of WHERE leaves, each keyed by the alias it defines, in the order they must run.</summary>
-    private sealed class LeafScope
+    private sealed record LeafScope
     {
-        public List<(string Alias, string Sql)> Joins { get; } = [];
+        public ImmutableList<(string Alias, string Sql)> Joins { get; init; } = [];
 
-        public Dictionary<string, string> Chains { get; } = new(StringComparer.Ordinal);
+        public ImmutableDictionary<string, string> Chains { get; init; } = ImmutableDictionary.Create<string, string>(StringComparer.Ordinal);
 
-        public Dictionary<string, (ValueRef Reference, string Alias)> Scalars { get; } = new(StringComparer.Ordinal);
+        public ImmutableDictionary<string, (ValueRef Reference, string Alias)> Scalars { get; init; } =
+            ImmutableDictionary.Create<string, (ValueRef, string)>(StringComparer.Ordinal);
 
-        public HashSet<string> Aliases { get; } = new(StringComparer.Ordinal);
+        public ImmutableHashSet<string> Aliases { get; init; } = ImmutableHashSet.Create<string>(StringComparer.Ordinal);
     }
 
     /// <summary>
     /// What one condition touched in the scope it compiled in: the aliases it needs joined, and the repeated chains, by
     /// scope-independent identity, whose occurrence it tests.
     /// </summary>
-    private sealed class OperandTrace
+    private sealed record OperandTrace
     {
-        public HashSet<string> Aliases { get; } = new(StringComparer.Ordinal);
+        public ImmutableHashSet<string> Aliases { get; init; } = ImmutableHashSet.Create<string>(StringComparer.Ordinal);
 
-        public HashSet<string> Keys { get; } = new(StringComparer.Ordinal);
+        public ImmutableHashSet<string> Keys { get; init; } = ImmutableHashSet.Create<string>(StringComparer.Ordinal);
+
+        public OperandTrace Claim(IEnumerable<string> keys) => this with { Keys = Keys.Union(keys) };
     }
 
     private enum ValueShape
@@ -1898,12 +1924,5 @@ internal sealed partial class AqlSqlCompiler
     /// </summary>
     private sealed record MetadataJson(string Row, string Document, IReadOnlyList<string> Tail, bool Bare) : MetadataValue;
 
-    private sealed class Witness(string alias, AqlClassExpression expression)
-    {
-        public string Alias { get; } = alias;
-
-        public AqlClassExpression Expression { get; } = expression;
-
-        public List<string> Extras { get; } = [];
-    }
+    private sealed record Witness(string Alias, AqlClassExpression Expression, ImmutableArray<string> Extras);
 }
