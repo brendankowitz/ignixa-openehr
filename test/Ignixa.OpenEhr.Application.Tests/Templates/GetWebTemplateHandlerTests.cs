@@ -51,6 +51,71 @@ public sealed class GetWebTemplateHandlerTests
         Encoding.UTF8.GetString(document.Content.Span).ShouldBe(expected);
         document.Content.Span[0].ShouldBe((byte)'{');
         Encoding.UTF8.GetString(document.Content.Span).ShouldContain($"\"templateId\":\"{TemplateId}\"");
+        document.Warnings.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenATemplateWhoseWebTemplateHasWarnings_WhenItIsRequested_ThenTheWarningsAreCountedByCodeWithoutTheirTextOrPaths()
+    {
+        await UploadAsync(TenantA, OptText.TemplateWithWarnings(TemplateId, 3));
+
+        WebTemplateDocument document = (await QueryAsync(TenantA, TemplateId)).Value;
+
+        document.Warnings.ShouldBe([new SdtWarningCount("unaddressable-children", 3)]);
+    }
+
+    [Fact]
+    public async Task GivenATemplateWithMoreWarningsThanTheGeneratorRecords_WhenItIsRequested_ThenTheCountsAreThoseRecordedAndTheTruncationIsCounted()
+    {
+        // The generator's own warning for the missing language, then the parser's most warnings, each copied to the web
+        // template: one more than the generator records, so its last recorded warning is the truncation's.
+        string withWarnings = OptText.TemplateWithWarnings(TemplateId, 1_024);
+        int languageStart = withWarnings.IndexOf("<language>", StringComparison.Ordinal);
+        int languageEnd = withWarnings.IndexOf("</language>", StringComparison.Ordinal) + "</language>".Length;
+        string withoutLanguage = string.Concat(withWarnings.AsSpan(0, languageStart), withWarnings.AsSpan(languageEnd));
+        await UploadAsync(TenantA, withoutLanguage);
+
+        WebTemplateDocument document = (await QueryAsync(TenantA, TemplateId)).Value;
+
+        document.Warnings.ShouldBe(
+            [
+                new SdtWarningCount("unaddressable-children", 1_023),
+                new SdtWarningCount("no-template-language", 1),
+                new SdtWarningCount("diagnostic-limit", 1),
+            ]);
+    }
+
+    [Fact]
+    public void GivenWebTemplateWarningsOfKnownAndUnknownCodes_WhenCounted_ThenEachKnownCodeIsCountedInItsOrderAndTheRestAsOther()
+    {
+        WebTemplateIssue[] issues =
+        [
+            new("/secret/path", "secret-parser-code", "secret message"),
+            new("/a", "unrepresented-constraint", "m"),
+            new("/b", "missing-term", "m"),
+            new("/c", "unrepresented-constraint", "m"),
+            new("/", "another-parser-code", "m"),
+            new("/", "unaddressable-children", "m"),
+            new("/", "unapplied-template-constraint", "m"),
+            new("/", "no-template-language", "m"),
+            new("/d", "duplicate-term-binding", "m"),
+            new("/e", "unrecognised-code-reference", "m"),
+            new("/", "diagnostic-limit", "m"),
+        ];
+
+        SdtWarningCount.OfWebTemplate(issues).ShouldBe(
+            [
+                new SdtWarningCount("unaddressable-children", 1),
+                new SdtWarningCount("unapplied-template-constraint", 1),
+                new SdtWarningCount("no-template-language", 1),
+                new SdtWarningCount("missing-term", 1),
+                new SdtWarningCount("duplicate-term-binding", 1),
+                new SdtWarningCount("unrecognised-code-reference", 1),
+                new SdtWarningCount("unrepresented-constraint", 2),
+                new SdtWarningCount("diagnostic-limit", 1),
+                new SdtWarningCount(SdtWarningCount.Other, 2),
+            ]);
+        SdtWarningCount.WebTemplateCodes.Length.ShouldBe(8);
     }
 
     [Fact]

@@ -11,7 +11,8 @@ namespace Ignixa.OpenEhr.Application.Templates;
 
 /// <summary>
 /// Handles <see cref="GetWebTemplateQuery"/>: the web template of the tenant's current revision of the template, generated
-/// from the parse the <see cref="TemplateCatalog"/> holds and serialized to complete UTF-8 bytes on every request; nothing
+/// from the parse the <see cref="TemplateCatalog"/> holds and serialized to complete UTF-8 bytes on every request, with the
+/// generation's warnings counted by code (never their text or paths); nothing
 /// generated is kept between requests. An unknown template id (compared ordinally) is <see cref="OpenEhrProblem.NotFound"/>,
 /// whose message does not repeat the id. A template whose web template cannot be generated or written (a limit is
 /// exceeded, a reference does not resolve, a node id is no path predicate) is <see cref="OpenEhrProblem.Unprocessable"/>
@@ -49,7 +50,7 @@ public sealed class GetWebTemplateHandler(TemplateCatalog catalog)
             using var utf8 = new MemoryStream();
             WebTemplateJson.Serialize(webTemplate, utf8);
             cancellationToken.ThrowIfCancellationRequested();
-            return new WebTemplateDocument(WebTemplateJson.MediaType, utf8.ToArray());
+            return new WebTemplateDocument(WebTemplateJson.MediaType, utf8.ToArray(), SdtWarningCount.OfWebTemplate(webTemplate.Issues));
         }
         catch (WebTemplateGenerationException)
         {

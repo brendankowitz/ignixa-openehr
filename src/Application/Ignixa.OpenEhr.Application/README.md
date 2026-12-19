@@ -872,14 +872,18 @@ authenticated `TenantId` (never tenant 0). The shared types:
 - `CompositionOutput`: the representation the Api negotiated, `None` (a minimal or identifier response), `CanonicalJson`,
   `CanonicalXml(OpenEhrXmlNamespace)`, `Flat` or `Structured`; its `MediaType` is the `Content-Type` to answer with.
 - `CompositionDocument(MediaType, Content)`: a representation as complete UTF-8 bytes, ready to send.
-- `SdtWarningCount(Code, Count)`: the reads' warnings counted by code, in the order of `SdtWarningCount.Codes`
-  (`context-overridden`, `context-unused`, `assumed-reference`, `assumed-terminology`, `defaulted-time`) and then
-  `other` for a code the server does not know: at most six counts, none with a zero count, and empty when there were no
-  warnings.
+- `SdtWarningCount(Code, Count)`: warnings counted by code, never their text or paths, none with a zero count, and empty
+  when there were none. The reads' are in the order of `SdtWarningCount.Codes` (`context-overridden`, `context-unused`,
+  `assumed-reference`, `assumed-terminology`, `defaulted-time`) and then `other` for a code the server does not know: at
+  most six counts. A web template's are in the order of `SdtWarningCount.WebTemplateCodes` (`unaddressable-children`,
+  `unapplied-template-constraint`, `no-template-language`, `missing-term`, `duplicate-term-binding`,
+  `unrecognised-code-reference`, `unrepresented-constraint`, `diagnostic-limit`) and then `other` (any other template
+  parser warning): at most nine counts. `diagnostic-limit=1` says the generator stopped recording warnings (it records
+  1,024 and then this one), so the other counts are of the warnings it recorded.
 
 | Request (fields) | Success view | HTTP, as the Api maps it |
 | --- | --- | --- |
-| `GetWebTemplateQuery(TenantId, TemplateId)` | `WebTemplateDocument(MediaType, Content)`: the web template of the tenant's current revision of the template (exact, ordinal id), `application/openehr.wt+json`, generated per request (nothing is kept between requests) | 200 with the bytes. `NotFound` 404 `The tenant has no template with this template id.`; `Unprocessable` 422 `The template cannot be expressed as a web template.` No warnings header. |
+| `GetWebTemplateQuery(TenantId, TemplateId)` | `WebTemplateDocument(MediaType, Content, ImmutableArray<SdtWarningCount> Warnings)`: the web template of the tenant's current revision of the template (exact, ordinal id), `application/openehr.wt+json`, generated per request (nothing is kept between requests), with the generation's warnings | 200 with the bytes and `OpenEhr-Sdt-Warnings` from `Warnings`. `NotFound` 404 `The tenant has no template with this template id.`; `Unprocessable` 422 `The template cannot be expressed as a web template.` |
 | `CreateFormattedCompositionCommand(TenantId, EhrId, SdtBody Body, AuditInput Audit, CompositionOutput Output)` | `FormattedCompositionView(VersionView Version, CompositionDocument? Document, ImmutableArray<SdtWarningCount> Warnings)`; `Document` is null exactly for `Output` `None` | 201 with `Location` (the new version), the version uid as weak `ETag` and `Last-Modified`, from `Version`, as the canonical create. `Prefer: return=minimal` (the default) and `return=identifier` send `Output` `None`, identifier answering `{"uid": …}` JSON; `return=representation` answers `Document` with its `MediaType`. `OpenEhr-Sdt-Warnings` from `Warnings`, on every success, minimal included. |
 | `UpdateFormattedCompositionCommand(TenantId, EhrId, Guid VersionedObjectUid, ObjectVersionId PrecedingVersionUid, SdtBody Body, AuditInput Audit, CompositionOutput Output)` | `FormattedCompositionView` | As the canonical update, with `PrecedingVersionUid` the `If-Match` value: 204 minimal, 200 identifier or representation, the same headers and `OpenEhr-Sdt-Warnings`; a stale `If-Match` is 412 with the latest version as the weak `ETag`. |
 | `GetSdtCompositionQuery(TenantId, EhrId, string UidBasedId, DateTimeOffset? VersionAtTime, CompositionOutput Output)`; `Output` is never `None` | `SdtCompositionView(VersionView Version, CompositionDocument? Document)`; `Document` is null exactly for a deleted version (`Version.IsDeleted`) | 200 with `Document` (`Content-Type` its `MediaType`) and the version's weak `ETag` and `Last-Modified`, as the canonical read; a deleted version is 204 with no body. No warnings header: a write reports none. |
@@ -888,8 +892,8 @@ authenticated `TenantId` (never tenant 0). The shared types:
 
 `OpenEhr-Sdt-Warnings` (proposed): the `Warnings` as comma-separated `code=count` pairs in their order, for example
 `OpenEhr-Sdt-Warnings: context-unused=2, defaulted-time=1`, omitted when `Warnings` is empty. It is bounded whatever the
-request (at most six pairs of allowlisted codes, each count at most the read's issue limit), and the RM JSON is never
-changed to carry warnings.
+request (at most six pairs of allowlisted codes for the reads, nine for a web template, each count at most the read's
+issue limit or the generator's 1,025 warnings), and the RM JSON is never changed to carry warnings.
 
 **Composition writes.** The body is parsed once (at most 64 MiB, depth 128). Each attempt decodes it with the web
 template of the template it pinned (generated and cached within the attempt only), takes the decoded composition's
