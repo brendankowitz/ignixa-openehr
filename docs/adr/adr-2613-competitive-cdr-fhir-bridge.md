@@ -360,9 +360,9 @@ the coordinator.
   for composition writes.
 - For a simplified COMPOSITION write whose payload cannot carry the template ID,
   [ITS-REST 1.1.0 specifies `openehr-template-id`](https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/overview.html#tag/Requests_and_responses/HTTP-headers/openehr-template-id)
-  as the canonical request header. For compatibility, accept `openEHR-TEMPLATE_ID` as
-  a deprecated alias. Require exactly one value across both names; duplicates (including
-  supplying both names) return a fixed `400 Bad Request`.
+  as the canonical request header. Accept `openEHR-TEMPLATE_ID` as the deprecated alias.
+  **Ignixa admission policy:** require exactly one value across both names. Missing or
+  duplicate values (including supplying both names) return a fixed `400 Bad Request`.
 
 **M2 and M3 contracts** (C-BRIDGE@1 for the outbox and reverse sync, C-FACADE@1, C-TERM@1,
 C-AUTHZ@1, C-AUDIT@1) are designed in a short addendum before their wave, once M1's shapes have
@@ -384,8 +384,9 @@ Every check is observed at the integrated main head of its milestone.
    - FLAT/STRUCTURED POST, GET and PUT work end to end through the ITS-REST API using
      `Content-Type` and `Accept` as applicable. Unsupported request media types return `415`;
      unfulfillable response media types return `406`. When a template ID header is required,
-     a single canonical header or deprecated alias works; missing or duplicate values return
-     a fixed `400`. No ECIS query parameter is needed.
+     a single canonical header or deprecated alias works; under the C-API@2 Ignixa admission
+     policy above, missing or duplicate values return a fixed `400`. No ECIS query parameter
+     is needed.
 3. **Canonical XML.**
    - Every CNF XML fixture parses and validates against the ITS-XML XSDs.
    - JSON ↔ XML round-trips are semantically equal.
