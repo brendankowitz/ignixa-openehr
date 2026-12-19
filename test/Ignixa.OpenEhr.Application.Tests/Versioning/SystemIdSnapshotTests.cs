@@ -53,7 +53,7 @@ public sealed class SystemIdSnapshotTests
         await ProvisionAsync(First);
         var systemIds = new SequenceSystemIdProvider(First, "system-two", "system-three");
         var handler = new CommitContributionHandler(
-            _app.Store, _app.Store, _app.Store, _app.UnitOfWork, systemIds, _app.Options, _app.Time, _app.Templates, _app.CodeMemberships);
+            _app.Store, _app.Store, _app.Store, _app.UnitOfWork, systemIds, _app.Options, _app.Time, _app.Templates, _app.CodeMemberships, _app.DirectoryGuardrails);
 
         OpenEhrResult<ContributionView> result = await handler.HandleAsync(
             new CommitContributionCommand(

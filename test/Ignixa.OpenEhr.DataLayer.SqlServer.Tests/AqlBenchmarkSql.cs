@@ -26,6 +26,70 @@ internal static class AqlBenchmarkSql
 {
     public const string SetRecoverySimple = "ALTER DATABASE CURRENT SET RECOVERY SIMPLE;";
 
+    public const string LogSize = "SELECT SUM(CONVERT(bigint, size)) * 8192 FROM sys.database_files WHERE type = 1;";
+
+    public const string LogWritten = """
+        SELECT SUM(io.num_of_bytes_written)
+        FROM sys.dm_io_virtual_file_stats(DB_ID(), NULL) io
+        JOIN sys.database_files f ON f.file_id = io.file_id WHERE f.type = 1;
+        """;
+
+    public const string CommitCounts = """
+        SELECT v.NumericFactsComplete,
+            (SELECT COUNT(*) FROM dbo.Node n WHERE n.TenantId = v.TenantId AND n.EhrId = v.EhrId
+                AND n.ObjectUid = v.ObjectUid AND n.TrunkVersion = v.TrunkVersion),
+            (SELECT COUNT(*) FROM dbo.NumericFact f WHERE f.TenantId = v.TenantId AND f.EhrId = v.EhrId
+                AND f.ObjectUid = v.ObjectUid AND f.TrunkVersion = v.TrunkVersion),
+            (SELECT COUNT(*) FROM dbo.NumericFact f WHERE f.TenantId = v.TenantId AND f.EhrId = v.EhrId
+                AND f.ObjectUid = v.ObjectUid AND f.TrunkVersion = v.TrunkVersion AND f.ExactValue IS NULL)
+        FROM dbo.ObjectVersion v WHERE v.TenantId = @tenantId AND v.EhrId = @ehr AND v.ObjectUid = @uid AND v.TrunkVersion = 1;
+        """;
+
+    public const string TemplateFacts = """
+        SELECT (
+            SELECT f.AnchorOrdinal, f.LeafOrdinal, p.Path, n.ArchetypePath
+            FROM dbo.NumericFact f
+            JOIN dbo.NumericPath p ON p.TenantId = f.TenantId AND p.PathId = f.PathId
+            JOIN dbo.Node n ON n.TenantId = f.TenantId AND n.EhrId = f.EhrId AND n.ObjectUid = f.ObjectUid
+                AND n.TrunkVersion = f.TrunkVersion AND n.Ordinal = f.LeafOrdinal
+            WHERE f.TenantId = @tenantId AND f.ObjectUid = @compositionUid
+            FOR JSON PATH);
+        """;
+
+    // Resolve the four leaf identities against THIS dictionary. Four matches per composition and the
+    // fact PK imply set equality: no missing or additional occurrence can hide behind a matching sum.
+    public const string FactReference = """
+        DECLARE @expected TABLE (LeafOrdinal int PRIMARY KEY, AnchorOrdinal int, PathId int, ArchetypePath nvarchar(max));
+        INSERT @expected
+        SELECT t.LeafOrdinal, t.AnchorOrdinal, p.PathId, t.ArchetypePath
+        FROM OPENJSON(@templateFacts) WITH (LeafOrdinal int, AnchorOrdinal int, Path nvarchar(max), ArchetypePath nvarchar(max)) t
+        JOIN dbo.NumericPath p ON p.TenantId = @tenantId AND p.PathHash = HASHBYTES('SHA2_256', t.Path)
+            AND p.Path = t.Path COLLATE Latin1_General_100_BIN2 AND DATALENGTH(p.Path) = DATALENGTH(t.Path);
+        IF @@ROWCOUNT <> 4 THROW 50001, N'Expected four resolved magnitude paths', 1;
+
+        SELECT
+            (SELECT COUNT_BIG(*) FROM dbo.ObjectVersion v JOIN dbo.VersionedObject o
+             ON o.TenantId = v.TenantId AND o.EhrId = v.EhrId AND o.ObjectUid = v.ObjectUid
+             WHERE v.TenantId = @tenantId AND v.IsLatest = 1 AND v.DataJson IS NOT NULL AND o.Kind = 1 AND v.NumericFactsComplete = 1),
+            (SELECT COUNT_BIG(*) FROM dbo.NumericFact WHERE TenantId = @tenantId),
+            (SELECT COUNT_BIG(*) FROM dbo.NumericFact WHERE TenantId = @tenantId AND ExactValue IS NULL),
+            SUM(g.Matches), SUM(g.Systolic), SUM(g.Hits), COUNT_BIG(CASE WHEN g.Hits > 0 THEN 1 END)
+        FROM (
+            SELECT COUNT_BIG(*) AS Matches,
+                COUNT_BIG(CASE WHEN n.ArchetypePath = @systolicPath THEN 1 END) AS Systolic,
+                COUNT_BIG(CASE WHEN n.ArchetypePath = @systolicPath AND f.ExactValue >= @threshold THEN 1 END) AS Hits
+            FROM dbo.NumericFact f
+            JOIN @expected t ON f.AnchorOrdinal = t.AnchorOrdinal AND f.LeafOrdinal = t.LeafOrdinal AND f.PathId = t.PathId
+            JOIN dbo.Node n ON n.TenantId = f.TenantId AND n.EhrId = f.EhrId AND n.ObjectUid = f.ObjectUid
+                AND n.TrunkVersion = f.TrunkVersion AND n.Ordinal = f.LeafOrdinal
+            WHERE f.TenantId = @tenantId AND f.TrunkVersion = 1
+                AND n.ArchetypePath = t.ArchetypePath COLLATE Latin1_General_100_BIN2
+                AND DATALENGTH(n.ArchetypePath) = DATALENGTH(t.ArchetypePath)
+                AND CONVERT(decimal(38,18), JSON_VALUE(n.JsonFragment, '$.value.magnitude')) = f.ExactValue
+            GROUP BY f.EhrId, f.ObjectUid, f.TrunkVersion, f.AnchorOrdinal
+        ) g;
+        """;
+
     /// <summary>
     /// Creates the session-scoped temp tables. It takes no parameters, so it runs as a plain batch: a parameterised command
     /// runs under <c>sp_executesql</c>, which would drop the tables when it returns. The loader keeps one connection.

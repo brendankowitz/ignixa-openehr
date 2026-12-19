@@ -6,6 +6,7 @@
 using System.Net;
 using Ignixa.OpenEhr.Client.Tests.TestSupport;
 using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Serialization;
 
 namespace Ignixa.OpenEhr.Client.Tests;
 
@@ -103,6 +104,21 @@ public sealed class EhrEndpointTests
         request.Header("Accept").ShouldBe("application/json");
         request.Header("Prefer").ShouldBeNull();
         response.Value.EhrId.ShouldNotBeNull().Value.ShouldBe(Fixtures.EhrId);
+    }
+
+    [Theory]
+    [InlineData(OpenEhrXml.V1NamespaceUri)]
+    [InlineData(OpenEhrXml.V2NamespaceUri)]
+    public async Task GivenCanonicalXml_WhenGetEhr_ThenDecodesEhr(string namespaceUri)
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, Fixtures.EhrXml(namespaceUri), "application/xml");
+
+        OpenEhrResponse<Ehr> response = await TestClient.CreateXml(handler).GetEhrAsync(Fixtures.EhrId);
+
+        response.Value.EhrId.ShouldNotBeNull().Value.ShouldBe("7d44b88c-4199-4bad-97dc-d78268e01398");
+        response.Value.SystemId.ShouldNotBeNull().Value.ShouldBe("openEHRSys.example.com");
+        response.Value.TimeCreated.ShouldNotBeNull().Value.ShouldBe("2024-01-15T10:30:00Z");
+        OpenEhrJson.Serialize(response.Value).ShouldBe(Fixtures.EhrJson);
     }
 
     [Fact]

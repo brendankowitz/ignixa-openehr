@@ -10,8 +10,8 @@ namespace Ignixa.OpenEhr.Application.EhrDirectory;
 /// <see cref="UpdateDirectoryCommand"/>): its nesting depth, the items of each folder and the folders in all. They are
 /// checked before the content is copied or serialised, so a directory over a bound costs a bounded walk and is refused
 /// (<see cref="OpenEhrProblem.Unprocessable"/>, a fixed sentence naming the bound) with nothing committed. The module
-/// registers one instance unless the host registered its own; the host does not bind it from configuration yet (the Web
-/// owner binds it later), so until then every bound keeps its default. The values are read when each request is handled.
+/// registers one instance unless the host registered its own. The Web host binds and validates the options at startup
+/// from <c>OpenEhr:Application:DirectoryGuardrails</c>. The values are read when each request is handled.
 /// </summary>
 public sealed class DirectoryGuardrailOptions
 {

@@ -31,7 +31,7 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
             if (body is not null)
             {
                 response.Content = new StringContent(body, Encoding.UTF8);
-                response.Content.Headers.ContentType = contentType is null ? null : new MediaTypeHeaderValue(contentType);
+                response.Content.Headers.ContentType = contentType is null ? null : MediaTypeHeaderValue.Parse(contentType);
             }
 
             configure?.Invoke(response);
@@ -39,6 +39,14 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
         });
         return this;
     }
+
+    /// <summary>Answers with exactly <paramref name="body"/>, for encodings and byte order marks a string body cannot carry.</summary>
+    public FakeHttpMessageHandler RespondBytes(HttpStatusCode status, byte[] body, string contentType)
+        => Respond(status, configure: response =>
+        {
+            response.Content = new ByteArrayContent(body);
+            response.Content.Headers.ContentType = MediaTypeHeaderValue.Parse(contentType);
+        });
 
     public FakeHttpMessageHandler RespondWith(Func<CancellationToken, Task<HttpResponseMessage>> responder)
     {
@@ -55,6 +63,7 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
         }
 
         string? body = null;
+        byte[]? bodyBytes = null;
         if (request.Content is not null)
         {
             foreach (KeyValuePair<string, HeaderStringValues> header in request.Content.Headers.NonValidated)
@@ -62,10 +71,11 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
                 headers[header.Key] = header.Value.ToString();
             }
 
+            bodyBytes = await request.Content.ReadAsByteArrayAsync(cancellationToken);
             body = await request.Content.ReadAsStringAsync(cancellationToken);
         }
 
-        _requests.Add(new RecordedRequest(request.Method.Method, request.RequestUri!.AbsoluteUri, headers, body));
+        _requests.Add(new RecordedRequest(request.Method.Method, request.RequestUri!.AbsoluteUri, headers, body, bodyBytes));
 
         if (!_responses.TryDequeue(out Func<CancellationToken, Task<HttpResponseMessage>>? responder))
         {

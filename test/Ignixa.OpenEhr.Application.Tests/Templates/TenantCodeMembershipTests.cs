@@ -122,7 +122,7 @@ public sealed class TenantCodeMembershipTests
         EhrView ehr = await ProvisionAsync(TenantA);
         var handler = new CommitContributionHandler(
             _app.Store, _app.Store, _app.Store, _app.UnitOfWork, _app.SystemIds, _app.Options, _app.Time, _app.Templates,
-            Registry(TenantA, Source(CodeMembership.Member)));
+            Registry(TenantA, Source(CodeMembership.Member)), _app.DirectoryGuardrails);
 
         OpenEhrResult<ContributionView> result = await handler.HandleAsync(
             new CommitContributionCommand(

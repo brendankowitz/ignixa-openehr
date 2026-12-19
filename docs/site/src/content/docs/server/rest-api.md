@@ -45,6 +45,7 @@ This is the v0.1 CORE endpoint set from ADR 2612, decision 5. Paths are relative
 | COMPOSITION | `GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}`, `.../revision_history`, `.../version[?version_at_time=]`, `.../version/{version_uid}` | Implemented |
 | CONTRIBUTION | `POST /ehr/{ehr_id}/contribution` | Implemented |
 | CONTRIBUTION | `GET /ehr/{ehr_id}/contribution/{contribution_uid}` | Implemented |
+| DIRECTORY | `POST`, `PUT`, `DELETE /ehr/{ehr_id}/directory`; `GET /ehr/{ehr_id}/directory` (latest or `version_at_time`) or `GET /ehr/{ehr_id}/directory/{version_uid}`; either GET accepts `path` | In-memory only for now; 501 without directory storage. SQL Server directory support is planned. Repeating DELETE with the current deletion version returns 400. |
 | Query | `GET /query/aql` and `POST /query/aql` (ad-hoc AQL) | Implemented; off by default (see [AQL queries](#aql-queries)) |
 | Query | `GET /query/{name}[/{version}]` and `POST /query/{name}[/{version}]` (stored AQL) | Implemented; off by default (see [AQL queries](#aql-queries)) |
 
@@ -54,10 +55,12 @@ Experimental standalone item tags use JSON and return 501 if the storage provide
 - `GET` and `PUT /ehr/{ehr_id}/{target}/{uid_based_id}/tags` list or replace the tag list for a `composition` or `ehr_status` target.
 - `DELETE /ehr/{ehr_id}/{target}/{uid_based_id}/tags/{key}` removes tags with that key from the target.
 
-Deferred beyond v0.1: FLAT and STRUCTURED formats, web templates, DIRECTORY, physical delete and the demographic API.
+Deferred beyond v0.1: FLAT and STRUCTURED formats, web templates and the demographic API.
 
 The [`Ignixa.OpenEhr.Client`](/ignixa-openehr/core-sdk/client/) library implements the client side of the openEHR REST
-endpoints above: system options, templates, EHR, EHR_STATUS, compositions, contributions and ad-hoc AQL.
+endpoints above: system options, templates (and the tenant-admin template replace and delete), EHR, EHR_STATUS,
+compositions, contributions, item tags, ad-hoc AQL and stored queries. It sends and reads canonical JSON, or canonical
+XML on request.
 
 The FHIR Connect operations and the FHIR sync job's admin route are not part of the openEHR REST API and are mapped
 outside its base routes, tenant-qualified only:
@@ -67,6 +70,27 @@ outside its base routes, tenant-qualified only:
 | `POST /tenant/{tenantId}/fhir-connect/$toopenehr`, `$commit` and `$tofhir`, and the admin `POST /tenant/{tenantId}/admin/fhir-connect/$reload` | Implemented; see [Operations](/ignixa-openehr/fhir-integration/operations/#endpoints) |
 | The admin `GET /tenant/{tenantId}/admin/fhir-sync/failed-receipts` | Implemented; see [Failed receipts](/ignixa-openehr/fhir-integration/operations/#failed-receipts) |
 | Admin `PUT` and `DELETE /tenant/{tenantId}/admin/definition/template/adl1.4/{template_id}` | Replace (OPT XML) or delete an unreferenced template. Requires tenant and admin authorization; returns 501 if storage does not support safe template lifecycle operations. |
+
+## Physical delete (tenant admin)
+
+Physical delete removes history and is distinct from logical deletion, which records a deleted version. These routes
+have no unqualified alias, even in single-tenant mode:
+
+| Route | Behavior |
+| --- | --- |
+| `DELETE /tenant/{tenantId}/admin/ehr/{ehr_id}` | Permanently removes the EHR and its associated data and version history. |
+| `DELETE /tenant/{tenantId}/admin/ehr/{ehr_id}/composition/{uid}` | Permanently removes one composition and its history. Use the versioned-object UUID, not a version UID. |
+| `DELETE /tenant/{tenantId}/admin/ehr/all` | An authorized, attributable admin gets 405; bulk deletion is not supported. |
+
+The two deletion routes accept one optional `reason` query value: `GdprErasure` (the default when omitted) or
+`AdministrativeCorrection`, with exact spelling. Empty, repeated and unknown values return 400. A purge and a repeat
+both return 204 with no body, regardless of the request body or `Accept` header. An unknown target returns 404;
+a pending ingestion receipt or a purge over the synchronous limit returns 409 without deleting anything.
+
+The routes require tenant access and the `OpenEhrAdmin` policy. The authenticated identity must carry a nonblank `oid`
+or `sub`; the name-only `LocalDemo` identity is refused. Physical delete returns 501 if the
+store does not support it or the host has not configured a tenant purge key. Purges leave audit tombstones, but there
+is no API for reading them.
 
 ## `OPTIONS /` (system information)
 
@@ -83,13 +107,39 @@ type (415), is answered instead, equally for every tenant id.
   "vendor": "Ignixa",
   "restapi_specs_version": "1.1.0",
   "conformance_profile": "CORE",
-  "endpoints": ["/definition", "/ehr"]
+  "endpoints": [
+    "/definition",
+    "/ehr",
+    "/admin",
+    "/definition/template/adl1.4",
+    "/definition/template/adl1.4/{template_id}",
+    "/definition/query/{pattern?}",
+    "/definition/query/{name}/{version?}",
+    "/definition/query/{name}/{version}",
+    "/ehr/{ehr_id}/directory",
+    "/ehr/{ehr_id}/directory/{version_uid}",
+    "/ehr/{ehr_id}/tags",
+    "/ehr/{ehr_id}/composition/{uid_based_id}/tags",
+    "/ehr/{ehr_id}/composition/{uid_based_id}/tags/{key}",
+    "/ehr/{ehr_id}/ehr_status/{uid_based_id}/tags",
+    "/ehr/{ehr_id}/ehr_status/{uid_based_id}/tags/{key}",
+    "/tenant/{tenantId}/admin/definition/template/adl1.4/{template_id}",
+    "/tenant/{tenantId}/admin/ehr/{ehr_id}",
+    "/tenant/{tenantId}/admin/ehr/{ehr_id}/composition/{uid}",
+    "/tenant/{tenantId}/admin/fhir-connect/$reload",
+    "/tenant/{tenantId}/admin/fhir-sync/failed-receipts"
+  ],
+  "media_types": ["application/json", "application/xml"]
 }
 ```
 
 `solution_version` is the Api assembly's informational version without build metadata. `conformance_profile` names the
 profile the server targets; it is not a test result (see [Conformance](/ignixa-openehr/conformance/)). `endpoints` lists
-only the route groups that are mapped: `/definition` and `/ehr`, plus `/query` when `OpenEhr:Api:Aql:Enabled` is `true`.
+the route groups and selected mapped route templates. The `/admin` group is served only at the tenant-qualified paths
+shown. Stored query definition routes are always listed; `/query` and its execution routes are listed only when
+`OpenEhr:Api:Aql:Enabled` is `true`. A `?` inside a route placeholder marks an optional segment. The statement describes route mappings,
+not tenant authorization or backend capabilities. `media_types` is an additive Ignixa extension, not an ITS-REST
+field. It lists the canonical formats available on applicable routes; the OPTIONS response itself is JSON only.
 
 ## Templates
 
@@ -374,7 +424,7 @@ gives the reasons.
 | EHR resource `ehr_status` | Opt-in `Api:Compatibility:EmbedEhrStatusInEhr`: off by default; it embeds the current EHR_STATUS where the spec has an OBJECT_REF, for the openEHR CNF conformance (Robot) suite. Spec clients leave it off. |
 | `openehr-audit-details` | `committer.external_ref.id` must be a `HIER_OBJECT_ID`; any other `OBJECT_ID` subtype is 400. |
 | Malformed identifiers | A malformed `ehr_id`, versioned object uid, version uid or `contribution_uid` is 400, also on reads whose spec lists only 200 and 404. |
-| Tags and directory | RM reads and writes ignore `openehr-item-tag` and `openehr-version-item-tag`; use the standalone `/tags` routes instead. `/directory` is not mapped. |
+| Tags | RM reads and writes ignore `openehr-item-tag` and `openehr-version-item-tag`; use the standalone `/tags` routes instead. |
 | Contributions | `signature` and non-empty `attestations` are 400. Only on a version whose `_type` is `ORIGINAL_VERSION`, its `uid` and `contribution` are accepted: they must be a well-formed `OBJECT_VERSION_ID` and `OBJECT_REF` (else 400), and are then ignored, since the server assigns both and never stores or echoes the client's values. Elsewhere they are 400, as unknown attributes. The ORIGINAL_VERSION-only `other_input_version_uids` is 400. A version without `change_type` is 400; other missing required audit fields take the defaults. |
 | EHR_STATUS update | A new status whose `subject` another EHR of the tenant already has is 409 (`The EHR_STATUS subject already has an EHR.`, no `ETag`, nothing committed), although the spec's `ehr_status_update` lists only 200, 204, 400, 404 and 412. |
 | Deleted versions | A deleted ORIGINAL_VERSION omits `data`, which the spec's schema lists as required. |

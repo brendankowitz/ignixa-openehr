@@ -69,14 +69,19 @@ internal sealed class ContributionCommit(
     /// Collects the plans of <paramref name="plannings"/>, one per version in request order (null for a missing version):
     /// each version's request errors go to <paramref name="errors"/> and its content errors to
     /// <paramref name="contentErrors"/>, prefixed with its label, and a version whose target an earlier version already
-    /// changes is a request error, reported even next to content errors. Without errors there is one plan per version, so
-    /// a plan's index is its version's.
+    /// changes is a request error, reported even next to content errors. So is a second version that
+    /// <paramref name="namesDirectory"/> says carries a FOLDER, once, whatever its change type
+    /// (<see cref="ContributionCommitter.OneDirectoryChangeMessage"/>): an EHR has one directory, which a contribution
+    /// changes at most once. Null for a contribution whose versions cannot carry a FOLDER. Without errors there is one plan
+    /// per version, so a plan's index is its version's.
     /// </summary>
-    public static List<VersionPlan> PlanVersions(IReadOnlyList<VersionPlanning?> plannings, List<string> errors, List<string> contentErrors)
+    public static List<VersionPlan> PlanVersions(
+        IReadOnlyList<VersionPlanning?> plannings, List<string> errors, List<string> contentErrors, Func<int, bool>? namesDirectory = null)
     {
         ArgumentNullException.ThrowIfNull(plannings);
         List<VersionPlan> plans = new(plannings.Count);
         Dictionary<Guid, int> firstIndexByTarget = [];
+        int folders = 0;
         for (int i = 0; i < plannings.Count; i++)
         {
             string label = Label(i);
@@ -93,6 +98,11 @@ internal sealed class ContributionCommit(
                 errors.Add(string.Create(
                     CultureInfo.InvariantCulture,
                     $"{label}: its versioned object is already changed by versions[{firstIndexByTarget[target]}]; a contribution holds one version per object."));
+            }
+
+            if (namesDirectory is not null && namesDirectory(i) && ++folders == 2)
+            {
+                errors.Add(ContributionCommitter.OneDirectoryChangeMessage);
             }
 
             if (planning.Plan is { } plan)

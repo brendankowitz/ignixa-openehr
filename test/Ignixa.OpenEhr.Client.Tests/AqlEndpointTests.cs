@@ -172,6 +172,10 @@ public sealed class AqlEndpointTests
     [InlineData("ehr_id")]
     [InlineData("offset")]
     [InlineData("fetch")]
+    [InlineData("Q")]
+    [InlineData("EHR_ID")]
+    [InlineData("Offset")]
+    [InlineData("FETCH")]
     public async Task GivenParameterNamedLikeReservedQueryField_WhenExecuteAqlWithGet_ThenThrowsWithoutSending(string name)
     {
         var handler = new FakeHttpMessageHandler();
@@ -181,6 +185,82 @@ public sealed class AqlEndpointTests
 
         exception.ParamName.ShouldBe("query");
         handler.Requests.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("a", "A")]
+    [InlineData("Name", "name")]
+    [InlineData("é", "É")]
+    public async Task GivenParametersDifferingOnlyByCase_WhenExecuteAqlWithGet_ThenThrowsWithoutSendingBecauseTheServerCombinesThem(string first, string second)
+    {
+        var handler = new FakeHttpMessageHandler();
+        var query = new OpenEhrAqlQuery("SELECT e FROM EHR e") { Parameters = new Dictionary<string, object> { [first] = "x", [second] = "y" } };
+
+        ArgumentException exception = await Should.ThrowAsync<ArgumentException>(() => TestClient.Create(handler).ExecuteAqlWithGetAsync(query));
+
+        exception.ParamName.ShouldBe("query");
+        exception.Message.ShouldStartWith("Two parameters have names that differ only by case, which GET cannot carry apart; send this request with POST.");
+        handler.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenReservedNameAndItsOtherCaseForm_WhenExecuteAqlWithGet_ThenTheReservedNameRefusalWinsOverTheDuplicateOne()
+    {
+        var handler = new FakeHttpMessageHandler();
+        var query = new OpenEhrAqlQuery("SELECT e FROM EHR e") { Parameters = new Dictionary<string, object> { ["Q"] = "x", ["q"] = "y" } };
+
+        ArgumentException exception = await Should.ThrowAsync<ArgumentException>(() => TestClient.Create(handler).ExecuteAqlWithGetAsync(query));
+
+        exception.ParamName.ShouldBe("query");
+        exception.Message.ShouldStartWith("A parameter is named like a reserved query field (q, ehr_id, offset or fetch, in any case); send this request with POST.");
+        handler.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenUnsupportedParameterValue_WhenCreatingQuery_ThenTheMessageDoesNotQuoteTheName()
+    {
+        ArgumentException exception = Should.Throw<ArgumentException>(
+            () => new OpenEhrAqlQuery("SELECT e FROM EHR e") { Parameters = new Dictionary<string, object> { ["secret" + '\uD800'] = new object() } });
+
+        exception.ParamName.ShouldBe("value");
+        exception.Message.ShouldStartWith("A parameter has an unsupported value; use a string, bool, int, long, finite double, decimal or Guid.");
+        exception.Message.ShouldNotContain("secret");
+    }
+
+    [Fact]
+    public async Task GivenParameterWithEmptyName_WhenExecuteAqlWithGet_ThenThrowsWithoutSendingBecauseTheServerRefusesIt()
+    {
+        var handler = new FakeHttpMessageHandler();
+        var query = new OpenEhrAqlQuery("SELECT e FROM EHR e") { Parameters = new Dictionary<string, object> { [string.Empty] = "x" } };
+
+        ArgumentException exception = await Should.ThrowAsync<ArgumentException>(() => TestClient.Create(handler).ExecuteAqlWithGetAsync(query));
+
+        exception.ParamName.ShouldBe("query");
+        exception.Message.ShouldStartWith("A parameter has an empty name, which the server refuses.");
+        handler.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenParameterWithEmptyName_WhenExecuteAql_ThenThrowsWithoutSendingBecauseTheServerRefusesItOnPostToo()
+    {
+        var handler = new FakeHttpMessageHandler();
+        var query = new OpenEhrAqlQuery("SELECT e FROM EHR e") { Parameters = new Dictionary<string, object> { [string.Empty] = "x" } };
+
+        ArgumentException exception = await Should.ThrowAsync<ArgumentException>(() => TestClient.Create(handler).ExecuteAqlAsync(query));
+
+        exception.ParamName.ShouldBe("query");
+        handler.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenParametersDifferingOnlyByCase_WhenExecuteAql_ThenPostSendsBothAsDistinctMembers()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, ResultSetJson);
+        var query = new OpenEhrAqlQuery("SELECT e FROM EHR e") { Parameters = new Dictionary<string, object> { ["a"] = "x", ["A"] = "y" } };
+
+        await TestClient.Create(handler).ExecuteAqlAsync(query);
+
+        handler.SingleRequest.Body.ShouldBe("""{"q":"SELECT e FROM EHR e","query_parameters":{"a":"x","A":"y"}}""");
     }
 
     [Fact]

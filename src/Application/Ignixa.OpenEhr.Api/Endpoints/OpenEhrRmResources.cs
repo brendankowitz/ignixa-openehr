@@ -84,8 +84,8 @@ internal static class OpenEhrRmResources
 
     /// <summary>
     /// The CONTRIBUTION (spec schema <c>Contribution</c>): <c>uid</c>, <c>versions</c> (an OBJECT_REF per committed version,
-    /// <c>id</c> its OBJECT_VERSION_ID and <c>type</c> the type of its content, <c>COMPOSITION</c> or <c>EHR_STATUS</c>, as
-    /// the spec's example has it) and <c>audit</c>.
+    /// <c>id</c> its OBJECT_VERSION_ID and <c>type</c> its versioned object's RM type, even for a deleted version) and
+    /// <c>audit</c>.
     /// </summary>
     public static Contribution Contribution(ContributionView contribution) => new()
     {
@@ -100,6 +100,7 @@ internal static class OpenEhrRmResources
                 {
                     VersionedObjectKind.Composition => "COMPOSITION",
                     VersionedObjectKind.EhrStatus => "EHR_STATUS",
+                    VersionedObjectKind.Folder => "FOLDER",
                     _ => throw new InvalidOperationException($"Contribution '{contribution.Uid}' holds a version of an unknown kind; the store is inconsistent."),
                 },
             }),

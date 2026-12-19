@@ -117,6 +117,7 @@ public sealed class SqlCompositionNodeIndexTests(SqlServerTestDatabases database
         {
             await connection.OpenAsync();
             await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+            await SqlTenantWriteLock.AcquireAsync(transaction, Tenant, CancellationToken.None);
             await SqlCompositionNodeIndex.InsertAsync(
                 connection, transaction, Tenant, version.EhrId, version.ObjectUid, 1, canonicalJson, CancellationToken.None);
             (await CountNodesAsync(connection, transaction, version)).ShouldBe(11);
@@ -212,6 +213,7 @@ public sealed class SqlCompositionNodeIndexTests(SqlServerTestDatabases database
         {
             await connection.OpenAsync();
             await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+            await SqlTenantWriteLock.AcquireAsync(transaction, Tenant, CancellationToken.None);
             await SqlCompositionNodeIndex.InsertAsync(
                 connection, transaction, Tenant, version.EhrId, version.ObjectUid, 1, valid, CancellationToken.None);
 
@@ -335,6 +337,7 @@ public sealed class SqlCompositionNodeIndexTests(SqlServerTestDatabases database
         await using var connection = new SqlConnection(version.Database);
         await connection.OpenAsync();
         await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        await SqlTenantWriteLock.AcquireAsync(transaction, Tenant, CancellationToken.None);
 
         // The rows are built synchronously before the first SQL await, so the caller's thread allocation up to the
         // call's return covers the whole serialization.
@@ -465,6 +468,7 @@ public sealed class SqlCompositionNodeIndexTests(SqlServerTestDatabases database
         await using var connection = new SqlConnection(version.Database);
         await connection.OpenAsync();
         await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        await SqlTenantWriteLock.AcquireAsync(transaction, Tenant, CancellationToken.None);
         await SqlCompositionNodeIndex.InsertAsync(
             connection, transaction, Tenant, version.EhrId, version.ObjectUid, 1, canonicalJson, CancellationToken.None);
         await transaction.CommitAsync();

@@ -1,0 +1,78 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Data;
+using Ignixa.OpenEhr.Aql.Ast;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Aql;
+using static Ignixa.OpenEhr.DataLayer.SqlServer.Tests.AqlTestData;
+
+namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
+
+public sealed class AqlSqlCompilerNumericPopulationTests
+{
+    private const string From = " FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o[" + BloodPressure + "]";
+    private const string Count = "SELECT COUNT(*)";
+    private const string Path = "o/" + EventPath + "/data[at0003]/items[at0004]/value/magnitude";
+    private const string Where = " WHERE " + Path + " >= 140";
+
+    [Fact]
+    public void GivenOneRepeatedComparison_WhenCompiling_ThenBothBranchesShareTheExactOperandAndOnlyTheKeyIsAdded()
+    {
+        CompiledAqlQuery query = Compile(Count + " AS hits" + From + " WHERE " + Path + " >= $cut");
+
+        query.Sql.ShouldContain("dbo.NumericFact");
+        query.Sql.ShouldContain("OPENJSON");
+        query.Sql.ShouldNotContain(BloodPressure);
+        query.Sql.ShouldNotContain("at0004");
+        query.Columns.Single().Name.ShouldBe("hits");
+        query.Parameters.Single(p => p.SqlDbType == SqlDbType.Decimal).Scale.ShouldBe((byte)18);
+        query.Parameters.ShouldContain(p => Equals(p.Value,
+            """["OBSERVATION","openEHR-EHR-OBSERVATION.blood_pressure.v2",["/data[at0001]","/events[at0006]","/data[at0003]","/items[at0004]"],["value","magnitude"]]"""));
+        CompiledAqlQuery control = query.JsonControl.ShouldNotBeNull();
+        query.Sql.ShouldContain(control.Sql);
+        query.Parameters.Count.ShouldBe(control.Parameters.Count + 1);
+        query.Parameters.Take(control.Parameters.Count).ShouldBe(control.Parameters);
+    }
+
+    [Fact]
+    public async Task GivenAnEligibleCount_WhenPagedAwayOrOverBudget_ThenItStillStopsBeforeConnecting()
+    {
+        var parameters = new Dictionary<string, object?>();
+        AqlQuery query = Parse(Count + From + Where);
+        var executor = new SqlServerAqlExecutor(_ => throw new InvalidOperationException());
+        var limited = new SqlServerAqlExecutor(_ => throw new InvalidOperationException(), new SqlServerAqlOptions { MaxJoinUnits = 9 });
+        var tenant = new TenantId(1);
+
+        RowsOf(await executor.ExecuteAsync(tenant, query, parameters, 1, 1, CancellationToken.None)).ShouldBeEmpty();
+        RowsOf(await executor.ExecuteAsync(tenant, query, parameters, 0, 0, CancellationToken.None)).ShouldBeEmpty();
+        (await limited.ExecuteAsync(tenant, query, parameters, 1, 0, CancellationToken.None)).ShouldBeOfType<AqlExecutionResult.NotSupported>();
+    }
+
+    [Theory]
+    [InlineData("SELECT o/name/value" + From + Where)]
+    [InlineData("SELECT COUNT(o)" + From + Where)]
+    [InlineData(Count + ", 1" + From + Where)]
+    [InlineData("SELECT DISTINCT COUNT(*)" + From + Where)]
+    [InlineData("SELECT TOP 1 COUNT(*)" + From + Where)]
+    [InlineData(Count + From + Where + " OR " + Path + " < 130")]
+    [InlineData(Count + From + Where + " AND " + Path + " < 200")]
+    [InlineData(Count + From + " WHERE NOT " + Path + " >= 140")]
+    [InlineData(Count + From + " WHERE " + Path + " = '140'")]
+    [InlineData(Count + From + " WHERE o/data[at0001]/origin/value = 140")]
+    [InlineData(Count + From + " WHERE o/" + EventPath + "/time/value = 140")]
+    [InlineData(Count + From + " CONTAINS ELEMENT" + Where)]
+    [InlineData(Count + " FROM EHR e CONTAINS COMPOSITION CONTAINS OBSERVATION o[" + BloodPressure + "]" + Where)]
+    [InlineData(Count + " FROM EHR e CONTAINS COMPOSITION c CONTAINS SECTION CONTAINS OBSERVATION o[" + BloodPressure + "]" + Where)]
+    [InlineData(Count + " FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o" + Where)]
+    [InlineData(Count + " FROM EHR e CONTAINS COMPOSITION c[uid/value='x'] CONTAINS OBSERVATION o[" + BloodPressure + "]" + Where)]
+    [InlineData(Count + " FROM EHR e[ehr_id/value='6f1f6a51-2a43-4d0e-9a39-1b2c3d4e5f60'] CONTAINS COMPOSITION c CONTAINS OBSERVATION o[" + BloodPressure + "]" + Where)]
+    [InlineData(Count + " FROM EHR e CONTAINS VERSION v[ALL_VERSIONS] CONTAINS COMPOSITION c CONTAINS OBSERVATION o[" + BloodPressure + "]" + Where)]
+    public void GivenADifferentScopeOrGrain_WhenCompiling_ThenOnlyJsonIsUsed(string aql) =>
+        Compile(aql).Sql.ShouldNotContain("dbo.NumericFact");
+
+    private static CompiledAqlQuery Compile(string aql) =>
+        AqlSqlCompiler.Compile(Parse(aql), new Dictionary<string, object?> { ["cut"] = 140.5m }, 1, 0, 100);
+}

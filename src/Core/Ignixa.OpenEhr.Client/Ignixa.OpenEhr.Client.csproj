@@ -7,7 +7,7 @@
     <IsAotCompatible>true</IsAotCompatible>
     <PackageId>Ignixa.OpenEhr.Client</PackageId>
     <RootNamespace>Ignixa.OpenEhr.Client</RootNamespace>
-    <Description>A typed client for the openEHR REST API 1.1.0 (EHR, EHR_STATUS, compositions, contributions, ADL 1.4 templates and AQL) that exchanges Reference Model objects as canonical JSON over a caller-supplied HttpClient.</Description>
+    <Description>A typed client for the openEHR REST API 1.1.0 (EHR, EHR_STATUS, compositions, contributions, item tags, ADL 1.4 templates with tenant-admin template replace and delete, ad-hoc AQL and stored queries) that exchanges Reference Model objects as canonical JSON or canonical XML over a caller-supplied HttpClient.</Description>
   </PropertyGroup>
 
   <ItemGroup>

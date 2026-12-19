@@ -13,10 +13,21 @@ namespace Ignixa.OpenEhr.Client;
 /// </summary>
 public sealed class OpenEhrServiceAddress
 {
-    private OpenEhrServiceAddress(Uri baseUri) => BaseUri = baseUri;
+    private OpenEhrServiceAddress(Uri baseUri, Uri? templateAdminBaseUri)
+    {
+        BaseUri = baseUri;
+        TemplateAdminBaseUri = templateAdminBaseUri;
+    }
 
     /// <summary>The API base, always absolute and ending in <c>/openehr/v1/</c>.</summary>
     public Uri BaseUri { get; }
+
+    /// <summary>
+    /// <c>{serverRoot}/tenant/{tenantId}/admin/definition/template/adl1.4/</c>, the tenant-admin template routes, which sit
+    /// beside <see cref="BaseUri"/> rather than under it; null for <see cref="SingleTenant"/>, because the server maps them
+    /// tenant-qualified only.
+    /// </summary>
+    internal Uri? TemplateAdminBaseUri { get; }
 
     /// <exception cref="ArgumentException">
     /// <paramref name="serverRoot"/> is not an absolute http(s) URI free of user information, query and fragment, or its path has a
@@ -35,7 +46,7 @@ public sealed class OpenEhrServiceAddress
                 nameof(serverRoot));
         }
 
-        return new(address);
+        return new(address, templateAdminBaseUri: null);
     }
 
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="tenantId"/> is not positive.</exception>
@@ -43,7 +54,8 @@ public sealed class OpenEhrServiceAddress
     public static OpenEhrServiceAddress ForTenant(Uri serverRoot, int tenantId)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(tenantId);
-        return new(Combine(serverRoot, string.Create(CultureInfo.InvariantCulture, $"tenant/{tenantId}/openehr/v1/")));
+        string tenant = string.Create(CultureInfo.InvariantCulture, $"tenant/{tenantId}/");
+        return new(Combine(serverRoot, tenant + "openehr/v1/"), Combine(serverRoot, tenant + "admin/definition/template/adl1.4/"));
     }
 
     private static Uri Combine(Uri serverRoot, string apiPath)

@@ -24,14 +24,14 @@ public static class OpenEhrTenantScopeRouteGroupExtensions
     /// True when the group's prefix carries the tenant (<c>/tenant/{tenantId}/...</c>); false for the unqualified
     /// single-tenant prefix.
     /// </param>
-    public static RouteGroupBuilder WithOpenEhrTenantScope(this RouteGroupBuilder group, bool routeQualified)
+    public static RouteGroupBuilder WithOpenEhrTenantScope(this RouteGroupBuilder group, bool routeQualified) =>
+        group.WithOpenEhrTenantAccess(routeQualified).AddEndpointFilter<OpenEhrContentNegotiationFilter>();
+
+    internal static RouteGroupBuilder WithOpenEhrTenantAccess(this RouteGroupBuilder group, bool routeQualified)
     {
         ArgumentNullException.ThrowIfNull(group);
 
-        group.RequireAuthorization(OpenEhrAuthorizationPolicies.TenantAccess)
-            .WithMetadata(new OpenEhrTenantScopeMetadata(routeQualified))
-            .AddEndpointFilter<OpenEhrContentNegotiationFilter>();
-
-        return group;
+        return group.RequireAuthorization(OpenEhrAuthorizationPolicies.TenantAccess)
+            .WithMetadata(new OpenEhrTenantScopeMetadata(routeQualified));
     }
 }

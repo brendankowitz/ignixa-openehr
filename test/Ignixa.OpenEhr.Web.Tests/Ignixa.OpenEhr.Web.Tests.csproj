@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Application\Ignixa.OpenEhr.Web\Ignixa.OpenEhr.Web.csproj" />
+    <ProjectReference Include="..\..\src\Core\Ignixa.OpenEhr.Client\Ignixa.OpenEhr.Client.csproj" />
   </ItemGroup>
 
   <!-- The FHIR Connect blood pressure slice (the vendored OPT and the ported mappings, see vendor/openfhir-fixtures),

@@ -12,7 +12,7 @@ using Microsoft.AspNetCore.Http;
 namespace Ignixa.OpenEhr.Api.Endpoints;
 
 /// <summary>
-/// The answers that carry one version of a COMPOSITION or EHR_STATUS: its uid as the weak <c>ETag</c> and its commit time
+/// The answers that carry one version of a COMPOSITION, EHR_STATUS or FOLDER: its uid as the weak <c>ETag</c> and its commit time
 /// as <c>Last-Modified</c> (ITS-REST 1.1.0 overview, "ETag and Last-Modified").
 /// </summary>
 internal static class VersionResults

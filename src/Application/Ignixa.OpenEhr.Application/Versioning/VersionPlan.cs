@@ -37,9 +37,10 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// status names (the store derives it from the snapshot it stores); it is not carried separately.
 /// </param>
 /// <param name="Audit">The resolved commit audit and lifecycle state.</param>
-/// <param name="KindFromRoute">
-/// Whether the route asserted <paramref name="Kind"/> (a target of another kind is then "not found"), rather than the
-/// content implying it (a target of another kind is then invalid input).
+/// <param name="KindSource">
+/// Where <paramref name="Kind"/> comes from: the route asserted it (a target of another kind is then "not found"), the
+/// content implies it (a target of another kind is then invalid input), or, for a contribution delete without content,
+/// the stored preceding version decides it (see <see cref="VersionKindSource.Preceding"/>).
 /// </param>
 internal sealed record VersionPlan(
     VersionOperation Operation,
@@ -48,7 +49,7 @@ internal sealed record VersionPlan(
     PrecedingVersion? Preceding,
     Locatable? Data,
     VersionAudit Audit,
-    bool KindFromRoute)
+    VersionKindSource KindSource)
 {
     /// <summary>The request error of a contribution version that creates or updates without data.</summary>
     public const string DataRequired = "data is required to create or update a version.";
@@ -86,7 +87,7 @@ internal sealed record VersionPlan(
         List<string> contentErrors = [];
         Composition? data = ValidatedCopy(composition, VersionOperation.Create, contentErrors);
         return Combine(null, errors, contentErrors, VersionOperation.Create, audit, a => new VersionPlan(
-            VersionOperation.Create, VersionedObjectKind.Composition, null, null, data, a, KindFromRoute: true)).ToResult();
+            VersionOperation.Create, VersionedObjectKind.Composition, null, null, data, a, VersionKindSource.Route)).ToResult();
     }
 
     /// <summary>
@@ -101,7 +102,7 @@ internal sealed record VersionPlan(
         Composition? copy = ReadCopy(content, VersionOperation.Create, contentErrors);
         Composition? data = copy is null ? null : Validated(copy, contentErrors);
         return Combine(null, [], contentErrors, VersionOperation.Create, audit, a => new VersionPlan(
-            VersionOperation.Create, VersionedObjectKind.Composition, null, null, data, a, KindFromRoute: true)).ToResult();
+            VersionOperation.Create, VersionedObjectKind.Composition, null, null, data, a, VersionKindSource.Route)).ToResult();
     }
 
     public static OpenEhrResult<VersionPlan> NewEhrStatus(EhrStatus status, AuditInput audit)
@@ -110,7 +111,7 @@ internal sealed record VersionPlan(
         List<string> contentErrors = [];
         EhrStatus? data = ValidatedStatusCopy(status, VersionOperation.Create, errors, contentErrors);
         return Combine(null, errors, contentErrors, VersionOperation.Create, audit, a => new VersionPlan(
-            VersionOperation.Create, VersionedObjectKind.EhrStatus, null, null, data, a, KindFromRoute: true)).ToResult();
+            VersionOperation.Create, VersionedObjectKind.EhrStatus, null, null, data, a, VersionKindSource.Route)).ToResult();
     }
 
     public static OpenEhrResult<VersionPlan> CompositionUpdate(
@@ -123,7 +124,7 @@ internal sealed record VersionPlan(
         AddError(errors, CheckDeclaredUid(composition, targetUid));
         Composition? data = ValidatedCopy(composition, VersionOperation.Update, contentErrors);
         return Combine(targetUid, errors, contentErrors, VersionOperation.Update, audit, a => new VersionPlan(
-            VersionOperation.Update, VersionedObjectKind.Composition, targetUid, preceding, data, a, KindFromRoute: true)).ToResult();
+            VersionOperation.Update, VersionedObjectKind.Composition, targetUid, preceding, data, a, VersionKindSource.Route)).ToResult();
     }
 
     /// <summary>
@@ -146,7 +147,7 @@ internal sealed record VersionPlan(
 
         Composition? data = copy is null ? null : Validated(copy, contentErrors);
         return Combine(targetUid, errors, contentErrors, VersionOperation.Update, audit, a => new VersionPlan(
-            VersionOperation.Update, VersionedObjectKind.Composition, targetUid, preceding, data, a, KindFromRoute: true)).ToResult();
+            VersionOperation.Update, VersionedObjectKind.Composition, targetUid, preceding, data, a, VersionKindSource.Route)).ToResult();
     }
 
     public static OpenEhrResult<VersionPlan> CompositionDelete(ObjectVersionId precedingVersionUid, AuditInput audit)
@@ -154,7 +155,7 @@ internal sealed record VersionPlan(
         List<string> errors = [];
         PrecedingVersion? preceding = ReadPreceding(precedingVersionUid, errors, out Guid? target);
         return Combine(target, errors, [], VersionOperation.Delete, audit, a => new VersionPlan(
-            VersionOperation.Delete, VersionedObjectKind.Composition, preceding!.ObjectUid, preceding, null, a, KindFromRoute: true)).ToResult();
+            VersionOperation.Delete, VersionedObjectKind.Composition, preceding!.ObjectUid, preceding, null, a, VersionKindSource.Route)).ToResult();
     }
 
     /// <summary>
@@ -167,7 +168,7 @@ internal sealed record VersionPlan(
         List<string> contentErrors = [];
         Folder? data = ValidatedFolderCopy(folder, VersionOperation.Create, rules, contentErrors);
         return Combine(null, [], contentErrors, VersionOperation.Create, audit, a => new VersionPlan(
-            VersionOperation.Create, VersionedObjectKind.Folder, null, null, data, a, KindFromRoute: true)).ToResult();
+            VersionOperation.Create, VersionedObjectKind.Folder, null, null, data, a, VersionKindSource.Route)).ToResult();
     }
 
     /// <summary>
@@ -186,7 +187,7 @@ internal sealed record VersionPlan(
         AddError(errors, CheckDeclaredUid(folder, directoryUid));
         Folder? data = ValidatedFolderCopy(folder, VersionOperation.Update, rules, contentErrors);
         return Combine(directoryUid, errors, contentErrors, VersionOperation.Update, audit, a => new VersionPlan(
-            VersionOperation.Update, VersionedObjectKind.Folder, directoryUid, preceding, data, a, KindFromRoute: true)).ToResult();
+            VersionOperation.Update, VersionedObjectKind.Folder, directoryUid, preceding, data, a, VersionKindSource.Route)).ToResult();
     }
 
     /// <summary>
@@ -199,7 +200,7 @@ internal sealed record VersionPlan(
         List<string> errors = [];
         PrecedingVersion? preceding = ReadPreceding(precedingVersionUid, errors, out _);
         return Combine(directoryUid, errors, [], VersionOperation.Delete, audit, a => new VersionPlan(
-            VersionOperation.Delete, VersionedObjectKind.Folder, directoryUid, preceding, null, a, KindFromRoute: true)).ToResult();
+            VersionOperation.Delete, VersionedObjectKind.Folder, directoryUid, preceding, null, a, VersionKindSource.Route)).ToResult();
     }
 
     /// <summary>
@@ -217,35 +218,40 @@ internal sealed record VersionPlan(
         AddError(errors, CheckDeclaredUid(status, statusUid));
         EhrStatus? data = ValidatedStatusCopy(status, VersionOperation.Update, errors, contentErrors);
         return Combine(statusUid, errors, contentErrors, VersionOperation.Update, audit, a => new VersionPlan(
-            VersionOperation.Update, VersionedObjectKind.EhrStatus, statusUid, preceding, data, a, KindFromRoute: true)).ToResult();
+            VersionOperation.Update, VersionedObjectKind.EhrStatus, statusUid, preceding, data, a, VersionKindSource.Route)).ToResult();
     }
 
     /// <summary>
     /// Plans a contribution version. Its change type decides the operation; the target is the object of its preceding
-    /// version; the kind is implied by the content (a delete always targets a composition). The target is reported
+    /// version; the kind is implied by the content, a FOLDER's checked within <paramref name="rules"/> as on the directory
+    /// requests. A delete's content is not kept: a FOLDER makes it a delete of the directory, a COMPOSITION or other
+    /// content a delete of a composition, and a delete without content takes the kind of its stored preceding version
+    /// (<see cref="VersionKindSource.Preceding"/>); either way the stored kind must match. The target is reported
     /// whenever the preceding version uid names one, even when the version has errors, so that the contribution can
     /// detect two versions of one object.
     /// </summary>
-    public static VersionPlanning ContributionVersion(ContributionVersionInput input)
+    public static VersionPlanning ContributionVersion(ContributionVersionInput input, DirectoryRules rules)
     {
         ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(rules);
         return ContributionVersion(input.PrecedingVersionUid, input.Audit, (operation, preceding, errors, contentErrors) =>
         {
-            if (operation == VersionOperation.Update && preceding is not null && input.Data is Composition or EhrStatus)
+            if (operation == VersionOperation.Update && preceding is not null && input.Data is Composition or EhrStatus or Folder)
             {
                 AddError(errors, CheckDeclaredUid(input.Data, preceding.ObjectUid));
             }
 
-            return ReadContributionData(operation, input.Data, errors, contentErrors);
+            return ReadContributionData(operation, input.Data, rules, errors, contentErrors);
         });
     }
 
     /// <summary>
-    /// As <see cref="ContributionVersion(ContributionVersionInput)"/> for a version whose data is a COMPOSITION, whose copy
-    /// is read from <paramref name="content"/>, its canonical JSON as the caller already took it (bounded, see
-    /// <see cref="CanonicalSnapshot"/>), so the composition is not serialized again; a create's copy loses its root uid and
-    /// an update's declared uid is checked on the copy, as for <see cref="CompositionUpdate(Guid, ObjectVersionId, CanonicalSnapshot, AuditInput)"/>.
-    /// A deletion carries no data, so content given with one is a request error rather than ignored.
+    /// As <see cref="ContributionVersion(ContributionVersionInput, DirectoryRules)"/> for a version whose data is a
+    /// COMPOSITION, whose copy is read from <paramref name="content"/>, its canonical JSON as the caller already took it
+    /// (bounded, see <see cref="CanonicalSnapshot"/>), so the composition is not serialized again; a create's copy loses its
+    /// root uid and an update's declared uid is checked on the copy, as for <see cref="CompositionUpdate(Guid, ObjectVersionId, CanonicalSnapshot, AuditInput)"/>.
+    /// A deletion carries no data, so content given with one is a request error rather than ignored. The kind is the
+    /// content's (<see cref="VersionKindSource.Content"/>): such a version never names the directory.
     /// </summary>
     public static VersionPlanning ContributionVersion(ObjectVersionId? precedingVersionUid, AuditInput audit, CanonicalSnapshot content)
     {
@@ -255,13 +261,13 @@ internal sealed record VersionPlan(
             if (operation == VersionOperation.Delete)
             {
                 errors.Add(DeletionWithData);
-                return (VersionedObjectKind.Composition, null);
+                return (VersionedObjectKind.Composition, null, VersionKindSource.Content);
             }
 
             Composition? copy = ReadCopy(content, operation, contentErrors);
             if (copy is null)
             {
-                return (VersionedObjectKind.Composition, null);
+                return (VersionedObjectKind.Composition, null, VersionKindSource.Content);
             }
 
             if (operation == VersionOperation.Update && preceding is not null)
@@ -269,16 +275,33 @@ internal sealed record VersionPlan(
                 AddError(errors, CheckDeclaredUid(copy, preceding.ObjectUid));
             }
 
-            return (VersionedObjectKind.Composition, Validated(copy, contentErrors));
+            return (VersionedObjectKind.Composition, Validated(copy, contentErrors), VersionKindSource.Content);
         });
     }
 
+    /// <summary>
+    /// As <see cref="ContributionVersion(ObjectVersionId?, AuditInput, CanonicalSnapshot)"/> for a version without data: a
+    /// deletion of a COMPOSITION, whose kind stays the composition its simplified-format request implies
+    /// (<see cref="VersionKindSource.Content"/>), so a preceding version of another kind, the directory's included, is a
+    /// kind mismatch and never deleted; a create or update is the request error <see cref="DataRequired"/>.
+    /// </summary>
+    public static VersionPlanning ContributionVersion(ObjectVersionId? precedingVersionUid, AuditInput audit) =>
+        ContributionVersion(precedingVersionUid, audit, (operation, _, errors, _) =>
+        {
+            if (operation != VersionOperation.Delete)
+            {
+                errors.Add(DataRequired);
+            }
+
+            return (VersionedObjectKind.Composition, null, VersionKindSource.Content);
+        });
+
     // The operation, the preceding version and the audit of a contribution version, with readData reading its content for
-    // the operation (request errors to the first list, content errors to the second).
+    // the operation (request errors to the first list, content errors to the second) and saying where its kind comes from.
     private static VersionPlanning ContributionVersion(
         ObjectVersionId? precedingVersionUid,
         AuditInput audit,
-        Func<VersionOperation, PrecedingVersion?, List<string>, List<string>, (VersionedObjectKind Kind, Locatable? Data)> readData)
+        Func<VersionOperation, PrecedingVersion?, List<string>, List<string>, (VersionedObjectKind Kind, Locatable? Data, VersionKindSource Source)> readData)
     {
         ArgumentNullException.ThrowIfNull(audit);
         List<string> errors = [];
@@ -300,9 +323,9 @@ internal sealed record VersionPlan(
 
         VersionOperation operation = operationResult.Value;
         PrecedingVersion? preceding = ReadContributionPreceding(operation, precedingVersionUid, errors, out Guid? target);
-        (VersionedObjectKind kind, Locatable? data) = readData(operation, preceding, errors, contentErrors);
+        (VersionedObjectKind kind, Locatable? data, VersionKindSource source) = readData(operation, preceding, errors, contentErrors);
         return Combine(target, errors, contentErrors, operation, audit, a => new VersionPlan(
-            operation, kind, preceding?.ObjectUid, preceding, data, a, KindFromRoute: false));
+            operation, kind, preceding?.ObjectUid, preceding, data, a, source));
     }
 
     /// <summary>
@@ -512,24 +535,27 @@ internal sealed record VersionPlan(
         return ReadPreceding(uid, errors, out target);
     }
 
-    // The content's kind for the operation is a request error; what the content itself says is a content error.
-    private static (VersionedObjectKind Kind, Locatable? Data) ReadContributionData(
-        VersionOperation operation, Locatable? data, List<string> errors, List<string> contentErrors)
+    // The content's kind for the operation is a request error; what the content itself says is a content error. The
+    // explicit delete arms come first: a delete keeps no content, but FOLDER content names the kind it deletes (the
+    // committer refuses a preceding version of another kind rather than deleting whatever it names), and no content leaves
+    // the kind to the stored preceding version.
+    private static (VersionedObjectKind Kind, Locatable? Data, VersionKindSource Source) ReadContributionData(
+        VersionOperation operation, Locatable? data, DirectoryRules rules, List<string> errors, List<string> contentErrors)
     {
         switch (operation, data)
         {
-            // Before the delete arm, which ignores a delete's content: a contribution carries no VERSION<FOLDER> for any
-            // change type (directory writes go through the directory requests), so FOLDER content is refused even on a
-            // delete rather than dropped while the delete applies to whatever its preceding version names.
-            case (_, Folder):
-                errors.Add("data must be a COMPOSITION or an EHR_STATUS.");
-                break;
+            case (VersionOperation.Delete, null):
+                return (VersionedObjectKind.Composition, null, VersionKindSource.Preceding);
+            case (VersionOperation.Delete, Folder):
+                return (VersionedObjectKind.Folder, null, VersionKindSource.Content);
             case (VersionOperation.Delete, _):
-                return (VersionedObjectKind.Composition, null);
+                return (VersionedObjectKind.Composition, null, VersionKindSource.Content);
+            case (_, Folder folder):
+                return (VersionedObjectKind.Folder, ValidatedFolderCopy(folder, operation, rules, contentErrors), VersionKindSource.Content);
             case (_, Composition composition):
-                return (VersionedObjectKind.Composition, ValidatedCopy(composition, operation, contentErrors));
+                return (VersionedObjectKind.Composition, ValidatedCopy(composition, operation, contentErrors), VersionKindSource.Content);
             case (VersionOperation.Update, EhrStatus status):
-                return (VersionedObjectKind.EhrStatus, ValidatedStatusCopy(status, operation, errors, contentErrors));
+                return (VersionedObjectKind.EhrStatus, ValidatedStatusCopy(status, operation, errors, contentErrors), VersionKindSource.Content);
             case (_, EhrStatus):
                 errors.Add("An EHR_STATUS is created only with its EHR; a contribution can only update it.");
                 break;
@@ -537,11 +563,11 @@ internal sealed record VersionPlan(
                 errors.Add(DataRequired);
                 break;
             default:
-                errors.Add("data must be a COMPOSITION or an EHR_STATUS.");
+                errors.Add("data must be a COMPOSITION, an EHR_STATUS or a FOLDER.");
                 break;
         }
 
-        return (VersionedObjectKind.Composition, null);
+        return (VersionedObjectKind.Composition, null, VersionKindSource.Content);
     }
 
     // The uid is rebuilt into a private, canonical copy (see CanonicalVersionUid), so later changes to the caller's object

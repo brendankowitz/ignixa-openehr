@@ -88,7 +88,11 @@ public static class OpenEhrProblemResults
             OpenEhrProblem.NotLatest notLatest when context.HasFlag(OpenEhrProblemContext.DirectDelete) =>
                 Error(StatusCodes.Status409Conflict, notLatest.Message, eTag: OpenEhrETag.Weak(notLatest.LatestVersionUid.ToString())),
             OpenEhrProblem.NotLatest notLatest => Error(StatusCodes.Status409Conflict, notLatest.Message),
-            OpenEhrProblem.NotModifiable => Error(StatusCodes.Status409Conflict, NotModifiableMessage),
+            OpenEhrProblem.NotModifiable => Error(
+                StatusCodes.Status409Conflict,
+                context.HasFlag(OpenEhrProblemContext.DirectoryChange)
+                    ? "The EHR is not modifiable, so its directory cannot be changed."
+                    : NotModifiableMessage),
             OpenEhrProblem.Invalid invalid => Error(StatusCodes.Status400BadRequest, InvalidMessage, invalid.Errors),
             OpenEhrProblem.Unprocessable unprocessable when context.HasFlag(OpenEhrProblemContext.UnprocessableAsBadRequest) =>
                 Error(StatusCodes.Status400BadRequest, UnprocessableMessage, unprocessable.Errors),

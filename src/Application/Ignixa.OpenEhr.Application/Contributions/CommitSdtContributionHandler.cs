@@ -230,7 +230,7 @@ public sealed class CommitSdtContributionHandler(
             SdtContributionVersion version = versions[i];
             if (parsed[i] is not { } body)
             {
-                plannings[i] = VersionPlan.ContributionVersion(new ContributionVersionInput(null, version.PrecedingVersionUid, version.Audit));
+                plannings[i] = VersionPlan.ContributionVersion(version.PrecedingVersionUid, version.Audit);
                 continue;
             }
 

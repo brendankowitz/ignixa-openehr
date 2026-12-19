@@ -10,9 +10,10 @@ using Microsoft.Data.SqlClient;
 namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 
 /// <summary>
-/// Records the text and timeout of every command SqlClient is about to run against one database, from SqlClient's
-/// diagnostic events, so a test can observe commands its code creates internally. Only commands whose connection is in
-/// the named database are kept, so tests running in parallel against other databases do not interfere.
+/// Records the text, timeout and parameter values of every command SqlClient is about to run against one database,
+/// from SqlClient's diagnostic events, so a test can observe commands its code creates internally. Only commands whose
+/// connection is in the named database are kept, so tests running in parallel against other databases do not
+/// interfere.
 /// </summary>
 internal sealed class SqlCommandRecorder : IObserver<DiagnosticListener>, IObserver<KeyValuePair<string, object?>>, IDisposable
 {
@@ -20,22 +21,31 @@ internal sealed class SqlCommandRecorder : IObserver<DiagnosticListener>, IObser
     private const string CommandBeforeEvent = "Microsoft.Data.SqlClient.WriteCommandBefore";
 
     private readonly string _database;
+    private readonly bool _disableFactWrites;
     private readonly ConcurrentQueue<(string Text, int Timeout)> _commands = new();
+    private readonly ConcurrentQueue<object?[]> _parameterValues = new();
     private readonly ConcurrentBag<IDisposable> _subscriptions = [];
     private readonly IDisposable _allListeners;
 
-    private SqlCommandRecorder(string database)
+    private SqlCommandRecorder(string database, bool disableFactWrites)
     {
         _database = database;
+        _disableFactWrites = disableFactWrites;
         _allListeners = DiagnosticListener.AllListeners.Subscribe(this);
     }
 
     /// <summary>Gets the commands recorded so far, in the order SqlClient was about to run them.</summary>
     public IReadOnlyList<(string Text, int Timeout)> Commands => [.. _commands];
 
+    /// <summary>
+    /// Counts the recorded commands that bind <paramref name="value"/> as one of their parameter values, by value
+    /// equality, so a test can observe what a command was run with without depending on its text.
+    /// </summary>
+    public int CommandsBinding(object value) => _parameterValues.Count(values => values.Contains(value));
+
     /// <summary>Starts recording the commands run against the database <paramref name="connectionString"/> names.</summary>
-    public static SqlCommandRecorder Start(string connectionString) =>
-        new(new SqlConnectionStringBuilder(connectionString).InitialCatalog);
+    public static SqlCommandRecorder Start(string connectionString, bool disableFactWrites = false) =>
+        new(new SqlConnectionStringBuilder(connectionString).InitialCatalog, disableFactWrites);
 
     public void Dispose()
     {
@@ -61,6 +71,13 @@ internal sealed class SqlCommandRecorder : IObserver<DiagnosticListener>, IObser
             && command.Connection?.Database == _database)
         {
             _commands.Enqueue((command.CommandText, command.CommandTimeout));
+            _parameterValues.Enqueue([.. command.Parameters.Cast<SqlParameter>().Select(p => p.Value)]);
+            // Benchmark control only: keep the production extraction, payload, transaction and round trip.
+            // Match the entire statement in this disposable database; never mark an unwritten version complete.
+            if (_disableFactWrites && command.CommandText == SqlNumericPathIndex.InsertSql)
+            {
+                command.CommandText = "RETURN;";
+            }
         }
     }
 
