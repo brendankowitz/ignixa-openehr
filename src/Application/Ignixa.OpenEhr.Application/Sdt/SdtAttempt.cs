@@ -96,6 +96,38 @@ internal sealed class SdtAttempt(TemplatePins pins, IFlatFormat flat, IStructure
     }
 
     /// <summary>
+    /// Decodes <paramref name="body"/> as <see cref="DecodeAsync"/> does and takes the decoded composition's canonical JSON
+    /// once, under the options' <see cref="SdtFormatOptions.MaxOutputBytes"/> (refused with
+    /// <see cref="CanonicalSnapshot.TooLarge"/> as soon as it passes it): the one representation a write plans from and
+    /// compares meanings by. A create's root uid is the server's to assign, so when <paramref name="create"/> the decoded
+    /// one is dropped first: the attribute, not the instance, which a nested reference still writes. It neither counts
+    /// towards the ceiling nor is part of the meaning. Nested uids are content and stay; an update keeps its root uid for
+    /// planning to check against the object it names.
+    /// </summary>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    /// <exception cref="StoredTemplateUnparseableException">The stored template does not parse: a server fault.</exception>
+    public async Task<OpenEhrResult<(CanonicalSnapshot Content, WebTemplate WebTemplate)>> DecodeContentAsync(
+        ParsedSdtBody body, bool create, CancellationToken cancellationToken)
+    {
+        OpenEhrResult<(Composition Composition, WebTemplate WebTemplate)> decoded = await DecodeAsync(body, cancellationToken);
+        if (!decoded.IsSuccess)
+        {
+            return decoded.Problem;
+        }
+
+        // The composition is this attempt's own, so the uid is dropped from it directly.
+        Composition composition = decoded.Value.Composition;
+        if (create)
+        {
+            composition.Uid = null;
+        }
+
+        OpenEhrResult<CanonicalSnapshot> content = CanonicalSnapshot.Of(composition, _options.MaxOutputBytes);
+        cancellationToken.ThrowIfCancellationRequested();
+        return content.IsSuccess ? (content.Value, decoded.Value.WebTemplate) : content.Problem;
+    }
+
+    /// <summary>
     /// Renders <paramref name="composition"/>, a committed copy with its server-assigned uid, in <paramref name="output"/>,
     /// with <paramref name="webTemplate"/> (the one it was decoded with) for FLAT and STRUCTURED. A composition the format
     /// cannot write, or canonical XML cannot carry, is <see cref="OpenEhrProblem.NotAcceptable"/>.

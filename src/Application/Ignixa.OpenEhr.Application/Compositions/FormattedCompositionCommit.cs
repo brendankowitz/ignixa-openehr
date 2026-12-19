@@ -87,7 +87,7 @@ internal sealed class FormattedCompositionCommit(
         SdtAttempt? attempt = null;
         WebTemplate? webTemplate = null;
         CompositionDocument? document = null;
-        byte[]? firstMeaning = null;
+        var meanings = new SdtMeanings(payloads: 1);
         OpenEhrResult<CommittedContribution> committed = await _templateCheckedCommit.CommitAsync(
             tenantId,
             systemId,
@@ -95,44 +95,26 @@ internal sealed class FormattedCompositionCommit(
             {
                 (attempt, webTemplate, document) = (null, null, null);
                 var current = new SdtAttempt(pins, _flat, _structured, codecOptions);
-                OpenEhrResult<(Composition Composition, WebTemplate WebTemplate)> decoded = await current.DecodeAsync(input, cancellationToken);
+
+                // The decoded composition's canonical JSON, written once under the payload's output ceiling: planning reads
+                // its copy from it and its digest is the composition's meaning, so the graph is serialized only this once
+                // and never past the ceiling.
+                OpenEhrResult<(CanonicalSnapshot Content, WebTemplate WebTemplate)> decoded =
+                    await current.DecodeContentAsync(input, create, cancellationToken);
                 if (!decoded.IsSuccess)
                 {
                     return decoded.Problem;
                 }
 
-                // The decoded composition's canonical JSON, written once under the payload's output ceiling: planning reads
-                // its copy from it and its digest is the composition's meaning, so the graph is serialized only this once
-                // and never past the ceiling. The composition is this attempt's own, so a create's root uid is dropped from
-                // it directly: the attribute, not the instance, which a nested reference still writes.
-                Composition composition = decoded.Value.Composition;
-                if (create)
-                {
-                    composition.Uid = null;
-                }
-
-                OpenEhrResult<CanonicalSnapshot> snapshot = CanonicalSnapshot.Of(composition, codecOptions.MaxOutputBytes);
-                cancellationToken.ThrowIfCancellationRequested();
-                if (!snapshot.IsSuccess)
-                {
-                    return snapshot.Problem;
-                }
-
                 // A retry decodes the same body with the template as it is now; a body that now decodes to another
                 // composition is refused rather than committed with a meaning its client did not send. The meaning is
                 // compared before planning, which could refuse the other composition for a reason of its own.
-                byte[] meaning = snapshot.Value.Digest();
-                cancellationToken.ThrowIfCancellationRequested();
-                if (firstMeaning is null)
+                if (meanings.Compare(0, decoded.Value.Content, cancellationToken) is { } changed)
                 {
-                    firstMeaning = meaning;
-                }
-                else if (!meaning.AsSpan().SequenceEqual(firstMeaning))
-                {
-                    return new OpenEhrProblem.AlreadyExists(SdtRefusals.ChangedMeaning);
+                    return changed;
                 }
 
-                OpenEhrResult<VersionPlan> planned = plan(snapshot.Value);
+                OpenEhrResult<VersionPlan> planned = plan(decoded.Value.Content);
                 if (!planned.IsSuccess)
                 {
                     return planned.Problem;
