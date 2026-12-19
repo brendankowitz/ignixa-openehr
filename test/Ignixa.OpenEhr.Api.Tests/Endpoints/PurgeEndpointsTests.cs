@@ -142,6 +142,11 @@ public sealed class PurgeEndpointsTests
         using HttpResponseMessage response = await client.DeleteAsync($"{AdminPath}/all?ehr_id={EhrId}&reason=");
 
         await response.ShouldBeOpenEhrErrorAsync(status);
+        if (status == 405)
+        {
+            response.Content.Headers.GetValues("Allow").ShouldBe([""]);
+        }
+
         Purges(requests).ShouldBeEmpty();
     }
 
@@ -216,6 +221,24 @@ public sealed class PurgeEndpointsTests
 
         (await response.ShouldBeOpenEhrErrorAsync(409)).ShouldBe("The purge exceeds this server's synchronous limit.");
         after.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task GivenAKeyWithdrawnDuringStorePurge_WhenDeleting_Then501WithoutExceptionDetails()
+    {
+        IPurgeKeyProvider keys = Substitute.For<IPurgeKeyProvider>();
+        var key = new PurgeKey("test-key", "q10e test-only purge key material"u8);
+        keys.GetCurrentKey(new TenantId(1)).Returns(_ => key, _ => throw new PurgeKeyUnavailableException(KeyFailureDetail));
+        await using OpenEhrFactory factory = OpenEhrFactory.SingleTenantJwt()
+            .WithContainer(builder => builder.RegisterInstance(keys));
+        using HttpClient client = factory.CreateClient();
+        Authenticate(client);
+
+        using HttpResponseMessage response = await client.DeleteAsync($"{AdminPath}/{EhrId}");
+
+        (await response.ShouldBeOpenEhrErrorAsync(501)).ShouldBe("This server is not configured to tombstone purged data.");
+        (await response.Content.ReadAsStringAsync()).ShouldNotContain(KeyFailureDetail);
+        keys.Received(2).GetCurrentKey(new TenantId(1));
     }
 
     [Fact]

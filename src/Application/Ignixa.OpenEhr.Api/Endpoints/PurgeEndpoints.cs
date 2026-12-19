@@ -32,10 +32,16 @@ internal static class PurgeEndpoints
         group.MapDelete($"{EhrRoute}/composition/{{uid}}", PurgeCompositionAsync);
     }
 
-    private static IResult RefuseBulkDelete(HttpContext context) =>
-        ActorId(context.User) is null
-            ? FixedError(StatusCodes.Status403Forbidden)
-            : FixedError(StatusCodes.Status405MethodNotAllowed);
+    private static IResult RefuseBulkDelete(HttpContext context)
+    {
+        if (ActorId(context.User) is null)
+        {
+            return FixedError(StatusCodes.Status403Forbidden);
+        }
+
+        context.Response.Headers.Allow = string.Empty;
+        return FixedError(StatusCodes.Status405MethodNotAllowed);
+    }
 
     private static Task<IResult> PurgeEhrAsync(
         [FromRoute(Name = EhrRouteParameters.EhrId)] string ehrIdText,
