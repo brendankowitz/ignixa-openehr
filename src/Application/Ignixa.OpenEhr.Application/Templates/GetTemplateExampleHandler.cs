@@ -35,7 +35,9 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// <see cref="OpenEhrProblem.NotFound"/>, whose message does not repeat the id; a template that has no web template or
 /// whose example the generator refuses is Invalid with a fixed sentence and, for an allowlisted code, the code; an example
 /// with any validation or gate finding is Invalid with one fixed sentence that reports none of them; a representation the
-/// format cannot write is <see cref="OpenEhrProblem.NotAcceptable"/>. Cancellation and a stored template that no longer
+/// format cannot write, or one larger than the example cap (<see cref="TemplateExampleGenerator.MaxEncodedBytes"/>, or the
+/// lesser <see cref="SdtFormatOptions.MaxOutputBytes"/>; canonical JSON and XML measured as serialized), is
+/// <see cref="OpenEhrProblem.NotAcceptable"/>. Cancellation and a stored template that no longer
 /// parses propagate as they do for every catalog lookup.
 /// </para>
 /// </remarks>
@@ -101,6 +103,13 @@ public sealed class GetTemplateExampleHandler(
     private readonly SdtFormatOptionsFactory _sdtOptions = sdtOptions ?? throw new ArgumentNullException(nameof(sdtOptions));
     private readonly TemplateGate _gate = new(catalog, codeMemberships, options);
 
+    /// <summary>
+    /// Gets the most bytes an answered example may have in any representation, before the lesser
+    /// <see cref="SdtFormatOptions.MaxOutputBytes"/> applies: <see cref="TemplateExampleGenerator.MaxEncodedBytes"/>, and a
+    /// test seam for a small bound.
+    /// </summary>
+    internal int MaxExampleBytes { get; init; } = TemplateExampleGenerator.MaxEncodedBytes;
+
     /// <exception cref="ArgumentOutOfRangeException">The request's output is <see cref="CompositionOutput.None"/>.</exception>
     public async Task<OpenEhrResult<TemplateExampleDocument>> HandleAsync(GetTemplateExampleQuery request, CancellationToken cancellationToken)
     {
@@ -156,8 +165,11 @@ public sealed class GetTemplateExampleHandler(
             return new OpenEhrProblem.Invalid([NotValid]);
         }
 
-        SdtFormatOptions renderOptions = codecOptions with { MaxOutputBytes = Math.Min(codecOptions.MaxOutputBytes, TemplateExampleGenerator.MaxEncodedBytes) };
-        CompositionDocument? document = CompositionRenderer.Render(example, webTemplate, request.Output, _flat, _structured, renderOptions, cancellationToken);
+        // Every representation is bounded by the example cap, or the lesser MaxOutputBytes: FLAT and STRUCTURED as the
+        // codec writes them, canonical JSON and XML as serialized. Larger is a representation this server does not answer.
+        SdtFormatOptions renderOptions = codecOptions with { MaxOutputBytes = Math.Min(codecOptions.MaxOutputBytes, MaxExampleBytes) };
+        CompositionDocument? document = CompositionRenderer.Render(
+            example, webTemplate, request.Output, _flat, _structured, renderOptions, maxCanonicalBytes: renderOptions.MaxOutputBytes, cancellationToken);
         return document is null
             ? new OpenEhrProblem.NotAcceptable(NotRepresentable)
             : new TemplateExampleDocument(document, SdtWarningCount.Of(generated.Issues));

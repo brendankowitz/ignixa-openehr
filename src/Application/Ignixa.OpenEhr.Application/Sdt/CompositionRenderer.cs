@@ -32,6 +32,26 @@ internal static class CompositionRenderer
         IFlatFormat flat,
         IStructuredFormat structured,
         SdtFormatOptions options,
+        CancellationToken cancellationToken) =>
+        Render(composition, webTemplate, output, flat, structured, options, maxCanonicalBytes: null, cancellationToken);
+
+    /// <summary>
+    /// As the overload without <paramref name="maxCanonicalBytes"/>, but a canonical JSON or XML document of more than
+    /// <paramref name="maxCanonicalBytes"/> bytes is null too (the document is serialized, then measured exactly). FLAT and
+    /// STRUCTURED are bounded by <see cref="SdtFormatOptions.MaxOutputBytes"/> as before. Null
+    /// <paramref name="maxCanonicalBytes"/> leaves canonical documents unbounded, as composition reads and writes render them.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="output"/> is <see cref="CompositionOutput.None"/>, or <paramref name="maxCanonicalBytes"/> is negative.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="output"/> is FLAT or STRUCTURED and <paramref name="webTemplate"/> is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    public static CompositionDocument? Render(
+        Composition composition,
+        WebTemplate? webTemplate,
+        CompositionOutput output,
+        IFlatFormat flat,
+        IStructuredFormat structured,
+        SdtFormatOptions options,
+        int? maxCanonicalBytes,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(composition);
@@ -39,6 +59,11 @@ internal static class CompositionRenderer
         ArgumentNullException.ThrowIfNull(flat);
         ArgumentNullException.ThrowIfNull(structured);
         ArgumentNullException.ThrowIfNull(options);
+        if (maxCanonicalBytes is { } bound)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(bound, nameof(maxCanonicalBytes));
+        }
+
         if (output is CompositionOutput.Flat or CompositionOutput.Structured)
         {
             ArgumentNullException.ThrowIfNull(webTemplate);
@@ -67,6 +92,11 @@ internal static class CompositionRenderer
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+        if (output is CompositionOutput.CanonicalJson or CompositionOutput.CanonicalXml && content.Length > maxCanonicalBytes)
+        {
+            return null;
+        }
+
         return new CompositionDocument(output.MediaType!, content);
     }
 }

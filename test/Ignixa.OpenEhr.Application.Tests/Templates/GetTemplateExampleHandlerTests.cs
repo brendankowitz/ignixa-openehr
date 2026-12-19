@@ -215,6 +215,21 @@ public sealed class GetTemplateExampleHandlerTests
         result.Problem.ShouldBe(new OpenEhrProblem.NotAcceptable("The example cannot be represented in the requested format."));
     }
 
+    [Theory]
+    [InlineData("json")]
+    [InlineData("xml")]
+    public async Task GivenACanonicalExampleOfExactlyTheExampleCap_WhenRequested_ThenItIsAnsweredAndOneByteLessIsNotAcceptable(string form)
+    {
+        await UploadAsync(ExampleOpt.Template(TemplateId));
+        int size = (await QueryAsync(Output(form))).Value.Document.Content.Length;
+
+        OpenEhrResult<TemplateExampleDocument> exact = await (Handler(maxExampleBytes: size)).HandleAsync(ExampleQuery(Output(form)), CancellationToken.None);
+        OpenEhrResult<TemplateExampleDocument> over = await (Handler(maxExampleBytes: size - 1)).HandleAsync(ExampleQuery(Output(form)), CancellationToken.None);
+
+        exact.Value.Document.Content.Length.ShouldBe(size);
+        over.Problem.ShouldBe(new OpenEhrProblem.NotAcceptable("The example cannot be represented in the requested format."));
+    }
+
     [Fact]
     public async Task GivenAnExampleRequest_WhenAnswered_ThenNothingIsCommittedAndTheTemplateIsUnchanged()
     {
@@ -279,9 +294,10 @@ public sealed class GetTemplateExampleHandlerTests
 
     private Task<OpenEhrResult<TemplateExampleDocument>> QueryAsync(CompositionOutput output) => Handler().HandleAsync(ExampleQuery(output), CancellationToken.None);
 
-    private GetTemplateExampleHandler Handler(IFlatFormat? flat = null, SdtFormatOptionsFactory? sdtOptions = null) => Handler(_fixture, flat, sdtOptions);
+    private GetTemplateExampleHandler Handler(IFlatFormat? flat = null, SdtFormatOptionsFactory? sdtOptions = null, int? maxExampleBytes = null) =>
+        Handler(_fixture, flat, sdtOptions, maxExampleBytes);
 
-    private static GetTemplateExampleHandler Handler(FormattedCompositionFixture fixture, IFlatFormat? flat = null, SdtFormatOptionsFactory? sdtOptions = null) =>
+    private static GetTemplateExampleHandler Handler(FormattedCompositionFixture fixture, IFlatFormat? flat = null, SdtFormatOptionsFactory? sdtOptions = null, int? maxExampleBytes = null) =>
         new(
             fixture.App.Templates,
             fixture.App.CodeMemberships,
@@ -290,5 +306,8 @@ public sealed class GetTemplateExampleHandlerTests
             fixture.App.Time,
             flat ?? new FlatFormat(),
             new StructuredFormat(),
-            sdtOptions ?? fixture.SdtOptions);
+            sdtOptions ?? fixture.SdtOptions)
+        {
+            MaxExampleBytes = maxExampleBytes ?? TemplateExampleGenerator.MaxEncodedBytes,
+        };
 }
