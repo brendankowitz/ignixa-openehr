@@ -134,7 +134,7 @@ public static class TemplateExampleGenerator
     /// <summary>
     /// Writes every value into one JSON array, refusing <c>output-limit</c> as soon as the encoded bytes pass
     /// <see cref="SdtFormatOptions.MaxOutputBytes"/> (each value is charged as text before it is written). A string is
-    /// written in segments, each checked as it is written, into a buffer that never grows past the cap and one segment, so
+    /// written in segments, each checked as it is written, into a buffer that never grows past the cap and 8 KiB, so
     /// one large value is refused before the buffer grows to its size.
     /// </summary>
     private static JsonDocument Encode(IReadOnlyList<ExampleField> fields, SdtLedger ledger)

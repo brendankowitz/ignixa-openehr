@@ -758,10 +758,11 @@ staging, context and materialization share one ledger). Repeats are charged befo
 before they are scanned and values before they are built, so a minimum of a million repeats is refused at the node cap
 without allocating per repeat. An occurrence's plan is charged by its number of children before its arrays are
 allocated, and finding a default in a code list charges each entry it compares. The encoded values are written (a
-string in 1,024-character segments) into a buffer that never grows past the encoded cap plus 8 KiB, the most one write
-asks for; the cap itself is exact, checked after each segment, so one large value is refused before the buffer grows
-to its size. The template parser reads at most 64 nested constraint objects, so the depth cap admits
-the deepest template it reads.
+string in 256-character segments) into a buffer that never grows past the encoded cap plus 8 KiB, more than one write
+asks for: the JSON writer reserves up to 18 bytes a character of an escaped segment (3 bytes for each character of a
+`\uXXXX` escape), 4,608 bytes, or its own 4 KiB growth. The cap itself is exact, checked after each segment, escaped
+text included, so one large value is refused before the buffer grows to its size. The template parser reads at most 64
+nested constraint objects, so the depth cap admits the deepest template it reads.
 
 | Cap (`TemplateExampleGenerator`) | Value | Code |
 |---|---|---|
@@ -773,7 +774,8 @@ the deepest template it reads.
 
 `Examples/TemplateExampleLimitTests` pins each limit at its measured need and one below, the caps against higher caller
 limits, the allocation of minima of one and two million repeats, of 4,000 and 8,000 children under a small work cap,
-and of one 200,000- and 400,000-character value under a 4 KiB encoded cap (each also at its need and one below).
+and of one 200,000- and 400,000-character value under a 4 KiB encoded cap (each also at its need and one below), and
+values of escaped characters (`é` and `<`, six bytes each, and a tab, two) at exactly their encoded need and one below.
 
 Refusals are at `/` with a fixed message and never quote the template (an aqlPath would quote its node ids). This
 holds for a refusal of the reading pipeline the planned fields go through too: its own path (an RM path, or a key built

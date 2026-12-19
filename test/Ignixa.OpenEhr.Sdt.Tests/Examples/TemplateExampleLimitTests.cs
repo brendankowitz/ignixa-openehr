@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Sdt.Examples;
 using static Ignixa.OpenEhr.Sdt.Tests.Compositions.CompositionHarness;
 using static Ignixa.OpenEhr.Sdt.Tests.Examples.ExampleOpt;
@@ -150,6 +151,25 @@ public class TemplateExampleLimitTests
         ExampleHarness.Generate(template, With(nameof(SdtFormatOptions.MaxOutputBytes), need - 1)).Refusal().Code.ShouldBe("output-limit");
     }
 
+    [Theory]
+    [InlineData("é", "&#233;", 6, 1_024)]
+    [InlineData("é", "&#233;", 6, 8_192)]
+    [InlineData("\t", "&#9;", 2, 1_024)]
+    [InlineData("\t", "&#9;", 2, 8_192)]
+    [InlineData("<", "&lt;", 6, 1_024)]
+    public void GivenOneLargeEscapedValue_WhenGeneratedAtItsEncodedNeedAndOneBelow_ThenTheNeedIsExactlyItsEscapedBytes(string character, string xml, int escapedBytes, int length)
+    {
+        // The same value in plain ASCII needs one byte a character fewer per escaped character than its escape: the need of
+        // the escaped value is exactly its encoded size, not inflated by the room the JSON writer reserves for escaping.
+        int plain = Need(LongText(new string('a', length), new string('a', length)), nameof(SdtFormatOptions.MaxOutputBytes), TemplateExampleGenerator.MaxEncodedBytes);
+        WebTemplate escaped = LongText(string.Concat(Enumerable.Repeat(xml, length)), new string(character[0], length));
+
+        int need = Need(escaped, nameof(SdtFormatOptions.MaxOutputBytes), TemplateExampleGenerator.MaxEncodedBytes);
+
+        need.ShouldBe(plain + (length * (escapedBytes - 1)));
+        ExampleHarness.Generate(escaped, With(nameof(SdtFormatOptions.MaxOutputBytes), need - 1)).Refusal().Code.ShouldBe("output-limit");
+    }
+
     /// <summary>The least value of <paramref name="limit"/> that generates the example (the generation is deterministic and monotone in its limits).</summary>
     private static int Need(WebTemplate template, string limit, int cap)
     {
@@ -235,10 +255,18 @@ public class TemplateExampleLimitTests
     }
 
     /// <summary>An entry whose text element's default is <paramref name="length"/> characters long.</summary>
-    private static WebTemplate LongText(int length) =>
-        ExampleOpt.Template(
-            Entry(Item("at0001", ExampleOpt.Value("DV_TEXT", "value", "STRING", $"""<item xsi:type="C_STRING"><assumed_value>{new string('a', length)}</assumed_value></item>""")), Term("at0000", "Entry") + Term("at0001", "Long")),
+    private static WebTemplate LongText(int length) => LongText(new string('a', length), new string('a', length));
+
+    /// <summary>An entry whose text element's default is the XML text <paramref name="xml"/>, read as <paramref name="expected"/>.</summary>
+    private static WebTemplate LongText(string xml, string expected)
+    {
+        WebTemplate template = ExampleOpt.Template(
+            Entry(Item("at0001", ExampleOpt.Value("DV_TEXT", "value", "STRING", $"""<item xsi:type="C_STRING"><assumed_value>{xml}</assumed_value></item>""")), Term("at0000", "Entry") + Term("at0001", "Long")),
             new WebTemplateOptions { MaxTextCharacters = 10_000_000 });
+        Rm.Composition example = ExampleHarness.Generate(template).Example();
+        ((DvText)((Element)((ItemTree)((AdminEntry)example.Content![0]).Data!).Items![0]).Value!).Value.ShouldBe(expected);
+        return template;
+    }
 
     /// <summary>An entry whose text element must occur <paramref name="minimum"/> times.</summary>
     private static WebTemplate Repeated(int minimum) =>
