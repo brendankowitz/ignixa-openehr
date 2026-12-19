@@ -3,7 +3,10 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Autofac;
+using Ignixa.OpenEhr.Application.Admin;
 using Ignixa.OpenEhr.Client;
+using Ignixa.OpenEhr.Domain.Purge;
 using Ignixa.OpenEhr.Serialization;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.DependencyInjection;
@@ -50,14 +53,21 @@ internal static class ClientHosts
             options: new OpenEhrClientOptions { Format = OpenEhrContentFormat.Xml, XmlNamespace = xmlNamespace });
 
     /// <summary>A client for tenant <paramref name="tenantId"/> that sends its admin token (over http, as the test server has no TLS).</summary>
-    public static OpenEhrClient TenantAdminClient(HttpClient http, WebFactory factory, int tenantId)
-    {
-        string token = ClientTokens.TenantAdmin(tenantId);
+    public static OpenEhrClient TenantAdminClient(HttpClient http, WebFactory factory, int tenantId) =>
+        TenantClient(http, factory, tenantId, ClientTokens.TenantAdmin(tenantId));
 
-        return new OpenEhrClient(
+    /// <summary>A client for tenant <paramref name="tenantId"/> that sends <paramref name="token"/> (over http, as the test server has no TLS).</summary>
+    public static OpenEhrClient TenantClient(HttpClient http, WebFactory factory, int tenantId, string token) =>
+        new(
             http,
             OpenEhrServiceAddress.ForTenant(factory.Server.BaseAddress, tenantId),
             _ => ValueTask.FromResult<string?>(token),
             allowInsecureCredentialTransport: true);
-    }
+
+    /// <summary>
+    /// <see cref="MultiTenantJwt"/> with a purge key, which a host must supply before any physical delete is possible (without one
+    /// the server answers 501). An ephemeral key suits a host whose data does not outlive the process.
+    /// </summary>
+    public static WebFactory MultiTenantJwtWithPurgeKey() => MultiTenantJwt()
+        .WithContainer(builder => builder.RegisterType<EphemeralPurgeKeyProvider>().As<IPurgeKeyProvider>().SingleInstance());
 }
