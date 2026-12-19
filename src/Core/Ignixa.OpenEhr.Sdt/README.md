@@ -729,11 +729,16 @@ work and text before the value is built:
   decimal places (exclusive ends kept), then `-1` (unlimited), is tried, and the value nearest to zero wins at the
   fewest places that reach it (`[0.11..0.12]` with precision `0..2` is `0.11` at precision 2). It is written with the
   row's units, that precision (only where the row constrains it) and units system. A quantity without unit rows is
-  `missing-evidence`; rows none of whose admitted precisions has a grid point in range are `unsatisfiable-constraint`.
+  `missing-evidence`; rows none of whose admitted precisions has a grid point whose double is in range are
+  `unsatisfiable-constraint`.
 * **Numbers** (`ExampleNumbers`): the representable value nearest to zero inside the range, computed in decimal on the
   grid of the precision, or of 6 decimal places when there is none (so `[0.5..2]` is `0.5`, not `1`); grid points are
   found by directed rounding at the grid's places, never by scaling a bound, so a large bound cannot overflow. An
-  exclusive end that falls on the grid steps one grid unit inward (`(0.1..10]` at precision 2 is `0.11`). Counts are
+  exclusive end that falls on the grid steps one grid unit inward (`(0.1..10]` at precision 2 is `0.11`). A real is then
+  checked as the double the RM stores, against bounds kept as the shortest decimals that read back as their doubles: a
+  grid point that rounds back onto an excluded end (one step of `1e-15` above an exclusive `1e12`) is replaced by the
+  first grid point at or past the next double (`1000000000000.0001`), and a range with no double inside at that grid
+  has no value there; the written number reads back as the same double. Counts are
   whole numbers; a proportion's denominator is never zero.
 * **Dates and times** (`ExampleTemporals`): `SdtFormatOptions.Clock` in UTC, written to the components the pattern
   allows (required and optional ones; forbidden ones and everything finer left out; no fractional seconds), with `Z`

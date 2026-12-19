@@ -3,11 +3,15 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Globalization;
 using Ignixa.OpenEhr.Templates;
 
 namespace Ignixa.OpenEhr.Sdt.Examples;
 
-/// <summary>A numeric range in decimal, each end inclusive or exclusive or absent.</summary>
+/// <summary>
+/// A numeric range in decimal, each end inclusive or exclusive or absent. A real end is the shortest decimal that reads
+/// back as the same double, so comparing the decimal forms of doubles (<see cref="Stores"/>) compares the doubles.
+/// </summary>
 internal sealed record ExampleBounds(decimal? Lower, bool LowerIncluded, decimal? Upper, bool UpperIncluded)
 {
     /// <summary>Gets the range with no bounds.</summary>
@@ -18,6 +22,16 @@ internal sealed record ExampleBounds(decimal? Lower, bool LowerIncluded, decimal
         (Lower is not { } lower || value > lower || (value == lower && LowerIncluded))
         && (Upper is not { } upper || value < upper || (value == upper && UpperIncluded));
 
+    /// <summary>
+    /// Returns whether the double an RM real stores for <paramref name="value"/> (<see cref="Stored"/>) lies within the
+    /// range: a value inside it may still round onto an excluded end, or past an end with more than fifteen digits.
+    /// </summary>
+    public bool Stores(decimal value) => Exact(Stored(value)) is { } stored && Contains(stored);
+
+    /// <summary>The double nearest <paramref name="value"/>, the one an RM real stores and its JSON reads back.</summary>
+    public static double Stored(decimal value) =>
+        double.Parse(value.ToString(CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
+
     /// <summary>The bounds of a real interval, or <see langword="null"/> when an end has no decimal form.</summary>
     public static ExampleBounds? Of(Interval<double>? range) =>
         range is null
@@ -26,7 +40,7 @@ internal sealed record ExampleBounds(decimal? Lower, bool LowerIncluded, decimal
                 ? new ExampleBounds(lower, range.LowerIncluded, upper, range.UpperIncluded)
                 : null;
 
-    /// <summary>The exact decimal form of <paramref name="value"/>, or <see langword="null"/> when it has none a range can be compared with.</summary>
+    /// <summary>The shortest decimal form that reads back as <paramref name="value"/>, or <see langword="null"/> when it has none a range can be compared with.</summary>
     public static decimal? Exact(double value) => TryDecimal(value, out decimal? exact) ? exact : null;
 
     /// <summary>The bounds of an integer interval.</summary>
@@ -78,7 +92,14 @@ internal sealed record ExampleBounds(decimal? Lower, bool LowerIncluded, decimal
             return false;
         }
 
-        value = (decimal)real;
+        // The shortest decimal that reads back as the same double; a double too fine for decimal's 28 places has none.
+        if (!decimal.TryParse(real.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out decimal exact)
+            || Stored(exact) != real)
+        {
+            return false;
+        }
+
+        value = exact;
         return true;
     }
 }

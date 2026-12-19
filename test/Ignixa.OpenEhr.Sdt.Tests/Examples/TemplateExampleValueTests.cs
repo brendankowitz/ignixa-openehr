@@ -163,6 +163,56 @@ public class TemplateExampleValueTests
     }
 
     [Fact]
+    public void GivenALargeExclusiveLowerEndAtTheFinestPrecision_WhenGenerated_ThenTheMagnitudeIsTheNextDoubleNotTheEndItRoundsBackOnto()
+    {
+        // One grid step of 1e-15 above 1e12 is not a double of its own: it would be stored as the excluded end itself.
+        string item = Item("at0001", Quantity(Row("mm", Range("magnitude", "1.0E12", false, null, false), Range("precision", "15", true, "15", true))));
+
+        SdtReadResult result = Generate(item);
+
+        DvQuantity quantity = QuantityOf(result);
+        (quantity.Magnitude, quantity.Precision, quantity.Units).ShouldBe((Math.BitIncrement(1e12), (int?)15, "mm"));
+        Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":1000000000000.0001,"precision":15,"units":"mm"}""");
+        double.Parse("1000000000000.0001", System.Globalization.CultureInfo.InvariantCulture).ShouldBe(quantity.Magnitude);
+        TemplateValid(result, item);
+    }
+
+    [Fact]
+    public void GivenARowWithNoDoubleBetweenItsExclusiveEnds_WhenGenerated_ThenTheNextRowIsTakenAtItsNextDouble()
+    {
+        // 1000000000000.0001 reads as the double after 1e12: the first row holds decimals but no double.
+        string empty = Row("kg", Range("magnitude", "1.0E12", false, "1000000000000.0001", false));
+        string wider = Row("g", Range("magnitude", "1.0E12", false, null, false));
+        string item = Item("at0001", Quantity(empty, wider));
+
+        SdtReadResult result = Generate(item);
+
+        DvQuantity quantity = QuantityOf(result);
+        (quantity.Magnitude, quantity.Precision, quantity.Units).ShouldBe((Math.BitIncrement(1e12), (int?)null, "g"));
+        TemplateValid(result, item);
+    }
+
+    [Fact]
+    public void GivenOnlyARowWithNoDoubleBetweenItsExclusiveEnds_WhenGenerated_ThenUnsatisfiableConstraint()
+    {
+        SdtReadResult result = Generate(Item("at0001", Quantity(Row("kg", Range("magnitude", "1.0E12", false, "1000000000000.0001", false)))));
+
+        result.Refusal().ShouldBe(new SdtIssue("/", "unsatisfiable-constraint", "The template constraint cannot be satisfied.", SdtIssueSeverity.Error));
+    }
+
+    [Fact]
+    public void GivenAnInclusiveLowerEndWithMoreDigitsThanFifteen_WhenGenerated_ThenTheMagnitudeIsNotBelowTheStoredEnd()
+    {
+        // 0.30000000000000004 is the double above 0.3; a bound rounded to fifteen digits would admit 0.3, below it.
+        string item = Item("at0001", Quantity(Row("mm", Range("magnitude", "0.30000000000000004", true, "1.0", true), Range("precision", "1", true, "1", true))));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":0.4,"precision":1,"units":"mm"}""");
+        TemplateValid(result, item);
+    }
+
+    [Fact]
     public void GivenAnAssumedQuantityOffTheRowsPrecisionGrid_WhenGenerated_ThenTheRowsOwnValueIsTakenInstead()
     {
         string row = Row("kg", Range("magnitude", "0.0", true, "10.0", true), Range("precision", "0", true, "0", true));

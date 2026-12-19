@@ -267,7 +267,7 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
     {
         List<ExampleLeaf> leaves =
         [
-            new ExampleLeaf(null, "magnitude", SdtValueToken.Number((double)magnitude)),
+            new ExampleLeaf(null, "magnitude", SdtValueToken.Number(ExampleBounds.Stored(magnitude))),
             new ExampleLeaf(null, "unit", String(row.Units)),
         ];
         if (places is { } written)
@@ -346,8 +346,8 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
                 : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
         return
         [
-            new ExampleLeaf(null, "numerator", SdtValueToken.Number((double)numerator)),
-            new ExampleLeaf(null, "denominator", SdtValueToken.Number((double)denominator)),
+            new ExampleLeaf(null, "numerator", SdtValueToken.Number(ExampleBounds.Stored(numerator))),
+            new ExampleLeaf(null, "denominator", SdtValueToken.Number(ExampleBounds.Stored(denominator))),
             new ExampleLeaf(null, "type", SdtValueToken.Integral(type < 0 ? 0 : type)),
         ];
     }
