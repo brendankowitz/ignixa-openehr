@@ -31,6 +31,9 @@ internal sealed class ContributionCommit(
     /// <summary>The <see cref="OpenEhrProblem.Invalid"/> error of a contribution without versions.</summary>
     public const string NoVersions = "A contribution needs at least one version.";
 
+    /// <summary>The request error, after its version's label, of a version the request does not carry.</summary>
+    public const string MissingVersion = "the version is missing.";
+
     private readonly IContributionStore _contributions = contributions ?? throw new ArgumentNullException(nameof(contributions));
     private readonly ISystemIdProvider _systemIds = systemIds ?? throw new ArgumentNullException(nameof(systemIds));
     private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, options, timeProvider);
@@ -79,7 +82,7 @@ internal sealed class ContributionCommit(
             string label = Label(i);
             if (plannings[i] is not { } planning)
             {
-                errors.Add($"{label}: the version is missing.");
+                errors.Add($"{label}: {MissingVersion}");
                 continue;
             }
 

@@ -50,6 +50,12 @@ internal sealed record VersionPlan(
     VersionAudit Audit,
     bool KindFromRoute)
 {
+    /// <summary>The request error of a contribution version that creates or updates without data.</summary>
+    public const string DataRequired = "data is required to create or update a version.";
+
+    /// <summary>The request error of a simplified-format contribution version that deletes with data.</summary>
+    public const string DeletionWithData = "A deletion (change_type 523) carries no data.";
+
     /// <summary>Gets the canonical uid of <see cref="Preceding"/>; null exactly for a create.</summary>
     public ObjectVersionId? PrecedingVersionUid => Preceding?.Uid;
 
@@ -223,33 +229,79 @@ internal sealed record VersionPlan(
     public static VersionPlanning ContributionVersion(ContributionVersionInput input)
     {
         ArgumentNullException.ThrowIfNull(input);
-        ArgumentNullException.ThrowIfNull(input.Audit);
+        return ContributionVersion(input.PrecedingVersionUid, input.Audit, (operation, preceding, errors, contentErrors) =>
+        {
+            if (operation == VersionOperation.Update && preceding is not null && input.Data is Composition or EhrStatus)
+            {
+                AddError(errors, CheckDeclaredUid(input.Data, preceding.ObjectUid));
+            }
+
+            return ReadContributionData(operation, input.Data, errors, contentErrors);
+        });
+    }
+
+    /// <summary>
+    /// As <see cref="ContributionVersion(ContributionVersionInput)"/> for a version whose data is a COMPOSITION, whose copy
+    /// is read from <paramref name="content"/>, its canonical JSON as the caller already took it (bounded, see
+    /// <see cref="CanonicalSnapshot"/>), so the composition is not serialized again; a create's copy loses its root uid and
+    /// an update's declared uid is checked on the copy, as for <see cref="CompositionUpdate(Guid, ObjectVersionId, CanonicalSnapshot, AuditInput)"/>.
+    /// A deletion carries no data, so content given with one is a request error rather than ignored.
+    /// </summary>
+    public static VersionPlanning ContributionVersion(ObjectVersionId? precedingVersionUid, AuditInput audit, CanonicalSnapshot content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        return ContributionVersion(precedingVersionUid, audit, (operation, preceding, errors, contentErrors) =>
+        {
+            if (operation == VersionOperation.Delete)
+            {
+                errors.Add(DeletionWithData);
+                return (VersionedObjectKind.Composition, null);
+            }
+
+            Composition? copy = ReadCopy(content, operation, contentErrors);
+            if (copy is null)
+            {
+                return (VersionedObjectKind.Composition, null);
+            }
+
+            if (operation == VersionOperation.Update && preceding is not null)
+            {
+                AddError(errors, CheckDeclaredUid(copy, preceding.ObjectUid));
+            }
+
+            return (VersionedObjectKind.Composition, Validated(copy, contentErrors));
+        });
+    }
+
+    // The operation, the preceding version and the audit of a contribution version, with readData reading its content for
+    // the operation (request errors to the first list, content errors to the second).
+    private static VersionPlanning ContributionVersion(
+        ObjectVersionId? precedingVersionUid,
+        AuditInput audit,
+        Func<VersionOperation, PrecedingVersion?, List<string>, List<string>, (VersionedObjectKind Kind, Locatable? Data)> readData)
+    {
+        ArgumentNullException.ThrowIfNull(audit);
         List<string> errors = [];
         List<string> contentErrors = [];
-        OpenEhrResult<VersionOperation> operationResult = CommitAudits.OperationOf(input.Audit.ChangeType);
+        OpenEhrResult<VersionOperation> operationResult = CommitAudits.OperationOf(audit.ChangeType);
         if (!operationResult.IsSuccess)
         {
             // CommitAudits reports only invalid input. Without an operation nothing else can be planned, but the
             // preceding version uid still names the target.
             errors.AddRange(((OpenEhrProblem.Invalid)operationResult.Problem).Errors);
             Guid? named = null;
-            if (input.PrecedingVersionUid is not null)
+            if (precedingVersionUid is not null)
             {
-                _ = ReadPreceding(input.PrecedingVersionUid, errors, out named);
+                _ = ReadPreceding(precedingVersionUid, errors, out named);
             }
 
             return VersionPlanning.Failed(named, errors, contentErrors);
         }
 
         VersionOperation operation = operationResult.Value;
-        PrecedingVersion? preceding = ReadContributionPreceding(operation, input.PrecedingVersionUid, errors, out Guid? target);
-        if (operation == VersionOperation.Update && preceding is not null && input.Data is Composition or EhrStatus)
-        {
-            AddError(errors, CheckDeclaredUid(input.Data, preceding.ObjectUid));
-        }
-
-        (VersionedObjectKind kind, Locatable? data) = ReadContributionData(operation, input.Data, errors, contentErrors);
-        return Combine(target, errors, contentErrors, operation, input.Audit, a => new VersionPlan(
+        PrecedingVersion? preceding = ReadContributionPreceding(operation, precedingVersionUid, errors, out Guid? target);
+        (VersionedObjectKind kind, Locatable? data) = readData(operation, preceding, errors, contentErrors);
+        return Combine(target, errors, contentErrors, operation, audit, a => new VersionPlan(
             operation, kind, preceding?.ObjectUid, preceding, data, a, KindFromRoute: false));
     }
 
@@ -482,7 +534,7 @@ internal sealed record VersionPlan(
                 errors.Add("An EHR_STATUS is created only with its EHR; a contribution can only update it.");
                 break;
             case (_, null):
-                errors.Add("data is required to create or update a version.");
+                errors.Add(DataRequired);
                 break;
             default:
                 errors.Add("data must be a COMPOSITION or an EHR_STATUS.");
