@@ -232,6 +232,28 @@ public sealed class GetTemplateExampleHandlerTests
     }
 
     [Fact]
+    public void GivenTheUnstampedExampleAndItsStampedCopy_WhenValidatedAgainstUidConstraints_ThenEachCheckCatchesWhatTheOtherCannot()
+    {
+        // The two checks differ only in the uid: the unstamped check judges the example as answered (none), the gate the
+        // disposable plan's copy with the uid a commit assigns. A prohibited uid only the gate catches; a required one only
+        // the unstamped check would (the generator refuses such a template first, see the uid tests above).
+        OperationalTemplate plain = TemplateCatalog.Parse(ExampleOpt.Template(TemplateId));
+        var unstamped = (Composition)TemplateExampleGenerator.Generate(
+            WebTemplateGenerator.Generate(plain), _fixture.SdtOptions.Create(_fixture.App.Time.GetUtcNow()), CancellationToken.None).Composition!;
+        VersionPlan plan = VersionPlan.NewComposition(unstamped, AuditInput.Empty).Value;
+        var stamped = (Composition)plan.Data!;
+        stamped.Uid = plan.VersionUid(_fixture.App.SystemIds.GetSystemId(Tenant));
+        OperationalTemplate prohibited = TemplateCatalog.Parse(ExampleOpt.Template(TemplateId, ExampleOpt.ProhibitedUid()));
+        OperationalTemplate required = TemplateCatalog.Parse(ExampleOpt.Template(TemplateId, ExampleOpt.RequiredUid()));
+
+        unstamped.Uid.ShouldBeNull();
+        TemplateValidator.Validate(unstamped, prohibited).ShouldBeEmpty();
+        TemplateValidator.Validate(stamped, prohibited).ShouldNotBeEmpty();
+        TemplateValidator.Validate(unstamped, required).ShouldNotBeEmpty();
+        TemplateValidator.Validate(stamped, required).ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task GivenARepresentationTheFormatCannotWrite_WhenRequested_ThenNotAcceptable()
     {
         await UploadAsync(ExampleOpt.Template(TemplateId));
