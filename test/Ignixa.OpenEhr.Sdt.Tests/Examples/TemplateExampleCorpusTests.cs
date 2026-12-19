@@ -13,9 +13,10 @@ namespace Ignixa.OpenEhr.Sdt.Tests.Examples;
 
 /// <summary>
 /// Generates the required example of every template in the Sdt corpus: every CNF <c>valid_templates</c> OPT, the two
-/// openFHIR fixtures and the authored templates that generate a web template. Each refusal is pinned with its code and the
-/// reason the template has no required example. Each success has no RM or template validation finding against its source
-/// OPT and round-trips unchanged through FLAT and STRUCTURED (write, then read) and canonical JSON and XML.
+/// openFHIR fixtures and every authored template. Each refusal is pinned with its code and the reason the template has no
+/// required example: the two authored templates that are invalid have no web template, so they are refused at that stage,
+/// before any example is generated. Each success has no RM or template validation finding against its source OPT and
+/// round-trips unchanged through FLAT and STRUCTURED (write, then read) and canonical JSON and XML.
 /// </summary>
 public class TemplateExampleCorpusTests(ITestOutputHelper output)
 {
@@ -23,6 +24,13 @@ public class TemplateExampleCorpusTests(ITestOutputHelper output)
     [
         OptFixtures.InputConstraints, OptFixtures.NoLanguageOntology, OptFixtures.GeneratorShapes, OptFixtures.InternalReferences, OptFixtures.CollapsedEvent,
     ];
+
+    /// <summary>The authored templates that have no web template, so no example: the web template generator's refusal code and why.</summary>
+    private static readonly Dictionary<string, (string Code, string Reason)> WebTemplateRefusals = new(StringComparer.Ordinal)
+    {
+        [OptFixtures.UnresolvedReference] = ("unresolved-reference", "An internal reference names a path no object of the template has."),
+        [OptFixtures.CyclicReference] = ("depth-limit", "An internal reference reaches its own ancestor, so expanding it never ends before the depth limit."),
+    };
 
     /// <summary>The templates that have no required example: the refusal code and why.</summary>
     private static readonly Dictionary<string, (string Code, string Reason)> Refusals = new(StringComparer.Ordinal)
@@ -45,6 +53,21 @@ public class TemplateExampleCorpusTests(ITestOutputHelper output)
         files.Length.ShouldBe(39);
         files.Count(file => file.StartsWith("cnf/", StringComparison.Ordinal)).ShouldBe(32);
         Refusals.Keys.ShouldBeSubsetOf(files);
+        AuthoredFiles().ShouldBe([.. AuthoredTemplates, .. WebTemplateRefusals.Keys], ignoreOrder: true);
+    }
+
+    public static TheoryData<string> WebTemplateRefused() => [.. WebTemplateRefusals.Keys];
+
+    [Theory]
+    [MemberData(nameof(WebTemplateRefused))]
+    public void GivenAnAuthoredTemplateWithoutAWebTemplate_WhenItsExampleIsSought_ThenTheWebTemplateStageRefusesItWithItsPinnedCode(string file)
+    {
+        OperationalTemplate source = OptFixtures.Load(file);
+
+        WebTemplateGenerationException refusal = Should.Throw<WebTemplateGenerationException>(() => WebTemplateGenerator.Generate(source));
+
+        refusal.Issue.Code.ShouldBe(WebTemplateRefusals[file].Code);
+        output.WriteLine($"{file}: web template refused {refusal.Issue.Code}");
     }
 
     [Fact]
@@ -59,6 +82,13 @@ public class TemplateExampleCorpusTests(ITestOutputHelper output)
     }
 
     public static TheoryData<string> Corpus() => [.. CorpusFiles()];
+
+    /// <summary>Every authored template of the test data.</summary>
+    private static string[] AuthoredFiles() =>
+        [
+            .. Directory.EnumerateFiles(Path.Combine(AppContext.BaseDirectory, "TestData"), "*.opt")
+                .Select(file => Path.GetRelativePath(AppContext.BaseDirectory, file).Replace('\\', '/')),
+        ];
 
     private static string[] CorpusFiles()
     {

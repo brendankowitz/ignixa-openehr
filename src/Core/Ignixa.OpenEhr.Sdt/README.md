@@ -807,6 +807,14 @@ canonical composition from its FLAT and STRUCTURED writes and through canonical 
 | `validation/clinical_content_validation.opt` | `unsupported-template` | A constraint outside any attribute, which the validator reports against every composition. |
 | `openfhir/KDS_Laborbericht.opt` | `unsatisfiable-constraint` | The observation's mandatory history has one event, which requires a coded text naming a FHIR value set with no listed code; without that event the history has no member. (Its optional `other_context` is left out.) |
 
+The two remaining authored templates are invalid and have no web template, so their example is refused at that stage,
+before generation (`WebTemplateGenerationException`); both are pinned too:
+
+| Template | Web template code | Why |
+|---|---|---|
+| `TestData/unresolved_reference.opt` | `unresolved-reference` | An internal reference names a path no object of the template has. |
+| `TestData/cyclic_reference.opt` | `depth-limit` | An internal reference reaches its own ancestor, so its expansion never ends before the depth limit. |
+
 ## Divergences
 
 The Simplified Formats specification (4.1) gives one example and says the web template is separate from the data
