@@ -645,7 +645,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(
             () => SchemaDeployer.DeployAsync(database, 1, CancellationToken.None));
 
-        ex.Message.ShouldContain("version 5");
+        ex.Message.ShouldContain("version 6");
         (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
     }
 
@@ -660,19 +660,28 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         + $"or inconsistent node tree, {incomplete} left incomplete. First refused object UIDs: {string.Join(", ", refused)}. "
         + "See 'Upgrading to schema version 5' in the SQL Server data layer README.";
 
-    // Undoes migration 5 in place, so the store-written rows become a version 4 database.
-    private static Task RevertToVersionFourAsync(string database) =>
-        TestSql.ExecuteAsync(
+    // Undoes migrations 6 and 5 in place, so the store-written rows become a version 4 database.
+    private static async Task RevertToVersionFourAsync(string database)
+    {
+        await TestSql.ExecuteAsync(
             database,
             """
+            DROP TABLE dbo.TemplateAuthorityLease;
+            DROP TABLE dbo.TemplateProtection;
+            DROP TABLE dbo.CompositionTemplateReference;
+            ALTER TABLE dbo.Template DROP COLUMN Revision;
+            DROP TABLE dbo.ItemTag;
+            DROP TABLE dbo.StoredQuery;
             DROP TABLE dbo.NumericFact;
             DROP TABLE dbo.NumericPath;
             DROP INDEX IX_ObjectVersion_NumericFactsIncomplete ON dbo.ObjectVersion;
             DROP INDEX IX_ObjectVersion_LatestLive ON dbo.ObjectVersion;
             ALTER TABLE dbo.ObjectVersion DROP CONSTRAINT DF_ObjectVersion_NumericFactsComplete;
             ALTER TABLE dbo.ObjectVersion DROP COLUMN NumericFactsComplete;
-            DELETE FROM dbo.SchemaVersion WHERE Version = 5;
+            DELETE FROM dbo.SchemaVersion WHERE Version IN (5, 6);
             """);
+        (await TestSql.ScalarAsync<int>(database, "SELECT MAX(Version) FROM dbo.SchemaVersion;")).ShouldBe(4);
+    }
 
     // A COMPOSITION object whose version n holds dataJson[n - 1], all from one contribution; the last is the latest.
     private static async Task InsertLegacyObjectAsync(string database, int tenantId, Guid ehrId, Guid objectUid, IReadOnlyList<string> dataJson)

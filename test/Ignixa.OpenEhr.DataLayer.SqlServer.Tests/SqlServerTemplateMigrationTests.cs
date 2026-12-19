@@ -18,16 +18,18 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 [Trait("Category", "Integration")]
 public sealed class SqlServerTemplateMigrationTests(SqlServerTestDatabases databases) : IClassFixture<SqlServerTestDatabases>
 {
-    private const int PreviousVersion = 4;
+    private const int LegacySeedVersion = 4;
+    private const int PreviousVersion = 5;
     private const string RevisionSql = "SELECT LOWER(CONVERT(char(64), Revision, 2)) FROM dbo.Template WHERE TenantId = 1 AND TemplateId = @id;";
     private static readonly TenantId Tenant = new(1);
 
     [SqlServerFact]
     public async Task GivenLegacyHistoryWithoutATemplateRow_WhenMigrated_ThenTheLiteralIdStillBlocksRemoval()
     {
-        string database = await CreateLegacyDatabaseAsync();
+        string database = await CreateLegacyDatabaseAsync(LegacySeedVersion);
         string id = new string('x', 4100) + "\"\\\t\U0001f600 ";
         await SeedHistoryAsync(database, id);
+        await SchemaDeployer.DeployAsync(database, PreviousVersion, CancellationToken.None);
 
         await SchemaDeployer.DeployAsync(database, CancellationToken.None);
 
@@ -98,8 +100,9 @@ public sealed class SqlServerTemplateMigrationTests(SqlServerTestDatabases datab
     [SqlServerFact]
     public async Task GivenBackfilledHistory_WhenCheckingUse_ThenActualPlanSeeksOnTenantAndIdHash()
     {
-        string database = await CreateLegacyDatabaseAsync();
+        string database = await CreateLegacyDatabaseAsync(LegacySeedVersion);
         await SeedHistoryAsync(database, "historical");
+        await SchemaDeployer.DeployAsync(database, PreviousVersion, CancellationToken.None);
         await SchemaDeployer.DeployAsync(database, CancellationToken.None);
         await using var connection = new SqlConnection(database);
         await connection.OpenAsync();
@@ -222,10 +225,10 @@ public sealed class SqlServerTemplateMigrationTests(SqlServerTestDatabases datab
         return result.ToString();
     }
 
-    private async Task<string> CreateLegacyDatabaseAsync()
+    private async Task<string> CreateLegacyDatabaseAsync(int version = PreviousVersion)
     {
         string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
-        await SchemaDeployer.DeployAsync(database, PreviousVersion, CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, version, CancellationToken.None);
         return database;
     }
 }

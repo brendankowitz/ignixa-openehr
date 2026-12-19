@@ -165,7 +165,7 @@ public sealed partial class SqlServerOpenEhrStore
                 }
                 else
                 {
-                    await AcquireTenantWriteLockAsync(transaction, tenantId, ct);
+                    await SqlTenantWriteLock.AcquireAsync(transaction, tenantId, ct);
                 }
 
                 await authority.RequireGenerationAsync(transaction, ct);
@@ -188,11 +188,11 @@ public sealed partial class SqlServerOpenEhrStore
             tenantId,
             """
             DECLARE @result int;
-            EXEC @result = sys.sp_getapplock @Resource = @resource, @LockMode = N'Exclusive',
+            EXEC @result = sys.sp_getapplock @Resource = @lockResource, @LockMode = N'Exclusive',
                 @LockOwner = N'Transaction', @LockTimeout = 0;
             SELECT @result;
             """,
-            new SqlParameter("@resource", SqlDbType.NVarChar, 255) { Value = TenantWriteLockPrefix + tenantId.ToString() });
+            SqlTenantWriteLock.ResourceParameter(tenantId));
         int status = (int)(await command.ExecuteScalarAsync(cancellationToken))!;
         if (status is -1 or -3)
         {

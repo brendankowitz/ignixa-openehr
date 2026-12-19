@@ -210,7 +210,7 @@ Migration `0005` adds the numeric path facts (`dbo.NumericPath`, `dbo.NumericFac
 
 ## Schema-first upgrade and rollback
 
-A binary that stores stored queries needs the `DomainPorts` migration (final number `0006`), which adds `dbo.StoredQuery`. Deploy the schema before the new binary serves traffic:
+Migration `0006` (`DomainPorts`) follows `0005` (`NumericPathFacts`) and adds stored queries, item tags, template lifecycle state, and the authority lease. Deploy the schema before the new binary serves traffic:
 
 - **Auto deployment off (`ApplySchemaOnStartup: false`, the default).** The server never changes the schema. Deploy out of band first, for example from a release step that calls `SchemaDeployer.DeployAsync` with a principal allowed DDL. SQL API traffic is not admitted until authority, protection reconciliation, and FHIR Connect bootstrap succeed. With `ApplySchemaOnStartup: true`, an attempted deployment still succeeds or fails host startup before authority is attempted.
 - **Auto deployment on.** The first new binary to start applies the pending migrations before serving requests.
