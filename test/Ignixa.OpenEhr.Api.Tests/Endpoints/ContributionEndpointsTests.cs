@@ -751,8 +751,38 @@ public sealed class ContributionEndpointsTests
             client, ehrId, Contributions.Body([Contributions.Create(Compositions.Evaluation)], uid: ContributionUid), Header("Accept", "text/plain"));
         using HttpResponseMessage read = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/contribution/{ContributionUid}");
 
-        (await response.ShouldBeOpenEhrErrorAsync(406)).ShouldBe("The requested media type is not supported; this resource produces application/json, application/xml.");
+        (await response.ShouldBeOpenEhrErrorAsync(406)).ShouldBe(
+            "The requested media type is not supported; this resource produces application/json, application/xml, application/openehr.wt.flat+json, application/openehr.wt.structured+json.");
         read.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+    }
+
+    [Theory]
+    [InlineData("application/openehr.wt.flat+json")]
+    [InlineData("application/openehr.wt.structured+json")]
+    [InlineData("application/xml;q=0.2, application/openehr.wt.flat+json;q=0.8")]
+    public async Task GivenSimplifiedAccept_WhenAContributionIsPostedAndRead_ThenItContainsCanonicalReferences(string accept)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+
+        using HttpResponseMessage posted = await PostAsync(
+            client, ehrId, Contributions.Body([Contributions.Create(Compositions.Evaluation)], uid: ContributionUid),
+            Header("Prefer", "return=representation"), Header("Accept", accept));
+        using HttpResponseMessage read = await client.SendJsonAsync(
+            HttpMethod.Get, $"{Base}/ehr/{ehrId}/contribution/{ContributionUid}", null, Header("Accept", accept));
+
+        posted.StatusCode.ShouldBe(HttpStatusCode.Created);
+        read.StatusCode.ShouldBe(HttpStatusCode.OK);
+        foreach (HttpResponseMessage response in new[] { posted, read })
+        {
+            response.Content.Headers.ContentType.ShouldNotBeNull().MediaType.ShouldBe("application/json");
+            response.Headers.Vary.ShouldContain("Accept");
+            using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            JsonElement reference = document.RootElement.GetProperty("versions").EnumerateArray().ShouldHaveSingleItem();
+            reference.GetProperty("_type").GetString().ShouldBe("OBJECT_REF");
+            reference.TryGetProperty("data", out _).ShouldBeFalse();
+        }
     }
 
     [Fact]
@@ -1348,7 +1378,8 @@ public sealed class ContributionEndpointsTests
         using HttpResponseMessage response = await client.SendJsonAsync(
             HttpMethod.Get, $"{Base}/ehr/{Guid.NewGuid():D}/contribution/{ContributionUid}", null, Header("Accept", "text/plain"));
 
-        (await response.ShouldBeOpenEhrErrorAsync(406)).ShouldBe("The requested media type is not supported; this resource produces application/json, application/xml.");
+        (await response.ShouldBeOpenEhrErrorAsync(406)).ShouldBe(
+            "The requested media type is not supported; this resource produces application/json, application/xml, application/openehr.wt.flat+json, application/openehr.wt.structured+json.");
     }
 
     private static DateTimeOffset At(string time) => DateTimeOffset.Parse(time, CultureInfo.InvariantCulture);

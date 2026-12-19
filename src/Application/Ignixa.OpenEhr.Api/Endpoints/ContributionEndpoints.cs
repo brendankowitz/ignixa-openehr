@@ -33,12 +33,15 @@ internal static class ContributionEndpoints
     private const string Xml = OpenEhrMediaTypes.Xml;
     private const string ContributionSegment = "contribution";
 
+    private static readonly string[] Representations =
+        [Json, Xml, OpenEhrMediaTypes.FlatWebTemplate, OpenEhrMediaTypes.StructuredWebTemplate];
+
     /// <summary>Maps <c>POST /ehr/{ehr_id}/contribution</c> and <c>GET /ehr/{ehr_id}/contribution/{contribution_uid}</c>.</summary>
     public static void MapContributionEndpoints(this RouteGroupBuilder group)
     {
         string contributions = $"/ehr/{{{EhrRouteParameters.EhrId}}}/{ContributionSegment}";
-        group.MapPost(contributions, CommitContributionAsync).WithOpenEhrMediaTypes([Json, Xml], [Json, Xml]);
-        group.MapGet($"{contributions}/{{{EhrRouteParameters.ContributionUid}}}", GetContributionAsync).WithOpenEhrMediaTypes([], [Json, Xml]);
+        group.MapPost(contributions, CommitContributionAsync).WithOpenEhrMediaTypes([Json, Xml], Representations);
+        group.MapGet($"{contributions}/{{{EhrRouteParameters.ContributionUid}}}", GetContributionAsync).WithOpenEhrMediaTypes([], Representations);
     }
 
     // POST: 201 with the contribution's Location and its uid as the ETag (the spec's ETag_CONTRIBUTION); the body follows
@@ -102,7 +105,7 @@ internal static class ContributionEndpoints
         OpenEhrResult<ContributionView> result = await mediator.SendAsync(
             new GetContributionQuery(tenant.TenantId, ehrId.Value, contributionUid.Value), cancellationToken);
 
-        return result.IsSuccess ? OpenEhrRmContent.Result(context, OpenEhrRmResources.Contribution(result.Value)) : Problem(result.Problem);
+        return result.IsSuccess ? Representation(context, result.Value, StatusCodes.Status200OK) : Problem(result.Problem);
     }
 
     private static IResult Created(HttpContext context, ContributionView contribution)
@@ -117,10 +120,18 @@ internal static class ContributionEndpoints
         return prefer.Return switch
         {
             OpenEhrReturnPreference.Identifier => TypedResults.Json(new ResourceIdentifier(uid), statusCode: StatusCodes.Status201Created),
-            OpenEhrReturnPreference.Representation => OpenEhrRmContent.Result(
-                context, OpenEhrRmResources.Contribution(contribution), StatusCodes.Status201Created, minimal),
+            OpenEhrReturnPreference.Representation => Representation(context, contribution, StatusCodes.Status201Created, minimal),
             _ => minimal,
         };
+    }
+
+    private static IResult Representation(HttpContext context, ContributionView contribution, int statusCode, IResult? committed = null)
+    {
+        var resource = OpenEhrRmResources.Contribution(contribution);
+        // A CONTRIBUTION contains only version references, so simplified Accept types select canonical JSON.
+        return OpenEhrAccept.Select(context.Request, Representations) is OpenEhrMediaTypes.FlatWebTemplate or OpenEhrMediaTypes.StructuredWebTemplate
+            ? OpenEhrJsonContent.Result(resource, statusCode)
+            : OpenEhrRmContent.Result(context, resource, statusCode, committed);
     }
 
     private static OpenEhrErrorResult Problem(OpenEhrProblem problem) => OpenEhrProblemResults.ToResult(problem, OpenEhrProblemContext.None);
