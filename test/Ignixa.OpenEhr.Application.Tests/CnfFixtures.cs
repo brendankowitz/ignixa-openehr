@@ -2,6 +2,9 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Text;
+using System.Text.Json;
+using Ignixa.OpenEhr.Application.Contributions;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Serialization;
 
@@ -51,6 +54,35 @@ public static class CnfFixtures
     /// </summary>
     public static Folder DirectoryFolder(string name) =>
         OpenEhrJson.Deserialize<Folder>(File.ReadAllBytes(Path.Combine([Root, "directory", .. (name + ".json").Split('/')])));
+
+    /// <summary>
+    /// Returns a CNF FOLDER contribution (<c>contributions/valid/minimal/{name}.json</c>) as the Api's contribution parser
+    /// hands it to the handler: the contribution audit and, per version, its <c>data</c>, <c>preceding_version_uid</c>,
+    /// <c>commit_audit</c> and <c>lifecycle_state</c>, each attribute deserialised on its own as the RM type the parser
+    /// reads it as, and nothing else interpreted (the server-assigned parts are absent from these fixtures).
+    /// </summary>
+    public static (AuditInput Audit, ContributionVersionInput[] Versions) FolderContribution(string name)
+    {
+        using JsonDocument document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(Root, "contributions", name + ".json")));
+        JsonElement root = document.RootElement;
+        ContributionVersionInput[] versions =
+        [
+            .. root.GetProperty("versions").EnumerateArray().Select(version => new ContributionVersionInput(
+                Optional<Locatable>(version, "data"),
+                Optional<ObjectVersionId>(version, "preceding_version_uid"),
+                Audit(version.GetProperty("commit_audit")) with { LifecycleState = Optional<DvCodedText>(version, "lifecycle_state") })),
+        ];
+        return (Audit(root.GetProperty("audit")), versions);
+    }
+
+    private static AuditInput Audit(JsonElement audit) =>
+        new(Optional<PartyProxy>(audit, "committer"), Optional<DvText>(audit, "description"), Optional<DvCodedText>(audit, "change_type"));
+
+    private static T? Optional<T>(JsonElement element, string name)
+        where T : class =>
+        element.TryGetProperty(name, out JsonElement value) && value.ValueKind != JsonValueKind.Null
+            ? OpenEhrJson.Deserialize<T>(Encoding.UTF8.GetBytes(value.GetRawText()))
+            : null;
 
     private static Composition Load(string path) => OpenEhrJson.Deserialize<Composition>(File.ReadAllBytes(path));
 
