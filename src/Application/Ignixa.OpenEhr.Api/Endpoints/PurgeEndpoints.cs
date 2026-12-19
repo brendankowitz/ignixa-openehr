@@ -93,7 +93,7 @@ internal static class PurgeEndpoints
 
     private static string? ActorId(ClaimsPrincipal user)
     {
-        // LocalDemo may satisfy the admin policy without authentication. Only use claims from an authenticated identity.
+        // The LocalDemo identity has a name but no oid or sub, so it cannot attribute a purge.
         if (user.Identity is not ClaimsIdentity { IsAuthenticated: true } identity)
         {
             return null;

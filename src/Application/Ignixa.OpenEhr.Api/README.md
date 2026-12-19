@@ -409,7 +409,7 @@ does not affect the response. A completed purge and a repeat both return 204 wit
 404; a pending ingestion receipt or a purge over the synchronous limit returns 409 without deleting anything.
 
 The routes require tenant access, `OpenEhrAdmin`, and an authenticated identity with a nonblank `oid` or, failing that,
-`sub`. A caller admitted by policy without such an identity gets 403, including anonymous `LocalDemo`. A purge leaves
+`sub`. A caller admitted by policy without such an identity gets 403, including the name-only `LocalDemo` identity. A purge leaves
 an audit tombstone but exposes neither it nor its counts in the response; there is no tombstone endpoint.
 
 The host must supply a tenant purge key, and the store must support physical delete; otherwise the operation returns
@@ -447,7 +447,7 @@ EHR_STATUS body on an EHR create still gets the default status). See [Problem ma
 | `PUT /ehr/{ehr_id}/composition/{versioned_object_uid}` | `If-Match` required; as the EHR_STATUS update (204 or 200, 412 when stale), `Location` `ehr/{ehr_id}/composition/{version_uid}`. Updating a deleted composition restores it. |
 | `DELETE /ehr/{ehr_id}/composition/{preceding_version_uid}` | 204 with the deletion's version uid as `ETag`, no `Location`. Not the latest version: 409 with the latest as `ETag`; already deleted: 400. |
 | `GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}`, `.../revision_history`, `.../version[?version_at_time=]`, `.../version/{version_uid}` | 200, as for the EHR_STATUS; a deleted version is 200 here (lifecycle state `523`, no `data`). |
-| `POST /ehr/{ehr_id}/contribution` | A CONTRIBUTION body (see [Contributions](#contributions)), committed all or nothing. 201, `Location` `ehr/{ehr_id}/contribution/{uid}`, `ETag` the contribution uid, no `Last-Modified`; body per `Prefer`: none, `{"uid": contribution uid}` or the CONTRIBUTION. Errors are as [Commit errors](#commit-errors) states: a request error is 400 with the request message (including an EHR_STATUS version without a `subject`), and a content error (a version's content breaks an RM rule or its template) 400 too (not 422: `contribution_create` lists none) with the content message; a uid already used in the tenant, a stale `preceding_version_uid` (update or delete) and an EHR that is not modifiable are 409 without `ETag`. A FOLDER version on a store without directory support returns 501. |
+| `POST /ehr/{ehr_id}/contribution` | A CONTRIBUTION body (see [Contributions](#contributions)), committed all or nothing. 201, `Location` `ehr/{ehr_id}/contribution/{uid}`, `ETag` the contribution uid, no `Last-Modified`; body per `Prefer`: none, `{"uid": contribution uid}` or the CONTRIBUTION. Errors are as [Commit errors](#commit-errors) states: a request error is 400 with the request message (including an EHR_STATUS version without a `subject`), and a content error (a version's content breaks an RM rule or its template) 400 too (not 422: `contribution_create` lists none) with the content message; a uid already used in the tenant, a stale `preceding_version_uid` (update or delete) and an EHR that is not modifiable are 409 without `ETag`. |
 | `GET /ehr/{ehr_id}/contribution/{contribution_uid}` | 200, the CONTRIBUTION, without `ETag` or `Last-Modified` (the spec defines none). 404 when the EHR, or a contribution of that EHR with the uid, does not exist. |
 
 - **Resources.** Answers are generated RM objects written by `OpenEhrJson` (`OpenEhrRmResources`): `EHR`,
@@ -1241,7 +1241,7 @@ may hold a space-separated list; exact strings). Without the role the caller get
 `You are not authorized to access this resource.`, after the 401 and tenant-claim checks above. In `LocalDemo` the role is
 not required: it is the anonymous local demo and starts only in the Development environment, and the policy's handler
 grants it only when the environment is Development as well, so outside Development the policy is never met without the
-role. Physical delete additionally requires an attributable authenticated identity, so anonymous `LocalDemo` cannot use it.
+role. Physical delete additionally requires a stable actor claim, so the name-only `LocalDemo` identity cannot use it.
 
 **Committers are client-asserted.** A version's and a contribution's `committer` (a PARTY_PROXY) is what the client
 sends, in `openehr-audit-details` or a contribution body's `audit` and `commit_audit`s, or `DefaultCommitterName` when it
