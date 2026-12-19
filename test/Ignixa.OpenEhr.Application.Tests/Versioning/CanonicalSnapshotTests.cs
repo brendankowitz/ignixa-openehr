@@ -2,6 +2,9 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Buffers;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Rm;
@@ -67,6 +70,32 @@ public sealed class CanonicalSnapshotTests
     }
 
     [Fact]
+    public void GivenANearCeilingGraphOfManySmallValues_WhenSnapshotted_ThenItAllocatesOneCopyOfItsCanonicalJsonAndLittleMore()
+    {
+        // About 9 MB of canonical JSON in thousands of small, distinct values: no single value is large, so a growing buffer
+        // that is copied on growth, or cloned at the end, shows up as whole extra multiples of the JSON.
+        Composition composition = OpenEhrTestRm.Composition();
+        composition.Content = [.. Enumerable.Range(0, 8 * 1024).Select(i => new Section
+        {
+            ArchetypeNodeId = "at0001",
+            Name = new DvText { Value = $"{i:D8}{new string('x', 1016)}" },
+        })];
+        byte[] expected = OpenEhrJson.SerializeToUtf8Bytes(composition);
+        long serializing = AllocatedBySerializing(composition);
+        long allocated = GC.GetAllocatedBytesForCurrentThread();
+
+        OpenEhrResult<CanonicalSnapshot> snapshot = CanonicalSnapshot.Of(composition, expected.Length);
+
+        long used = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        snapshot.IsSuccess.ShouldBeTrue();
+
+        // The serializer's own garbage for the measuring pass and the filling pass, the one array the snapshot keeps, and a
+        // 4 KiB scratch span (with headroom for measurement noise): no buffer that grows by copying, no clone of the bytes.
+        used.ShouldBeLessThan((2 * serializing) + expected.Length + (256 * 1024));
+        OpenEhrJson.SerializeToUtf8Bytes(snapshot.Value.Read<Composition>()).ShouldBe(expected);
+    }
+
+    [Fact]
     public void GivenTwoGraphsThatDifferOnlyInTheOrderAHashsEntriesWereAdded_WhenDigested_ThenTheDigestsAreEqual()
     {
         GenericContentItem first = Item(("a", "1"), ("b", "2"));
@@ -103,6 +132,20 @@ public sealed class CanonicalSnapshotTests
         error.ShouldBe("/name/value: the content cannot be represented in canonical JSON.");
     }
 
+    // What serializing the graph once allocates by itself: the writer writes into one array that is reused, so only the
+    // serializer's and the writer's own allocations count.
+    private static long AllocatedBySerializing(Composition composition)
+    {
+        var discarding = new DiscardingBufferWriter();
+        long allocated = GC.GetAllocatedBytesForCurrentThread();
+        using (var writer = new Utf8JsonWriter(discarding, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+        {
+            OpenEhrJson.Serialize(writer, composition);
+        }
+
+        return GC.GetAllocatedBytesForCurrentThread() - allocated;
+    }
+
     private static GenericContentItem Item(params (string Key, string Value)[] details)
     {
         var otherDetails = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -112,5 +155,21 @@ public sealed class CanonicalSnapshotTests
         }
 
         return new GenericContentItem { ArchetypeNodeId = "at0001", Name = new DvText { Value = "item" }, OtherDetails = otherDetails };
+    }
+
+    /// <summary>A buffer writer that hands out one array, larger when asked, and forgets what is written to it.</summary>
+    private sealed class DiscardingBufferWriter : IBufferWriter<byte>
+    {
+        private byte[] _buffer = new byte[64 * 1024];
+
+        public void Advance(int count)
+        {
+        }
+
+        public Memory<byte> GetMemory(int sizeHint = 0) => Reserve(sizeHint);
+
+        public Span<byte> GetSpan(int sizeHint = 0) => Reserve(sizeHint);
+
+        private byte[] Reserve(int sizeHint) => sizeHint <= _buffer.Length ? _buffer : _buffer = new byte[sizeHint];
     }
 }

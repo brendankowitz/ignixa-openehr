@@ -13,11 +13,18 @@ using Ignixa.OpenEhr.Serialization;
 namespace Ignixa.OpenEhr.Application.Versioning;
 
 /// <summary>
-/// The canonical JSON of one content root, written once under a hard byte ceiling: the one representation a write that
-/// takes it plans from (<see cref="Read{T}"/> gives the plan its copy, so the content is not serialized a second time) and
-/// digests (<see cref="Digest"/>). The writer refuses as soon as the ceiling is passed, so a small graph that repeats one
-/// long value is never written out whole. Immutable; a read returns a new graph every time.
+/// The canonical JSON of one content root, taken once under a hard byte ceiling: the one representation a write that
+/// takes it plans from (<see cref="Read{T}"/> gives the plan its copy, so the plan does not serialize the content again)
+/// and digests (<see cref="Digest"/>). The writer refuses as soon as the ceiling is passed, so a small graph that repeats
+/// one long value is never written out whole. Immutable; a read returns a new graph every time.
 /// </summary>
+/// <remarks>
+/// The JSON is written twice through one reusable scratch span: first only measured, then copied into an array of exactly
+/// its length, which the snapshot owns. No buffer grows or is cloned, so taking a snapshot holds at most the JSON itself
+/// (never more than the ceiling) plus the scratch span, which is the larger of 4 KiB and the writer's largest single request
+/// (one value's worst-case encoding). A refused graph costs only the scratch span. The price is serializing twice; the
+/// readers (<see cref="OpenEhrJson"/>'s and <see cref="JsonDocument"/>'s) need the JSON contiguous, which rules out chunks.
+/// </remarks>
 internal sealed class CanonicalSnapshot
 {
     /// <summary>The <see cref="OpenEhrProblem.Unprocessable"/> error of content whose canonical JSON is larger than the ceiling.</summary>
@@ -45,15 +52,12 @@ internal sealed class CanonicalSnapshot
     {
         ArgumentNullException.ThrowIfNull(content);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
-        var buffer = new BoundedBufferWriter(maxBytes);
+        var measure = new ScratchBufferWriter(maxBytes, target: null, scratch: null);
         try
         {
-            using (var writer = new Utf8JsonWriter(buffer, WriterOptions))
-            {
-                OpenEhrJson.Serialize(writer, content);
-            }
+            Write(measure, content);
         }
-        catch (InvalidOperationException) when (buffer.Passed)
+        catch (InvalidOperationException) when (measure.Passed)
         {
             return new OpenEhrProblem.Unprocessable([TooLarge]);
         }
@@ -62,7 +66,17 @@ internal sealed class CanonicalSnapshot
             return new OpenEhrProblem.Unprocessable([$"{ContentSnapshot.SafeJsonPath(ex.JsonPath)}: the content cannot be represented in canonical JSON."]);
         }
 
-        return new CanonicalSnapshot(buffer.ToArray());
+        // The same graph writes the same bytes again, now into an array of exactly their length. A graph changed between the
+        // passes breaks that, and is the caller's bug: the new ceiling refuses more bytes, and fewer are caught here.
+        byte[] utf8 = new byte[measure.Written];
+        var fill = new ScratchBufferWriter(utf8.Length, utf8, measure.Scratch);
+        Write(fill, content);
+        if (fill.Written != utf8.Length)
+        {
+            throw new InvalidOperationException("The content changed while its canonical JSON was being taken.");
+        }
+
+        return new CanonicalSnapshot(utf8);
     }
 
     /// <summary>
@@ -83,6 +97,12 @@ internal sealed class CanonicalSnapshot
     /// <exception cref="OpenEhrJsonException">The canonical JSON is not that of a <typeparamref name="T"/>.</exception>
     public T Read<T>()
         where T : Locatable => OpenEhrJson.Deserialize<T>(_utf8);
+
+    private static void Write(ScratchBufferWriter buffer, Locatable content)
+    {
+        using var writer = new Utf8JsonWriter(buffer, WriterOptions);
+        OpenEhrJson.Serialize(writer, content);
+    }
 
     // Feeds the value as JSON text with each object's members ordered by the raw (escaped) bytes of their names, which the
     // writer spells one way for one name; the raw tokens keep the text unambiguous.
@@ -127,61 +147,81 @@ internal sealed class CanonicalSnapshot
     }
 
     /// <summary>
-    /// A growable buffer that refuses, with <see cref="InvalidOperationException"/> and <see cref="Passed"/> set, once more
-    /// than its ceiling has been written; nothing is written after that. It grows by doubling up to the ceiling; a request
-    /// past the ceiling (one value's worst-case encoding, which the writer asks for before it knows the actual length) gets
-    /// exactly what it asks for, so memory stays within the ceiling plus the encoding of the largest single value.
+    /// An <see cref="IBufferWriter{T}"/> over one reusable scratch array: each advance counts its bytes and, when there is a
+    /// target, copies them into it right after those already written. An advance that would take it past its ceiling is
+    /// refused, with <see cref="InvalidOperationException"/> and <see cref="Passed"/> set, and so is everything after it;
+    /// nothing past the ceiling is counted or copied. A request larger than the scratch array (one value's worst-case
+    /// encoding, which the writer asks for before it knows the actual length) replaces it with one of exactly that size;
+    /// the IBufferWriter contract has the writer request a buffer again after every advance, so nothing is pending in the
+    /// array it replaces.
     /// </summary>
-    private sealed class BoundedBufferWriter(int maxBytes) : IBufferWriter<byte>
+    private sealed class ScratchBufferWriter(int maxBytes, byte[]? target, byte[]? scratch) : IBufferWriter<byte>
     {
-        private byte[] _buffer = new byte[Math.Min(maxBytes, 4096)];
-        private int _written;
+        private byte[] _scratch = scratch ?? new byte[4096];
+
+        // The part of the scratch array handed out and not yet advanced over.
+        private int _offset;
+        private int _available;
 
         /// <summary>Gets a value indicating whether more than the ceiling was written.</summary>
         public bool Passed { get; private set; }
+
+        /// <summary>Gets the number of bytes written, never more than the ceiling.</summary>
+        public int Written { get; private set; }
+
+        /// <summary>Gets the scratch array, for a later pass to reuse.</summary>
+        public byte[] Scratch => _scratch;
 
         public void Advance(int count)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(count);
             ThrowIfPassed();
-            ArgumentOutOfRangeException.ThrowIfGreaterThan(count, _buffer.Length - _written);
-            _written += count;
-            if (_written > maxBytes)
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(count, _available);
+            if (count > maxBytes - Written)
             {
                 Pass();
             }
+
+            if (target is not null)
+            {
+                _scratch.AsSpan(_offset, count).CopyTo(target.AsSpan(Written));
+            }
+
+            Written += count;
+            _offset += count;
+            _available -= count;
         }
 
         public Memory<byte> GetMemory(int sizeHint = 0)
         {
             Reserve(sizeHint);
-            return _buffer.AsMemory(_written);
+            return _scratch.AsMemory(0, _available);
         }
 
         public Span<byte> GetSpan(int sizeHint = 0)
         {
             Reserve(sizeHint);
-            return _buffer.AsSpan(_written);
+            return _scratch.AsSpan(0, _available);
         }
-
-        public byte[] ToArray() => _buffer.AsSpan(0, _written).ToArray();
 
         private void Reserve(int sizeHint)
         {
             ThrowIfPassed();
-            long needed = (long)_written + Math.Max(sizeHint, 1);
-            if (needed <= _buffer.Length)
+            int needed = Math.Max(sizeHint, 1);
+            if (needed > _scratch.Length)
             {
-                return;
+                if (needed > Array.MaxLength)
+                {
+                    Pass();
+                }
+
+                // Dropped before the larger one is allocated, so the two are never both held here.
+                _scratch = [];
+                _scratch = new byte[needed];
             }
 
-            long size = Math.Max(needed, Math.Min(2L * _buffer.Length, maxBytes));
-            if (size > Array.MaxLength)
-            {
-                Pass();
-            }
-
-            Array.Resize(ref _buffer, (int)size);
+            _offset = 0;
+            _available = _scratch.Length;
         }
 
         private void ThrowIfPassed()
