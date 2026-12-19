@@ -114,6 +114,38 @@ public class TemplateExampleStructureTests
     }
 
     [Fact]
+    public void GivenAnOptionalHiddenLevelWhoseRequiredDescendantHasNoExample_WhenGenerated_ThenTheLevelIsOmitted()
+    {
+        // The protocol tree collapses into the entry and is optional; its element is required only within it, and its
+        // unitless quantity has no example. Its minimum does not make the optional tree occur.
+        string evaluation = Required(Root(
+            "EVALUATION",
+            "openEHR-EHR-EVALUATION.sdt_example.v1",
+            Single("data", Complex("ITEM_TREE", "at0001", Multiple("items", Item("at0002", Complex("DV_TEXT", string.Empty, lower: 1))), lower: 1), 1, 1)
+            + Single("protocol", Complex("ITEM_TREE", "at0003", Multiple("items", Item("at0004", UnitlessQuantity())), lower: 0), 0, 1),
+            Term("at0000", "Evaluation") + Term("at0001", "Tree") + Term("at0002", "Detail") + Term("at0003", "Protocol") + Term("at0004", "Unknowable")));
+
+        Rm.Composition example = ExampleHarness.Generate(ExampleOpt.Template(evaluation)).Example();
+
+        var entry = (Evaluation)example.Content!.ShouldHaveSingleItem();
+        entry.Protocol.ShouldBeNull();
+        ((ItemTree)entry.Data!).Items!.Cast<Element>().Select(element => element.Name!.Value).ShouldBe(["Detail"]);
+    }
+
+    [Fact]
+    public void GivenARequiredHiddenLevelWhoseRequiredDescendantHasNoExample_WhenGenerated_ThenItsRefusalIsTheExamples()
+    {
+        // The same element in the required data tree: the tree must occur, so its element's minimum applies.
+        string evaluation = Required(Root(
+            "EVALUATION",
+            "openEHR-EHR-EVALUATION.sdt_example.v1",
+            Single("data", Complex("ITEM_TREE", "at0001", Multiple("items", Item("at0002", Complex("DV_TEXT", string.Empty, lower: 1), lower: 0) + Item("at0004", UnitlessQuantity())), lower: 1), 1, 1),
+            Term("at0000", "Evaluation") + Term("at0001", "Tree") + Term("at0002", "Detail") + Term("at0004", "Unknowable")));
+
+        ExampleHarness.Generate(ExampleOpt.Template(evaluation)).Refusal().Code.ShouldBe("missing-evidence");
+    }
+
+    [Fact]
     public void GivenAnArchetypeSlotThatMustOccur_WhenGenerated_ThenUnsupportedBranchAndNoFillerIsInvented()
     {
         string slot = Required(Slot("CLUSTER", "at0003"));

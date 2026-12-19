@@ -34,7 +34,7 @@ public class TemplateExampleCorpusTests(ITestOutputHelper output)
         ["cnf/valid_templates/validation/clinical_content_validation.opt"] =
             ("unsupported-template", "The template has a constraint outside any attribute, which the validator reports against every composition."),
         ["openfhir/KDS_Laborbericht.opt"] =
-            ("missing-evidence", "A required coded text names a FHIR value set and lists no code, so no admissible code is known."),
+            ("unsatisfiable-constraint", "The observation's mandatory history has one event, which requires a coded text naming a FHIR value set with no listed code; without that event the history has no member."),
     };
 
     [Fact]

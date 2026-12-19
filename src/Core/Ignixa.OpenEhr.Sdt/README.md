@@ -676,13 +676,18 @@ its planned fields and its per-occurrence plans.
 Each structural occurrence is planned from the web template routes (`UseSite`/`Effective`, collapsed levels included),
 the source OPT and the RM metadata, not from the visible `min` alone (`ExampleOccurrence`):
 
-* A child occurs its own minimum times, as dense repeats (`:0`, `:1`, ...) in template order. The nodes one object
-  generates under several listed names share that object's occurrences: the minimum goes to the first name.
-* Then, from the occurrence down through every collapsed level that holds something, each attribute the OPT
-  (existence, cardinality) or the RM (mandatory, its own cardinality) requires gets members until it has enough: the
-  first member in template order with room is repeated up to its maximum, then the next; a required collapsed level
-  (an observation's history, its lone event, an item structure) is filled with its first feasible descendant. A required
-  level is never left empty, since an empty level has no field to be read from.
+* Presence comes first. The occurrence is present; a collapsed level (an observation's history, its lone event, an
+  item structure) is present only when its attribute requires a member (OPT existence or cardinality, RM mandatory).
+  A child's own minimum applies within a present level and never makes an optional level occur: an optional protocol
+  whose element is required within it is left out.
+* Within a present level, a child occurs its own minimum times, as dense repeats (`:0`, `:1`, ...) in template order.
+  The nodes one object generates under several listed names share that object's occurrences: the minimum goes to the
+  first name.
+* Then, from the occurrence down through every present level, each attribute the OPT (existence, cardinality) or the
+  RM (mandatory, its own cardinality) requires gets members until it has enough: the first member in template order
+  with room is repeated up to its maximum, then the next; a required collapsed level is made present with its own
+  minima, else its first feasible descendant. A required level is never left empty, since an empty level has no field
+  to be read from.
 * An element takes its first value choice that has an example; a merged coded text takes its first listed code, else
   free text through `|other`. A child chosen only to meet a requirement that turns out to have no example is excluded
   and the occurrence is planned again with the next candidate; a child that occurs for its own minimum has no
@@ -776,7 +781,7 @@ canonical composition from its FLAT and STRUCTURED writes and through canonical 
 | `removed_optional_elements/minimal_action_removed_language.opt` | `missing-required` | It declares no language and its terms carry none, so no composition name can be derived. |
 | `validation/cardinality_of_section.opt` | `unsatisfiable-constraint` | The content admits one member, but its sections require at least 1, 1, 3 and 3. |
 | `validation/clinical_content_validation.opt` | `unsupported-template` | A constraint outside any attribute, which the validator reports against every composition. |
-| `openfhir/KDS_Laborbericht.opt` | `missing-evidence` | A required coded text names a FHIR value set and lists no code. |
+| `openfhir/KDS_Laborbericht.opt` | `unsatisfiable-constraint` | The observation's mandatory history has one event, which requires a coded text naming a FHIR value set with no listed code; without that event the history has no member. (Its optional `other_context` is left out.) |
 
 ## Divergences
 
