@@ -15,9 +15,13 @@ namespace Ignixa.OpenEhr.Application.Sdt;
 /// </summary>
 /// <remarks>
 /// One attempt that decodes <c>N</c> payloads (the compositions of one contribution) shares an aggregate budget of
-/// 8,000,000 work units, 400,000 nodes and 64 Mi UTF-16 code units of text between them, and the payloads are processed
-/// one after another: each gets the lesser of the Sdt default and its <c>1/N</c> share of the aggregate, rounded down, so
-/// the payloads together can never spend more than the aggregate. One payload, or two, keeps the defaults.
+/// 8,000,000 work units, 400,000 nodes, 64 Mi UTF-16 code units of text and 64 MiB of output (a written document, and the
+/// canonical JSON a write takes of each decoded composition) between them, and the payloads are processed one after
+/// another: each gets the lesser of the Sdt default and its <c>1/N</c> share of the aggregate, rounded down, so the
+/// payloads together can never spend more than the aggregate. One payload keeps the defaults; two keep them for work,
+/// nodes and text, whose aggregates are twice the defaults, and halve the output. There is no floor under a share: one
+/// would let the payloads together pass the aggregate, and the transport's version count (500 by default) leaves each
+/// payload 134,217 bytes of output at its most.
 /// </remarks>
 public sealed class SdtFormatOptionsFactory(SdtSettings settings)
 {
@@ -30,6 +34,7 @@ public sealed class SdtFormatOptionsFactory(SdtSettings settings)
     private const int AggregateMaxWorkUnits = 8_000_000;
     private const int AggregateMaxNodes = 400_000;
     private const long AggregateMaxTextCharacters = 64L * 1024 * 1024;
+    private const int AggregateMaxOutputBytes = 64 * 1024 * 1024;
 
     private readonly SdtSettings _settings = settings ?? throw new ArgumentNullException(nameof(settings));
 
@@ -49,6 +54,7 @@ public sealed class SdtFormatOptionsFactory(SdtSettings settings)
             MaxWorkUnits = Math.Min(defaults.MaxWorkUnits, AggregateMaxWorkUnits / payloadCount),
             MaxNodes = Math.Min(defaults.MaxNodes, AggregateMaxNodes / payloadCount),
             MaxTextCharacters = Math.Min(defaults.MaxTextCharacters, AggregateMaxTextCharacters / payloadCount),
+            MaxOutputBytes = Math.Min(defaults.MaxOutputBytes, AggregateMaxOutputBytes / payloadCount),
         };
     }
 }

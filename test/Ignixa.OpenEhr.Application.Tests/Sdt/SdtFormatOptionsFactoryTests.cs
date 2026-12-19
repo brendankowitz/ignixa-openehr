@@ -77,6 +77,7 @@ public sealed class SdtFormatOptionsFactoryTests
         options.MaxWorkUnits.ShouldBe(4_000_000);
         options.MaxNodes.ShouldBe(200_000);
         options.MaxTextCharacters.ShouldBe(32L * 1024 * 1024);
+        options.MaxOutputBytes.ShouldBe(64 * 1024 * 1024);
     }
 
     [Fact]
@@ -89,6 +90,14 @@ public sealed class SdtFormatOptionsFactoryTests
     }
 
     [Fact]
+    public void GivenTwoPayloads_WhenOptionsAreCreated_ThenEachGetsHalfTheAggregateOutput()
+    {
+        SdtFormatOptions options = Factory().Create(Captured, payloadCount: 2);
+
+        options.MaxOutputBytes.ShouldBe(32 * 1024 * 1024);
+    }
+
+    [Fact]
     public void GivenThreePayloads_WhenOptionsAreCreated_ThenEachGetsAThirdOfTheAggregateRoundedDown()
     {
         SdtFormatOptions options = Factory().Create(Captured, payloadCount: 3);
@@ -96,6 +105,7 @@ public sealed class SdtFormatOptionsFactoryTests
         options.MaxWorkUnits.ShouldBe(2_666_666);
         options.MaxNodes.ShouldBe(133_333);
         options.MaxTextCharacters.ShouldBe(22_369_621L);
+        options.MaxOutputBytes.ShouldBe(22_369_621);
         AssertDefaultLimits(options);
     }
 
@@ -107,6 +117,7 @@ public sealed class SdtFormatOptionsFactoryTests
         options.MaxWorkUnits.ShouldBe(16_000);
         options.MaxNodes.ShouldBe(800);
         options.MaxTextCharacters.ShouldBe(134_217L);
+        options.MaxOutputBytes.ShouldBe(134_217);
     }
 
     [Fact]
@@ -117,6 +128,7 @@ public sealed class SdtFormatOptionsFactoryTests
         options.MaxWorkUnits.ShouldBe(20);
         options.MaxNodes.ShouldBe(1);
         options.MaxTextCharacters.ShouldBe(167L);
+        options.MaxOutputBytes.ShouldBe(167);
     }
 
     [Theory]
@@ -148,13 +160,13 @@ public sealed class SdtFormatOptionsFactoryTests
 
     private static SdtFormatOptionsFactory Factory() => new(new SdtSettings(new SdtOptions()));
 
-    // Everything but the three aggregate-shared limits is the Sdt default.
+    // Everything but the four aggregate-shared limits is the Sdt default.
     private static void AssertDefaultLimits(SdtFormatOptions options)
     {
         var defaults = new SdtFormatOptions();
         (options.MaxInputBytes, options.MaxKeys, options.MaxKeyLength, options.MaxSegments, options.MaxSuffixes, options.MaxIndex)
             .ShouldBe((defaults.MaxInputBytes, defaults.MaxKeys, defaults.MaxKeyLength, defaults.MaxSegments, defaults.MaxSuffixes, defaults.MaxIndex));
-        (options.MaxArrayLength, options.MaxDepth, options.MaxValueBytes, options.MaxIssues, options.MaxOutputBytes)
-            .ShouldBe((defaults.MaxArrayLength, defaults.MaxDepth, defaults.MaxValueBytes, defaults.MaxIssues, defaults.MaxOutputBytes));
+        (options.MaxArrayLength, options.MaxDepth, options.MaxValueBytes, options.MaxIssues)
+            .ShouldBe((defaults.MaxArrayLength, defaults.MaxDepth, defaults.MaxValueBytes, defaults.MaxIssues));
     }
 }

@@ -855,8 +855,9 @@ checking its rows.
 reads and writes alike use (the formatted composition writes below call it once per command): a clock fixed at the
 attempt's captured UTC instant and the settings' rows, with the Sdt
 default limits. For `N` payloads of one attempt (a contribution's compositions, processed one after another) each gets the
-lesser of the default and its share of 8,000,000 work units, 400,000 nodes and 64 Mi UTF-16 code units of text, divided by
-`N` and rounded down; `N` is between 1 and 400,000. `IOpenEhrTermRubrics` (the openEHR code labels of the web template) is
+lesser of the default and its share of 8,000,000 work units, 400,000 nodes, 64 Mi UTF-16 code units of text and 64 MiB of
+output (`MaxOutputBytes`, which also bounds the canonical JSON a write takes of each decoded composition), divided by `N`
+and rounded down, with no floor, so the payloads together never pass the aggregate; `N` is between 1 and 400,000. `IOpenEhrTermRubrics` (the openEHR code labels of the web template) is
 a different seam of `Ignixa.OpenEhr.Sdt`, keyed by code and language only; the Application has no implementation and
 does not supply one.
 
