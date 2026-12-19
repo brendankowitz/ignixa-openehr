@@ -94,6 +94,62 @@ public class TemplateExampleLimitTests
         atTwoMillion.ShouldBeLessThan(atMillion + (64 * 1024));
     }
 
+    [Fact]
+    public void GivenAnOccurrenceOfManyChildren_WhenGeneratedUnderAWorkCapBelowItsWidth_ThenItIsRefusedBeforeItsPlanIsAllocated()
+    {
+        WebTemplate wide = Wide(4_000);
+        WebTemplate wider = Wide(8_000);
+        SdtFormatOptions tiny = With(nameof(SdtFormatOptions.MaxWorkUnits), 2_000);
+
+        long atWide = Allocated(wide, tiny, "work-limit");
+        long atWider = Allocated(wider, tiny, "work-limit");
+
+        atWider.ShouldBeLessThan(atWide + (16 * 1024));
+    }
+
+    [Fact]
+    public void GivenAnOccurrenceOfManyChildren_WhenGeneratedAtItsWorkNeedAndOneBelow_ThenItIsAcceptedThenRefused()
+    {
+        WebTemplate wide = Wide(4_000);
+
+        int need = Need(wide, nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+
+        need.ShouldBeGreaterThan(4_000);
+        ExampleHarness.Generate(wide, With(nameof(SdtFormatOptions.MaxWorkUnits), need - 1)).Refusal().Code.ShouldBe("work-limit");
+    }
+
+    [Fact]
+    public void GivenACodeListWhoseDefaultIsItsLastCode_WhenItsWorkNeedIsMeasured_ThenEveryEntryScannedForTheDefaultIsCharged()
+    {
+        int few = Need(DefaultLast(2), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+        int many = Need(DefaultLast(2_002), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+
+        (many - few).ShouldBeGreaterThanOrEqualTo(2_000);
+    }
+
+    [Fact]
+    public void GivenOneLargeValue_WhenGeneratedUnderASmallEncodedCap_ThenItIsRefusedBeforeTheEncodedBufferGrowsToTheValue()
+    {
+        SdtFormatOptions small = With(nameof(SdtFormatOptions.MaxOutputBytes), 4_096);
+
+        long atLarge = Allocated(LongText(200_000), small, "output-limit");
+        long atLarger = Allocated(LongText(400_000), small, "output-limit");
+
+        atLarge.ShouldBeLessThan(128 * 1024);
+        atLarger.ShouldBeLessThan(atLarge + (16 * 1024));
+    }
+
+    [Fact]
+    public void GivenOneLargeValue_WhenGeneratedAtItsEncodedNeedAndOneBelow_ThenItIsAcceptedThenRefused()
+    {
+        WebTemplate template = LongText(200_000);
+
+        int need = Need(template, nameof(SdtFormatOptions.MaxOutputBytes), TemplateExampleGenerator.MaxEncodedBytes);
+
+        need.ShouldBeGreaterThan(200_000);
+        ExampleHarness.Generate(template, With(nameof(SdtFormatOptions.MaxOutputBytes), need - 1)).Refusal().Code.ShouldBe("output-limit");
+    }
+
     /// <summary>The least value of <paramref name="limit"/> that generates the example (the generation is deterministic and monotone in its limits).</summary>
     private static int Need(WebTemplate template, string limit, int cap)
     {
@@ -125,15 +181,64 @@ public class TemplateExampleLimitTests
         _ => new SdtFormatOptions { MaxOutputBytes = value },
     });
 
-    private static long Allocated(WebTemplate template)
+    private static long Allocated(WebTemplate template) => Allocated(template, ExampleHarness.Options(), code: null);
+
+    /// <summary>The bytes one refused generation allocates on this thread; the refusal is <paramref name="code"/> when given.</summary>
+    private static long Allocated(WebTemplate template, SdtFormatOptions options, string? code)
     {
-        SdtFormatOptions options = ExampleHarness.Options();
+        TemplateExampleGenerator.Generate(template, options, CancellationToken.None);
         long before = GC.GetAllocatedBytesForCurrentThread();
         SdtReadResult result = TemplateExampleGenerator.Generate(template, options, CancellationToken.None);
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         result.IsSuccess.ShouldBeFalse();
+        if (code is not null)
+        {
+            result.Issues[0].Code.ShouldBe(code);
+        }
+
         return allocated;
     }
+
+    /// <summary>An entry whose required tree holds <paramref name="width"/> optional text elements: its occurrence plans that many children.</summary>
+    private static WebTemplate Wide(int width)
+    {
+        var items = new System.Text.StringBuilder();
+        var terms = new System.Text.StringBuilder(Term("at0000", "Entry"));
+        for (int index = 1; index <= width; index++)
+        {
+            string code = "at" + (1000 + index).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            items.Append(Item(code, Complex("DV_TEXT", string.Empty, lower: 1), lower: 0));
+            terms.Append(Term(code, "T" + index.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        }
+
+        return ExampleOpt.Template(Entry(items.ToString(), terms.ToString()), new WebTemplateOptions { MaxNodes = 1_000_000 });
+    }
+
+    /// <summary>An entry whose element is a local coded text of <paramref name="codes"/> codes whose default is the last.</summary>
+    private static WebTemplate DefaultLast(int codes)
+    {
+        var list = new System.Text.StringBuilder();
+        var terms = new System.Text.StringBuilder(Term("at0000", "Entry") + Term("at0001", "Coded"));
+        for (int index = 0; index < codes; index++)
+        {
+            string code = "at" + (1000 + index).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            list.Append("<code_list>").Append(code).Append("</code_list>");
+            terms.Append(Term(code, "C" + index.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        }
+
+        string last = "at" + (1000 + codes - 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string phrase = $"""<children xsi:type="C_CODE_PHRASE"><rm_type_name>CODE_PHRASE</rm_type_name>{Occurrences(1, 1)}<node_id />"""
+            + $"<assumed_value><terminology_id><value>local</value></terminology_id><code_string>{last}</code_string></assumed_value>"
+            + $"<terminology_id><value>local</value></terminology_id>{list}</children>";
+        string coded = Complex("DV_CODED_TEXT", string.Empty, Single("defining_code", phrase, 1, 1), lower: 1);
+        return ExampleOpt.Template(Entry(Item("at0001", coded), terms.ToString()), new WebTemplateOptions { MaxNodes = 1_000_000 });
+    }
+
+    /// <summary>An entry whose text element's default is <paramref name="length"/> characters long.</summary>
+    private static WebTemplate LongText(int length) =>
+        ExampleOpt.Template(
+            Entry(Item("at0001", ExampleOpt.Value("DV_TEXT", "value", "STRING", $"""<item xsi:type="C_STRING"><assumed_value>{new string('a', length)}</assumed_value></item>""")), Term("at0000", "Entry") + Term("at0001", "Long")),
+            new WebTemplateOptions { MaxTextCharacters = 10_000_000 });
 
     /// <summary>An entry whose text element must occur <paramref name="minimum"/> times.</summary>
     private static WebTemplate Repeated(int minimum) =>

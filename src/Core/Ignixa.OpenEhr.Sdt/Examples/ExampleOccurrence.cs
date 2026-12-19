@@ -28,7 +28,7 @@ namespace Ignixa.OpenEhr.Sdt.Examples;
 internal sealed class ExampleOccurrence
 {
     private readonly SdtLedger _ledger;
-    private readonly WebTemplateNode[] _children;
+    private readonly IReadOnlyList<WebTemplateNode> _children;
     private readonly Level _root;
     private readonly List<Level> _levels = [];
     private readonly long[] _counts;
@@ -45,16 +45,17 @@ internal sealed class ExampleOccurrence
     /// <param name="minimum">The least count of a child beyond its template minimum (the event context of an event composition), or <see langword="null"/>.</param>
     public ExampleOccurrence(SdtLedger ledger, WebTemplateNode node, CObject? site, Func<WebTemplateNode, long>? minimum = null)
     {
+        // The plan's arrays are as wide as the node: they are charged before they are allocated.
+        ledger.ChargeWork(1 + (long)node.Children.Count);
         _ledger = ledger;
-        _children = [.. node.Children];
-        _counts = new long[_children.Length];
-        _forced = new bool[_children.Length];
-        _excluded = new bool[_children.Length];
-        _dispositions = new ExampleDisposition[_children.Length];
+        _children = node.Children;
+        _counts = new long[_children.Count];
+        _forced = new bool[_children.Count];
+        _excluded = new bool[_children.Count];
+        _dispositions = new ExampleDisposition[_children.Count];
         _root = new Level(node.RmType, site);
         _levels.Add(_root);
-        ledger.ChargeWork(1 + _children.Length);
-        for (int index = 0; index < _children.Length; index++)
+        for (int index = 0; index < _children.Count; index++)
         {
             WebTemplateNode child = _children[index];
             ExampleDisposition disposition = ExampleRules.Disposition(node, child);
@@ -370,6 +371,9 @@ internal sealed class ExampleOccurrence
 
         public CAttribute? Constraint { get; } = constraint;
 
+        // The groups of this attribute by the constraint object they were generated from, so that finding one is not a scan.
+        private readonly Dictionary<CObject, Group> _groups = new(ReferenceEqualityComparer.Instance);
+
         public List<object> Members { get; } = [];
 
         /// <summary>The collapsed level a route step reaches through this attribute, one per constraint object.</summary>
@@ -389,11 +393,15 @@ internal sealed class ExampleOccurrence
         /// <summary>The group of the children generated from one constraint object (one per listed name), or a new one.</summary>
         public Group Group(WebTemplateRouteStep step, ExampleDisposition disposition)
         {
-            Group? group = step.UseSite is null ? null : Members.OfType<Group>().FirstOrDefault(candidate => ReferenceEquals(candidate.Site, step.UseSite));
+            Group? group = step.UseSite is null ? null : _groups.GetValueOrDefault(step.UseSite);
             if (group is null)
             {
                 group = new Group(step.UseSite, disposition);
                 Members.Add(group);
+                if (step.UseSite is not null)
+                {
+                    _groups.Add(step.UseSite, group);
+                }
             }
 
             return group;

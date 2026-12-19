@@ -49,8 +49,8 @@ internal sealed class ExampleBuilder
         _cancellationToken = cancellationToken;
         _root = ExamplePath.SegmentOf(template.Tree.Id, null);
         _now = ledger.Options.Clock.GetUtcNow().UtcDateTime;
-        _language = ListedCode(Attribute(template.Tree, "language")) ?? template.DefaultLanguage;
-        _territory = ListedCode(Attribute(template.Tree, "territory")) ?? "US";
+        _language = ListedCode(ledger, Attribute(template.Tree, "language")) ?? template.DefaultLanguage;
+        _territory = ListedCode(ledger, Attribute(template.Tree, "territory")) ?? "US";
         _categoryNode = Attribute(template.Tree, "category");
         _terms = new ExampleTerms(ledger, _language, template.DefaultLanguage);
         _values = new ExampleValues(ledger, _terms, _now);
@@ -94,9 +94,9 @@ internal sealed class ExampleBuilder
         node.Children.FirstOrDefault(child => child.Route is [{ Attribute: var name }] && name == attribute);
 
     /// <summary>The default or first code a node's code list holds, or <see langword="null"/> when it lists none.</summary>
-    private static string? ListedCode(WebTemplateNode? node) =>
+    private static string? ListedCode(SdtLedger ledger, WebTemplateNode? node) =>
         node?.Inputs.FirstOrDefault(input => input.Suffix == "code" && input.List.Count > 0) is { } input
-            ? input.DefaultValue is { Kind: WebTemplateScalarKind.Text } preset && input.List.Any(item => item.Value == preset.TextValue) ? preset.TextValue : input.List[0].Value
+            ? input.DefaultValue is { Kind: WebTemplateScalarKind.Text } preset && ExampleTerms.Listed(ledger, input, preset.TextValue) is not null ? preset.TextValue : input.List[0].Value
             : null;
 
     private static bool IsRefusalOfExample(SdtRefusalException refusal) => refusal.Issue.Kind != SdtIssueKind.Limit;

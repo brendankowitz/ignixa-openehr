@@ -206,7 +206,7 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
     {
         WebTemplateInput input = node.Inputs.FirstOrDefault(candidate => candidate.Suffix == "code" && candidate.List.Count > 0)
             ?? throw ExampleIssueCodes.Refuse(ExampleIssueCodes.MissingEvidence);
-        string code = input.DefaultValue is { Kind: WebTemplateScalarKind.Text } preset && input.List.Any(item => item.Value == preset.TextValue)
+        string code = input.DefaultValue is { Kind: WebTemplateScalarKind.Text } preset && ExampleTerms.Listed(ledger, input, preset.TextValue) is not null
             ? preset.TextValue
             : input.List[0].Value;
         string terminology = input.Terminology ?? SdtTerms.Local;
