@@ -3,8 +3,10 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections.ObjectModel;
 using System.Data;
 using System.Security.Cryptography;
+using System.Text.Json;
 using Ignixa.OpenEhr.Aql.Ast;
 using static Ignixa.OpenEhr.DataLayer.SqlServer.Tests.AqlTestData;
 
@@ -12,6 +14,47 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 
 public sealed class AqlSqlCompilerParityTests
 {
+    [Fact]
+    public void GivenJsonArgument_WhenNextLookupDisposesItsDocument_ThenLoweringUsesTheCapturedValue()
+    {
+        using var document = JsonDocument.Parse("\"alpha\"");
+        var arguments = new DisposingArguments(document);
+        AqlQuery query = Parse("SELECT e/ehr_id/value FROM EHR e WHERE e/system_id/value MATCHES {$first, $second}");
+
+        CompiledAqlQuery result = AqlSqlCompiler.Compile(query, arguments, 7, 0, 10);
+
+        Should.Throw<ObjectDisposedException>(() => document.RootElement.ValueKind);
+        result.Parameters.Select(p => p.Value).ShouldBe([7, "alpha", "beta", 0L, 10L]);
+    }
+
+    [Fact]
+    public void GivenUndefinedJson_WhenCapturing_ThenLoweringStillRefusesInOperandOrder()
+    {
+        AqlQuery query = Parse("SELECT e/ehr_id/value FROM EHR e WHERE e/system_id/value MATCHES {$first, $second}");
+        var arguments = new Dictionary<string, object?> { ["second"] = default(JsonElement) };
+
+        Should.Throw<AqlNotSupportedException>(() => AqlSqlCompiler.Compile(query, arguments, 7, 0, 10))
+            .Message.ShouldContain("parameter $first, which is missing");
+        arguments["first"] = "alpha";
+        Should.Throw<AqlNotSupportedException>(() => AqlSqlCompiler.Compile(query, arguments, 7, 0, 10))
+            .Message.ShouldContain("parameter $second is JSON of kind Undefined");
+    }
+
+    [Fact]
+    public void GivenSubMillisecondClock_WhenComparingAnInstant_ThenBindingTruncatesAndKeepsOffset()
+    {
+        AqlQuery query = Parse("SELECT e/ehr_id/value FROM EHR e WHERE e/time_created/value < NOW()");
+        var expected = new DateTimeOffset(2025, 4, 3, 2, 1, 0, 123, TimeSpan.FromMinutes(345));
+
+        CompiledAqlQuery result = AqlSqlCompiler.CompileAt(
+            query, new Dictionary<string, object?>(), 7, 2, 11, jsonOnly: false, now: expected.AddTicks(9876));
+
+        result.Parameters.Select(p => (p.ParameterName, p.SqlDbType)).ShouldBe(
+            [("@tenantId", SqlDbType.Int), ("@p1", SqlDbType.DateTimeOffset), ("@p2", SqlDbType.BigInt), ("@p3", SqlDbType.BigInt)]);
+        result.Parameters[1].Scale.ShouldBe((byte)7);
+        result.Parameters[1].Value.ShouldBeOfType<DateTimeOffset>().EqualsExact(expected).ShouldBeTrue();
+    }
+
     [Fact]
     public void GivenSharedRepeatedStep_WhenPaged_ThenOneWitnessPrecedesThePagingBindings()
     {
@@ -71,5 +114,20 @@ public sealed class AqlSqlCompilerParityTests
         };
         var now = new DateTimeOffset(2025, 4, 3 + (tenant % 2), 2, 1, 0, 123, TimeSpan.FromHours(12));
         return AqlSqlCompiler.CompileAt(query, arguments, tenant, 2, 11, jsonOnly: false, now);
+    }
+
+    private sealed class DisposingArguments(JsonDocument document)
+        : ReadOnlyDictionary<string, object?>(new Dictionary<string, object?> { ["first"] = document.RootElement, ["second"] = "beta" }),
+          IReadOnlyDictionary<string, object?>
+    {
+        bool IReadOnlyDictionary<string, object?>.TryGetValue(string key, out object? value)
+        {
+            if (key == "second")
+            {
+                document.Dispose();
+            }
+
+            return TryGetValue(key, out value);
+        }
     }
 }

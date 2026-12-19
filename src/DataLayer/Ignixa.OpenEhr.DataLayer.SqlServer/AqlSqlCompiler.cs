@@ -8,6 +8,7 @@ using System.Data;
 using System.Data.SqlTypes;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using Ignixa.OpenEhr.Aql.Ast;
 using Ignixa.OpenEhr.Aql.Visitors;
 using Ignixa.OpenEhr.Domain.Aql;
@@ -1887,6 +1888,7 @@ internal sealed partial class AqlSqlCompiler
 
     // Ask the caller's dictionary for each spelling, preserving its comparer. Leave missing values and type
     // checks to lowering so the first refusal still comes from the same pass. Shape admission bounds this walk.
+    // The source document must remain valid through capture of its element, not through subsequent lowering.
     private sealed class ArgumentSnapshot(IReadOnlyDictionary<string, object?> source, CancellationToken cancellationToken)
         : DefaultAqlExpressionVisitor<ImmutableDictionary<string, object?>.Builder, object?>
     {
@@ -1895,7 +1897,7 @@ internal sealed partial class AqlSqlCompiler
             cancellationToken.ThrowIfCancellationRequested();
             if (!context.ContainsKey(node.Name) && source.TryGetValue(node.Name, out object? value))
             {
-                context.Add(node.Name, value);
+                context.Add(node.Name, value is JsonElement { ValueKind: not JsonValueKind.Undefined } json ? json.Clone() : value);
             }
 
             return null;
