@@ -232,6 +232,31 @@ public class TemplateExampleValueTests
         result.Refusal().ShouldBe(new SdtIssue("/", "unresolved-term", "Term cannot be resolved.", SdtIssueSeverity.Error));
     }
 
+    [Theory]
+    [InlineData("<list>Alpha</list><list>Beta</list>", "Alpha")]
+    [InlineData("<list>Alpha</list><list>Beta</list><assumed_value>Beta</assumed_value>", "Beta")]
+    [InlineData("<pattern>Ex.*</pattern>", "Example text")]
+    [InlineData("<pattern>[A-Z][a-z]+</pattern><list>example</list><list>Gamma</list>", "Gamma")]
+    public void GivenAMergedCodedTextWhoseCodeHasNoDisplay_WhenGenerated_ThenItsFreeTextMeetsTheTextBranchConstraint(string text, string expected)
+    {
+        string item = Item("at0001", CodedText("SNOMED-CT", "271649006") + ExampleOpt.Value("DV_TEXT", "value", "STRING", $"""<item xsi:type="C_STRING">{text}</item>"""));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe($$"""{"_type":"DV_TEXT","value":"{{expected}}"}""");
+        TemplateValid(result, item);
+    }
+
+    [Theory]
+    [InlineData("<pattern>[0-9]+</pattern>")]
+    [InlineData("<pattern>[0-9]+</pattern><list>Alpha</list>")]
+    public void GivenAMergedCodedTextWhoseTextBranchAdmitsNoKnownText_WhenGenerated_ThenUnsatisfiableConstraint(string text)
+    {
+        SdtReadResult result = Generate(Item("at0001", CodedText("SNOMED-CT", "271649006") + ExampleOpt.Value("DV_TEXT", "value", "STRING", $"""<item xsi:type="C_STRING">{text}</item>""")));
+
+        result.Refusal().ShouldBe(new SdtIssue("/", "unsatisfiable-constraint", "The template constraint cannot be satisfied.", SdtIssueSeverity.Error));
+    }
+
     [Fact]
     public void GivenAFreeText_WhenGenerated_ThenItIsTheFixedSyntheticText()
     {

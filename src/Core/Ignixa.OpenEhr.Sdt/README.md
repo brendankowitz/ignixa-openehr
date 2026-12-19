@@ -689,7 +689,8 @@ the source OPT and the RM metadata, not from the visible `min` alone (`ExampleOc
   minima, else its first feasible descendant. A required level is never left empty, since an empty level has no field
   to be read from.
 * An element takes its first value choice that has an example; a merged coded text takes its first listed code, else
-  free text through `|other`. A child chosen only to meet a requirement that turns out to have no example is excluded
+  free text through `|other` that meets the text branch's own OPT constraint (see Text). A child chosen only to meet a
+  requirement that turns out to have no example is excluded
   and the occurrence is planned again with the next candidate; a child that occurs for its own minimum has no
   alternative, so its refusal is the example's.
 * Optional and prohibited branches are left out. Minima whose sum exceeds the attribute's cardinality, or a requirement
@@ -740,7 +741,9 @@ work and text before the value is built:
   component, or the inclusive lower end of a range above zero.
 * **Text**: the first listed value, else the fixed synthetic text `Example text` (an identifier's `example-identifier`)
   only where the constraint's pattern, matched as the template validator matches it, admits it; otherwise
-  `unsatisfiable-constraint`. URIs, media types and formalisms are fixed synthetic values (`https://example.org/example`,
+  `unsatisfiable-constraint`. The `|other` text of a merged coded text, whose input carries no constraint, is decided
+  by the text branch's OPT constraint the same way: its legal default, else its first listed value the pattern admits,
+  else the synthetic text where neither a closed list nor the pattern forbids it. URIs, media types and formalisms are fixed synthetic values (`https://example.org/example`,
   `text/plain`), and a required party other than the composer is named `Example party`.
 * Types a read takes only as a fragment (`DV_STATE`, `DV_SCALE`, ...) are `unsupported-branch`.
 

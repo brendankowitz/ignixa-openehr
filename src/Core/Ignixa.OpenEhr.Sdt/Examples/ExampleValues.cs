@@ -71,7 +71,9 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         node.ValueBranches.Count > 0 ? node.ValueBranches[0].Effective : node.Route.Count > 0 ? node.Route[^1].Effective : null;
 
     /// <summary>The primitive constraint of a data value's <c>value</c> attribute, or of a primitive node itself.</summary>
-    private static CPrimitive? Primitive(WebTemplateNode node) => Constraint(node) switch
+    private static CPrimitive? Primitive(WebTemplateNode node) => Primitive(Constraint(node));
+
+    private static CPrimitive? Primitive(CObject? constraint) => constraint switch
     {
         CPrimitiveObject primitive => primitive.Item,
         CObject complex => complex.Children.FirstOrDefault(attribute => attribute.RmAttributeName == "value")?.Children.OfType<CPrimitiveObject>().FirstOrDefault()?.Item,
@@ -141,7 +143,7 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         }
         catch (SdtRefusalException refusal) when (merged && refusal.Issue.Kind != SdtIssueKind.Limit)
         {
-            return [new ExampleLeaf(null, OtherSuffix, String(SyntheticText))];
+            return [new ExampleLeaf(null, OtherSuffix, String(OtherText(node)))];
         }
 
         return
@@ -151,6 +153,53 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
             new ExampleLeaf(null, "terminology", SdtValueToken.String(coded.Terminology)),
         ];
     }
+
+    /// <summary>
+    /// The free text of a merged coded text (<c>|other</c>), which its <c>other</c> input does not constrain, so the text
+    /// branch's own constraint decides: its default when legal, else its first listed value the pattern admits, else the
+    /// synthetic text where neither a closed list nor the pattern forbids it; otherwise <c>unsatisfiable-constraint</c>.
+    /// </summary>
+    private string OtherText(WebTemplateNode node)
+    {
+        if (Primitive(node.ValueBranches.FirstOrDefault(branch => branch.RmType == "DV_TEXT")?.Effective) is not CString text)
+        {
+            return SyntheticText;
+        }
+
+        if (text.AssumedValue is { } preset && (Listed(text, preset) || text.List.Count == 0 || text.ListOpen is true) && Matches(text, preset))
+        {
+            return preset;
+        }
+
+        foreach (string listed in text.List)
+        {
+            ledger.ChargeWork(1);
+            if (Matches(text, listed))
+            {
+                return listed;
+            }
+        }
+
+        return (text.List.Count == 0 || text.ListOpen is true) && Matches(text, SyntheticText)
+            ? SyntheticText
+            : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+    }
+
+    private bool Listed(CString text, string value)
+    {
+        foreach (string listed in text.List)
+        {
+            ledger.ChargeWork(1);
+            if (listed == value)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool Matches(CString text, string value) => text.Pattern is not { } pattern || Admits(pattern, value);
 
     /// <summary>A code phrase from its listed codes; an unlisted code phrase has no evidence.</summary>
     private IReadOnlyList<ExampleLeaf> CodePhrase(WebTemplateNode node)
