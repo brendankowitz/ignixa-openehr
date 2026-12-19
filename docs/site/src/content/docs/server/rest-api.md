@@ -44,8 +44,8 @@ This is the v0.1 CORE endpoint set from ADR 2612, decision 5. Paths are relative
 | COMPOSITION | `DELETE /ehr/{ehr_id}/composition/{preceding_version_uid}` | Implemented |
 | COMPOSITION | `GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}`, `.../revision_history`, `.../version[?version_at_time=]`, `.../version/{version_uid}` | Implemented |
 | CONTRIBUTION | `POST /ehr/{ehr_id}/contribution` | Implemented |
-| DIRECTORY | `POST`, `PUT`, `DELETE /ehr/{ehr_id}/directory`; `GET /ehr/{ehr_id}/directory` (latest or `version_at_time`) or `GET /ehr/{ehr_id}/directory/{version_uid}`; either GET accepts `path` | In-memory only for now; 501 without directory storage. SQL Server directory support is planned. Repeating DELETE with the current deletion version returns 400. |
 | CONTRIBUTION | `GET /ehr/{ehr_id}/contribution/{contribution_uid}` | Implemented |
+| DIRECTORY | `POST`, `PUT`, `DELETE /ehr/{ehr_id}/directory`; `GET /ehr/{ehr_id}/directory` (latest or `version_at_time`) or `GET /ehr/{ehr_id}/directory/{version_uid}`; either GET accepts `path` | In-memory only for now; 501 without directory storage. SQL Server directory support is planned. Repeating DELETE with the current deletion version returns 400. |
 | Query | `GET /query/aql` and `POST /query/aql` (ad-hoc AQL) | Implemented; off by default (see [AQL queries](#aql-queries)) |
 | Query | `GET /query/{name}[/{version}]` and `POST /query/{name}[/{version}]` (stored AQL) | Implemented; off by default (see [AQL queries](#aql-queries)) |
 
@@ -55,7 +55,7 @@ Experimental standalone item tags use JSON and return 501 if the storage provide
 - `GET` and `PUT /ehr/{ehr_id}/{target}/{uid_based_id}/tags` list or replace the tag list for a `composition` or `ehr_status` target.
 - `DELETE /ehr/{ehr_id}/{target}/{uid_based_id}/tags/{key}` removes tags with that key from the target.
 
-Deferred beyond v0.1: FLAT and STRUCTURED formats, web templates, physical delete and the demographic API.
+Deferred beyond v0.1: FLAT and STRUCTURED formats, web templates and the demographic API.
 
 The [`Ignixa.OpenEhr.Client`](/ignixa-openehr/core-sdk/client/) library implements the client side of the openEHR REST
 endpoints above: system options, templates (and the tenant-admin template replace and delete), EHR, EHR_STATUS,
@@ -70,6 +70,27 @@ outside its base routes, tenant-qualified only:
 | `POST /tenant/{tenantId}/fhir-connect/$toopenehr`, `$commit` and `$tofhir`, and the admin `POST /tenant/{tenantId}/admin/fhir-connect/$reload` | Implemented; see [Operations](/ignixa-openehr/fhir-integration/operations/#endpoints) |
 | The admin `GET /tenant/{tenantId}/admin/fhir-sync/failed-receipts` | Implemented; see [Failed receipts](/ignixa-openehr/fhir-integration/operations/#failed-receipts) |
 | Admin `PUT` and `DELETE /tenant/{tenantId}/admin/definition/template/adl1.4/{template_id}` | Replace (OPT XML) or delete an unreferenced template. Requires tenant and admin authorization; returns 501 if storage does not support safe template lifecycle operations. |
+
+## Physical delete (tenant admin)
+
+Physical delete removes history and is distinct from logical deletion, which records a deleted version. These routes
+have no unqualified alias, even in single-tenant mode:
+
+| Route | Behavior |
+| --- | --- |
+| `DELETE /tenant/{tenantId}/admin/ehr/{ehr_id}` | Permanently removes the EHR and its associated data and version history. |
+| `DELETE /tenant/{tenantId}/admin/ehr/{ehr_id}/composition/{uid}` | Permanently removes one composition and its history. Use the versioned-object UUID, not a version UID. |
+| `DELETE /tenant/{tenantId}/admin/ehr/all` | An authorized, attributable admin gets 405; bulk deletion is not supported. |
+
+The two deletion routes accept one optional `reason` query value: `GdprErasure` (the default when omitted) or
+`AdministrativeCorrection`, with exact spelling. Empty, repeated and unknown values return 400. A purge and a repeat
+both return 204 with no body, regardless of the request body or `Accept` header. An unknown target returns 404;
+a pending ingestion receipt or a purge over the synchronous limit returns 409 without deleting anything.
+
+The routes require tenant access and the `OpenEhrAdmin` policy. The authenticated identity must carry a nonblank `oid`
+or `sub`; the name-only `LocalDemo` identity is refused. Physical delete returns 501 if the
+store does not support it or the host has not configured a tenant purge key. Purges leave audit tombstones, but there
+is no API for reading them.
 
 ## `OPTIONS /` (system information)
 
