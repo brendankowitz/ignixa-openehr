@@ -16,8 +16,8 @@ using Ignixa.OpenEhr.Serialization;
 namespace Ignixa.OpenEhr.Client;
 
 /// <summary>
-/// A typed client for the openEHR REST API 1.1: system options, ADL 1.4 templates, EHR, EHR_STATUS, compositions,
-/// contributions, item tags, ad-hoc AQL and stored queries.
+/// A typed client for the openEHR REST API 1.1: system options, ADL 1.4 templates, EHR, EHR_STATUS, compositions, the EHR
+/// directory, contributions, item tags, ad-hoc AQL and stored queries, and the tenant-admin physical delete.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -286,6 +286,117 @@ public sealed class OpenEhrClient(
     public Task<OpenEhrResponse<Contribution>> GetContributionAsync(string ehrId, string contributionUid, CancellationToken cancellationToken = default)
         => GetRmAsync<Contribution>(EhrPath(ehrId) + "/contribution/" + Segment(contributionUid, nameof(contributionUid)), cancellationToken);
 
+    /// <summary>
+    /// <c>POST /ehr/{ehr_id}/directory</c>: creates the EHR's directory, its root FOLDER. An EHR has one directory for good: the
+    /// server answers 409 when it already has one, even a deleted one (restore it with <see cref="UpdateDirectoryAsync"/>).
+    /// The server answers 201 only.
+    /// </summary>
+    /// <exception cref="OpenEhrXmlException">
+    /// With <see cref="OpenEhrContentFormat.Xml"/>, <paramref name="folder"/> cannot be written as canonical XML, for example
+    /// because a string holds a control character or an unpaired surrogate, which JSON can carry. Nothing is sent.
+    /// </exception>
+    public Task<OpenEhrWriteResponse<Folder>> CreateDirectoryAsync(string ehrId, Folder folder, OpenEhrCommitMetadata? commit = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        HttpRequestMessage request = WriteRequest(HttpMethod.Post, DirectoryPath(ehrId), returnPreference, RmWriteAccept(returnPreference));
+        Commit(request, commit);
+        request.Content = RmContent(folder);
+        return SendAsync(request, Created, ReadRmWrite<Folder>, cancellationToken);
+    }
+
+    /// <summary>
+    /// <c>PUT /ehr/{ehr_id}/directory</c> with <c>If-Match: "{precedingVersionUid}"</c>: commits a new version of the directory.
+    /// The server answers 204 under <see cref="OpenEhrReturn.Minimal"/> and 200 otherwise. To restore a deleted directory, pass the
+    /// deletion version's uid (the <see cref="OpenEhrResponse.ETag"/> of <see cref="DeleteDirectoryAsync"/>) as
+    /// <paramref name="precedingVersionUid"/>; a stale value is a 412 whose <see cref="OpenEhrApiException.ETag"/> is the latest.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="precedingVersionUid"/> is not an <c>OBJECT_VERSION_ID</c>. Nothing is sent.</exception>
+    /// <exception cref="OpenEhrXmlException">
+    /// With <see cref="OpenEhrContentFormat.Xml"/>, <paramref name="folder"/> cannot be written as canonical XML, for example
+    /// because a string holds a control character or an unpaired surrogate, which JSON can carry. Nothing is sent.
+    /// </exception>
+    public Task<OpenEhrWriteResponse<Folder>> UpdateDirectoryAsync(string ehrId, string precedingVersionUid, Folder folder, OpenEhrCommitMetadata? commit = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        HttpRequestMessage request = WriteRequest(HttpMethod.Put, DirectoryPath(ehrId), returnPreference, RmWriteAccept(returnPreference));
+        IfMatch(request, precedingVersionUid);
+        Commit(request, commit);
+        request.Content = RmContent(folder);
+        return SendAsync(request, OkOrNoContent, ReadRmWrite<Folder>, cancellationToken);
+    }
+
+    /// <summary>
+    /// <c>DELETE /ehr/{ehr_id}/directory</c> with <c>If-Match: "{precedingVersionUid}"</c>: logically deletes the directory by
+    /// committing a deletion version, whose uid is the <see cref="OpenEhrResponse.ETag"/> of the 204. Like
+    /// <see cref="DeleteCompositionAsync"/> it sends no <c>Prefer</c>, because a delete has no body.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="precedingVersionUid"/> is not an <c>OBJECT_VERSION_ID</c>. Nothing is sent.</exception>
+    public Task<OpenEhrResponse> DeleteDirectoryAsync(string ehrId, string precedingVersionUid, OpenEhrCommitMetadata? commit = null, CancellationToken cancellationToken = default)
+    {
+        HttpRequestMessage request = Request(HttpMethod.Delete, DirectoryPath(ehrId), Json);
+        IfMatch(request, precedingVersionUid);
+        Commit(request, commit);
+        return SendAsync(request, NoContent, (metadata, _, _) => metadata, cancellationToken);
+    }
+
+    /// <summary>
+    /// <c>GET /ehr/{ehr_id}/directory[?version_at_time=&amp;path=]</c>: the latest version of the directory, or the one current at
+    /// <paramref name="versionAtTime"/>. <see cref="OpenEhrResponse{T}.Value"/> is null when the server answers 204 because the
+    /// selected version is a deletion, even when <paramref name="path"/> is set.
+    /// </summary>
+    /// <param name="path">
+    /// A slash-separated folder path sent verbatim as the <c>path</c> query value; the server owns its grammar and limits. Null or
+    /// empty is not sent, which selects the root.
+    /// </param>
+    /// <exception cref="ArgumentException"><paramref name="path"/> or <paramref name="ehrId"/> holds an unpaired surrogate. Nothing is sent.</exception>
+    public Task<OpenEhrResponse<Folder?>> GetDirectoryAsync(string ehrId, string? path = null, DateTimeOffset? versionAtTime = null, CancellationToken cancellationToken = default)
+        => SendAsync(
+            Request(HttpMethod.Get, DirectoryPath(ehrId) + DirectoryQuery(versionAtTime, path), RmAccept()),
+            OkOrNoContent,
+            (metadata, body, contentType) => new OpenEhrResponse<Folder?>(metadata, metadata.StatusCode == HttpStatusCode.NoContent ? null : ReadRm<Folder>(body, contentType)),
+            cancellationToken);
+
+    /// <summary>
+    /// <c>GET /ehr/{ehr_id}/directory/{version_uid}[?path=]</c>: one exact version of the directory. The server answers 200 only;
+    /// a deleted version is a 404.
+    /// </summary>
+    /// <param name="path">As for <see cref="GetDirectoryAsync"/>.</param>
+    /// <exception cref="ArgumentException">An identifier is empty, <c>.</c> or <c>..</c>, or it or <paramref name="path"/> holds an unpaired surrogate. Nothing is sent.</exception>
+    public Task<OpenEhrResponse<Folder>> GetDirectoryByVersionAsync(string ehrId, string versionUid, string? path = null, CancellationToken cancellationToken = default)
+        => GetRmAsync<Folder>(DirectoryPath(ehrId) + "/" + Segment(versionUid, nameof(versionUid)) + DirectoryQuery(null, path), cancellationToken);
+
+    /// <summary>
+    /// <c>DELETE /tenant/{tenantId}/admin/ehr/{ehr_id}?reason=</c>: physically deletes the EHR with its data and version history.
+    /// It is irreversible and, unlike the logical deletes, leaves no version behind. The server answers 204 only.
+    /// </summary>
+    /// <remarks>
+    /// A tenant-admin operation, like <see cref="ReplaceTemplateAsync"/>: the client sends only the caller's token and the address
+    /// must come from <see cref="OpenEhrServiceAddress.ForTenant"/>. A repeat of a completed purge is also 204, so after a
+    /// transport failure, whose outcome is unknown, the call can safely be repeated. The <c>reason</c> is always sent explicitly.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="reason"/> is not a defined value. Nothing is sent.</exception>
+    /// <exception cref="ArgumentException"><paramref name="ehrId"/> is empty, <c>.</c>, <c>..</c> or holds an unpaired surrogate. Nothing is sent.</exception>
+    /// <exception cref="InvalidOperationException">The address was made with <see cref="OpenEhrServiceAddress.SingleTenant"/>. Nothing is sent.</exception>
+    public Task<OpenEhrResponse> PurgeEhrAsync(string ehrId, OpenEhrPurgeReason reason = OpenEhrPurgeReason.GdprErasure, CancellationToken cancellationToken = default)
+        => SendAsync(AdminEhrRequest(Segment(ehrId, nameof(ehrId)), reason), NoContent, (metadata, _, _) => metadata, cancellationToken);
+
+    /// <summary>
+    /// <c>DELETE /tenant/{tenantId}/admin/ehr/{ehr_id}/composition/{uid}?reason=</c>: physically deletes one composition and its
+    /// history. <paramref name="versionedObjectUid"/> is the versioned object's UUID, not a version uid. Irreversible; see
+    /// <see cref="PurgeEhrAsync"/> for the admin, address and repeat rules.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="reason"/> is not a defined value. Nothing is sent.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="ehrId"/> is empty, <c>.</c>, <c>..</c> or holds an unpaired surrogate, or <paramref name="versionedObjectUid"/>
+    /// is not a UUID in its canonical hyphenated form, as a version uid is not. Nothing is sent.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The address was made with <see cref="OpenEhrServiceAddress.SingleTenant"/>. Nothing is sent.</exception>
+    public Task<OpenEhrResponse> PurgeCompositionAsync(string ehrId, string versionedObjectUid, OpenEhrPurgeReason reason = OpenEhrPurgeReason.GdprErasure, CancellationToken cancellationToken = default)
+    {
+        string path = Segment(ehrId, nameof(ehrId)) + "/composition/" + CanonicalUuid(versionedObjectUid, nameof(versionedObjectUid));
+        return SendAsync(AdminEhrRequest(path, reason), NoContent, (metadata, _, _) => metadata, cancellationToken);
+    }
+
     /// <summary><c>POST /query/aql</c>: runs an ad-hoc query, scoped by the <c>openehr-ehr-id</c> header when <see cref="OpenEhrAqlQuery.EhrId"/> is set.</summary>
     /// <exception cref="ArgumentException">A parameter name or string value holds an unpaired surrogate, or a parameter has an empty name. Nothing is sent.</exception>
     public Task<OpenEhrResponse<OpenEhrResultSet>> ExecuteAqlAsync(OpenEhrAqlQuery query, CancellationToken cancellationToken = default)
@@ -527,14 +638,64 @@ public sealed class OpenEhrClient(
 
     private static string EhrPath(string ehrId) => "ehr/" + Segment(ehrId, nameof(ehrId));
 
+    private static string DirectoryPath(string ehrId) => EhrPath(ehrId) + "/directory";
+
     private static string VersionedCompositionPath(string ehrId, string versionedObjectUid)
         => EhrPath(ehrId) + "/versioned_composition/" + Segment(versionedObjectUid, nameof(versionedObjectUid));
 
     // An escaped single path segment; dot segments and unpaired surrogates are refused (see PathSegment).
     private static string Segment(string value, string paramName) => PathSegment.Escape(value, paramName);
 
+    // The server reads a UUID in one spelling only (8-4-4-4-12 ASCII hex digits), so anything else, a version uid included, is
+    // refused here with fixed text. Hex digits and hyphens need no escaping.
+    private static string CanonicalUuid(string value, string paramName)
+    {
+        ArgumentNullException.ThrowIfNull(value, paramName);
+        if (value.Length != 36 || !CanonicalUuidLayout(value))
+        {
+            throw new ArgumentException("The versioned object uid must be a UUID in its canonical hyphenated form.", paramName);
+        }
+
+        return value;
+    }
+
+    private static bool CanonicalUuidLayout(string value)
+    {
+        for (int index = 0; index < value.Length; index++)
+        {
+            if (index is 8 or 13 or 18 or 23 ? value[index] != '-' : !char.IsAsciiHexDigit(value[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private static string VersionAtTime(DateTimeOffset? versionAtTime)
-        => versionAtTime is { } time ? "?version_at_time=" + Uri.EscapeDataString(time.ToString(VersionAtTimeFormat, CultureInfo.InvariantCulture)) : string.Empty;
+        => versionAtTime is { } time ? "?version_at_time=" + VersionAtTimeValue(time) : string.Empty;
+
+    private static string VersionAtTimeValue(DateTimeOffset time)
+        => Uri.EscapeDataString(time.ToString(VersionAtTimeFormat, CultureInfo.InvariantCulture));
+
+    // The directory's two optional filters. The path is the server's to interpret, so it is sent verbatim as one escaped value;
+    // an empty one is left out like a null one (both select the root), and an unpaired surrogate, which escaping would send
+    // as U+FFFD, a different path, is refused first.
+    private static string DirectoryQuery(DateTimeOffset? versionAtTime, string? path)
+    {
+        List<string> parts = [];
+        if (versionAtTime is { } time)
+        {
+            parts.Add("version_at_time=" + VersionAtTimeValue(time));
+        }
+
+        if (!string.IsNullOrEmpty(path))
+        {
+            parts.Add("path=" + Uri.EscapeDataString(Utf8Text.RequireValid(path, nameof(path))));
+        }
+
+        return parts.Count == 0 ? string.Empty : "?" + string.Join('&', parts);
+    }
 
     private static void IfMatch(HttpRequestMessage request, string precedingVersionUid)
     {
@@ -668,6 +829,23 @@ public sealed class OpenEhrClient(
             _address.TemplateAdminBaseUri ?? throw new InvalidOperationException("Template replace and delete are tenant-qualified admin operations: create the address with OpenEhrServiceAddress.ForTenant."),
             escapedTemplateId,
             Json);
+
+    // The physical delete routes sit beside the openEHR base too. The reason is always sent, so the request never depends on
+    // the server's default, and an undefined value is refused here rather than sent as a number the server would answer 400.
+    private HttpRequestMessage AdminEhrRequest(string escapedPath, OpenEhrPurgeReason reason)
+    {
+        string name = reason switch
+        {
+            OpenEhrPurgeReason.GdprErasure => nameof(OpenEhrPurgeReason.GdprErasure),
+            OpenEhrPurgeReason.AdministrativeCorrection => nameof(OpenEhrPurgeReason.AdministrativeCorrection),
+            _ => throw new ArgumentOutOfRangeException(nameof(reason)),
+        };
+        return Request(
+            HttpMethod.Delete,
+            _address.AdminEhrBaseUri ?? throw new InvalidOperationException("Purging is a tenant-qualified admin operation: create the address with OpenEhrServiceAddress.ForTenant."),
+            escapedPath + "?reason=" + name,
+            Json);
+    }
 
     private static HttpRequestMessage Request(HttpMethod method, Uri baseUri, string relativePathAndQuery, string accept)
     {
