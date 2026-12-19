@@ -3,13 +3,15 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Aql.Ast;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Application;
 
 /// <summary>
 /// Why a request failed (C-API@1). The Api maps each case to an HTTP status, plus headers and the
-/// <c>{message, code, errors[]}</c> body. The hierarchy is closed: only the nested records derive from it. Messages name
+/// <c>{message, code, errors[]}</c> body (with an optional feature name for <see cref="AqlUnsupported"/>). The hierarchy
+/// is closed: only the nested records derive from it. Messages name
 /// the field and the rule that failed, never a value the client submitted.
 /// </summary>
 /// <remarks>
@@ -24,6 +26,7 @@ namespace Ignixa.OpenEhr.Application;
 /// <see cref="AlreadyExists"/>: 409 like the collisions the rows name. The requests that can return
 /// <see cref="NotSupported"/> are the AQL endpoints (ad-hoc and stored), the stored query definition endpoints, the item
 /// tag endpoints, the DIRECTORY endpoints, the template replacement and deletion (<c>ReplaceTemplateCommand</c>, <c>DeleteTemplateCommand</c>), the
+/// physical deletes (<c>PurgeEhrCommand</c>, <c>PurgeCompositionCommand</c>), the
 /// FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload), the FHIR
 /// failed-receipts listing (<c>ListFailedFhirReceiptsQuery</c>) and the FHIR sync job's run
 /// (<c>RunFhirSyncCommand</c>); the last two are not rows here (their outcomes are in the README's FHIR sync sections),
@@ -439,7 +442,8 @@ namespace Ignixa.OpenEhr.Application;
 /// 200 with the RESULT_SET (<c>AqlResultSet</c>). <see cref="Invalid"/>: 400, with one fixed sentence that never quotes
 /// the query, its parameters or the store's reason, for a negative <c>offset</c> or <c>fetch</c>; a query that is not
 /// valid AQL (named by the line and column of its first issue alone); an <c>ehr_id</c> given for a query whose FROM does
-/// not start with an EHR, or names an EHR id of its own; or a construct, value or result size the store cannot execute.
+/// not start with an EHR, or names an EHR id of its own. <see cref="AqlUnsupported"/>: 400 for a construct, value or
+/// result size the store cannot execute.
 /// <see cref="EhrNotFound"/> (an <c>ehr_id</c> given that is not an EHR of the tenant): 404. <see cref="NotSupported"/>
 /// (the store does not execute AQL at all, as the in-memory store): 501. <see cref="ServiceUnavailable"/> (the store
 /// refused to admit the query now; retry later): 503. The AQL guardrails
@@ -482,8 +486,8 @@ namespace Ignixa.OpenEhr.Application;
 /// port: 501, before the input is read; or, as for the ad-hoc query, it does not execute AQL at all: 501).
 /// <see cref="Invalid"/> (a name or a version that is not valid: 400; then every <see cref="Invalid"/> of the ad-hoc query
 /// above, since the stored text is run by the ad-hoc handler). <see cref="NotFound"/> (the tenant has no stored query with
-/// the name and a matching version): 404. <see cref="EhrNotFound"/> and <see cref="ServiceUnavailable"/> as for the
-/// ad-hoc query.
+/// the name and a matching version): 404. <see cref="EhrNotFound"/>, <see cref="ServiceUnavailable"/> and
+/// <see cref="AqlUnsupported"/> as for the ad-hoc query.
 /// </description>
 /// </item>
 /// <item>
@@ -518,7 +522,15 @@ namespace Ignixa.OpenEhr.Application;
 /// looked up in the requesting Patient's EHR first, and one not found there is the wrong-Patient refusal (422, as the
 /// other subject refusals). Only a contribution found there whose shape cannot be replayed is the 409, a conflict with
 /// what another writer stored, for which there is no server-error problem type; a replayable one whose composition's
-/// FEEDER_AUDIT subject names another Patient is again the 422.
+/// FEEDER_AUDIT subject names another Patient is again the 422. <see cref="AlreadyExists"/> also when a physical delete
+/// erased the FHIR source version, the source, or (for a new EHR) its Patient, so the store refuses it: 409 with
+/// <c>ContributionCommitter.SourcePurgedMessage</c>, "The FHIR source was physically deleted from this server and is not
+/// ingested again.", nothing written and never planned again. <see cref="NotFound"/> when a source without a version id
+/// was committed and its new composition physically deleted before it could be read back: 404 with "The committed
+/// composition was physically deleted before it could be read back." (committing it again would re-create the erased
+/// data). A server fault, with no problem type: when the tenant keeps tombstone digests under a retained key id the purge
+/// key provider no longer has, the store throws <c>PurgeKeyUnavailableException</c>, nothing written (fail closed, even
+/// when the source matches under another key id), which the Api answers 500.
 /// </description>
 /// </item>
 /// <item>
@@ -538,6 +550,19 @@ namespace Ignixa.OpenEhr.Application;
 /// 200 with the counts (<c>FhirConnectBootstrapView</c>), also when the tenant has no bootstrap folder.
 /// <see cref="NotSupported"/> (the FHIR integration does not serve the tenant): 501. <see cref="Invalid"/> (a bootstrap
 /// file or mapping is refused; the engine in place is kept): 400.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>DELETE /admin/ehr/{ehr_id}</c> (<c>PurgeEhrCommand</c>) and <c>DELETE /admin/ehr/{ehr_id}/composition/{versioned_object_uid}</c>
+/// (<c>PurgeCompositionCommand</c>), admin routes</term>
+/// <description>
+/// 204, also when an earlier physical delete already removed the target (<c>PurgeView.AlreadyPurged</c>).
+/// <see cref="NotSupported"/> (the unit of work is not an <c>IPhysicalDelete</c>, or the tenant has no purge key): 501,
+/// before the request is looked at or anything is read. <see cref="Invalid"/> (a <c>versioned_object_uid</c> that is not a
+/// hyphenated UUID, an actor that is not well formed, an undefined reason; each a fixed sentence): 400.
+/// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no composition with the uid): 404.
+/// <see cref="AlreadyExists"/> (a FHIR ingestion receipt for the target is pending, or the purge exceeds the server's
+/// synchronous bound; nothing changed): 409.
 /// </description>
 /// </item>
 /// </list>
@@ -562,7 +587,9 @@ public abstract record OpenEhrProblem
     /// versioned object exists, the EHR already has a directory, the tenant already has a template with the template id (or one stored compositions use,
     /// which cannot be replaced or deleted), a composition's template changed again while it was being committed, or a
     /// FHIR <c>$commit</c> was invalidated by concurrent commits on every attempt it is allowed or found a committed receipt
-    /// it cannot replay. HTTP 409 on every endpoint.
+    /// it cannot replay, or ingests a FHIR source a physical delete erased (the source, one of its versions, or a new
+    /// EHR's Patient), or a physical delete is refused while a FHIR ingestion receipt for its target is pending or because
+    /// it exceeds the server's synchronous bound. HTTP 409 on every endpoint.
     /// </summary>
     public sealed record AlreadyExists(string Message) : OpenEhrProblem;
 
@@ -642,7 +669,8 @@ public abstract record OpenEhrProblem
     /// item tag requests when the storage does not implement <c>IItemTagStore</c>; the DIRECTORY requests when the storage
     /// does not implement <c>IFolderStore</c> (its versioned object store, and for the writes its unit of work too); the template replacement and deletion
     /// when the template store does not implement <c>ITemplateLifecycle</c> or the unit of work does not declare
-    /// <c>IEnforcesTemplateRevisions</c>; and the FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload) when the FHIR
+    /// <c>IEnforcesTemplateRevisions</c>; the physical deletes when the unit of work does not implement <c>IPhysicalDelete</c>
+    /// or the tenant has no purge key; and the FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload) when the FHIR
     /// integration does not serve the tenant or the tenant has no FHIR Connect engine; FHIR <c>$commit</c> also when the
     /// storage does not enforce the commit preconditions it relies on (its unit of work does not declare
     /// <c>IEnforcesSubjectLinkIdentity</c>); the FHIR failed-receipts listing when the store does not implement
@@ -656,4 +684,14 @@ public abstract record OpenEhrProblem
     /// to admit another query; the same request may succeed later. HTTP 503 on every endpoint.
     /// </summary>
     public sealed record ServiceUnavailable(string Message) : OpenEhrProblem;
+
+    /// <summary>
+    /// The executor refused this query, not AQL execution as a whole. HTTP 400 with a fixed error and, when reported
+    /// by the executor, the unsupported <paramref name="Feature"/>. Never carries the executor's free-text reason.
+    /// </summary>
+    public sealed record AqlUnsupported(AqlFeature? Feature) : OpenEhrProblem
+    {
+        /// <summary>The caller-safe error detail, with or without a reported feature.</summary>
+        public const string Error = "The AQL query uses a construct, value or result size this server cannot execute.";
+    }
 }

@@ -22,10 +22,27 @@ public sealed class CommitResultTests
         kinds.Select(type => type.Name).OrderBy(name => name, StringComparer.Ordinal).ShouldBe(
         [
             "AlreadyDeleted", "AssociationConflict", "Committed", "ContributionAlreadyExists", "DirectoryAlreadyExists", "EhrAlreadyExists", "EhrNotFound",
-            "EhrNotModifiable", "KindMismatch", "NotLatest", "ReceiptAlreadyCommitted", "SubjectAlreadyLinked", "SubjectLinkMismatch",
+            "EhrNotModifiable", "KindMismatch", "NotLatest", "ReceiptAlreadyCommitted", "SourcePurged", "SubjectAlreadyLinked", "SubjectLinkMismatch",
             "TemplateChanged", "VersionConflict", "VersionedObjectAlreadyExists", "VersionedObjectNotFound",
         ]);
         kinds.ShouldAllBe(type => type.IsSealed);
+    }
+
+    [Fact]
+    public void GivenTwoSourcePurgedResults_WhenCompared_ThenTheyAreEqualExactlyWhenTheirSourcesAre()
+    {
+        var source = new Ingestion.SourceResourceKey("https://fhir.example/r4", "Observation", "obs-1");
+
+        new CommitResult.SourcePurged(source).ShouldBe(new CommitResult.SourcePurged(new Ingestion.SourceResourceKey("https://fhir.example/r4", "Observation", "obs-1")));
+        new CommitResult.SourcePurged(source).ShouldNotBe(new CommitResult.SourcePurged(new Ingestion.SourceResourceKey("https://fhir.example/r4", "Observation", "obs-2")));
+
+    }
+
+    [Fact]
+    public void GivenAPurgedSourceRefusal_WhenItsExceptionIsBuilt_ThenItsMessageIsFixedAndNamesNoSource()
+    {
+        new Purge.SourcePurgedException().Message.ShouldBe("The FHIR source was physically deleted from this server; nothing was recorded for it.");
+        new Purge.SourcePurgedException().ShouldBeAssignableTo<InvalidOperationException>();
     }
 
     [Fact]

@@ -21,7 +21,6 @@ public sealed class OpenEhrProblemResultsTests
         { new OpenEhrProblem.EhrNotFound(Guid.Parse("347a5490-55ee-4da9-b91a-9bba710f730e")), 404, "The EHR was not found." },
         { new OpenEhrProblem.NotFound("The tenant has no template with this template id."), 404, "The tenant has no template with this template id." },
         { new OpenEhrProblem.AlreadyExists("A template with this template id already exists in the tenant."), 409, "A template with this template id already exists in the tenant." },
-        { new OpenEhrProblem.NotModifiable(Guid.Parse("347a5490-55ee-4da9-b91a-9bba710f730e")), 409, "The EHR is not modifiable, so its compositions cannot be changed." },
         { new OpenEhrProblem.NotSupported("This server's storage does not execute AQL queries."), 501, "This server's storage does not execute AQL queries." },
     };
 
@@ -72,6 +71,7 @@ public sealed class OpenEhrProblemResultsTests
             new OpenEhrProblem.Unprocessable(["m"]),
             new OpenEhrProblem.NotSupported("m"),
             new OpenEhrProblem.ServiceUnavailable("m"),
+            new OpenEhrProblem.AqlUnsupported(Feature: null),
         ];
 
         samples.Select(sample => sample.GetType()).ShouldBe(kinds, ignoreOrder: true);
@@ -96,6 +96,23 @@ public sealed class OpenEhrProblemResultsTests
             result.ETag.ShouldBeNull();
             result.RetryAfterSeconds.ShouldBeNull();
         }
+    }
+
+    [Theory]
+    [InlineData(OpenEhrProblemContext.None, "The EHR is not modifiable, so its compositions cannot be changed.")]
+    [InlineData(OpenEhrProblemContext.IfMatchUpdate, "The EHR is not modifiable, so its compositions cannot be changed.")]
+    [InlineData(OpenEhrProblemContext.DirectoryChange | OpenEhrProblemContext.UnprocessableAsBadRequest, "The EHR is not modifiable, so its directory cannot be changed.")]
+    [InlineData(OpenEhrProblemContext.DirectoryChange | OpenEhrProblemContext.IfMatchUpdate, "The EHR is not modifiable, so its directory cannot be changed.")]
+    public void GivenANotModifiableProblem_WhenMappedForAWrite_Then409WithTheResourceSpecificMessage(OpenEhrProblemContext context, string message)
+    {
+        OpenEhrErrorResult result = OpenEhrProblemResults.ToResult(new OpenEhrProblem.NotModifiable(Guid.Empty), context);
+
+        result.StatusCode.ShouldBe(409);
+        result.Body.Code.ShouldBe(409);
+        result.Body.Message.ShouldBe(message);
+        result.Body.Errors.ShouldBeEmpty();
+        result.ETag.ShouldBeNull();
+        result.RetryAfterSeconds.ShouldBeNull();
     }
 
     [Fact]

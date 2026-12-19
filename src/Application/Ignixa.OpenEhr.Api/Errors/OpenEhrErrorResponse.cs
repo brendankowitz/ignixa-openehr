@@ -14,4 +14,10 @@ namespace Ignixa.OpenEhr.Api.Errors;
 public sealed record OpenEhrErrorResponse(
     [property: JsonPropertyName("message")] string Message,
     [property: JsonPropertyName("code")] int Code,
-    [property: JsonPropertyName("errors")] IReadOnlyList<OpenEhrErrorItem> Errors);
+    [property: JsonPropertyName("errors")] IReadOnlyList<OpenEhrErrorItem> Errors)
+{
+    /// <summary>The name of a reported AQL feature, omitted when none is known.</summary>
+    [JsonPropertyName("unsupportedFeature")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? UnsupportedFeature { get; internal init; }
+}

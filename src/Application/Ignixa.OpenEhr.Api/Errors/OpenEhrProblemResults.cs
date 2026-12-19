@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Text;
 using Ignixa.OpenEhr.Api.Headers;
 using Ignixa.OpenEhr.Application;
+using Ignixa.OpenEhr.Aql.Ast;
 using Microsoft.AspNetCore.Http;
 
 namespace Ignixa.OpenEhr.Api.Errors;
@@ -30,6 +31,7 @@ namespace Ignixa.OpenEhr.Api.Errors;
 /// <item><term>Unprocessable</term><description>422, or 400 for <see cref="OpenEhrProblemContext.UnprocessableAsBadRequest"/> (an endpoint whose ITS-REST response set lists no 422); either way the same fixed message and <c>errors[]</c> from the problem (bounded, see below).</description></item>
 /// <item><term>NotSupported</term><description>501, the handler's message.</description></item>
 /// <item><term>ServiceUnavailable</term><description>503, the handler's message, <c>Retry-After: 1</c>.</description></item>
+/// <item><term>AqlUnsupported</term><description>400, fixed message and error, optional defined <c>unsupportedFeature</c> name.</description></item>
 /// </list>
 /// The handlers' messages and errors never quote client values (the Application contract), so they are written as they
 /// are. Each error becomes a <c>DV_CODED_TEXT</c> in the <c>local</c> terminology whose code is the status. At most the
@@ -86,7 +88,11 @@ public static class OpenEhrProblemResults
             OpenEhrProblem.NotLatest notLatest when context.HasFlag(OpenEhrProblemContext.DirectDelete) =>
                 Error(StatusCodes.Status409Conflict, notLatest.Message, eTag: OpenEhrETag.Weak(notLatest.LatestVersionUid.ToString())),
             OpenEhrProblem.NotLatest notLatest => Error(StatusCodes.Status409Conflict, notLatest.Message),
-            OpenEhrProblem.NotModifiable => Error(StatusCodes.Status409Conflict, NotModifiableMessage),
+            OpenEhrProblem.NotModifiable => Error(
+                StatusCodes.Status409Conflict,
+                context.HasFlag(OpenEhrProblemContext.DirectoryChange)
+                    ? "The EHR is not modifiable, so its directory cannot be changed."
+                    : NotModifiableMessage),
             OpenEhrProblem.Invalid invalid => Error(StatusCodes.Status400BadRequest, InvalidMessage, invalid.Errors),
             OpenEhrProblem.Unprocessable unprocessable when context.HasFlag(OpenEhrProblemContext.UnprocessableAsBadRequest) =>
                 Error(StatusCodes.Status400BadRequest, UnprocessableMessage, unprocessable.Errors),
@@ -94,17 +100,24 @@ public static class OpenEhrProblemResults
             OpenEhrProblem.NotSupported notSupported => Error(StatusCodes.Status501NotImplemented, notSupported.Message),
             OpenEhrProblem.ServiceUnavailable unavailable =>
                 Error(StatusCodes.Status503ServiceUnavailable, unavailable.Message, retryAfterSeconds: RetryAfterSeconds),
+            OpenEhrProblem.AqlUnsupported unsupported => Error(
+                StatusCodes.Status400BadRequest, InvalidMessage, [OpenEhrProblem.AqlUnsupported.Error], unsupportedFeature: unsupported.Feature),
             _ => throw new ArgumentOutOfRangeException(nameof(problem), problem.GetType().Name, "The Api does not map this kind of problem."),
         };
     }
 
     private static OpenEhrErrorResult Error(
-        int status, string message, IReadOnlyList<string>? errors = null, string? eTag = null, int? retryAfterSeconds = null)
+        int status, string message, IReadOnlyList<string>? errors = null, string? eTag = null, int? retryAfterSeconds = null,
+        AqlFeature? unsupportedFeature = null)
     {
         string code = status.ToString(CultureInfo.InvariantCulture);
         OpenEhrErrorItem[] items = errors is null ? [] : Items(errors, code);
 
-        return new OpenEhrErrorResult(new OpenEhrErrorResponse(message, status, items), eTag, retryAfterSeconds);
+        var body = new OpenEhrErrorResponse(message, status, items)
+        {
+            UnsupportedFeature = unsupportedFeature is { } feature ? Enum.GetName(feature) : null,
+        };
+        return new OpenEhrErrorResult(body, eTag, retryAfterSeconds);
     }
 
     private static OpenEhrErrorItem[] Items(IReadOnlyList<string> errors, string code)

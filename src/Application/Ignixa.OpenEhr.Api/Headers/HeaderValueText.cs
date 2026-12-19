@@ -19,6 +19,17 @@ internal static class HeaderValueText
     /// </summary>
     public static List<string>? Split(string text, char separator)
     {
+        List<string> parts = SplitComplete(text, separator, out bool complete);
+        return complete ? parts : null;
+    }
+
+    /// <summary>
+    /// Splits on separators outside quoted strings, keeping complete parts before an unterminated quoted tail.
+    /// </summary>
+    public static List<string> SplitComplete(string text, char separator) => SplitComplete(text, separator, out _);
+
+    private static List<string> SplitComplete(string text, char separator, out bool complete)
+    {
         List<string> parts = [];
         int start = 0;
         bool quoted = false;
@@ -40,12 +51,11 @@ internal static class HeaderValueText
             }
         }
 
-        if (quoted)
+        complete = !quoted;
+        if (complete)
         {
-            return null;
+            parts.Add(text[start..]);
         }
-
-        parts.Add(text[start..]);
 
         return parts;
     }

@@ -45,17 +45,24 @@ public sealed class OpenEhrApiException : Exception
     /// <summary>The body's coded <c>errors</c> and plain <c>validationErrors</c>, in order.</summary>
     public IReadOnlyList<OpenEhrErrorDetail> Errors { get; private init; } = [];
 
+    /// <summary>
+    /// The name of the unsupported AQL feature an openEHR error body reports in its top-level <c>unsupportedFeature</c> string, or
+    /// null when it has none or the value is not a string. Like the other details it is not part of <see cref="Exception.Message"/>.
+    /// </summary>
+    public string? UnsupportedFeature { get; private init; }
+
     /// <summary>The unwrapped ETag of the error response: on 412 Precondition Failed, the current version uid.</summary>
     public string? ETag { get; }
 
     internal static OpenEhrApiException Rejected(HttpMethod method, OpenEhrResponse metadata, byte[] body)
     {
-        ReadErrorBody(body, out string? message, out int? code, out IReadOnlyList<OpenEhrErrorDetail> errors);
+        ReadErrorBody(body, out string? message, out int? code, out IReadOnlyList<OpenEhrErrorDetail> errors, out string? unsupportedFeature);
         return new OpenEhrApiException(Describe("rejected the", method, metadata.StatusCode, "."), OpenEhrFailureReason.Rejected, metadata)
         {
             ServerMessage = message,
             Code = code,
             Errors = errors,
+            UnsupportedFeature = unsupportedFeature,
         };
     }
 
@@ -75,11 +82,12 @@ public sealed class OpenEhrApiException : Exception
 
     // Error bodies are best effort: a proxy's HTML page, a non-openEHR JSON shape or a string that is not valid Unicode
     // yields no details, not a new failure. Details are all or nothing, so a malformed body never shows a partial picture.
-    private static void ReadErrorBody(byte[] body, out string? message, out int? code, out IReadOnlyList<OpenEhrErrorDetail> errors)
+    private static void ReadErrorBody(byte[] body, out string? message, out int? code, out IReadOnlyList<OpenEhrErrorDetail> errors, out string? unsupportedFeature)
     {
         message = null;
         code = null;
         errors = [];
+        unsupportedFeature = null;
         if (body.Length == 0)
         {
             return;
@@ -129,9 +137,16 @@ public sealed class OpenEhrApiException : Exception
                 }
             }
 
+            string? readFeature = null;
+            if (root.TryGetProperty("unsupportedFeature", out JsonElement feature) && feature.ValueKind == JsonValueKind.String)
+            {
+                readFeature = RestJson.StringValue(feature);
+            }
+
             message = readMessage;
             code = readCode;
             errors = details;
+            unsupportedFeature = readFeature;
         }
         catch (JsonException)
         {

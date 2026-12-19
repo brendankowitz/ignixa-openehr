@@ -1,0 +1,77 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Sdt.Formats.Fields;
+
+namespace Ignixa.OpenEhr.Sdt.Formats.Values;
+
+/// <summary>
+/// The call-local scope the value descriptors read and write in: the operation's budget, the language whose labels
+/// an omitted display is derived from, and the warnings a read produced (for the caller to coalesce). Not thread-safe;
+/// it lives for one operation.
+/// </summary>
+/// <param name="ledger">The operation's budget.</param>
+/// <param name="language">
+/// The language of the derived labels, an ISO 639-1 code; <see langword="null"/> for the template's default language.
+/// </param>
+internal sealed class SdtValueScope(SdtLedger ledger, string? language = null)
+{
+    private readonly List<SdtIssue> _warnings = [];
+    private readonly Dictionary<object, object> _indexes = new(ReferenceEqualityComparer.Instance);
+
+    public SdtLedger Ledger { get; } = ledger;
+
+    public string? Language { get; } = language;
+
+    public SdtFormatOptions Options => Ledger.Options;
+
+    /// <summary>
+    /// Gets the namespace and scheme <c>ctx/id_namespace</c> and <c>ctx/id_scheme</c> supply to an external reference
+    /// read with an id but without its own; empty on write, which never relies on context.
+    /// </summary>
+    public SdtReferenceDefaults References { get; init; } = SdtReferenceDefaults.None;
+
+    /// <summary>
+    /// Gets the caller's terminology rows, indexed and charged on first use; a scope of an operation that already has an
+    /// index (<c>SdtContextPlan.Terminology</c>) must be given it, so the rows are indexed once per operation.
+    /// </summary>
+    public SdtTerminologyIndex Terminology { get; init; } = new(ledger);
+
+    /// <summary>Gets the warnings of the reads so far, in order.</summary>
+    public IReadOnlyList<SdtIssue> Warnings => _warnings;
+
+    /// <summary>Records a warning with the fixed <paramref name="message"/> of <paramref name="code"/>.</summary>
+    public void Warn(string code, string message, string path, int? ordinal)
+    {
+        Ledger.ChargeWork(1, ordinal);
+        _warnings.Add(new SdtIssue(path, code, message, SdtIssueSeverity.Warning, FieldOrdinal: ordinal));
+    }
+
+    /// <summary>
+    /// Returns <paramref name="items"/> of the template object <paramref name="owner"/> (a coded input, an ordinal
+    /// constraint) keyed by <paramref name="key"/>, indexed once per call and charged once, so a term lookup per value is
+    /// not a scan of the list; a key that two items share maps to <see langword="null"/>, as it identifies neither.
+    /// </summary>
+    public IReadOnlyDictionary<string, T?> Index<T>(object owner, IReadOnlyList<T> items, Func<T, string> key)
+        where T : class
+    {
+        Ledger.ChargeWork(1);
+        if (_indexes.TryGetValue(owner, out object? cached))
+        {
+            return (IReadOnlyDictionary<string, T?>)cached;
+        }
+
+        Ledger.ChargeWork(items.Count);
+        var index = new Dictionary<string, T?>(items.Count, StringComparer.Ordinal);
+        foreach (T item in items)
+        {
+            string itemKey = key(item);
+            index[itemKey] = index.ContainsKey(itemKey) ? null : item;
+        }
+
+        _indexes.Add(owner, index);
+        return index;
+    }
+}

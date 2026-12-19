@@ -31,8 +31,6 @@ public sealed class ExecuteAqlQueryHandler(
     private const string QueryNotValid = "The AQL query is not valid.";
     private const string EhrIdNotApplicable =
         "ehr_id applies only to a query whose FROM starts with an EHR that names no EHR id.";
-    private const string QueryNotExecutable =
-        "The AQL query uses a construct, value or result size this server cannot execute.";
     private const string StoreExecutesNoAql = "This server's storage does not execute AQL queries.";
     private const string StoreBusy = "The server cannot run the query now; retry later.";
 
@@ -86,7 +84,7 @@ public sealed class ExecuteAqlQueryHandler(
             AqlExecutionResult.NotSupported { Scope: AqlNotSupportedScope.Store } =>
                 new OpenEhrProblem.NotSupported(StoreExecutesNoAql),
             AqlExecutionResult.NotSupported { Scope: AqlNotSupportedScope.Query } =>
-                new OpenEhrProblem.Invalid([QueryNotExecutable]),
+                new OpenEhrProblem.AqlUnsupported(Feature: null),
             AqlExecutionResult.NotSupported notSupported => throw new InvalidOperationException(
                 $"The AQL executor returned an undefined NotSupported scope ({(int)notSupported.Scope})."),
             AqlExecutionResult.Busy => new OpenEhrProblem.ServiceUnavailable(StoreBusy),

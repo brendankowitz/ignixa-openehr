@@ -13,7 +13,8 @@ internal sealed record RecordedRequest(
     string Method,
     string Uri,
     IReadOnlyDictionary<string, string> Headers,
-    string? Body)
+    string? Body,
+    byte[]? BodyBytes = null)
 {
     /// <summary>The value of a request or content header, or <c>null</c> when it was not sent.</summary>
     public string? Header(string name) => Headers.TryGetValue(name, out string? value) ? value : null;

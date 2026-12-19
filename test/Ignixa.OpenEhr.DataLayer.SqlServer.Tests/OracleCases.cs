@@ -30,7 +30,6 @@ internal static class OracleCases
     [
         .. Refused(),
         .. Compared(),
-        .. Derived(),
         .. KnownDifferences(),
         .. NotSupported(),
     ];
@@ -159,6 +158,7 @@ internal static class OracleCases
         OracleCase.Compare("ehr-time-created-order", instants: [1]),
         OracleCase.Compare("limit-subjects"),
         OracleCase.Compare("select-date-literals"),
+        OracleCase.Compare("select-negative-literals"),
         OracleCase.Compare("select-null-literals"),
         OracleCase.Compare("select-null-only"),
         OracleCase.Compare("version-ehr-status"),
@@ -252,16 +252,6 @@ internal static class OracleCases
         OracleCase.Compare("where-integer-ordinal-distinct"),
     ];
 
-    // A shared result that the capture reaches through syntax Ignixa does not support. The test also asserts the capture's
-    // own query is refused, so a derivation cannot silently outlive the gap.
-    private static OracleCase[] Derived() =>
-    [
-        OracleCase.Derived(
-            "select-negative-literals",
-            "The parser refuses exponent notation, so 1.5E2 is written out as 150.0; the query is otherwise the capture's.",
-            "SELECT -1, -2.5, 150.0 FROM EHR e WHERE e/ehr_status/subject/external_ref/id/value = '11111111-1111-1111-1111-111111111111'"),
-    ];
-
     private static OracleCase[] KnownDifferences() =>
     [
         OracleCase.KnownDifference(
@@ -314,7 +304,7 @@ internal static class OracleCases
         OracleCase.NotSupported("contains-event-type", "EVENT is abstract; Ignixa requires a concrete RM type.", AbstractType),
 
         // Syntax and values the AQL parser or compiler deliberately refuses rather than approximates.
-        OracleCase.NotSupported("limit-zero", "LIMIT 0 is refused by the parser (a limit is at least 1); EHRbase answers an empty result.", "LIMIT takes an integer of at least 1"),
+        OracleCase.NotSupported("limit-zero", "AQL 1.1 section 3.13.6.1 requires a row count of at least 1; EHRbase accepts LIMIT 0 and answers an empty result.", "LIMIT takes an integer of at least 1"),
         OracleCase.NotSupported("comp-archetype-predicate-name", "A FROM class predicate with a name constraint is refused by the parser.", "A FROM class supports only an archetype id or parameter predicate"),
         OracleCase.NotSupported("contains-element-node", "A CONTAINS class predicate on a node id alone is refused by the parser.", "A FROM class supports only an archetype id or parameter predicate"),
         OracleCase.NotSupported("contains-instruction", "ORDER BY over DV_DURATION is refused: a relative value has no chronological order to apply exactly.", "ORDER BY and MIN/MAX over DV_DATE, DV_TIME and DV_DURATION values are not supported"),

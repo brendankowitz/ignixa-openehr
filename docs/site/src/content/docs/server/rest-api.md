@@ -29,6 +29,7 @@ This is the v0.1 CORE endpoint set from ADR 2612, decision 5. Paths are relative
 | Template (ADL 1.4) | `POST /definition/template/adl1.4` (OPT XML) | Implemented |
 | Template (ADL 1.4) | `GET /definition/template/adl1.4` (list) | Implemented |
 | Template (ADL 1.4) | `GET /definition/template/adl1.4/{template_id}` (OPT XML) | Implemented |
+| Stored query definition | `GET /definition/query[/{pattern}]`, `GET /definition/query/{name}/{version}`, `PUT /definition/query/{name}[/{version}]` | Implemented; independent of the AQL execution switch |
 | EHR | `POST /ehr` | Implemented |
 | EHR | `PUT /ehr/{ehr_id}` (create with a given id) | Implemented |
 | EHR | `GET /ehr/{ehr_id}` | Implemented |
@@ -43,14 +44,23 @@ This is the v0.1 CORE endpoint set from ADR 2612, decision 5. Paths are relative
 | COMPOSITION | `DELETE /ehr/{ehr_id}/composition/{preceding_version_uid}` | Implemented |
 | COMPOSITION | `GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}`, `.../revision_history`, `.../version[?version_at_time=]`, `.../version/{version_uid}` | Implemented |
 | CONTRIBUTION | `POST /ehr/{ehr_id}/contribution` | Implemented |
+| DIRECTORY | `POST`, `PUT`, `DELETE /ehr/{ehr_id}/directory`; `GET /ehr/{ehr_id}/directory` (latest or `version_at_time`) or `GET /ehr/{ehr_id}/directory/{version_uid}`; either GET accepts `path` | In-memory only for now; 501 without directory storage. SQL Server directory support is planned. Repeating DELETE with the current deletion version returns 400. |
 | CONTRIBUTION | `GET /ehr/{ehr_id}/contribution/{contribution_uid}` | Implemented |
 | Query | `GET /query/aql` and `POST /query/aql` (ad-hoc AQL) | Implemented; off by default (see [AQL queries](#aql-queries)) |
+| Query | `GET /query/{name}[/{version}]` and `POST /query/{name}[/{version}]` (stored AQL) | Implemented; off by default (see [AQL queries](#aql-queries)) |
 
-Deferred beyond v0.1: canonical XML, FLAT and STRUCTURED formats, web templates, DIRECTORY, tags, stored queries, openEHR
-REST admin endpoints and the demographic API.
+Experimental standalone item tags use JSON and return 501 if the storage provider does not support item tags:
+
+- `GET /ehr/{ehr_id}/tags` lists tags across targets in the EHR.
+- `GET` and `PUT /ehr/{ehr_id}/{target}/{uid_based_id}/tags` list or replace the tag list for a `composition` or `ehr_status` target.
+- `DELETE /ehr/{ehr_id}/{target}/{uid_based_id}/tags/{key}` removes tags with that key from the target.
+
+Deferred beyond v0.1: FLAT and STRUCTURED formats, web templates, physical delete and the demographic API.
 
 The [`Ignixa.OpenEhr.Client`](/ignixa-openehr/core-sdk/client/) library implements the client side of the openEHR REST
-endpoints above: system options, templates, EHR, EHR_STATUS, compositions, contributions and ad-hoc AQL.
+endpoints above: system options, templates (and the tenant-admin template replace and delete), EHR, EHR_STATUS,
+compositions, contributions, item tags, ad-hoc AQL and stored queries. It sends and reads canonical JSON, or canonical
+XML on request.
 
 The FHIR Connect operations and the FHIR sync job's admin route are not part of the openEHR REST API and are mapped
 outside its base routes, tenant-qualified only:
@@ -59,6 +69,7 @@ outside its base routes, tenant-qualified only:
 | --- | --- |
 | `POST /tenant/{tenantId}/fhir-connect/$toopenehr`, `$commit` and `$tofhir`, and the admin `POST /tenant/{tenantId}/admin/fhir-connect/$reload` | Implemented; see [Operations](/ignixa-openehr/fhir-integration/operations/#endpoints) |
 | The admin `GET /tenant/{tenantId}/admin/fhir-sync/failed-receipts` | Implemented; see [Failed receipts](/ignixa-openehr/fhir-integration/operations/#failed-receipts) |
+| Admin `PUT` and `DELETE /tenant/{tenantId}/admin/definition/template/adl1.4/{template_id}` | Replace (OPT XML) or delete an unreferenced template. Requires tenant and admin authorization; returns 501 if storage does not support safe template lifecycle operations. |
 
 ## `OPTIONS /` (system information)
 
@@ -90,9 +101,12 @@ Templates are provisioned per tenant as OPT 1.4 XML and parsed with
 
 - **Upload** (`POST`, `application/xml`) answers 201 with a `Location` and no `ETag`. The body follows `Prefer`: none
   (`return=minimal`, the default), `{"template_id": "..."}` (`return=identifier`) or the OPT (`return=representation`).
-  It is 400 for a body that is not a valid OPT or cannot be decoded, 409 when the template id is taken, 413 over
-  `OpenEhr:Api:MaxTemplateUploadBytes`, and 415 for another content type. A stored template is never replaced or
-  removed.
+  It is 400 for a body that is not a valid OPT or cannot be decoded, 413 over `OpenEhr:Api:MaxTemplateUploadBytes`,
+  and 415 for another content type. With the default `OpenEhr:Application:TemplateUpload:Reupload` policy
+  (`ReplaceUnreferenced`), re-uploading identical OPT text returns 201 without changing the stored template; different
+  text replaces an unreferenced, unprotected template when storage supports replacement. A conflicting re-upload
+  returns 409, including when a different OPT cannot replace the stored template or `Reject` disallows any re-upload.
+  Use the tenant-admin routes above for explicit replacement or deletion.
 - **Encoding.** An upload is decoded strictly (byte order mark, then the `charset` of `Content-Type`, then the XML
   declaration, then UTF-8) and stored exactly. A read serves it in the encoding its XML declaration names, so the
   declaration, the `charset` and the bytes agree.
@@ -104,8 +118,10 @@ Templates are provisioned per tenant as OPT 1.4 XML and parsed with
 
 ## EHR API
 
-The EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION endpoints exchange canonical JSON only: an `Accept` without JSON is
-406 and another request content type is 415. `DELETE` does not check `Accept`, because its 204 has no body.
+Supported EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION routes negotiate canonical JSON or canonical XML. `Content-Type`
+selects the format of a request body; `Accept` selects the response representation where both formats are available,
+with JSON as the default. Unsupported request media types are 415 and unacceptable response media types are 406.
+`DELETE` does not check `Accept`, because its 204 has no body.
 
 - **Route identifiers.** `ehr_id`, a versioned object uid and a `contribution_uid` must be a canonical hyphenated UUID
   (8-4-4-4-12 hexadecimal digits, nothing around it); a version uid must be an `OBJECT_VERSION_ID`. Anything else is
@@ -262,7 +278,8 @@ A `200` is `application/json; charset=utf-8`:
  "q":"SELECT e/ehr_id/value AS id FROM EHR e","columns":[{"name":"id","path":"/ehr_id/value"}],"rows":[["a"],["b"]]}
 ```
 
-- `fetch` and `offset` appear only when the request gave them; `resultsize` is the number of rows returned.
+- `fetch` appears when the request supplied it or the server applied `DefaultFetch`. `offset` appears only when the
+  request supplied it. `resultsize` is the number of rows returned.
 - `_href` is written for `GET` only: the request's path and query string under the base route it used. Like `q`, it
   echoes the request to the caller who sent it.
 - `_schema_version` is `1.1.0`. `_executed_aql` and `name` are not written.
@@ -325,7 +342,8 @@ The [Api reference](/ignixa-openehr/reference/api/#sql-workload-isolation) has a
   the response. The admission limits cover running the query only, so many slow readers can each hold a multiple of
   `MaxResultBytes`. Keep `MaxResultBytes` modest and bound connections at the server or a reverse proxy.
 - The query `200` carries no `ETag`: results are not cached or addressable.
-- Stored queries are not supported; only ad-hoc queries run.
+- Stored query definitions are available under `/definition/query`. Stored execution routes under `/query` are mapped
+  when AQL is enabled, but no shipped storage provider supports both stored definitions and AQL execution.
 
 ## Content negotiation
 
@@ -353,13 +371,13 @@ gives the reasons.
 
 | Area | Deviation |
 | --- | --- |
-| Representations | Only canonical JSON on the EHR API. Canonical XML, `application/openehr.wt.flat+json` and `application/openehr.wt.structured+json` are 406 for `Accept` and 415 for a request body. |
+| Representations | Supported RM routes negotiate canonical JSON or XML. The simplified FLAT and STRUCTURED media types are not supported: 406 if `Accept` has no supported alternative, and 415 for an unsupported request body media type. |
 | Template list | The optional `template_id`, `concept`, `version`, `offset` and `fetch` parameters are ignored, and every stored template is returned, not only the latest version of each. |
 | EHR resource | `ehr_access` is omitted: the server has no EHR_ACCESS. |
 | EHR resource `ehr_status` | Opt-in `Api:Compatibility:EmbedEhrStatusInEhr`: off by default; it embeds the current EHR_STATUS where the spec has an OBJECT_REF, for the openEHR CNF conformance (Robot) suite. Spec clients leave it off. |
 | `openehr-audit-details` | `committer.external_ref.id` must be a `HIER_OBJECT_ID`; any other `OBJECT_ID` subtype is 400. |
 | Malformed identifiers | A malformed `ehr_id`, versioned object uid, version uid or `contribution_uid` is 400, also on reads whose spec lists only 200 and 404. |
-| Tags and directory | `openehr-item-tag` and `openehr-version-item-tag` are ignored; `/tags` and `/directory` are not mapped. |
+| Tags | RM reads and writes ignore `openehr-item-tag` and `openehr-version-item-tag`; use the standalone `/tags` routes instead. |
 | Contributions | `signature` and non-empty `attestations` are 400. Only on a version whose `_type` is `ORIGINAL_VERSION`, its `uid` and `contribution` are accepted: they must be a well-formed `OBJECT_VERSION_ID` and `OBJECT_REF` (else 400), and are then ignored, since the server assigns both and never stores or echoes the client's values. Elsewhere they are 400, as unknown attributes. The ORIGINAL_VERSION-only `other_input_version_uids` is 400. A version without `change_type` is 400; other missing required audit fields take the defaults. |
 | EHR_STATUS update | A new status whose `subject` another EHR of the tenant already has is 409 (`The EHR_STATUS subject already has an EHR.`, no `ETag`, nothing committed), although the spec's `ehr_status_update` lists only 200, 204, 400, 404 and 412. |
 | Deleted versions | A deleted ORIGINAL_VERSION omits `data`, which the spec's schema lists as required. |

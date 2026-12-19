@@ -23,8 +23,8 @@ namespace Ignixa.OpenEhr.Domain;
 /// its history (an older version of a composition since updated to another template, and the versions before the
 /// deletion of a logically deleted composition, included), names its template id, ordinally, as
 /// <c>archetype_details.template_id</c>. The store reads the id from its own snapshot of each version as it stored it,
-/// never from the writer's objects. Versions are never removed today, so a referenced template stays referenced: only a
-/// physical delete of the compositions (a later capability) frees it. Referenced is checked in the same lock or
+/// never from the writer's objects. Only a physical delete (<see cref="IPhysicalDelete"/>) removes versions, so a
+/// referenced template stays referenced until every COMPOSITION version naming it is physically deleted. Referenced is checked in the same lock or
 /// transaction as the replacement or deletion, and that lock or transaction must also be serialised with
 /// <see cref="IOpenEhrUnitOfWork.CommitAsync"/> for the tenant and template (see <see cref="IEnforcesTemplateRevisions"/>),
 /// so a commit that stores a composition naming the template is either seen by the check or sees the change.

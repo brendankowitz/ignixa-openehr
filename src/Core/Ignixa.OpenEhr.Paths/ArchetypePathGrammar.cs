@@ -39,10 +39,10 @@ namespace Ignixa.OpenEhr.Paths;
 internal sealed class ArchetypePathGrammar
 {
     private static readonly ArchetypePathTokenizer Tokenizer = new();
-    private static readonly TokenListParser<K, Lexeme>[] Terminals = [.. Enum.GetValues<K>().Select(kind => Match.EqualTo(kind))];
+    private static readonly ImmutableArray<TokenListParser<K, Lexeme>> Terminals = [.. Enum.GetValues<K>().Select(kind => Match.EqualTo(kind))];
+    private static readonly ArchetypePathGrammar Grammar = new();
 
-    private readonly string _text;
-    private readonly TokenListParser<K, ArchetypePath> _path;
+    private readonly TokenListParser<K, ParsedPath> _path;
     private readonly TokenListParser<K, ArchetypePathPredicate> _firstTerm;
     private readonly TokenListParser<K, ArchetypePathPredicate> _laterTerm;
     private readonly TokenListParser<K, ArchetypePathPredicate> _commaName;
@@ -51,9 +51,8 @@ internal sealed class ArchetypePathGrammar
     private readonly TokenListParser<K, GroupStep> _afterNodeId;
     private readonly TokenListParser<K, GroupStep> _afterName;
 
-    private ArchetypePathGrammar(string text)
+    private ArchetypePathGrammar()
     {
-        _text = text;
         _nameValueTail = Equal().IgnoreThen(QuotedLiteral("Expected a quoted name after '='."));
         _firstTerm = Term(first: true);
         _laterTerm = Term(first: false);
@@ -67,7 +66,7 @@ internal sealed class ArchetypePathGrammar
         _path =
             from isAbsolute in Terminal(K.Slash).Value(true).OptionalOrDefault(false)
             from segments in segment.AtLeastOnceDelimitedBy(Terminal(K.Slash))
-            select new ArchetypePath(_text, isAbsolute, [.. segments]);
+            select new ParsedPath(isAbsolute, [.. segments]);
     }
 
     private enum GroupStep
@@ -80,7 +79,7 @@ internal sealed class ArchetypePathGrammar
     /// <summary>
     /// Parses <paramref name="text"/>, checking its length first, before any syntax. Every
     /// malformed-input outcome is a single issue; a successful path's <see cref="ArchetypePath.Text"/> is
-    /// <paramref name="text"/> itself. Thread-safe: each call builds its own grammar.
+    /// <paramref name="text"/> itself. The shared grammar captures no per-call source or parse state.
     /// </summary>
     /// <exception cref="InvalidOperationException">
     /// A production failed without a path issue, which only a defect in this grammar can cause. The message is fixed
@@ -106,23 +105,24 @@ internal sealed class ArchetypePathGrammar
             return new ArchetypePathParseResult(new ArchetypePath(text, isAbsolute: true, []), []);
         }
 
-        var grammar = new ArchetypePathGrammar(text);
         try
         {
-            var result = Committed(grammar._path, Tokenizer.Tokenize(text));
+            var result = Committed(Grammar._path, Tokenizer.Tokenize(text));
             if (!result.Remainder.IsAtEnd)
             {
                 // Only a separator can follow a segment: its groups and a parent step's '[' are read by the segment.
                 var extra = Current(result.Remainder);
-                throw grammar.Abort(
-                    ArchetypePathIssueKind.Syntax, $"Expected '/' or '[' but found '{grammar.FirstChar(extra)}'.", Unit(extra));
+                throw Abort(
+                    ArchetypePathIssueKind.Syntax, $"Expected '/' or '[' but found '{FirstChar(extra)}'.", Unit(extra));
             }
 
-            return new ArchetypePathParseResult(result.Value, []);
+            return new ArchetypePathParseResult(new ArchetypePath(text, result.Value.IsAbsolute, result.Value.Segments), []);
         }
         catch (PathAbortedException aborted)
         {
-            return Failure(aborted.Issue);
+            // The token stream does not include whitespace skipped at the end of a predicate.
+            var span = aborted.Span ?? new ArchetypePathSpan(text.Length - aborted.EndLength, aborted.EndLength);
+            return Failure(Issue(aborted.Kind, aborted.Diagnostic, span));
         }
     }
 
@@ -131,8 +131,8 @@ internal sealed class ArchetypePathGrammar
     private static ArchetypePathIssue Issue(ArchetypePathIssueKind kind, DiagnosticText message, ArchetypePathSpan span) =>
         new(kind, DiagnosticBudget.Single(message), span);
 
-    private PathAbortedException Abort(ArchetypePathIssueKind kind, DiagnosticText message, ArchetypePathSpan span) =>
-        new(Issue(kind, message, span));
+    private static PathAbortedException Abort(ArchetypePathIssueKind kind, DiagnosticText message, ArchetypePathSpan? span) =>
+        new(kind, message, span);
 
     private static TokenListParser<K, Lexeme> Terminal(K kind) => Terminals[(int)kind];
 
@@ -158,14 +158,14 @@ internal sealed class ArchetypePathGrammar
     // The legacy one-code-unit report at a token's first character.
     private static ArchetypePathSpan Unit(Lexeme token) => new(token.Position.Absolute, 1);
 
-    private char FirstChar(Lexeme token) => _text[token.Position.Absolute];
+    private static char FirstChar(Lexeme token) => token.Span.Source![token.Position.Absolute];
 
-    private ReadOnlyMemory<char> Excerpt(Lexeme token) => _text.AsMemory(token.Position.Absolute, token.Span.Length);
+    private static ReadOnlyMemory<char> Excerpt(Lexeme token) =>
+        token.Span.Source.AsMemory(token.Position.Absolute, token.Span.Length);
 
-    // Where a word is reported: the word itself, one code unit of anything else, or nothing at the end.
-    private ArchetypePathSpan TokenAt(Lexeme token) => !token.HasValue
-        ? new ArchetypePathSpan(_text.Length, 0)
-        : token.Kind == K.Word ? SpanOf(token) : Unit(token);
+    // At EOF there is no token span; Parse resolves the offset using the full source.
+    private static ArchetypePathSpan? TokenAt(Lexeme token) =>
+        !token.HasValue ? null : token.Kind == K.Word ? SpanOf(token) : Unit(token);
 
     private TokenListParser<K, ArchetypePathSegment> Segment()
     {
@@ -175,7 +175,7 @@ internal sealed class ArchetypePathGrammar
             if (input.IsAtEnd)
             {
                 // Only a separator ends the tokens before a segment, and in path mode it is the text's last code unit.
-                throw Abort(ArchetypePathIssueKind.Syntax, "A path cannot end with '/'.", new ArchetypePathSpan(_text.Length - 1, 1));
+                throw new PathAbortedException(ArchetypePathIssueKind.Syntax, "A path cannot end with '/'.", span: null, endLength: 1);
             }
 
             var token = Current(input);
@@ -191,7 +191,7 @@ internal sealed class ArchetypePathGrammar
         });
     }
 
-    private TokenListParser<K, ArchetypePathSegment> Parent(Lexeme dots, TokenList<K> input)
+    private static TokenListParser<K, ArchetypePathSegment> Parent(Lexeme dots, TokenList<K> input)
     {
         var next = Current(input.ConsumeToken().Remainder);
         return next.HasValue && next.Kind == K.LeftBracket
@@ -242,7 +242,7 @@ internal sealed class ArchetypePathGrammar
         return TokenListParserResult.Value(segment, input, remaining);
     };
 
-    private void InsideGroup(TokenList<K> input, Lexeme open)
+    private static void InsideGroup(TokenList<K> input, Lexeme open)
     {
         if (input.IsAtEnd)
         {
@@ -260,7 +260,7 @@ internal sealed class ArchetypePathGrammar
 
     // After a term: ']' closes the group, ',' adds a shorthand name to a node id, and 'and' starts the next term.
     // A position admits only ']', and that is checked before anything else.
-    private TokenListParser<K, GroupStep> Separator(bool afterPosition, bool nameMayFollow) => Decide(input =>
+    private static TokenListParser<K, GroupStep> Separator(bool afterPosition, bool nameMayFollow) => Decide(input =>
     {
         var token = Current(input);
         if (afterPosition && token.Kind != K.RightBracket)
@@ -304,7 +304,7 @@ internal sealed class ArchetypePathGrammar
     private TokenListParser<K, ArchetypePathPredicate> WordTerm(Lexeme word, bool first)
     {
         var span = SpanOf(word);
-        var text = _text.AsSpan(span.Start, span.Length);
+        var text = word.Span.Source.AsSpan(span.Start, span.Length);
         if (IsAsciiDigits(text))
         {
             if (!first)
@@ -348,7 +348,7 @@ internal sealed class ArchetypePathGrammar
     }
 
     // The '=' after name/value; the end of the text is reported there, not as a missing ']'.
-    private TokenListParser<K, Lexeme> Equal() => Decide(input =>
+    private static TokenListParser<K, Lexeme> Equal() => Decide(input =>
     {
         var token = Current(input);
         if (token.HasValue && token.Kind == K.Operator)
@@ -362,7 +362,7 @@ internal sealed class ArchetypePathGrammar
     });
 
     // A quoted string where one is expected: the only place a malformed one is reported.
-    private TokenListParser<K, Literal> QuotedLiteral(string expected) => Decide(input =>
+    private static TokenListParser<K, Literal> QuotedLiteral(string expected) => Decide(input =>
     {
         var token = Current(input);
         if (token.HasValue && token.Kind == K.Quoted)
@@ -375,7 +375,7 @@ internal sealed class ArchetypePathGrammar
             : Abort(ArchetypePathIssueKind.Syntax, DiagnosticText.FromProse(expected), TokenAt(token));
     });
 
-    private PathAbortedException QuoteAbort(Lexeme token)
+    private static PathAbortedException QuoteAbort(Lexeme token)
     {
         var span = SpanOf(token);
         if (token.Kind == K.Unterminated)
@@ -383,14 +383,14 @@ internal sealed class ArchetypePathGrammar
             return Abort(ArchetypePathIssueKind.Syntax, "Unterminated quoted string.", span);
         }
 
-        var escaped = _text[span.End - 1];
+        var escaped = token.Span.Source![span.End - 1];
         return Abort(
             ArchetypePathIssueKind.Syntax,
             $"Unsupported escape '\\{escaped}'; only \\', \\\" and \\\\ are allowed.",
             new ArchetypePathSpan(span.End - 2, 2));
     }
 
-    private void Admit(List<ArchetypePathPredicate> predicates, ArchetypePathPredicate predicate)
+    private static void Admit(List<ArchetypePathPredicate> predicates, ArchetypePathPredicate predicate)
     {
         foreach (var existing in predicates)
         {
@@ -413,10 +413,9 @@ internal sealed class ArchetypePathGrammar
     }
 
     // The tokenizer admitted only \', \" and \\ escapes.
-    private string Unquote(Lexeme quoted)
+    private static string Unquote(Lexeme quoted)
     {
-        var span = SpanOf(quoted);
-        var body = _text.AsSpan(span.Start + 1, span.Length - 2);
+        var body = quoted.Span.Source.AsSpan(quoted.Position.Absolute + 1, quoted.Span.Length - 2);
         var value = new StringBuilder(body.Length);
         for (var i = 0; i < body.Length; i++)
         {
@@ -441,13 +440,26 @@ internal sealed class ArchetypePathGrammar
 
     private readonly record struct Literal(string Value, ArchetypePathSpan Span);
 
+    private readonly record struct ParsedPath(bool IsAbsolute, ImmutableArray<ArchetypePathSegment> Segments);
+
     /// <summary>
     /// Unwinds the grammar at the first issue. Thrown and caught only within <see cref="Parse"/>. Its message is fixed:
     /// the issue's message can quote the input, and first-chance observers see every exception's message.
     /// </summary>
     [SuppressMessage("Design", "CA1064:Exceptions should be public", Justification = "Internal unwinding signal; always caught inside ArchetypePathGrammar.Parse and returned as the result's issue.")]
-    private sealed class PathAbortedException(ArchetypePathIssue issue) : Exception("The archetype path grammar stopped at its first issue.")
+    private sealed class PathAbortedException(
+        ArchetypePathIssueKind kind,
+        DiagnosticText diagnostic,
+        ArchetypePathSpan? span,
+        int endLength = 0) : Exception("The archetype path grammar stopped at its first issue.")
     {
-        public ArchetypePathIssue Issue { get; } = issue;
+        public ArchetypePathIssueKind Kind { get; } = kind;
+
+        public DiagnosticText Diagnostic { get; } = diagnostic;
+
+        public ArchetypePathSpan? Span { get; } = span;
+
+        // When Span is absent, mark this many code units ending at the source's EOF.
+        public int EndLength { get; } = endLength;
     }
 }
