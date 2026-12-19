@@ -21,6 +21,9 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// </remarks>
 public sealed partial class SqlServerOpenEhrStore : IEnforcesTemplateRevisions
 {
+    // Match the canonical RM writer's nesting limit (RmJson.MaxDepth).
+    private static readonly JsonDocumentOptions TemplateReferenceDocumentOptions = new() { MaxDepth = 256 };
+
     private const string InsertTemplateReferenceSql =
         """
         INSERT INTO dbo.CompositionTemplateReference (TenantId, EhrId, ObjectUid, TrunkVersion, TemplateId)
@@ -107,7 +110,7 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesTemplateRevisions
             return null;
         }
 
-        using JsonDocument document = JsonDocument.Parse(version.DataJson);
+        using JsonDocument document = JsonDocument.Parse(version.DataJson, TemplateReferenceDocumentOptions);
         return document.RootElement.ValueKind == JsonValueKind.Object
             && document.RootElement.TryGetProperty("archetype_details", out JsonElement details)
             && details.ValueKind == JsonValueKind.Object
