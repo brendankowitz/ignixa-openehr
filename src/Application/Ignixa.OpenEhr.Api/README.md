@@ -447,7 +447,7 @@ EHR_STATUS body on an EHR create still gets the default status). See [Problem ma
 | `PUT /ehr/{ehr_id}/composition/{versioned_object_uid}` | `If-Match` required; as the EHR_STATUS update (204 or 200, 412 when stale), `Location` `ehr/{ehr_id}/composition/{version_uid}`. Updating a deleted composition restores it. |
 | `DELETE /ehr/{ehr_id}/composition/{preceding_version_uid}` | 204 with the deletion's version uid as `ETag`, no `Location`. Not the latest version: 409 with the latest as `ETag`; already deleted: 400. |
 | `GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}`, `.../revision_history`, `.../version[?version_at_time=]`, `.../version/{version_uid}` | 200, as for the EHR_STATUS; a deleted version is 200 here (lifecycle state `523`, no `data`). |
-| `POST /ehr/{ehr_id}/contribution` | A CONTRIBUTION body (see [Contributions](#contributions)), committed all or nothing. 201, `Location` `ehr/{ehr_id}/contribution/{uid}`, `ETag` the contribution uid, no `Last-Modified`; body per `Prefer`: none, `{"uid": contribution uid}` or the CONTRIBUTION. Errors are as [Commit errors](#commit-errors) states: a request error is 400 with the request message (including an EHR_STATUS version without a `subject`), and a content error (a version's content breaks an RM rule or its template) 400 too (not 422: `contribution_create` lists none) with the content message; a uid already used in the tenant, a stale `preceding_version_uid` (update or delete) and an EHR that is not modifiable are 409 without `ETag`. |
+| `POST /ehr/{ehr_id}/contribution` | A CONTRIBUTION body (see [Contributions](#contributions)), committed all or nothing. 201, `Location` `ehr/{ehr_id}/contribution/{uid}`, `ETag` the contribution uid, no `Last-Modified`; body per `Prefer`: none, `{"uid": contribution uid}` or the CONTRIBUTION. Errors are as [Commit errors](#commit-errors) states: a request error is 400 with the request message (including an EHR_STATUS version without a `subject`), and a content error (a version's content breaks an RM rule or its template) 400 too (not 422: `contribution_create` lists none) with the content message; a uid already used in the tenant, a stale `preceding_version_uid` (update or delete), an EHR that is not modifiable and a FOLDER create in an EHR that already has a directory are 409 without `ETag`; a FOLDER version on storage without directory support is 501 `This server's storage does not support the EHR directory.`. |
 | `GET /ehr/{ehr_id}/contribution/{contribution_uid}` | 200, the CONTRIBUTION, without `ETag` or `Last-Modified` (the spec defines none). 404 when the EHR, or a contribution of that EHR with the uid, does not exist. |
 
 - **Resources.** Answers are generated RM objects written by `OpenEhrJson` (`OpenEhrRmResources`): `EHR`,
@@ -516,7 +516,9 @@ streamed bodies (413). Separately, Application enforces `OpenEhr:Application:Dir
 `MaxItemsPerFolder=1000`, `MaxFolders=1000`) and the FOLDER rules (400). A storage provider without the required
 directory capability returns 501 `This server's storage does not support the EHR directory.` The in-memory provider
 supports DIRECTORY; SQL Server needs the atomic directory-link storage support before it can serve these routes.
-CONTRIBUTION reads can reference FOLDER versions, including deletions, but only the directory routes can write them.
+A CONTRIBUTION can also create, update or delete the directory (a `VERSION<FOLDER>`, at most one per contribution)
+with the same rules, guardrails and texts as the directory routes, and CONTRIBUTION reads render its FOLDER versions,
+deletions included.
 
 ### Item tags
 
@@ -612,7 +614,8 @@ a JSON object with only the spec's attributes, each at most once (`null` is abse
   reader pass counts every root `versions` array (escaped or repeated names included) and stops at the
   first item past the bound, so neither the rest of the body nor any version is read.
 - Each of `versions[]` (UPDATE_VERSION): `preceding_version_uid` (OBJECT_VERSION_ID), `lifecycle_state`
-  (DV_CODED_TEXT), `data` (COMPOSITION or EHR_STATUS with its `_type`; none for a delete) and `commit_audit`. The
+  (DV_CODED_TEXT), `data` (COMPOSITION, EHR_STATUS or FOLDER with its `_type`; none for a delete (a FOLDER there marks
+  a delete of the directory; without data, the preceding version's stored kind decides)) and `commit_audit`. The
   `commit_audit.change_type` decides the operation (249 create, 250/251/252 update, 523 delete; the Application's
   rules). A `signature` or non-empty `attestations` is 400 (`versions[i].signature is not supported.`): the server does
   not keep them and will not drop them silently. Only on a version whose `_type` is `ORIGINAL_VERSION` (wherever the
@@ -715,7 +718,11 @@ found against the store carry no version label.
    whose `preceding_version_uid` parses as an OBJECT_VERSION_ID with a UUID object id (a branch version included),
    unless its change type is a creation (an unknown change type still names its object). A creation that carries a
    `preceding_version_uid` (an error itself), a `preceding_version_uid` that does not parse or has no UUID object id,
-   and a missing version name no object, so they are never reported as a second version of one.
+   and a missing version name no object, so they are never reported as a second version of one. A second FOLDER
+   version is a request error, listed once in version order right after the second FOLDER version's own request
+   errors: `versions: a contribution can change the EHR's directory only once.`. When planning found no error and a
+   version writes a FOLDER while the storage lacks the directory capability, the answer is 501
+   `This server's storage does not support the EHR directory.`, before the templates and with nothing read.
 3. **Templates**, only when planning found no error, so a template finding never accompanies a planning error. Each
    COMPOSITION a version creates or updates is validated against the template it names, as provisioned in the tenant
    (not an update whose preceding version is numbered the last a version can have, which never commits; step 5 answers
@@ -740,19 +747,24 @@ found against the store carry no version label.
    any reason and the uid has been used since (a replay racing the request it replays), the answer is the same 409
    rather than the commit's failure.
 5. **The store**, one error alone and unlabelled, the first that fails: the EHR (404 `The EHR was not found.`), its
-   modifiability when a version writes a COMPOSITION (409; a contribution that only updates the EHR_STATUS is
-   accepted), then each update or delete in version order: a versioned object the EHR does not have (404, e.g.
-   `The EHR has no composition with this uid.`), content of another kind than its preceding version (400
-   `The request is not valid.` with the one error
+   modifiability when a version writes a COMPOSITION or the directory (409; a contribution that only updates the
+   EHR_STATUS is accepted), then each update or delete in version order: a delete without `data` whose preceding
+   version is the directory, on storage without directory support (501
+   `This server's storage does not support the EHR directory.`, since only this read shows its kind), a versioned
+   object the EHR does not have (404, e.g. `The EHR has no composition with this uid.`), content of another kind than
+   its preceding version (400 `The request is not valid.` with the one error
    `The version's content and its preceding version are of different kinds (EHR_STATUS, composition).`), a stale
    preceding version (409 `The preceding version is not the latest version of the versioned object.`, without `ETag`),
-   a delete of a deleted composition (400 `The request is not valid.` with the one error
-   `The composition is already deleted.`), and a preceding version numbered the last a version can have (400
-   `The request is not valid.` with the one error
-   `The preceding version is the last version a versioned object can have; no version can follow it.`). The commit
-   repeats these checks atomically, so a concurrent commit to the same
-   versioned object, or a status change that locks the EHR, between the checks and the commit is answered the same way
-   (409), and nothing of the contribution is stored.
+   a delete of a deleted composition or directory (400 `The request is not valid.` with the one error
+   `The composition is already deleted.` or `The directory is already deleted.`), and a preceding version numbered the
+   last a version can have (400 `The request is not valid.` with the one error
+   `The preceding version is the last version a versioned object can have; no version can follow it.`). After these,
+   when a delete without `data` proved to delete the directory and another version also changes it, 400 with
+   `versions: a contribution can change the EHR's directory only once.`. Then the creates, in version order: a FOLDER
+   create in an EHR that already has a directory, a deleted one included (409
+   `The EHR already has a directory.`), checked before the reuse of an object uid. The commit repeats these checks
+   atomically, so a concurrent commit to the same versioned object, or a status change that locks the EHR, between the
+   checks and the commit is answered the same way (409), and nothing of the contribution is stored.
 
 ## AQL
 
