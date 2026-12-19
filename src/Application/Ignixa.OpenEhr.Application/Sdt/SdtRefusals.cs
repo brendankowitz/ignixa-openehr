@@ -27,6 +27,19 @@ internal static class SdtRefusals
     public const string NotRenderable = "The composition cannot be represented in the requested format; nothing was committed.";
 
     /// <summary>
+    /// The <see cref="OpenEhrProblem.NotAcceptable"/> message of a stored composition a read cannot answer in the requested
+    /// format, which cannot write it or which canonical XML cannot carry.
+    /// </summary>
+    public const string NotRepresentable = "The composition cannot be represented in the requested format.";
+
+    /// <summary>
+    /// The <see cref="OpenEhrProblem.NotAcceptable"/> message of a stored composition a read cannot answer in a simplified
+    /// format because the template it names is not available as a web template (the tenant no longer has it, the
+    /// composition names none, or it has no web template); the canonical formats remain available. It names no template.
+    /// </summary>
+    public const string TemplateUnavailable = "The composition's template is not available to represent it in the requested format.";
+
+    /// <summary>
     /// The <see cref="OpenEhrProblem.Unprocessable"/> error of a body that decodes to a composition naming another template
     /// than the one the request names, which the template check would otherwise validate it against. It names neither.
     /// </summary>
