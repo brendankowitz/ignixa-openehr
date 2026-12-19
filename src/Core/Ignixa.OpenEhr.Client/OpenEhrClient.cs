@@ -348,7 +348,7 @@ public sealed class OpenEhrClient(
     /// A slash-separated folder path sent verbatim as the <c>path</c> query value; the server owns its grammar and limits. Null or
     /// empty is not sent, which selects the root.
     /// </param>
-    /// <exception cref="ArgumentException"><paramref name="path"/> or <paramref name="ehrId"/> holds an unpaired surrogate. Nothing is sent.</exception>
+    /// <exception cref="ArgumentException"><paramref name="ehrId"/> is empty, <c>.</c> or <c>..</c>, or it or <paramref name="path"/> holds an unpaired surrogate. Nothing is sent.</exception>
     public Task<OpenEhrResponse<Folder?>> GetDirectoryAsync(string ehrId, string? path = null, DateTimeOffset? versionAtTime = null, CancellationToken cancellationToken = default)
         => SendAsync(
             Request(HttpMethod.Get, DirectoryPath(ehrId) + DirectoryQuery(versionAtTime, path), RmAccept()),
@@ -373,12 +373,14 @@ public sealed class OpenEhrClient(
     /// A tenant-admin operation, like <see cref="ReplaceTemplateAsync"/>: the client sends only the caller's token and the address
     /// must come from <see cref="OpenEhrServiceAddress.ForTenant"/>. A repeat of a completed purge is also 204, so after a
     /// transport failure, whose outcome is unknown, the call can safely be repeated. The <c>reason</c> is always sent explicitly.
+    /// <paramref name="ehrId"/> must be the EHR's UUID, which is how the server reads it; this also keeps <c>all</c>, the
+    /// server's bulk-purge route at the same address, out of reach of the client.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="reason"/> is not a defined value. Nothing is sent.</exception>
-    /// <exception cref="ArgumentException"><paramref name="ehrId"/> is empty, <c>.</c>, <c>..</c> or holds an unpaired surrogate. Nothing is sent.</exception>
+    /// <exception cref="ArgumentException"><paramref name="ehrId"/> is not a UUID in its canonical hyphenated form. Nothing is sent.</exception>
     /// <exception cref="InvalidOperationException">The address was made with <see cref="OpenEhrServiceAddress.SingleTenant"/>. Nothing is sent.</exception>
     public Task<OpenEhrResponse> PurgeEhrAsync(string ehrId, OpenEhrPurgeReason reason = OpenEhrPurgeReason.GdprErasure, CancellationToken cancellationToken = default)
-        => SendAsync(AdminEhrRequest(Segment(ehrId, nameof(ehrId)), reason), NoContent, (metadata, _, _) => metadata, cancellationToken);
+        => SendAsync(AdminEhrRequest(PurgeEhrSegment(ehrId), reason), NoContent, (metadata, _, _) => metadata, cancellationToken);
 
     /// <summary>
     /// <c>DELETE /tenant/{tenantId}/admin/ehr/{ehr_id}/composition/{uid}?reason=</c>: physically deletes one composition and its
@@ -387,13 +389,13 @@ public sealed class OpenEhrClient(
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="reason"/> is not a defined value. Nothing is sent.</exception>
     /// <exception cref="ArgumentException">
-    /// <paramref name="ehrId"/> is empty, <c>.</c>, <c>..</c> or holds an unpaired surrogate, or <paramref name="versionedObjectUid"/>
-    /// is not a UUID in its canonical hyphenated form, as a version uid is not. Nothing is sent.
+    /// <paramref name="ehrId"/> or <paramref name="versionedObjectUid"/> is not a UUID in its canonical hyphenated form, as a
+    /// version uid is not. Nothing is sent.
     /// </exception>
     /// <exception cref="InvalidOperationException">The address was made with <see cref="OpenEhrServiceAddress.SingleTenant"/>. Nothing is sent.</exception>
     public Task<OpenEhrResponse> PurgeCompositionAsync(string ehrId, string versionedObjectUid, OpenEhrPurgeReason reason = OpenEhrPurgeReason.GdprErasure, CancellationToken cancellationToken = default)
     {
-        string path = Segment(ehrId, nameof(ehrId)) + "/composition/" + CanonicalUuid(versionedObjectUid, nameof(versionedObjectUid));
+        string path = PurgeEhrSegment(ehrId) + "/composition/" + CanonicalUuid(versionedObjectUid, nameof(versionedObjectUid), "versioned object uid");
         return SendAsync(AdminEhrRequest(path, reason), NoContent, (metadata, _, _) => metadata, cancellationToken);
     }
 
@@ -648,16 +650,18 @@ public sealed class OpenEhrClient(
 
     // The server reads a UUID in one spelling only (8-4-4-4-12 ASCII hex digits), so anything else, a version uid included, is
     // refused here with fixed text. Hex digits and hyphens need no escaping.
-    private static string CanonicalUuid(string value, string paramName)
+    private static string CanonicalUuid(string value, string paramName, string subject)
     {
         ArgumentNullException.ThrowIfNull(value, paramName);
         if (value.Length != 36 || !CanonicalUuidLayout(value))
         {
-            throw new ArgumentException("The versioned object uid must be a UUID in its canonical hyphenated form.", paramName);
+            throw new ArgumentException($"The {subject} must be a UUID in its canonical hyphenated form.", paramName);
         }
 
         return value;
     }
+
+    private static string PurgeEhrSegment(string ehrId) => CanonicalUuid(ehrId, nameof(ehrId), "EHR id");
 
     private static bool CanonicalUuidLayout(string value)
     {

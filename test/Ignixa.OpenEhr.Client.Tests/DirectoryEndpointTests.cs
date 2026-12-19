@@ -305,14 +305,13 @@ public sealed class DirectoryEndpointTests
     [Fact]
     public async Task GivenTheSelectedVersionIsDeleted_WhenGetDirectoryReturns204_ThenValueIsNull()
     {
-        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.NoContent, configure: r =>
-            r.Headers.TryAddWithoutValidation("ETag", $"W/\"{Fixtures.NextDirectoryVersionUid}\""));
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.NoContent);
 
         OpenEhrResponse<Folder?> response = await TestClient.Create(handler).GetDirectoryAsync(Fixtures.EhrId, "sub");
 
         response.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         response.Value.ShouldBeNull();
-        response.ETag.ShouldBe(Fixtures.NextDirectoryVersionUid);
+        response.ETag.ShouldBeNull();
     }
 
     [Fact]

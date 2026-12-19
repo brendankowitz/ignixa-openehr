@@ -18,21 +18,26 @@ public sealed class DirectoryRoundTripTests
     [Fact]
     public async Task GivenADirectory_WhenCreatedReadUpdatedDeletedAndRestored_ThenEachStepIsVisibleThroughTheClient()
     {
-        await using WebFactory factory = ClientHosts.LocalDemo();
+        // The server stamps a first version strictly after its EHR's creation, so the clock moves on before the directory is
+        // created: then the directory's commit time is exactly the clock's reading.
+        var ehrCreatedAt = new DateTimeOffset(2026, 12, 19, 3, 0, 0, TimeSpan.Zero);
+        DateTimeOffset committedAt = ehrCreatedAt.AddHours(1);
+        var clock = new ManualClock(ehrCreatedAt);
+        await using WebFactory factory = ClientHosts.LocalDemo().WithContainer(clock.Register);
         using HttpClient http = factory.CreateClient();
         OpenEhrClient client = ClientHosts.Client(http, factory);
         string ehrId = (await client.CreateEhrAsync()).ETag!;
 
+        clock.Now = committedAt;
         OpenEhrWriteResponse<Folder> created = await client.CreateDirectoryAsync(ehrId, Tree("root"));
         string first = created.ETag.ShouldNotBeNull();
         OpenEhrResponse<Folder?> current = await client.GetDirectoryAsync(ehrId);
         OpenEhrResponse<Folder?> subfolder = await client.GetDirectoryAsync(ehrId, SubfolderName);
-        await Task.Delay(50);
-        DateTimeOffset betweenVersions = DateTimeOffset.UtcNow;
-        await Task.Delay(50);
+        clock.Now = committedAt.AddHours(1);
         OpenEhrWriteResponse<Folder> updated = await client.UpdateDirectoryAsync(ehrId, first, Tree("renamed"), returnPreference: OpenEhrReturn.Representation);
         string second = updated.ETag.ShouldNotBeNull();
-        OpenEhrResponse<Folder?> atTime = await client.GetDirectoryAsync(ehrId, versionAtTime: betweenVersions);
+        OpenEhrResponse<Folder?> atTime = await client.GetDirectoryAsync(ehrId, versionAtTime: committedAt.AddMinutes(30));
+        OpenEhrResponse<Folder?> atCommitTime = await client.GetDirectoryAsync(ehrId, versionAtTime: committedAt);
         OpenEhrResponse<Folder?> latest = await client.GetDirectoryAsync(ehrId);
         OpenEhrResponse<Folder> exact = await client.GetDirectoryByVersionAsync(ehrId, first);
         OpenEhrResponse<Folder> exactSubfolder = await client.GetDirectoryByVersionAsync(ehrId, second, SubfolderName);
@@ -52,6 +57,8 @@ public sealed class DirectoryRoundTripTests
         second.ShouldNotBe(first);
         Name(atTime.Value).ShouldBe("root");
         atTime.ETag.ShouldBe(first);
+        Name(atCommitTime.Value).ShouldBe("root");
+        atCommitTime.ETag.ShouldBe(first);
         Name(latest.Value).ShouldBe("renamed");
         latest.ETag.ShouldBe(second);
         Name(exact.Value).ShouldBe("root");
@@ -108,6 +115,7 @@ public sealed class DirectoryRoundTripTests
         deletion.ShouldNotBe(first);
         current.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         current.Value.ShouldBeNull();
+        current.ETag.ShouldBeNull();
         currentWithPath.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         currentWithPath.Value.ShouldBeNull();
         deletedVersion.StatusCode.ShouldBe(HttpStatusCode.NotFound);

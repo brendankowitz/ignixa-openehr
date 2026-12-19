@@ -15,6 +15,7 @@ public sealed class PurgeEndpointTests
 {
     private const string Admin = "https://ehr.example.org/tenant/7/admin/ehr";
     private const string FixedUuidMessage = "The versioned object uid must be a UUID in its canonical hyphenated form.";
+    private const string FixedEhrUuidMessage = "The EHR id must be a UUID in its canonical hyphenated form.";
 
     // Keyed by name: xUnit would carry an unpaired surrogate through theory data as U+FFFD, so the bad strings are built here, at run time.
     private static readonly Dictionary<string, string> BadEhr = new()
@@ -24,6 +25,12 @@ public sealed class PurgeEndpointTests
         ["dot dot"] = "..",
         ["lone high surrogate"] = "secret" + '\uD800',
         ["lone low surrogate"] = "secret" + '\uDC00' + "tail",
+        ["bulk route lowercase"] = "all",
+        ["bulk route uppercase"] = "ALL",
+        ["bulk route mixed case"] = "All",
+        ["word"] = "not-a-uuid",
+        ["needs escaping"] = "a/b?c",
+        ["composition version uid"] = Fixtures.CompositionVersionUid,
     };
 
     private static readonly Dictionary<string, string> NotUuid = new()
@@ -122,18 +129,19 @@ public sealed class PurgeEndpointTests
     }
 
     [Fact]
-    public async Task GivenAnEhrIdNeedingEscapes_WhenPurging_ThenItIsOneEscapedSegment()
+    public async Task GivenAnUppercaseEhrUuid_WhenPurging_ThenItIsSentAsGiven()
     {
+        string upper = Fixtures.EhrId.ToUpperInvariant();
         var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.NoContent).Respond(HttpStatusCode.NoContent);
         OpenEhrClient client = Tenant(handler);
 
-        await client.PurgeEhrAsync("a/b?c");
-        await client.PurgeCompositionAsync("a/b?c", Fixtures.VersionedObjectUid);
+        await client.PurgeEhrAsync(upper);
+        await client.PurgeCompositionAsync(upper, Fixtures.VersionedObjectUid);
 
         handler.Requests.Select(r => r.Uri).ShouldBe(
         [
-            $"{Admin}/a%2Fb%3Fc?reason=GdprErasure",
-            $"{Admin}/a%2Fb%3Fc/composition/{Fixtures.VersionedObjectUid}?reason=GdprErasure",
+            $"{Admin}/{upper}?reason=GdprErasure",
+            $"{Admin}/{upper}/composition/{Fixtures.VersionedObjectUid}?reason=GdprErasure",
         ]);
     }
 
@@ -241,10 +249,10 @@ public sealed class PurgeEndpointTests
 
     [Theory]
     [MemberData(nameof(BadEhrIds))]
-    public async Task GivenABadEhrId_WhenPurging_ThenThrowsNamingEhrIdWithoutSending(string kind)
+    public async Task GivenAnEhrIdThatIsNotACanonicalUuid_WhenPurging_ThenThrowsNamingEhrIdWithoutSending(string kind)
     {
         string bad = BadEhr[kind];
-        var handler = new FakeHttpMessageHandler();
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.NoContent);
         OpenEhrClient client = Tenant(handler);
 
         ArgumentException ehr = await Should.ThrowAsync<ArgumentException>(() => client.PurgeEhrAsync(bad));
@@ -252,7 +260,22 @@ public sealed class PurgeEndpointTests
 
         ehr.ParamName.ShouldBe("ehrId");
         composition.ParamName.ShouldBe("ehrId");
+        ehr.Message.ShouldStartWith(FixedEhrUuidMessage);
         ehr.Message.ShouldNotContain("secret");
+        handler.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenANullEhrId_WhenPurging_ThenThrowsWithoutSending()
+    {
+        var handler = new FakeHttpMessageHandler();
+        OpenEhrClient client = Tenant(handler);
+
+        ArgumentNullException ehr = await Should.ThrowAsync<ArgumentNullException>(() => client.PurgeEhrAsync(null!));
+        ArgumentNullException composition = await Should.ThrowAsync<ArgumentNullException>(() => client.PurgeCompositionAsync(null!, Fixtures.VersionedObjectUid));
+
+        ehr.ParamName.ShouldBe("ehrId");
+        composition.ParamName.ShouldBe("ehrId");
         handler.Requests.ShouldBeEmpty();
     }
 

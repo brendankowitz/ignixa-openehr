@@ -175,11 +175,13 @@ directory, even a deleted one. The commit body stays JSON.
 tenant-admin routes `DELETE {root}/tenant/{tenantId}/admin/ehr/{ehr_id}` and `.../composition/{uid}`, which remove the
 data and its version history for good. The `OpenEhrPurgeReason` is `GdprErasure` (the default) or
 `AdministrativeCorrection`, and is always sent. They need an address from `OpenEhrServiceAddress.ForTenant` and an
-administrator of the tenant whose token carries an `oid` or `sub`; 403 covers a caller without either. A composition uid
-must be a canonical UUID, not a version uid. The only success is 204; 404, 409 (a pending ingestion receipt or a purge
-over the synchronous limit) and 501 (no purge key, or a store that cannot physically delete) are `Rejected` exceptions.
-A purge is irreversible, but a repeat of a completed one is also 204, so after a transport failure it is safe to call
-again. There is no bulk method.
+administrator of the tenant whose token carries an `oid` or `sub`; 403 covers a caller without either. `ehrId` must be the
+EHR's UUID in its canonical hyphenated form, and a composition uid must be one too, not a version uid; anything else is
+an `ArgumentException` before anything is sent. This also keeps `all` out: the server's bulk route
+`DELETE .../admin/ehr/all` is not reachable through the client. The only success is 204; 404, 409 (a pending ingestion
+receipt or a purge over the synchronous limit) and 501 (no purge key, or a store that cannot physically delete) are
+`Rejected` exceptions. A purge is irreversible, but a repeat of a completed one is also 204, so after a transport failure
+it is safe to call again. There is no bulk method.
 
 ## Addressing
 
