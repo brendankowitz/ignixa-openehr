@@ -78,6 +78,48 @@ public sealed class DirectoryContributionRoundTripTests
         unchanged.ETag.ShouldBe(first);
     }
 
+    [Fact]
+    public async Task GivenADeletedDirectory_WhenAContributionUpdatesItPrecededByTheDeletionVersion_ThenTheDirectoryIsRestored()
+    {
+        await using WebFactory factory = ClientHosts.LocalDemo();
+        using HttpClient http = factory.CreateClient();
+        OpenEhrClient client = ClientHosts.Client(http, factory);
+        string ehrId = (await client.CreateEhrAsync()).ETag!;
+        string first = (await client.CreateDirectoryAsync(ehrId, Tree("root"))).ETag!;
+        string deletion = (await client.DeleteDirectoryAsync(ehrId, first)).ETag!;
+
+        OpenEhrWriteResponse<Contribution> restored = await client.CreateContributionAsync(ehrId, Single(Update(Tree("restored"), deletion)));
+        OpenEhrResponse<Folder?> afterRestore = await client.GetDirectoryAsync(ehrId);
+
+        restored.StatusCode.ShouldBe(HttpStatusCode.Created);
+        afterRestore.StatusCode.ShouldBe(HttpStatusCode.OK);
+        Name(afterRestore.Value).ShouldBe("restored");
+        afterRestore.ETag.ShouldNotBe(deletion);
+    }
+
+    [Fact]
+    public async Task GivenADirectory_WhenAContributionCreatesAFolderAndDeletesTheDirectoryWithoutData_Then400OneDirectoryChangeAndTheDirectoryIsUnchanged()
+    {
+        await using WebFactory factory = ClientHosts.LocalDemo();
+        using HttpClient http = factory.CreateClient();
+        OpenEhrClient client = ClientHosts.Client(http, factory);
+        string ehrId = (await client.CreateEhrAsync()).ETag!;
+        string first = (await client.CreateDirectoryAsync(ehrId, Tree("root"))).ETag!;
+        var contribution = new OpenEhrNewContribution(
+            [Create(Tree("again")), OpenEhrUpdateVersion.Delete(first, Code("deleted", "523"), Audit("deleted", "523"))],
+            Audit("creation", "249"));
+
+        OpenEhrApiException rejected = await Should.ThrowAsync<OpenEhrApiException>(
+            () => client.CreateContributionAsync(ehrId, contribution, OpenEhrReturn.Representation));
+        OpenEhrResponse<Folder?> unchanged = await client.GetDirectoryAsync(ehrId);
+
+        rejected.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        rejected.Reason.ShouldBe(OpenEhrFailureReason.Rejected);
+        rejected.Errors.Select(error => error.Message).ShouldContain("versions: a contribution can change the EHR's directory only once.");
+        Name(unchanged.Value).ShouldBe("root");
+        unchanged.ETag.ShouldBe(first);
+    }
+
     private static OpenEhrNewContribution Single(OpenEhrUpdateVersion version) =>
         new([version], Audit("creation", "249"));
 

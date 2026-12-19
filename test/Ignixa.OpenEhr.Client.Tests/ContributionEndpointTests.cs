@@ -260,6 +260,38 @@ public sealed class ContributionEndpointTests
         exception.ParamName.ShouldBe("precedingVersionUid");
     }
 
+    [Theory]
+    [InlineData("251")]
+    [InlineData("249")]
+    public void GivenCommitAuditWithoutChangeType523_WhenCreatingDeleteWithoutData_ThenThrowsForCommitAudit(string changeType)
+    {
+        ArgumentException exception = Should.Throw<ArgumentException>(
+            () => OpenEhrUpdateVersion.Delete(Fixtures.DirectoryVersionUid, Coded("deleted", "523"), new OpenEhrUpdateAudit(Coded("modification", changeType), new PartySelf())));
+
+        exception.ParamName.ShouldBe("commitAudit");
+        exception.Message.ShouldStartWith("A delete's commit audit must have change type 523 (deleted).");
+    }
+
+    [Fact]
+    public void GivenLifecycleStateOtherThan523_WhenCreatingDeleteWithoutData_ThenThrowsForLifecycleState()
+    {
+        ArgumentException exception = Should.Throw<ArgumentException>(
+            () => OpenEhrUpdateVersion.Delete(Fixtures.DirectoryVersionUid, Coded("complete", "532"), new OpenEhrUpdateAudit(Coded("deleted", "523"), new PartySelf())));
+
+        exception.ParamName.ShouldBe("lifecycleState");
+        exception.Message.ShouldStartWith("A delete's lifecycle state must be 523 (deleted).");
+    }
+
+    [Fact]
+    public void GivenChangeTypeAndLifecycleState523_WhenCreatingDeleteWithoutData_ThenItCarriesNoData()
+    {
+        OpenEhrUpdateVersion version = OpenEhrUpdateVersion.Delete(
+            Fixtures.DirectoryVersionUid, Coded("deleted", "523"), new OpenEhrUpdateAudit(Coded("deleted", "523"), new PartySelf()));
+
+        version.Data.ShouldBeNull();
+        version.PrecedingVersionUid.ShouldBe(Fixtures.DirectoryVersionUid);
+    }
+
     private static string FolderVersion(string changeType, string? precedingVersionUid) =>
         "{"
         + (precedingVersionUid is null ? string.Empty : "\"preceding_version_uid\":{\"_type\":\"OBJECT_VERSION_ID\",\"value\":\"" + precedingVersionUid + "\"},")

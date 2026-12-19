@@ -135,6 +135,7 @@ await client.UpdateDirectoryAsync(ehrId, deleted.ETag!, root);     // restores i
 - **One FOLDER per contribution.** An `OpenEhrNewContribution` with a second version whose data is a `Folder` throws `ArgumentException` for `versions` from its constructor, with the server's text (`versions: a contribution can change the EHR's directory only once.`), so nothing is sent. Only versions that carry a FOLDER count: a delete without data whose target is the directory is known only to the server, which still answers 400 with the same text.
 - **Outcomes.** 501 when the server's storage has no directory support (also for a delete without data whose preceding version is a directory), 409 when a creation meets an EHR that already has a directory, even a deleted one, and 400 for a FOLDER that breaks a content rule, a preceding version of another kind (a FOLDER against a composition's version, or the reverse) or a directory that is already deleted. They are `Rejected` with the server's message.
 - The commit body stays JSON whatever the `Format`; only the representation the server returns follows it. Read the result with `GetDirectoryAsync`.
+- `OpenEhrUpdateVersion.Data` is nullable: `null` for a delete built with `Delete`, which also requires change type 523 and lifecycle state 523 (`ArgumentException` otherwise).
 
 ## Item tags
 

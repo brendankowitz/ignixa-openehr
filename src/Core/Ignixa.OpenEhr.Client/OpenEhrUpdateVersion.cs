@@ -17,6 +17,8 @@ public sealed class OpenEhrUpdateVersion
 {
     private const string PrecedingVersionUidMessage = "The preceding version uid must be an OBJECT_VERSION_ID.";
 
+    private const string DeletedCode = "523";
+
     private readonly string? _precedingVersionUid;
 
     /// <exception cref="ArgumentException"><paramref name="data"/> is not a COMPOSITION, EHR_STATUS or FOLDER.</exception>
@@ -61,13 +63,28 @@ public sealed class OpenEhrUpdateVersion
     /// a composition or the EHR's directory, from the stored kind of <paramref name="precedingVersionUid"/>, so whether
     /// this counts as a directory change is known only to the server.
     /// </summary>
-    /// <exception cref="ArgumentException"><paramref name="precedingVersionUid"/> is not an <c>OBJECT_VERSION_ID</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="precedingVersionUid"/> is not an <c>OBJECT_VERSION_ID</c>, the change type of <paramref name="commitAudit"/>
+    /// is not 523, or <paramref name="lifecycleState"/> is not 523; the server refuses a delete with any other code.
+    /// </exception>
     public static OpenEhrUpdateVersion Delete(string precedingVersionUid, DvCodedText lifecycleState, OpenEhrUpdateAudit commitAudit)
     {
         ArgumentNullException.ThrowIfNull(precedingVersionUid);
+        ArgumentNullException.ThrowIfNull(lifecycleState);
+        ArgumentNullException.ThrowIfNull(commitAudit);
         if (!ObjectVersionId.TryParse(precedingVersionUid, out _))
         {
             throw new ArgumentException(PrecedingVersionUidMessage, nameof(precedingVersionUid));
+        }
+
+        if (commitAudit.ChangeType.DefiningCode?.CodeString != DeletedCode)
+        {
+            throw new ArgumentException("A delete's commit audit must have change type 523 (deleted).", nameof(commitAudit));
+        }
+
+        if (lifecycleState.DefiningCode?.CodeString != DeletedCode)
+        {
+            throw new ArgumentException("A delete's lifecycle state must be 523 (deleted).", nameof(lifecycleState));
         }
 
         return new OpenEhrUpdateVersion(lifecycleState, commitAudit) { PrecedingVersionUid = precedingVersionUid };
