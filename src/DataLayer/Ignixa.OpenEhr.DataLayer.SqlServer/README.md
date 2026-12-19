@@ -38,6 +38,8 @@ The executor rejects whole LOCATABLE or container projections, unknown attribute
 
 When an offset-bearing stored `DV_DATE_TIME` is evaluated chronologically (a comparison to an instant, `ORDER BY`, or `MIN`/`MAX`), more than seven fractional-second digits return `NotSupported` instead of rounding or skipping the value. Raw string projections still return the stored text unchanged.
 
+A stored extended canonical value whose seconds field is exactly `60` (for example `2026-12-31T23:59:60.25-05:00`) is evaluated as the next second, keeping its fraction and offset; the stored text is still what results return, and when it ties with the same instant written as `:00`, the stored text breaks the tie. If that next second is beyond SQL's `datetimeoffset` range (in UTC or in local time), the query returns `NotSupported` rather than overflowing. Other values that are not convertible instants keep their behavior: they match no instant comparison and make `ORDER BY` and `MIN`/`MAX` return `NotSupported`.
+
 Numeric comparisons use exact decimals with magnitude below `10^20` and no nonzero digits after the 18th fractional place; stored exponential notation is unsupported. Returned numeric scalars, including extrema, must also fit the materializer's 28-significant-digit limit. An unsupported scalar encountered during evaluation can fail the query as a whole with `NotSupported`.
 
 ### Numeric population counts (schema 5)
