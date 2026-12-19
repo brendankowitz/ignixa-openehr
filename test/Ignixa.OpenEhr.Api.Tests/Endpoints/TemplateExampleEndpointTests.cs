@@ -1,0 +1,99 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Net;
+using System.Text.Json;
+using static Ignixa.OpenEhr.Api.Tests.Endpoints.OpenEhrRequests;
+
+namespace Ignixa.OpenEhr.Api.Tests.Endpoints;
+
+public sealed class TemplateExampleEndpointTests
+{
+    [Fact]
+    public async Task GivenAProvisionedTemplate_WhenExampleOptionsAreOmitted_ThenAJsonCompositionIsNotCacheable()
+    {
+        await using OpenEhrFactory factory = FactoryWithCategory();
+        using HttpClient client = factory.CreateClient();
+        await client.UploadEvaluationTemplateAsync();
+
+        using HttpResponseMessage response = await client.GetAsync(ExamplePath());
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        response.Content.Headers.ContentType.ShouldNotBeNull().MediaType.ShouldBe("application/json");
+        response.Headers.CacheControl.ShouldNotBeNull().NoStore.ShouldBeTrue();
+        response.Headers.Vary.ShouldContain("Accept");
+        using JsonDocument document = await response.ReadJsonAsync();
+        document.RootElement.GetProperty("_type").GetString().ShouldBe("COMPOSITION");
+    }
+
+    [Theory]
+    [InlineData("?type=example-selector-marker")]
+    [InlineData("?type=input&type=input")]
+    [InlineData("?detail_level=required&detail_level=required")]
+    public async Task GivenUnsupportedOrRepeatedExampleSelectors_WhenRead_Then400WithoutEcho(string query)
+    {
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
+        using HttpClient client = factory.CreateClient();
+        await client.UploadEvaluationTemplateAsync();
+
+        using HttpResponseMessage response = await client.GetAsync(ExamplePath() + query);
+
+        ((int)response.StatusCode).ShouldBe(400);
+        response.Headers.CacheControl.ShouldNotBeNull().NoStore.ShouldBeTrue();
+        response.Headers.Vary.ShouldContain("Accept");
+        (await response.Content.ReadAsStringAsync()).ShouldNotContain("example-selector-marker");
+    }
+
+    [Theory]
+    [InlineData(null, HttpStatusCode.NotFound)]
+    [InlineData("text/plain", HttpStatusCode.NotAcceptable)]
+    public async Task GivenARefusedExampleRequest_WhenRead_ThenTheProblemIsNotCacheable(string? accept, HttpStatusCode status)
+    {
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
+        using HttpClient client = factory.CreateClient();
+        using HttpRequestMessage request = new(HttpMethod.Get, $"{SingleTenantBase}/definition/template/adl1.4/unknown/example");
+        if (accept is not null)
+        {
+            request.Headers.Accept.ParseAdd(accept);
+        }
+
+        using HttpResponseMessage response = await client.SendAsync(request);
+
+        response.StatusCode.ShouldBe(status);
+        response.Headers.CacheControl.ShouldNotBeNull().NoStore.ShouldBeTrue();
+        response.Headers.Vary.ShouldContain("Accept");
+    }
+
+    [Theory]
+    [InlineData("application/xml")]
+    [InlineData("application/openehr.wt.flat+json")]
+    [InlineData("application/openehr.wt.structured+json")]
+    public async Task GivenExplicitRequiredInputSelectors_WhenExampleIsRead_ThenAcceptDeterminesTheRepresentation(string mediaType)
+    {
+        await using OpenEhrFactory factory = FactoryWithCategory();
+        using HttpClient client = factory.CreateClient();
+        await client.UploadEvaluationTemplateAsync();
+
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            HttpMethod.Get, ExamplePath() + "?type=input&detail_level=required", null, Header("Accept", mediaType));
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        response.Content.Headers.ContentType.ShouldNotBeNull().MediaType.ShouldBe(mediaType);
+        response.Headers.CacheControl.ShouldNotBeNull().NoStore.ShouldBeTrue();
+        (await response.Content.ReadAsByteArrayAsync()).ShouldNotBeEmpty();
+    }
+
+    private static OpenEhrFactory FactoryWithCategory()
+    {
+        const string row = "OpenEhr:Application:Sdt:TerminologyRows:0:";
+        return OpenEhrFactory.LocalDemo()
+            .WithSetting(row + "Group", "composition category")
+            .WithSetting(row + "Language", "en")
+            .WithSetting(row + "Code", "433")
+            .WithSetting(row + "Display", "Test event category");
+    }
+
+    private static string ExamplePath() => $"{SingleTenantBase}/definition/template/adl1.4/{Templates.MinimalEvaluationId}/example";
+}

@@ -8,6 +8,7 @@ using Ignixa.OpenEhr.Application.EhrDirectory;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.FhirSync;
 using Ignixa.OpenEhr.Application.Queries;
+using Ignixa.OpenEhr.Application.Sdt;
 using Ignixa.OpenEhr.Application.Templates;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
@@ -41,6 +42,8 @@ internal static class OpenEhrServerServiceCollectionExtensions
         services.AddSingleton<IConfigureOptions<DirectoryGuardrailOptions>>(featureOptionsSetup);
         services.AddOptions<TemplateUploadOptions>().ValidateOnStart();
         services.AddSingleton<IConfigureOptions<TemplateUploadOptions>>(featureOptionsSetup);
+        services.AddOptions<SdtOptions>().ValidateOnStart();
+        services.AddSingleton<IConfigureOptions<SdtOptions>>(featureOptionsSetup);
 
         services.AddOptions<FhirIntegrationOptions>().ValidateOnStart();
         services.AddSingleton<IConfigureOptions<FhirIntegrationOptions>>(new FhirIntegrationOptionsSetup(configuration));

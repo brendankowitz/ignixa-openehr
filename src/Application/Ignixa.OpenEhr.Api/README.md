@@ -334,8 +334,8 @@ digits; time spans are `[d.]hh:mm:ss[.fffffff]`. A result that would exceed a re
   Stored query definition routes are always listed; `/query` and its execution
   routes are listed only when `Api:Aql:Enabled` (see [AQL](#aql)). These entries do not imply tenant authorization
   or backend capability.
-  The additive `media_types` property is an Ignixa extension to ITS-REST 1.1.0, listing canonical JSON and XML
-  for applicable resources; the OPTIONS response itself remains JSON only.
+  The additive `media_types` property is an Ignixa extension to ITS-REST 1.1.0, listing canonical JSON and XML,
+  Web Template, FLAT and STRUCTURED for applicable resources; the OPTIONS response itself remains JSON only.
 - Every endpoint calls Medino requests only, with the request's `CancellationToken`, and passes the resolved
   `TenantContext.TenantId` (the Domain `TenantId`) on every request.
 
@@ -345,7 +345,8 @@ digits; time spans are `[d.]hh:mm:ss[.fffffff]`. A result that would exceed a re
 | --- | --- |
 | `POST /definition/template/adl1.4` (`application/xml`) | 201, `Location` to the template, body per `Prefer`: none (`return=minimal`, default), `{"template_id": "..."}` (`return=identifier`, JSON) or the OPT (`return=representation`, XML). No `ETag`. 400 not a valid OPT or undecodable, or a template id over `Application:TemplateIdMaxUtf8Bytes` UTF-8 bytes or not usable as one path segment (see below), 406 when `Accept` refuses the preferred body (checked before anything is stored), 409 template id taken, 413 over `MaxTemplateUploadBytes`, 415 another content type. |
 | `GET /definition/template/adl1.4` | 200, JSON array of `{template_id, concept, archetype_id, created_timestamp}` in template id order (`created_timestamp` UTC with milliseconds; a value the store did not record is omitted). |
-| `GET /definition/template/adl1.4/{template_id}` | 200, the OPT as `application/xml` (see the encoding rules). 400 a `template_id` over `Application:TemplateIdMaxUtf8Bytes` UTF-8 bytes (default 256; `template_id exceeds N UTF-8 bytes.` with N the setting, checked before Medino, counted in bytes, not characters), 404 unknown id, 406 any `Accept` without XML (web templates are not served). |
+| `GET /definition/template/adl1.4/{template_id}` | 200, the OPT as `application/xml` by default (see the encoding rules), or Web Template as `application/openehr.wt+json`. 400 a `template_id` over `Application:TemplateIdMaxUtf8Bytes` UTF-8 bytes (default 256; `template_id exceeds N UTF-8 bytes.` with N the setting, checked before Medino, counted in bytes, not characters), 404 unknown id, 406 when neither media type is acceptable, 422 when the template cannot be expressed as a Web Template. |
+| `GET /definition/template/adl1.4/{template_id}/example` | Generates an input example without storing it. `type=input` and `detail_level=required` are the defaults and the only supported values. Returns 200 with canonical JSON by default; negotiate XML, FLAT or STRUCTURED with `Accept`. Repeated or unsupported selectors, or an example that cannot be constructed or validated, return 400 (including when a required term has no display in the template or configured terminology). Unknown template returns 404; an unsupported representation returns 406. All responses are `Cache-Control: no-store`; successful responses can include `OpenEhr-Sdt-Warnings`. |
 
 Upload and read share one template id bound (F84), `Application:TemplateIdMaxUtf8Bytes`: upload refuses a longer id
 (400, `The template id is longer than the server accepts.`) before anything is stored, and the get route reads the same
@@ -605,6 +606,29 @@ representation"; the EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION pages at spec
   answered as above; with JSON acceptable the JSON writer's own failure is unchanged.
 - **Errors** are the JSON error body whatever `Accept` says.
 - **Not XML.** The definition, query, system and FHIR Connect routes keep their own representations.
+### Simplified formats
+
+- **Web Template.** `GET /definition/template/adl1.4/{template_id}` returns the OPT as XML by default or
+  `application/openehr.wt+json` by `Accept`.
+- **COMPOSITION.** GET accepts `application/openehr.wt.flat+json` (FLAT) and
+  `application/openehr.wt.structured+json` (STRUCTURED), in addition to canonical JSON/XML. POST and PUT accept both
+  simplified input media types. With simplified input and `return=representation`, `Accept` can select any of the four
+  formats. With canonical input, writes can return only canonical JSON or XML; a simplified-only `Accept` with
+  `return=representation` is 406 before dispatch. To get simplified output after a canonical write, read the
+  composition with GET and the desired `Accept`. `return=minimal` does not negotiate a body, and `return=identifier`
+  remains JSON.
+- **CONTRIBUTION.** With simplified input, the JSON envelope is unchanged and each `versions[i].data` is a simplified
+  COMPOSITION in the indicated format; deletions omit `data`. POST representations and GET return only version
+  references. A simplified `Accept` selects canonical JSON for those responses.
+- **Template selection.** Simplified COMPOSITION and CONTRIBUTION writes require exactly one nonblank
+  `openehr-template-id` value (or the deprecated `openEHR-TEMPLATE_ID` alias). Repeated values or sending both names is
+  400. The server uses the exact id subject to the configured UTF-8 length and template-id path rules. Neither `format`
+  nor `templateId` query parameters select an input or output.
+- **Warnings and terminology.** The non-standard `OpenEhr-Sdt-Warnings` response header carries bounded `code=count`
+  pairs on successful simplified writes or Web Template generation, and is omitted when there are none. No warning
+  text or input is echoed. For interoperability with text-only context terms (including EHRbase participation mode),
+  configure operator-owned `OpenEhr:Application:Sdt:TerminologyRows`; no terminology is bundled.
+
 ### Contributions
 
 The body is the spec's `NewContribution`, in canonical JSON or canonical XML by its `Content-Type`, read as strictly as
@@ -1298,9 +1322,7 @@ parses client XML answers the client's errors itself (template upload: the Appli
 - `GET /definition/template/adl1.4`: the optional query parameters `template_id`, `concept`, `version`, `offset`,
   and `fetch` are ignored. The spec's default of returning only the latest version of each template when `version`
   is absent is not applied either; every stored template is returned (see [Definition endpoints](#definition-endpoints)).
-- EHR API representations other than canonical JSON and canonical XML (`application/openehr.wt+json`,
-  `application/openehr.wt.flat+json`, `application/openehr.wt.structured+json`) are not supported: 406 for `Accept`,
-  415 for a request body.
+- Canonical COMPOSITION writes cannot return a simplified representation. See [Simplified formats](#simplified-formats).
 - In canonical XML, the EHR resource's `ehr_status` with `Api:Compatibility:EmbedEhrStatusInEhr` carries
   `xsi:type="EHR_STATUS"`, which the XSD's OBJECT_REF does not admit; off by default.
 - The EHR resource omits `ehr_access`, which the RM makes mandatory: this server has no EHR_ACCESS. The RM's optional

@@ -785,6 +785,66 @@ public sealed class ContributionEndpointsTests
         }
     }
 
+    [Theory]
+    [InlineData("application/openehr.wt.flat+json")]
+    [InlineData("application/openehr.wt.structured+json")]
+    public async Task GivenAContributionWithSimplifiedData_WhenPosted_ThenTheCanonicalReferenceResolves(string mediaType)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        string original = await client.CreateCompositionAsync(ehrId, Compositions.Evaluation, basePath: Base);
+        string compositions = $"{Base}/ehr/{ehrId}/composition";
+        using HttpResponseMessage simplified = await client.SendJsonAsync(
+            HttpMethod.Get, $"{compositions}/{original}", null, Header("Accept", mediaType));
+        simplified.EnsureSuccessStatusCode();
+        string data = await simplified.Content.ReadAsStringAsync();
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{Base}/ehr/{ehrId}/contribution")
+        {
+            Content = new StringContent(Contributions.Body([Contributions.Create(data)], uid: ContributionUid), Encoding.UTF8, mediaType),
+        };
+        request.Headers.Add("openehr-template-id", Templates.MinimalEvaluationId);
+        request.Headers.Add("Accept", mediaType);
+        request.Headers.Add("Prefer", "return=representation");
+
+        using HttpResponseMessage response = await client.SendAsync(request);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        response.Content.Headers.ContentType.ShouldNotBeNull().MediaType.ShouldBe("application/json");
+        using JsonDocument document = await response.ReadJsonAsync();
+        JsonElement reference = document.RootElement.GetProperty("versions").EnumerateArray().ShouldHaveSingleItem();
+        reference.GetProperty("_type").GetString().ShouldBe("OBJECT_REF");
+        string committed = reference.GetProperty("id").GetProperty("value").GetString().ShouldNotBeNull();
+        committed.ShouldNotBe(original);
+        using HttpResponseMessage read = await client.GetAsync($"{compositions}/{committed}");
+        read.StatusCode.ShouldBe(HttpStatusCode.OK);
+        read.ETagUid().ShouldBe(committed);
+    }
+
+    [Theory]
+    [InlineData("{\"versions\":[],\"versions\":[],\"audit\":{}}", "$.versions")]
+    [InlineData("{\"versions\":[{\"signature\":\"Zq7Secret\"}],\"audit\":{}}", "versions[0].signature")]
+    public async Task GivenSimplifiedInputWithAnInvalidEnvelope_WhenPosted_ThenEnvelopeValidationStillApplies(string body, string field)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{Base}/ehr/{ehrId}/contribution")
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/openehr.wt.flat+json"),
+        };
+        request.Headers.Add("openehr-template-id", "minimal_evaluation.en.v1");
+
+        using HttpResponseMessage response = await client.SendAsync(request);
+        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
+
+        message.ShouldBe(OpenEhrProblemResults.InvalidMessage);
+        string error = errors.ShouldHaveSingleItem();
+        error.ShouldContain(field);
+        error.ShouldNotContain(Secret);
+    }
+
     [Fact]
     public async Task GivenABodyThatIsNotJson_WhenPosted_Then415()
     {

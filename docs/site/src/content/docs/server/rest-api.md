@@ -28,7 +28,7 @@ This is the v0.1 CORE endpoint set from ADR 2612, decision 5. Paths are relative
 | System | `OPTIONS /` | Implemented |
 | Template (ADL 1.4) | `POST /definition/template/adl1.4` (OPT XML) | Implemented |
 | Template (ADL 1.4) | `GET /definition/template/adl1.4` (list) | Implemented |
-| Template (ADL 1.4) | `GET /definition/template/adl1.4/{template_id}` (OPT XML) | Implemented |
+| Template (ADL 1.4) | `GET /definition/template/adl1.4/{template_id}` (OPT XML or Web Template), `GET /definition/template/adl1.4/{template_id}/example` | Implemented |
 | Stored query definition | `GET /definition/query[/{pattern}]`, `GET /definition/query/{name}/{version}`, `PUT /definition/query/{name}[/{version}]` | Implemented; independent of the AQL execution switch |
 | EHR | `POST /ehr` | Implemented |
 | EHR | `PUT /ehr/{ehr_id}` (create with a given id) | Implemented |
@@ -55,7 +55,7 @@ Experimental standalone item tags use JSON and return 501 if the storage provide
 - `GET` and `PUT /ehr/{ehr_id}/{target}/{uid_based_id}/tags` list or replace the tag list for a `composition` or `ehr_status` target.
 - `DELETE /ehr/{ehr_id}/{target}/{uid_based_id}/tags/{key}` removes tags with that key from the target.
 
-Deferred beyond v0.1: FLAT and STRUCTURED formats, web templates and the demographic API.
+Deferred beyond v0.1: the demographic API.
 
 The [`Ignixa.OpenEhr.Client`](/ignixa-openehr/core-sdk/client/) library implements the client side of the openEHR REST
 endpoints above: system options, templates (and the tenant-admin template replace and delete), EHR, EHR_STATUS,
@@ -113,6 +113,7 @@ type (415), is answered instead, equally for every tenant id.
     "/admin",
     "/definition/template/adl1.4",
     "/definition/template/adl1.4/{template_id}",
+    "/definition/template/adl1.4/{template_id}/example",
     "/definition/query/{pattern?}",
     "/definition/query/{name}/{version?}",
     "/definition/query/{name}/{version}",
@@ -129,7 +130,13 @@ type (415), is answered instead, equally for every tenant id.
     "/tenant/{tenantId}/admin/fhir-connect/$reload",
     "/tenant/{tenantId}/admin/fhir-sync/failed-receipts"
   ],
-  "media_types": ["application/json", "application/xml"]
+  "media_types": [
+    "application/json",
+    "application/xml",
+    "application/openehr.wt+json",
+    "application/openehr.wt.flat+json",
+    "application/openehr.wt.structured+json"
+  ]
 }
 ```
 
@@ -139,7 +146,7 @@ the route groups and selected mapped route templates. The `/admin` group is serv
 shown. Stored query definition routes are always listed; `/query` and its execution routes are listed only when
 `OpenEhr:Api:Aql:Enabled` is `true`. A `?` inside a route placeholder marks an optional segment. The statement describes route mappings,
 not tenant authorization or backend capabilities. `media_types` is an additive Ignixa extension, not an ITS-REST
-field. It lists the canonical formats available on applicable routes; the OPTIONS response itself is JSON only.
+field. It lists canonical and simplified formats available on applicable routes; the OPTIONS response itself is JSON only.
 
 ## Templates
 
@@ -161,7 +168,8 @@ Templates are provisioned per tenant as OPT 1.4 XML and parsed with
   on the get route. Upload also refuses an id that cannot be one URL path segment: one containing `/`, `\` or a control
   character, or one that is `.` or `..`.
 - **List** answers a JSON array of `{template_id, concept, archetype_id, created_timestamp}` in template id order.
-- **Get** answers the OPT as `application/xml`; an `Accept` without XML is 406 (web templates are not served).
+- **Get** answers the OPT as `application/xml` by default, or a Web Template as `application/openehr.wt+json` by `Accept`.
+- **Example** generates a sample composition without storing it. It supports only `type=input` and `detail_level=required`, both defaulted when omitted. Unsupported or repeated selectors return 400. Generation also returns 400 if a required term has no display in the template or the configured terminology rows. Canonical JSON is the default; `Accept` can select XML, FLAT or STRUCTURED. The route sets `Cache-Control: no-store` on all responses.
 
 ## EHR API
 
@@ -169,6 +177,23 @@ Supported EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION routes negotiate canonic
 selects the format of a request body; `Accept` selects the response representation where both formats are available,
 with JSON as the default. Unsupported request media types are 415 and unacceptable response media types are 406.
 `DELETE` does not check `Accept`, because its 204 has no body.
+
+COMPOSITION POST and PUT also take FLAT (`application/openehr.wt.flat+json`) or STRUCTURED
+(`application/openehr.wt.structured+json`) input. With simplified input, `return=representation` can return any of the
+four formats by `Accept`. With canonical input, a write only returns canonical JSON or XML: a simplified-only `Accept`
+with `return=representation` gets a 406 before the write. To obtain simplified output after a canonical write, GET the
+composition with the desired `Accept`. `return=minimal` does not negotiate a response body.
+
+For simplified COMPOSITION or CONTRIBUTION writes, supply exactly one `openehr-template-id` value. The deprecated
+`openEHR-TEMPLATE_ID` alias is also accepted; multiple values or both names give 400. Neither `format` nor `templateId`
+selects a format or template in the query string. A simplified CONTRIBUTION uses the standard JSON envelope, with each
+`versions[i].data` a simplified COMPOSITION and no `data` for deletions. CONTRIBUTION POST representations and GET
+contain only version references and return canonical JSON for a simplified `Accept`.
+
+The non-standard `OpenEhr-Sdt-Warnings` header may appear on successful simplified writes, Web Template reads and generated examples; it
+contains only bounded `code=count` pairs. Deployments that exchange text-only context terms such as EHRbase
+participation modes must configure operator-owned `OpenEhr:Application:Sdt:TerminologyRows`. The server does not bundle
+those terms.
 
 - **Route identifiers.** `ehr_id`, a versioned object uid and a `contribution_uid` must be a canonical hyphenated UUID
   (8-4-4-4-12 hexadecimal digits, nothing around it); a version uid must be an `OBJECT_VERSION_ID`. Anything else is
@@ -418,7 +443,7 @@ gives the reasons.
 
 | Area | Deviation |
 | --- | --- |
-| Representations | Supported RM routes negotiate canonical JSON or XML. The simplified FLAT and STRUCTURED media types are not supported: 406 if `Accept` has no supported alternative, and 415 for an unsupported request body media type. |
+| Representations | Canonical COMPOSITION writes cannot directly return FLAT or STRUCTURED; use a subsequent GET. |
 | Template list | The optional `template_id`, `concept`, `version`, `offset` and `fetch` parameters are ignored, and every stored template is returned, not only the latest version of each. |
 | EHR resource | `ehr_access` is omitted: the server has no EHR_ACCESS. |
 | EHR resource `ehr_status` | Opt-in `Api:Compatibility:EmbedEhrStatusInEhr`: off by default; it embeds the current EHR_STATUS where the spec has an OBJECT_REF, for the openEHR CNF conformance (Robot) suite. Spec clients leave it off. |

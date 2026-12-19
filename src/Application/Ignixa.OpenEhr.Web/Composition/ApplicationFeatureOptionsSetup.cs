@@ -3,8 +3,10 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Globalization;
 using Ignixa.OpenEhr.Application.EhrDirectory;
 using Ignixa.OpenEhr.Application.Queries;
+using Ignixa.OpenEhr.Application.Sdt;
 using Ignixa.OpenEhr.Application.Templates;
 using Microsoft.Extensions.Options;
 
@@ -17,10 +19,12 @@ namespace Ignixa.OpenEhr.Web.Composition;
 internal sealed class ApplicationFeatureOptionsSetup(IConfiguration configuration) :
     IConfigureOptions<AqlGuardrailOptions>,
     IConfigureOptions<DirectoryGuardrailOptions>,
+    IConfigureOptions<SdtOptions>,
     IConfigureOptions<TemplateUploadOptions>
 {
     private const string AqlSection = "AqlGuardrails";
     private const string DirectorySection = "DirectoryGuardrails";
+    private const string SdtSection = "Sdt";
     private const string TemplateSection = "TemplateUpload";
 
     private static readonly Dictionary<string, Action<AqlGuardrailOptions, int>> AqlLimits = new(StringComparer.OrdinalIgnoreCase)
@@ -37,10 +41,19 @@ internal sealed class ApplicationFeatureOptionsSetup(IConfiguration configuratio
         [nameof(DirectoryGuardrailOptions.MaxFolders)] = (o, v) => o.MaxFolders = v,
     };
 
+    private static readonly Dictionary<string, Action<SdtTerminologyRowOptions, string>> SdtFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [nameof(SdtTerminologyRowOptions.Group)] = (row, value) => row.Group = value,
+        [nameof(SdtTerminologyRowOptions.Language)] = (row, value) => row.Language = value,
+        [nameof(SdtTerminologyRowOptions.Code)] = (row, value) => row.Code = value,
+        [nameof(SdtTerminologyRowOptions.Display)] = (row, value) => row.Display = value,
+    };
+
     /// <summary>Whether this setup owns the named child of the Application section.</summary>
     public static bool OwnsSection(string key) =>
         key.Equals(AqlSection, StringComparison.OrdinalIgnoreCase)
         || key.Equals(DirectorySection, StringComparison.OrdinalIgnoreCase)
+        || key.Equals(SdtSection, StringComparison.OrdinalIgnoreCase)
         || key.Equals(TemplateSection, StringComparison.OrdinalIgnoreCase);
 
     /// <inheritdoc />
@@ -50,6 +63,36 @@ internal sealed class ApplicationFeatureOptionsSetup(IConfiguration configuratio
     /// <inheritdoc />
     public void Configure(DirectoryGuardrailOptions options) =>
         ConfigureSection<DirectoryGuardrailOptions>(DirectorySection, (setting, failures) => ApplyLimit(options, DirectoryLimits, setting, failures));
+
+    /// <inheritdoc />
+    public void Configure(SdtOptions options) =>
+        ConfigureSection<SdtOptions>(SdtSection, (setting, failures) =>
+        {
+            if (!setting.Key.Equals(nameof(SdtOptions.TerminologyRows), StringComparison.OrdinalIgnoreCase))
+            {
+                failures.Add(UnknownSetting(setting));
+                return;
+            }
+
+            if (setting.Value is { Length: > 0 })
+            {
+                failures.Add($"{setting.Path} must be a list of terminology rows.");
+                return;
+            }
+
+            var index = 0;
+            foreach (IConfigurationSection row in setting.GetChildren())
+            {
+                if (!row.Key.Equals(index.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal))
+                {
+                    failures.Add($"{setting.Path} must use consecutive zero-based row indices.");
+                    return;
+                }
+
+                options.TerminologyRows.Add(ReadTerminologyRow(row, failures));
+                index++;
+            }
+        });
 
     /// <inheritdoc />
     public void Configure(TemplateUploadOptions options) =>
@@ -70,6 +113,34 @@ internal sealed class ApplicationFeatureOptionsSetup(IConfiguration configuratio
         });
 
     private static string UnknownSetting(IConfigurationSection setting) => $"{setting.Path} is not a setting.";
+
+    private static SdtTerminologyRowOptions ReadTerminologyRow(IConfigurationSection section, List<string> failures)
+    {
+        var row = new SdtTerminologyRowOptions();
+        if (section.Value is { Length: > 0 })
+        {
+            failures.Add($"{section.Path} must be a terminology row.");
+            return row;
+        }
+
+        foreach (IConfigurationSection field in section.GetChildren())
+        {
+            if (!SdtFields.TryGetValue(field.Key, out Action<SdtTerminologyRowOptions, string>? assign))
+            {
+                failures.Add(UnknownSetting(field));
+            }
+            else if (field.ScalarValue() is string value)
+            {
+                assign(row, value);
+            }
+            else
+            {
+                failures.Add($"{field.Path} must be a scalar value.");
+            }
+        }
+
+        return row;
+    }
 
     private static void ApplyLimit<TOptions>(
         TOptions options,

@@ -6,6 +6,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using Ignixa.OpenEhr.Api.Errors;
 using Ignixa.OpenEhr.Api.Headers;
@@ -40,6 +41,130 @@ public sealed class CompositionEndpointsTests
     ];
 
     private readonly ManualClock _clock = new(At(FirstCommit));
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("candidate", "candidate")]
+    [InlineData("../candidate", null)]
+    public async Task GivenInvalidTemplateSelectorHeaders_WhenFlatCompositionIsPosted_ThenTheRequestIsRejectedWithoutEcho(
+        string? canonical, string? alias)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client, Base);
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{Base}/ehr/{ehrId}/composition?templateId=candidate")
+        {
+            Content = new StringContent("{}", Encoding.UTF8, "application/openehr.wt.flat+json"),
+        };
+        if (canonical is not null)
+        {
+            request.Headers.Add("openehr-template-id", canonical);
+        }
+
+        if (alias is not null)
+        {
+            request.Headers.Add("openEHR-TEMPLATE_ID", alias);
+        }
+
+        using HttpResponseMessage response = await client.SendAsync(request);
+        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
+
+        message.ShouldBe(OpenEhrProblemResults.InvalidMessage);
+        string error = errors.ShouldHaveSingleItem();
+        error.ShouldContain("openehr-template-id");
+        error.ShouldNotContain("candidate");
+    }
+
+    [Fact]
+    public async Task GivenACommittedComposition_WhenReadAsFlat_ThenTheResponseUsesFlatAndTheStoredVersionHeaders()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client, Base);
+        string uid = await client.CreateCompositionAsync(ehrId, Compositions.Evaluation, basePath: Base);
+
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            HttpMethod.Get, $"{Base}/ehr/{ehrId}/composition/{uid}", null, Header("Accept", "application/openehr.wt.flat+json"));
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        response.Content.Headers.ContentType.ShouldNotBeNull().MediaType.ShouldBe("application/openehr.wt.flat+json");
+        response.ETagUid().ShouldBe(uid);
+        response.Headers.Vary.ShouldContain("Accept");
+    }
+
+    [Theory]
+    [InlineData("application/openehr.wt.flat+json", "application/openehr.wt.structured+json", "openehr-template-id")]
+    [InlineData("application/openehr.wt.structured+json", "application/openehr.wt.flat+json", "openEHR-TEMPLATE_ID")]
+    public async Task GivenASimplifiedComposition_WhenCreatedThenUpdated_ThenWritesHonorIndependentAcceptAndVersionHeaders(
+        string inputMediaType, string outputMediaType, string templateHeader)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client, Base);
+        string original = await client.CreateCompositionAsync(ehrId, Compositions.Evaluation, basePath: Base);
+        string path = $"{Base}/ehr/{ehrId}/composition";
+        using HttpResponseMessage read = await client.SendJsonAsync(
+            HttpMethod.Get, $"{path}/{original}", null, Header("Accept", inputMediaType));
+        read.StatusCode.ShouldBe(HttpStatusCode.OK, await read.Content.ReadAsStringAsync());
+        string simplified = await read.Content.ReadAsStringAsync();
+
+        using var createRequest = new HttpRequestMessage(HttpMethod.Post, path)
+        {
+            Content = new StringContent(simplified, Encoding.UTF8, inputMediaType),
+        };
+        createRequest.Headers.Add(templateHeader, Templates.MinimalEvaluationId);
+        createRequest.Headers.Add("Accept", outputMediaType);
+        createRequest.Headers.Add("Prefer", "return=representation");
+        using HttpResponseMessage created = await client.SendAsync(createRequest);
+        created.StatusCode.ShouldBe(HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
+        created.Content.Headers.ContentType.ShouldNotBeNull().MediaType.ShouldBe(outputMediaType);
+        string first = created.ETagUid();
+        first.ShouldNotBe(original);
+        created.Headers.Location.ShouldNotBeNull().OriginalString.ShouldBe($"{path}/{first}");
+
+        using var updateRequest = new HttpRequestMessage(HttpMethod.Put, $"{path}/{ObjectIdOf(first)}")
+        {
+            Content = new StringContent(await created.Content.ReadAsStringAsync(), Encoding.UTF8, outputMediaType),
+        };
+        updateRequest.Headers.Add(templateHeader, Templates.MinimalEvaluationId);
+        updateRequest.Headers.Add("Accept", "application/json");
+        updateRequest.Headers.Add("Prefer", "return=representation");
+        updateRequest.Headers.Add("If-Match", $"\"{first}\"");
+        using HttpResponseMessage updated = await client.SendAsync(updateRequest);
+
+        updated.StatusCode.ShouldBe(HttpStatusCode.OK, await updated.Content.ReadAsStringAsync());
+        updated.Content.Headers.ContentType.ShouldNotBeNull().MediaType.ShouldBe("application/json");
+        string second = updated.ETagUid();
+        second.ShouldBe($"{ObjectIdOf(first)}::ignixa-openehr::2");
+        using JsonDocument document = await updated.ReadJsonAsync();
+        document.RootElement.GetProperty("uid").GetProperty("value").GetString().ShouldBe(second);
+    }
+
+    [Theory]
+    [InlineData("return=minimal", HttpStatusCode.Created)]
+    [InlineData("return=representation", HttpStatusCode.NotAcceptable)]
+    public async Task GivenSimplifiedOnlyAccept_WhenPostingCanonicalComposition_ThenOnlyMinimalCanCommit(
+        string prefer, HttpStatusCode expected)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client, Base);
+
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            HttpMethod.Post, $"{Base}/ehr/{ehrId}/composition", Compositions.Evaluation,
+            Header("Prefer", prefer), Header("Accept", "application/openehr.wt.structured+json"));
+
+        response.StatusCode.ShouldBe(expected);
+        if (expected == HttpStatusCode.NotAcceptable)
+        {
+            response.Headers.Location.ShouldBeNull();
+            response.Headers.ETag.ShouldBeNull();
+        }
+        else
+        {
+            (await response.Content.ReadAsByteArrayAsync()).ShouldBeEmpty();
+        }
+    }
 
     [Theory]
     [InlineData("/openehr/v1")]

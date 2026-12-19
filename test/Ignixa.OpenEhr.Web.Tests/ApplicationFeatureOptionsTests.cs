@@ -6,6 +6,7 @@
 using System.Reflection;
 using Ignixa.OpenEhr.Application.EhrDirectory;
 using Ignixa.OpenEhr.Application.Queries;
+using Ignixa.OpenEhr.Application.Sdt;
 using Ignixa.OpenEhr.Application.Templates;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -40,6 +41,40 @@ public sealed class ApplicationFeatureOptionsTests
         {
             ["Reupload"] = ("reject", TemplateReuploadPolicy.Reject),
         });
+
+    [Fact]
+    public async Task GivenACompleteSdtTerminologyRow_WhenHostStarts_ThenTheApplicationUsesTheBoundRow()
+    {
+        const string row = ApplicationSection + ":Sdt:TerminologyRows:0";
+        await using WebFactory factory = new WebFactory()
+            .WithSetting($"{row}:Group", "participation mode")
+            .WithSetting($"{row}:Language", "en")
+            .WithSetting($"{row}:Code", "test-code")
+            .WithSetting($"{row}:Display", "Test mode");
+
+        using HttpClient client = factory.CreateClient();
+
+        var rowSnapshot = factory.Services.GetRequiredService<SdtSettings>().TerminologyRows.ShouldHaveSingleItem();
+        rowSnapshot.Group.ShouldBe("participation mode");
+        rowSnapshot.Language.ShouldBe("en");
+        rowSnapshot.Code.ShouldBe("test-code");
+        rowSnapshot.Display.ShouldBe("Test mode");
+    }
+
+    [Theory]
+    [InlineData("TerminologyRows:1:Group", "TerminologyRows")]
+    [InlineData("TerminologyRows:0:Unknown", "TerminologyRows:0:Unknown")]
+    public void GivenAMalformedSdtSetting_WhenHostStarts_ThenTheFailureNamesTheKeyButNotTheValue(
+        string key, string expectedPath)
+    {
+        using WebFactory factory = new WebFactory()
+            .WithSetting($"{ApplicationSection}:Sdt:{key}", "SdtSecretValue");
+
+        string failure = factory.StartupFailure();
+
+        failure.ShouldContain($"{ApplicationSection}:Sdt:{expectedPath}");
+        failure.ShouldNotContain("SdtSecretValue");
+    }
 
     [Fact]
     public async Task GivenTheFeatureSectionsAreOmitted_WhenHostStarts_ThenTheApplicationKeepsItsDefaults()

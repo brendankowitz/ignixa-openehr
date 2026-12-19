@@ -41,6 +41,7 @@ public sealed class SystemInfoEndpointTests
         [
             "/definition/template/adl1.4",
             "/definition/template/adl1.4/{template_id}",
+            "/definition/template/adl1.4/{template_id}/example",
             "/definition/query/{pattern?}",
             "/definition/query/{name}/{version?}",
             "/definition/query/{name}/{version}",
@@ -61,7 +62,8 @@ public sealed class SystemInfoEndpointTests
             ? ["/definition", "/ehr", "/query", "/admin", .. routes, "/query/aql", "/query/{name}/{version?}"]
             : ["/definition", "/ehr", "/admin", .. routes];
         root.GetProperty("endpoints").EnumerateArray().Select(endpoint => endpoint.GetString()).ShouldBe(expected);
-        root.GetProperty("media_types").EnumerateArray().Select(mediaType => mediaType.GetString()).ShouldBe(["application/json", "application/xml"]);
+        root.GetProperty("media_types").EnumerateArray().Select(mediaType => mediaType.GetString()).ShouldBe(
+            ["application/json", "application/xml", "application/openehr.wt+json", "application/openehr.wt.flat+json", "application/openehr.wt.structured+json"]);
     }
 
     [Theory]
