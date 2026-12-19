@@ -4,7 +4,6 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Data;
-using Microsoft.Data.SqlClient;
 using Ignixa.OpenEhr.Aql.Ast;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Aql;
@@ -77,26 +76,24 @@ public sealed class AqlSqlCompilerNumericPopulationTests
     [Fact]
     public void GivenNoDecimalBinding_WhenSelectingTheOperand_ThenThereIsNone()
     {
-        AqlSqlCompiler.DecimalOperand([SqlParameters.Int("@tenantId", 1)]).ShouldBeNull();
+        AqlSqlCompiler.DecimalOperand([("@tenantId", SqlDbType.Int)]).ShouldBeNull();
     }
 
     [Fact]
     public void GivenOneDecimalBinding_WhenSelectingTheOperand_ThenItIsReturned()
     {
-        AqlSqlCompiler.DecimalOperand([SqlParameters.Int("@tenantId", 1), Decimal("@cut")]).ShouldBe("@cut");
+        AqlSqlCompiler.DecimalOperand([("@tenantId", SqlDbType.Int), ("@cut", SqlDbType.Decimal)]).ShouldBe("@cut");
     }
 
     [Fact]
     public void GivenSeveralDecimalBindings_WhenSelectingTheOperand_ThenItIsRefusedWithFixedText()
     {
         AqlNotSupportedException error = Should.Throw<AqlNotSupportedException>(
-            () => AqlSqlCompiler.DecimalOperand([Decimal("@zqa"), Decimal("@zqb")]));
+            () => AqlSqlCompiler.DecimalOperand([("@zqa", SqlDbType.Decimal), ("@zqb", SqlDbType.Decimal)]));
 
         error.Message.ShouldBe("The numeric population index needs exactly one decimal operand.");
         error.Feature.ShouldBeNull();
     }
-
-    private static SqlParameter Decimal(string name) => new(name, SqlDbType.Decimal) { Value = 1m };
 
     private static CompiledAqlQuery Compile(string aql) =>
         AqlSqlCompiler.Compile(Parse(aql), new Dictionary<string, object?> { ["cut"] = 140.5m }, 1, 0, 100);

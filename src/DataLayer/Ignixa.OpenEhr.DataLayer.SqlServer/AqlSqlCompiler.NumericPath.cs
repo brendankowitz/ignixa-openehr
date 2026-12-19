@@ -4,7 +4,6 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Data;
-using Microsoft.Data.SqlClient;
 using Ignixa.OpenEhr.Aql.Ast;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
@@ -24,7 +23,7 @@ internal sealed partial class AqlSqlCompiler
     // Only after Resolve has validated the RM chain, bound its predicates and planned its WHERE-local EXISTS.
     // Every named step is exactly one LOCATABLE suffix. ELEMENT.value and magnitude are singular and neither
     // crosses another LOCATABLE. An open type or an unidentified step would not establish that correspondence.
-    private NumericCount? NumericPopulation()
+    private NumericCount? NumericPopulation(LoweringState state)
     {
         if (_query.Select is not
             {
@@ -53,13 +52,13 @@ internal sealed partial class AqlSqlCompiler
                 { Attribute: "value", Predicate: null },
                 { Attribute: "magnitude", Predicate: null },
             ]
-            || _repeated.Count == 0)
+            || state.Repeated.Count == 0)
         {
             return null;
         }
 
         // The sole comparison is the only possible decimal binding. Never resolve an argument a second time.
-        string? operand = DecimalOperand(_parameters);
+        string? operand = DecimalOperand(state.Parameters.Select(p => (p.Name, p.Type)));
         if (operand is null)
         {
             return null;
@@ -72,9 +71,9 @@ internal sealed partial class AqlSqlCompiler
     }
 
     // Zero decimals leaves the JSON statement alone; more than one cannot name the comparison's operand, so refuse.
-    internal static string? DecimalOperand(IReadOnlyList<SqlParameter> parameters)
+    internal static string? DecimalOperand(IEnumerable<(string Name, SqlDbType Type)> parameters)
     {
-        string[] names = [.. parameters.Where(p => p.SqlDbType == SqlDbType.Decimal).Select(p => p.ParameterName)];
+        string[] names = [.. parameters.Where(p => p.Type == SqlDbType.Decimal).Select(p => p.Name)];
         return names.Length switch
         {
             0 => null,
@@ -83,7 +82,7 @@ internal sealed partial class AqlSqlCompiler
         };
     }
 
-    private CompiledAqlQuery NumericStatement(NumericCount count, CompiledAqlQuery json, string queryableEhrs)
+    private CompiledAqlQuery NumericStatement(LoweringState state, NumericCount count, CompiledAqlQuery json, string queryableEhrs)
     {
         // A complete fact set proves the walk ran, not the grain of a named COMPOSITION join. Legacy
         // documents can have a nonmatching root or an extra COMPOSITION, and BIN2 equality accepts a
@@ -117,7 +116,7 @@ internal sealed partial class AqlSqlCompiler
                     FROM dbo.NumericFact AS f JOIN paths AS p ON p.PathId = f.PathId
                     WHERE f.TenantId = @tenantId AND f.ExactValue {Symbol(count.Operator)} {count.Operand}
                 ) AS hits
-                JOIN dbo.ObjectVersion AS live ON {LatestLive("live", "hits")}
+                JOIN dbo.ObjectVersion AS live ON {LatestLive(state, "live", "hits")}
                 JOIN ({queryableEhrs}) ON {_ehr}.TenantId = @tenantId AND {_ehr}.EhrId = hits.EhrId
             ) ELSE ({json.Sql}) END
             """;
