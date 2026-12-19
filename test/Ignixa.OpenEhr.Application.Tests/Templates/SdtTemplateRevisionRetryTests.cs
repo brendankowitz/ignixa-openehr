@@ -191,6 +191,24 @@ public sealed class SdtTemplateRevisionRetryTests
     }
 
     [Fact]
+    public async Task GivenARetryWhoseDecodeDiffersOnlyInTheRootUid_WhenCreating_ThenTheSameMeaningAndTheServerAssignsTheUid()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        var recorded = new RecordingUnitOfWork(App.Store);
+        var stamping = new FreshRootUidFlatFormat();
+
+        OpenEhrResult<FormattedCompositionView> result = await _fixture.CreateHandler(ReplacingOnce(recorded, Conforming), stamping).HandleAsync(
+            Command(ehr, FlatBody(FlatFields()), new CompositionOutput.None()), CancellationToken.None);
+
+        result.ToString().ShouldStartWith("Success(");
+        stamping.Stamped.Count.ShouldBe(TemplateCheckedCommit.MaxAttempts);
+        recorded.Commits.Count.ShouldBe(TemplateCheckedCommit.MaxAttempts);
+        string stored = result.Value.Version.Data.ShouldBeOfType<Composition>().Uid.ShouldNotBeNull().Value.ShouldNotBeNull();
+        stored.ShouldBe(result.Value.Version.Uid.Value);
+        stamping.Stamped.ShouldNotContain(stored);
+    }
+
+    [Fact]
     public async Task GivenEveryPublicByteAccessorOfTheBodyWrittenOverBetweenAttempts_WhenCreating_ThenTheRetryDecodesTheBodyAsGiven()
     {
         EhrView ehr = await _fixture.ProvisionAsync(OptXml);
@@ -336,6 +354,30 @@ public sealed class SdtTemplateRevisionRetryTests
                 SecondRead.Language = null;
             }
 
+            return read;
+        }
+
+        public JsonElement Write(Composition composition, WebTemplate webTemplate, SdtFormatOptions? options = null) =>
+            _inner.Write(composition, webTemplate, options);
+    }
+
+    /// <summary>
+    /// Reads FLAT, then stamps the composition with a root uid of its own, a new one every read, as a client that sends a
+    /// uid with a create (which the server replaces) could.
+    /// </summary>
+    private sealed class FreshRootUidFlatFormat : IFlatFormat
+    {
+        private readonly FlatFormat _inner = new();
+        private readonly List<string> _stamped = [];
+
+        public IReadOnlyList<string> Stamped => _stamped;
+
+        public SdtReadResult Read(JsonElement input, WebTemplate webTemplate, SdtFormatOptions? options = null)
+        {
+            SdtReadResult read = _inner.Read(input, webTemplate, options);
+            string uid = Guid.NewGuid().ToString("D");
+            _stamped.Add(uid);
+            read.Composition.ShouldNotBeNull().Uid = new HierObjectId { Value = uid };
             return read;
         }
 

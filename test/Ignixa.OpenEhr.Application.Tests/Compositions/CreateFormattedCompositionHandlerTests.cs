@@ -332,6 +332,38 @@ public sealed class CreateFormattedCompositionHandlerTests
     }
 
     [Fact]
+    public async Task GivenACompositionWhoseRootUidAloneIsTheOutputCeiling_WhenCreated_ThenTheUidIsNotCountedAndTheServerAssignsItsOwn()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        string clientUid = new('1', new SdtFormatOptions().MaxOutputBytes);
+        var stamping = new AlteringFlatFormat(composition => composition.Uid = new HierObjectId { Value = clientUid });
+
+        OpenEhrResult<FormattedCompositionView> result = await _fixture.CreateHandler(flat: stamping).HandleAsync(
+            Command(ehr, FlatBody(FlatFields()), new CompositionOutput.None()), CancellationToken.None);
+
+        result.ToString().ShouldStartWith("Success(");
+        VersionView version = result.Value.Version;
+        version.Uid.TrunkVersion.ShouldBe(1);
+        (await ReadStoredAsync(ehr, version)).Uid.ShouldNotBeNull().Value.ShouldBe(version.Uid.Value);
+    }
+
+    [Fact]
+    public async Task GivenACompositionWhoseNestedUidAloneIsTheOutputCeiling_WhenCreated_ThenTheUidIsCountedAndTheFixedContentRefusal()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        string nestedUid = new('1', new SdtFormatOptions().MaxOutputBytes);
+        var nesting = new AlteringFlatFormat(composition => composition.Content =
+            [new Section { ArchetypeNodeId = "at0001", Name = new DvText { Value = "Section" }, Uid = new HierObjectId { Value = nestedUid } }]);
+        int commits = _fixture.App.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<FormattedCompositionView> result = await _fixture.CreateHandler(flat: nesting).HandleAsync(
+            Command(ehr, FlatBody(FlatFields()), new CompositionOutput.None()), CancellationToken.None);
+
+        result.Problem.ShouldBe(new OpenEhrProblem.Unprocessable([CanonicalSnapshot.TooLarge]), new UnprocessableComparer());
+        _fixture.App.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
     public async Task GivenAnEhrThatDoesNotExist_WhenCreated_ThenEhrNotFound()
     {
         _ = await _fixture.ProvisionAsync(OptXml);
@@ -458,6 +490,22 @@ public sealed class CreateFormattedCompositionHandlerTests
             int sections = (ceiling / name.Value.Length) + 16;
             read.Composition.ShouldNotBeNull().Content =
                 [.. Enumerable.Range(0, sections).Select(_ => new Section { ArchetypeNodeId = "at0001", Name = name })];
+            return read;
+        }
+
+        public JsonElement Write(Composition composition, WebTemplate webTemplate, SdtFormatOptions? options = null) =>
+            _inner.Write(composition, webTemplate, options);
+    }
+
+    /// <summary>Reads FLAT, then changes the composition, as a format that gives it content of its own could.</summary>
+    private sealed class AlteringFlatFormat(Action<Composition> alter) : IFlatFormat
+    {
+        private readonly FlatFormat _inner = new();
+
+        public SdtReadResult Read(JsonElement input, WebTemplate webTemplate, SdtFormatOptions? options = null)
+        {
+            SdtReadResult read = _inner.Read(input, webTemplate, options);
+            alter(read.Composition.ShouldNotBeNull());
             return read;
         }
 

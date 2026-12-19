@@ -43,6 +43,7 @@ public sealed class UpdateFormattedCompositionHandler(
             request.EhrId,
             request.Body,
             request.Output,
+            create: false,
             content => VersionPlan.CompositionUpdate(request.VersionedObjectUid, request.PrecedingVersionUid, content, request.Audit),
             cancellationToken);
     }

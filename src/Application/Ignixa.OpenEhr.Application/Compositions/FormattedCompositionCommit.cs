@@ -49,10 +49,13 @@ internal sealed class FormattedCompositionCommit(
     private readonly TemplateCheckedCommit _templateCheckedCommit = new(templates, codeMemberships, options);
 
     /// <summary>
-    /// Commits the composition <paramref name="body"/> decodes, planned by <paramref name="plan"/> (a create or an
-    /// update of a composition) from the composition's bounded canonical JSON, to the EHR <paramref name="ehrId"/>,
-    /// answering with the committed version in <paramref name="output"/>. A composition whose canonical JSON passes the
-    /// payload's <see cref="SdtFormatOptions.MaxOutputBytes"/> is refused with <see cref="CanonicalSnapshot.TooLarge"/>.
+    /// Commits the composition <paramref name="body"/> decodes, planned by <paramref name="plan"/> (a create when
+    /// <paramref name="create"/>, otherwise an update of a composition) from the composition's bounded canonical JSON, to
+    /// the EHR <paramref name="ehrId"/>, answering with the committed version in <paramref name="output"/>. A composition
+    /// whose canonical JSON passes the payload's <see cref="SdtFormatOptions.MaxOutputBytes"/> is refused with
+    /// <see cref="CanonicalSnapshot.TooLarge"/>. A create's root uid is the server's to assign, so the decoded one is dropped
+    /// before the canonical JSON is taken: it neither counts towards the ceiling nor is part of the meaning a retry compares.
+    /// Nested uids are content and stay; an update keeps its root uid for planning to check against the object it names.
     /// </summary>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public async Task<OpenEhrResult<FormattedCompositionView>> CommitAsync(
@@ -60,6 +63,7 @@ internal sealed class FormattedCompositionCommit(
         Guid ehrId,
         SdtBody body,
         CompositionOutput output,
+        bool create,
         Func<CanonicalSnapshot, OpenEhrResult<VersionPlan>> plan,
         CancellationToken cancellationToken)
     {
@@ -99,8 +103,15 @@ internal sealed class FormattedCompositionCommit(
 
                 // The decoded composition's canonical JSON, written once under the payload's output ceiling: planning reads
                 // its copy from it and its digest is the composition's meaning, so the graph is serialized only this once
-                // and never past the ceiling.
-                OpenEhrResult<CanonicalSnapshot> snapshot = CanonicalSnapshot.Of(decoded.Value.Composition, codecOptions.MaxOutputBytes);
+                // and never past the ceiling. The composition is this attempt's own, so a create's root uid is dropped from
+                // it directly: the attribute, not the instance, which a nested reference still writes.
+                Composition composition = decoded.Value.Composition;
+                if (create)
+                {
+                    composition.Uid = null;
+                }
+
+                OpenEhrResult<CanonicalSnapshot> snapshot = CanonicalSnapshot.Of(composition, codecOptions.MaxOutputBytes);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!snapshot.IsSuccess)
                 {
