@@ -823,7 +823,7 @@ public sealed class ContributionEndpointsTests
     }
 
     [Theory]
-    [InlineData("{\"versions\":[],\"versions\":[],\"audit\":{}}", "$.versions")]
+    [InlineData("{\"versions\":[],\"versions\":[],\"audit\":{}}", "(at /versions).")]
     [InlineData("{\"versions\":[{\"signature\":\"Zq7Secret\"}],\"audit\":{}}", "versions[0].signature")]
     public async Task GivenSimplifiedInputWithAnInvalidEnvelope_WhenPosted_ThenEnvelopeValidationStillApplies(string body, string field)
     {

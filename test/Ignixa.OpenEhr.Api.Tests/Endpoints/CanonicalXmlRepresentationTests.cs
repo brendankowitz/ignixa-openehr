@@ -801,7 +801,7 @@ public sealed class CanonicalXmlRepresentationTests
             client, "POST", arranged.Uri("ehr/{ehr}/contribution"), Body("contribution"), "text/plain");
 
         (await notAcceptable.ShouldBeOpenEhrErrorAsync(406)).ShouldBe(
-            "The requested media type is not supported; this resource produces application/json, application/xml, application/openehr.wt.flat+json, application/openehr.wt.structured+json.");
+            "The requested media type is not supported; this resource produces application/json, application/xml.");
         notAcceptable.Headers.Vary.ShouldBe(["Accept"]);
         await unsupported.ShouldBeOpenEhrErrorAsync(415);
         unsupported.Headers.Vary.ShouldBe(["Accept"]);
