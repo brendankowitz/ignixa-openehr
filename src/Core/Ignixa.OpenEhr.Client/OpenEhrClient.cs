@@ -141,6 +141,7 @@ public sealed class OpenEhrClient(
     /// With <see cref="OpenEhrContentFormat.Xml"/>, <paramref name="ehrStatus"/> cannot be written as canonical XML, for example
     /// because a string holds a control character, which JSON can carry. Nothing is sent. An unpaired surrogate is refused in both formats.
     /// </exception>
+    /// <exception cref="OpenEhrJsonException">With <see cref="OpenEhrContentFormat.Json"/>, a string in the RM content with an unpaired surrogate; nothing is sent.</exception>
     public Task<OpenEhrWriteResponse<Ehr>> CreateEhrAsync(EhrStatus? ehrStatus = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
         => CreateEhrAsync(HttpMethod.Post, "ehr", ehrStatus, returnPreference, cancellationToken);
 
@@ -149,6 +150,7 @@ public sealed class OpenEhrClient(
     /// With <see cref="OpenEhrContentFormat.Xml"/>, <paramref name="ehrStatus"/> cannot be written as canonical XML, for example
     /// because a string holds a control character, which JSON can carry. Nothing is sent. An unpaired surrogate is refused in both formats.
     /// </exception>
+    /// <exception cref="OpenEhrJsonException">With <see cref="OpenEhrContentFormat.Json"/>, a string in the RM content with an unpaired surrogate; nothing is sent.</exception>
     public Task<OpenEhrWriteResponse<Ehr>> CreateEhrWithIdAsync(string ehrId, EhrStatus? ehrStatus = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
         => CreateEhrAsync(HttpMethod.Put, EhrPath(ehrId), ehrStatus, returnPreference, cancellationToken);
 
@@ -181,6 +183,7 @@ public sealed class OpenEhrClient(
     /// With <see cref="OpenEhrContentFormat.Xml"/>, <paramref name="ehrStatus"/> cannot be written as canonical XML, for example
     /// because a string holds a control character, which JSON can carry. Nothing is sent. An unpaired surrogate is refused in both formats.
     /// </exception>
+    /// <exception cref="OpenEhrJsonException">With <see cref="OpenEhrContentFormat.Json"/>, a string in the RM content with an unpaired surrogate; nothing is sent.</exception>
     public Task<OpenEhrWriteResponse<EhrStatus>> UpdateEhrStatusAsync(string ehrId, string precedingVersionUid, EhrStatus ehrStatus, OpenEhrCommitMetadata? commit = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(ehrStatus);
@@ -212,6 +215,7 @@ public sealed class OpenEhrClient(
     /// With <see cref="OpenEhrContentFormat.Xml"/>, <paramref name="composition"/> cannot be written as canonical XML, for example
     /// because a string holds a control character, which JSON can carry. Nothing is sent. An unpaired surrogate is refused in both formats.
     /// </exception>
+    /// <exception cref="OpenEhrJsonException">With <see cref="OpenEhrContentFormat.Json"/>, a string in the RM content with an unpaired surrogate; nothing is sent.</exception>
     public Task<OpenEhrWriteResponse<Composition>> CreateCompositionAsync(string ehrId, Composition composition, OpenEhrCommitMetadata? commit = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(composition);
@@ -239,6 +243,7 @@ public sealed class OpenEhrClient(
     /// With <see cref="OpenEhrContentFormat.Xml"/>, <paramref name="composition"/> cannot be written as canonical XML, for example
     /// because a string holds a control character, which JSON can carry. Nothing is sent. An unpaired surrogate is refused in both formats.
     /// </exception>
+    /// <exception cref="OpenEhrJsonException">With <see cref="OpenEhrContentFormat.Json"/>, a string in the RM content with an unpaired surrogate; nothing is sent.</exception>
     public Task<OpenEhrWriteResponse<Composition>> UpdateCompositionAsync(string ehrId, string versionedObjectUid, string precedingVersionUid, Composition composition, OpenEhrCommitMetadata? commit = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(composition);
@@ -278,6 +283,7 @@ public sealed class OpenEhrClient(
     /// A delete made by <see cref="OpenEhrUpdateVersion.Delete"/> no longer has change type 523 and lifecycle state 523, because
     /// the caller changed the codes of its RM objects after making it. Nothing is sent.
     /// </exception>
+    /// <exception cref="OpenEhrJsonException">A string in a version's RM content with an unpaired surrogate (the contribution body is always JSON); nothing is sent.</exception>
     public Task<OpenEhrWriteResponse<Contribution>> CreateContributionAsync(string ehrId, OpenEhrNewContribution contribution, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(contribution);
@@ -299,6 +305,7 @@ public sealed class OpenEhrClient(
     /// With <see cref="OpenEhrContentFormat.Xml"/>, <paramref name="folder"/> cannot be written as canonical XML, for example
     /// because a string holds a control character, which JSON can carry. Nothing is sent. An unpaired surrogate is refused in both formats.
     /// </exception>
+    /// <exception cref="OpenEhrJsonException">With <see cref="OpenEhrContentFormat.Json"/>, a string in the RM content with an unpaired surrogate; nothing is sent.</exception>
     public Task<OpenEhrWriteResponse<Folder>> CreateDirectoryAsync(string ehrId, Folder folder, OpenEhrCommitMetadata? commit = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(folder);
@@ -319,6 +326,7 @@ public sealed class OpenEhrClient(
     /// With <see cref="OpenEhrContentFormat.Xml"/>, <paramref name="folder"/> cannot be written as canonical XML, for example
     /// because a string holds a control character, which JSON can carry. Nothing is sent. An unpaired surrogate is refused in both formats.
     /// </exception>
+    /// <exception cref="OpenEhrJsonException">With <see cref="OpenEhrContentFormat.Json"/>, a string in the RM content with an unpaired surrogate; nothing is sent.</exception>
     public Task<OpenEhrWriteResponse<Folder>> UpdateDirectoryAsync(string ehrId, string precedingVersionUid, Folder folder, OpenEhrCommitMetadata? commit = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(folder);
