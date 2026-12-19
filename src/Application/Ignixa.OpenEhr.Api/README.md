@@ -329,7 +329,12 @@ digits; time spans are `[d.]hh:mm:ss[.fffffff]`. A result that would exceed a re
 - `OPTIONS /` (the system information document) is anonymous (`security: []` in the spec) and tenant-agnostic: it is
   served without a token and returns the same document for every route-valid tenant id, whether or not the tenant exists.
   It is answered through Medino (`GetSystemInfoQuery`, an Api query) and lists only the mapped groups
-  (`OpenEhrSystemInfo`): `/definition` and `/ehr`, and `/query` when `Api:Aql:Enabled` (see [AQL](#aql)).
+  (`OpenEhrSystemInfo`): `/definition`, `/ehr` and `/admin` plus selected mapped template, DIRECTORY, item tag and
+  tenant-qualified admin route templates. Stored query definition routes are always listed; `/query` and its execution
+  routes are listed only when `Api:Aql:Enabled` (see [AQL](#aql)). These entries do not imply tenant authorization
+  or backend capability.
+  The additive `media_types` property is an Ignixa extension to ITS-REST 1.1.0, listing canonical JSON and XML
+  for applicable resources; the OPTIONS response itself remains JSON only.
 - Every endpoint calls Medino requests only, with the request's `CancellationToken`, and passes the resolved
   `TenantContext.TenantId` (the Domain `TenantId`) on every request.
 
