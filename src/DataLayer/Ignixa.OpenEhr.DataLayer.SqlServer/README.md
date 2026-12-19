@@ -220,6 +220,8 @@ Migration `0006` (`DomainPorts`) follows `0005` (`NumericPathFacts`) and adds st
 - **Item tags.** The same migration adds `dbo.ItemTag`; deploy it before enabling the new binary. The runtime role needs `GRANT SELECT, INSERT, DELETE ON OBJECT::dbo.ItemTag TO [runtime_role];` in addition to the existing EHR and version read permissions.
 - **Template lifecycle and commits.** In addition to existing template permissions, the runtime role needs `GRANT UPDATE, DELETE ON OBJECT::dbo.Template TO [runtime_role];` for lifecycle changes and `GRANT SELECT, INSERT ON OBJECT::dbo.CompositionTemplateReference TO [runtime_role];` for reference checks and composition commits.
 
+SQL Server now enforces the documented `ReplaceUnreferenced` default: a re-upload with changed text replaces the stored template only if it is unreferenced and unprotected.
+
 ## Hosted template protection authority
 
 Run only one active SQL host per database. After optional schema deployment and host start, the SQL host tries to
