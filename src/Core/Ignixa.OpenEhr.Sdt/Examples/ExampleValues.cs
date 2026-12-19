@@ -165,8 +165,10 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
     }
 
     /// <summary>
-    /// The template's assumed quantity when a row admits it, else the first unit row whose range holds a value on its
-    /// precision's grid: that value nearest to zero, with the row's units, precision and units system.
+    /// The template's assumed quantity when it is legal for a row (its units, a magnitude in the row's range, and a
+    /// precision the row admits on whose grid the magnitude lies), else the first unit row with a representable value:
+    /// the magnitude and precision solved together (<see cref="ExampleNumbers.Nearest(ExampleBounds, Interval{int}?)"/>),
+    /// with the row's units and units system. A precision is written only where the row constrains it or the default has one.
     /// </summary>
     private IReadOnlyList<ExampleLeaf> Quantity(WebTemplateNode node)
     {
@@ -175,54 +177,61 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
             throw ExampleIssueCodes.Refuse(Constraint(node) is CDvQuantity { Property: not null } ? ExampleIssueCodes.UnsatisfiableConstraint : ExampleIssueCodes.MissingEvidence);
         }
 
+        if (quantity.AssumedValue is { } assumed)
+        {
+            foreach (CQuantityItem row in quantity.List)
+            {
+                ledger.ChargeWork(1 + ExampleNumbers.PrecisionCandidates);
+                if (Assumed(assumed, row) is { } legal)
+                {
+                    return QuantityLeaves(row, legal.Magnitude, legal.Places);
+                }
+            }
+        }
+
         foreach (CQuantityItem row in quantity.List)
         {
-            ledger.ChargeWork(1);
-            int? places = row.Precision is { } precision ? Places(precision) : null;
-            if (row.Precision is not null && places is null)
+            ledger.ChargeWork(1 + ExampleNumbers.PrecisionCandidates);
+            if (ExampleBounds.Of(row.Magnitude) is { } bounds && ExampleNumbers.Nearest(bounds, row.Precision) is { } chosen)
             {
-                continue;
+                return QuantityLeaves(row, chosen.Value, chosen.Places);
             }
-
-            decimal? magnitude = quantity.AssumedValue is { } assumed && assumed.Units == row.Units && ExampleBounds.Of(row.Magnitude) is { } assumedBounds
-                && assumedBounds.Contains((decimal)assumed.Magnitude)
-                ? (decimal)assumed.Magnitude
-                : ExampleBounds.Of(row.Magnitude) is { } bounds ? ExampleNumbers.Nearest(bounds, places is >= 0 ? places : null) : null;
-            if (magnitude is not { } chosen)
-            {
-                continue;
-            }
-
-            List<ExampleLeaf> leaves =
-            [
-                new ExampleLeaf(null, "magnitude", SdtValueToken.Number((double)chosen)),
-                new ExampleLeaf(null, "unit", String(row.Units)),
-            ];
-            if (places is { } fixedPlaces)
-            {
-                leaves.Add(new ExampleLeaf(null, "precision", SdtValueToken.Integral(fixedPlaces)));
-            }
-
-            if (row.UnitsSystem is { } system)
-            {
-                leaves.Add(new ExampleLeaf(null, "units_system", String(system)));
-            }
-
-            return leaves;
         }
 
         throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
     }
 
-    /// <summary>
-    /// The fewest decimal places from zero up a precision interval admits, else <c>-1</c> (no limit) when it admits that,
-    /// else <see langword="null"/>.
-    /// </summary>
-    private static int? Places(Interval<int> precision)
+    /// <summary>The assumed quantity's magnitude and written precision when it is legal for <paramref name="row"/>, else <see langword="null"/>.</summary>
+    private static (decimal Magnitude, int? Places)? Assumed(QuantityValue assumed, CQuantityItem row)
     {
-        ExampleBounds bounds = ExampleBounds.Of(precision);
-        ExampleBounds fromZero = bounds.Lower is { } lower && lower > 0m ? bounds : bounds with { Lower = 0m, LowerIncluded = true };
-        return ExampleNumbers.NearestWhole(fromZero) is { } places ? (int)places : bounds.Contains(-1m) ? -1 : null;
+        if (assumed.Units != row.Units || ExampleBounds.Exact(assumed.Magnitude) is not { } magnitude
+            || ExampleBounds.Of(row.Magnitude) is not { } bounds || !bounds.Contains(magnitude))
+        {
+            return null;
+        }
+
+        int? places = ExampleNumbers.PrecisionOf(magnitude, assumed.Precision, row.Precision);
+        return places is null && (assumed.Precision is not null || row.Precision is not null) ? null : (magnitude, places);
+    }
+
+    private List<ExampleLeaf> QuantityLeaves(CQuantityItem row, decimal magnitude, int? places)
+    {
+        List<ExampleLeaf> leaves =
+        [
+            new ExampleLeaf(null, "magnitude", SdtValueToken.Number((double)magnitude)),
+            new ExampleLeaf(null, "unit", String(row.Units)),
+        ];
+        if (places is { } written)
+        {
+            leaves.Add(new ExampleLeaf(null, "precision", SdtValueToken.Integral(written)));
+        }
+
+        if (row.UnitsSystem is { } system)
+        {
+            leaves.Add(new ExampleLeaf(null, "units_system", String(system)));
+        }
+
+        return leaves;
     }
 
     /// <summary>A count's default, else its first listed value, else the whole number nearest to zero in its range.</summary>
@@ -283,7 +292,7 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
             _ => Nonzero(ExampleBounds.Of(Input(node, "denominator")?.Validation?.Range), whole),
         };
         decimal numerator = ExampleBounds.Of(Input(node, "numerator")?.Validation?.Range) is { } bounds
-            && (whole ? ExampleNumbers.NearestWhole(bounds) : ExampleNumbers.Nearest(bounds, null)) is { } nearest
+            && (whole ? ExampleNumbers.NearestWhole(bounds) : ExampleNumbers.Nearest(bounds)) is { } nearest
                 ? nearest
                 : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
         return
@@ -303,11 +312,11 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         }
 
         ExampleBounds positive = bounds.Lower is { } lower && lower > 0m ? bounds : bounds with { Lower = 0m, LowerIncluded = false };
-        decimal? chosen = whole ? ExampleNumbers.NearestWhole(positive) : ExampleNumbers.Nearest(positive, null);
+        decimal? chosen = whole ? ExampleNumbers.NearestWhole(positive) : ExampleNumbers.Nearest(positive);
         if (chosen is null && (bounds.Upper is not { } upper || upper < 0m || (upper == 0m && !bounds.UpperIncluded)))
         {
             ExampleBounds negative = bounds with { Upper = 0m, UpperIncluded = false };
-            chosen = whole ? ExampleNumbers.NearestWhole(negative) : ExampleNumbers.Nearest(negative, null);
+            chosen = whole ? ExampleNumbers.NearestWhole(negative) : ExampleNumbers.Nearest(negative);
         }
 
         return chosen ?? throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);

@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Templates;
 using static Ignixa.OpenEhr.Sdt.Tests.Compositions.CompositionHarness;
 using static Ignixa.OpenEhr.Sdt.Tests.Examples.ExampleOpt;
 using static Ignixa.OpenEhr.Sdt.Tests.OptXml;
@@ -71,10 +72,12 @@ public class TemplateExampleValueTests
         string empty = Row("cm", Range("magnitude", "5.0", false, "5.0", false));
         string exclusive = Row("mm", Range("magnitude", "0.1", false, "10.0", true), Range("precision", "2", true, "2", true));
 
-        SdtReadResult result = Generate(Item("at0001", Quantity(empty, exclusive)));
+        string item = Item("at0001", Quantity(empty, exclusive));
+
+        SdtReadResult result = Generate(item);
 
         Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":0.11,"precision":2,"units":"mm"}""");
-        TemplateValid(result);
+        TemplateValid(result, item);
     }
 
     [Fact]
@@ -83,6 +86,92 @@ public class TemplateExampleValueTests
         SdtReadResult result = Generate(Item("at0001", Quantity(Row("kg", Range("magnitude", "-50.0", true, "-1.5", false), Range("precision", "1", true, "1", true)))));
 
         Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":-1.6,"precision":1,"units":"kg"}""");
+    }
+
+    [Fact]
+    public void GivenAPrecisionRangeWhoseLowestPrecisionHasNoGridPointInTheMagnitudeRange_WhenGenerated_ThenAFinerAllowedPrecisionIsTaken()
+    {
+        string item = Item("at0001", Quantity(Row("mm", Range("magnitude", "0.11", true, "0.12", true), Range("precision", "0", true, "2", true))));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":0.11,"precision":2,"units":"mm"}""");
+        TemplateValid(result, item);
+    }
+
+    [Fact]
+    public void GivenAPrecisionRangeWithAnExclusiveLowerEndAtZero_WhenGenerated_ThenThatPrecisionIsNotWritten()
+    {
+        string item = Item("at0001", Quantity(Row("mm", Range("magnitude", "0.0", true, "10.0", true), Range("precision", "0", false, "2", true))));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":0,"precision":1,"units":"mm"}""");
+        TemplateValid(result, item);
+    }
+
+    [Fact]
+    public void GivenAQuantityRowWithoutPrecision_WhenGenerated_ThenTheMagnitudeIsTheNearestToZeroNotTheFirstWholeNumber()
+    {
+        SdtReadResult result = Generate(Item("at0001", Quantity(Row("mm", Range("magnitude", "0.5", true, "2.0", true)))));
+
+        Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":0.5,"units":"mm"}""");
+    }
+
+    [Fact]
+    public void GivenALargeMagnitudeBoundAtTheFinestPrecision_WhenGenerated_ThenItIsTakenWithoutOverflow()
+    {
+        string item = Item("at0001", Quantity(Row("mm", Range("magnitude", "1.0E20", true, "1.0E21", true), Range("precision", "15", true, "15", true))));
+
+        SdtReadResult result = Generate(item);
+
+        DvQuantity quantity = QuantityOf(result);
+        (quantity.Magnitude, quantity.Precision, quantity.Units).ShouldBe((1e20, (int?)15, "mm"));
+        TemplateValid(result, item);
+    }
+
+    [Fact]
+    public void GivenAnAssumedQuantityOffTheRowsPrecisionGrid_WhenGenerated_ThenTheRowsOwnValueIsTakenInstead()
+    {
+        string row = Row("kg", Range("magnitude", "0.0", true, "10.0", true), Range("precision", "0", true, "0", true));
+
+        SdtReadResult result = Generate(Item("at0001", QuantityWithDefault("<magnitude>1.25</magnitude><units>kg</units>", row)));
+
+        Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":0,"precision":0,"units":"kg"}""");
+    }
+
+    [Fact]
+    public void GivenAnAssumedQuantityWhosePrecisionTheRowForbids_WhenGenerated_ThenTheRowsOwnValueIsTakenInstead()
+    {
+        string row = Row("kg", Range("magnitude", "0.0", true, "10.0", true), Range("precision", "0", true, "1", true));
+
+        SdtReadResult result = Generate(Item("at0001", QuantityWithDefault("<magnitude>2.0</magnitude><units>kg</units><precision>3</precision>", row)));
+
+        Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":0,"precision":0,"units":"kg"}""");
+    }
+
+    [Fact]
+    public void GivenAnAssumedQuantityOfALaterRow_WhenGenerated_ThenTheLegalDefaultIsPreferredToTheFirstRowsValue()
+    {
+        string first = Row("cm", Range("magnitude", "0.0", true, "10.0", true));
+        string second = Row("kg", Range("magnitude", "0.0", true, "10.0", true));
+
+        SdtReadResult result = Generate(Item("at0001", QuantityWithDefault("<magnitude>4.0</magnitude><units>kg</units>", first, second)));
+
+        Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":4,"units":"kg"}""");
+    }
+
+    [Fact]
+    public void GivenALegalAssumedQuantity_WhenGenerated_ThenItIsTakenWithItsOwnPrecision()
+    {
+        string row = Row("kg", Range("magnitude", "0.0", true, "10.0", true), Range("precision", "0", true, "2", true));
+
+        string item = Item("at0001", QuantityWithDefault("<magnitude>2.5</magnitude><units>kg</units><precision>2</precision>", row));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":2.5,"precision":2,"units":"kg"}""");
+        TemplateValid(result, item);
     }
 
     [Fact]
@@ -138,9 +227,15 @@ public class TemplateExampleValueTests
     private static string Value(SdtReadResult result) =>
         Canonical(((Element)((ItemTree)((AdminEntry)result.Example().Content![0]).Data!).Items![0]).Value!);
 
-    private static void TemplateValid(SdtReadResult result)
+    /// <summary>The first item's value, a quantity.</summary>
+    private static DvQuantity QuantityOf(SdtReadResult result) =>
+        (DvQuantity)((Element)((ItemTree)((AdminEntry)result.Example().Content![0]).Data!).Items![0]).Value!;
+
+    /// <summary>The example has no RM finding and no template finding against the source OPT of <paramref name="item"/>'s template.</summary>
+    private static void TemplateValid(SdtReadResult result, string item)
     {
-        result.Example();
-        RmValidator.Validate(result.Composition!).ShouldBeEmpty();
+        Rm.Composition example = result.Example();
+        RmValidator.Validate(example).ShouldBeEmpty();
+        TemplateValidator.Validate(example, ExampleOpt.Template(Entry(item, Terms)).Source!).Select(issue => $"{issue.Path}: {issue.Code}").ShouldBeEmpty();
     }
 }

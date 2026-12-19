@@ -718,9 +718,16 @@ work and text before the value is built:
   group and language in ordinal code order. Code, display and terminology always come from one source; a code without a
   display is `unresolved-term`, and a coded text that lists nothing (an unlisted value set) is `missing-evidence`.
 * **Ordinals**: the first row with a label, its code, label and ordinal together.
-* **Quantities**: the first unit row whose magnitude range holds a value on its precision's grid: the value nearest to
-  zero, written with the row's units, precision and units system. A quantity without unit rows is `missing-evidence`.
-* **Numbers** (`ExampleNumbers`): the representable value nearest to zero inside the range, computed in decimal; an
+* **Quantities**: the template's assumed quantity when it is legal for a row (its units, a magnitude in the row's
+  range, and a precision the row admits on whose grid the magnitude lies); else the first unit row with a
+  representable value, its magnitude and precision solved together: every precision the row admits from 0 to 15
+  decimal places (exclusive ends kept), then `-1` (unlimited), is tried, and the value nearest to zero wins at the
+  fewest places that reach it (`[0.11..0.12]` with precision `0..2` is `0.11` at precision 2). It is written with the
+  row's units, that precision (only where the row constrains it) and units system. A quantity without unit rows is
+  `missing-evidence`; rows none of whose admitted precisions has a grid point in range are `unsatisfiable-constraint`.
+* **Numbers** (`ExampleNumbers`): the representable value nearest to zero inside the range, computed in decimal on the
+  grid of the precision, or of 6 decimal places when there is none (so `[0.5..2]` is `0.5`, not `1`); grid points are
+  found by directed rounding at the grid's places, never by scaling a bound, so a large bound cannot overflow. An
   exclusive end that falls on the grid steps one grid unit inward (`(0.1..10]` at precision 2 is `0.11`). Counts are
   whole numbers; a proportion's denominator is never zero.
 * **Dates and times** (`ExampleTemporals`): `SdtFormatOptions.Clock` in UTC, written to the components the pattern

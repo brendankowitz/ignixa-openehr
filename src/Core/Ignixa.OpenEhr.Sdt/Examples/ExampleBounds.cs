@@ -26,6 +26,9 @@ internal sealed record ExampleBounds(decimal? Lower, bool LowerIncluded, decimal
                 ? new ExampleBounds(lower, range.LowerIncluded, upper, range.UpperIncluded)
                 : null;
 
+    /// <summary>The exact decimal form of <paramref name="value"/>, or <see langword="null"/> when it has none a range can be compared with.</summary>
+    public static decimal? Exact(double value) => TryDecimal(value, out decimal? exact) ? exact : null;
+
     /// <summary>The bounds of an integer interval.</summary>
     public static ExampleBounds Of(Interval<int>? range) =>
         range is null ? Unbounded : new ExampleBounds(range.Lower, range.LowerIncluded, range.Upper, range.UpperIncluded);

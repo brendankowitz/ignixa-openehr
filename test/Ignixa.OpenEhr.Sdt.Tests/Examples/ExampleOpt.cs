@@ -66,6 +66,10 @@ internal static class ExampleOpt
     public static string Quantity(params string[] rows) =>
         $"""<children xsi:type="C_DV_QUANTITY"><rm_type_name>DV_QUANTITY</rm_type_name>{Occurrences(1, 1)}<node_id />{string.Concat(rows)}</children>""";
 
+    /// <summary>A quantity with the unit rows given and the assumed value <paramref name="assumed"/> (its <c>magnitude</c>, <c>units</c> and <c>precision</c> elements).</summary>
+    public static string QuantityWithDefault(string assumed, params string[] rows) =>
+        $"""<children xsi:type="C_DV_QUANTITY"><rm_type_name>DV_QUANTITY</rm_type_name>{Occurrences(1, 1)}<node_id />{string.Concat(rows)}<assumed_value>{assumed}</assumed_value></children>""";
+
     /// <summary>A unit row: units, a magnitude range and, when given, a precision range.</summary>
     public static string Row(string units, string magnitude, string precision = "") =>
         $"<list>{magnitude}{precision}<units>{units}</units></list>";
