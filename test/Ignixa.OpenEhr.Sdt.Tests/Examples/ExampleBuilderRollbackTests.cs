@@ -72,5 +72,5 @@ public class ExampleBuilderRollbackTests
         return WebTemplateGenerator.Generate(OptFixtures.Parse(Composition(actionsFirst ? action + entry : entry + action)), new WebTemplateOptions { MaxNodes = 1_000_000 });
     }
 
-            private readonly record struct Outcome(int Fields, long Work, long Examined);
+    private readonly record struct Outcome(int Fields, long Work, long Examined);
 }
