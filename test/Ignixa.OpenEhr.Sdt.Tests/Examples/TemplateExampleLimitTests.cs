@@ -172,6 +172,18 @@ public class TemplateExampleLimitTests
     }
 
     [Fact]
+    public void GivenADurationRangeWhoseLongLowerBoundIsZero_WhenItsWorkNeedIsMeasured_ThenEveryCharacterScannedIsCharged()
+    {
+        // A lower bound above zero is the example; to tell, its digits are scanned, which costs work by their length.
+        int shorter = Need(ZeroDurationLower(64 * 1024), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+        WebTemplate longer = ZeroDurationLower(128 * 1024);
+        int need = Need(longer, nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+
+        (need - shorter).ShouldBeGreaterThanOrEqualTo(64);
+        ExampleHarness.Generate(longer, With(nameof(SdtFormatOptions.MaxWorkUnits), need - 1)).Refusal().Code.ShouldBe("work-limit");
+    }
+
+    [Fact]
     public void GivenATextDefaultComparedWithLongListedTextsOfItsLength_WhenItsWorkNeedIsMeasured_ThenEveryCharacterComparedIsCharged()
     {
         // The default is listed nowhere, so it is compared with every listed text, each as long as it is and differing
@@ -368,6 +380,14 @@ public class TemplateExampleLimitTests
             + $"<terminology_id><value>local</value></terminology_id>{list}</children>";
         string coded = Complex("DV_CODED_TEXT", string.Empty, Single("defining_code", phrase, 1, 1), lower: 1);
         return ExampleOpt.Template(Entry(Item("at0001", coded), terms.ToString()), new WebTemplateOptions { MaxNodes = 1_000_000 });
+    }
+
+    /// <summary>An entry whose duration's range has the inclusive lower bound zero written with <paramref name="length"/> characters.</summary>
+    private static WebTemplate ZeroDurationLower(int length)
+    {
+        string range = Range("range", "P" + new string('0', length - 2) + "D", true, null, false);
+        string value = ExampleOpt.Value("DV_DURATION", "value", "DURATION", $"""<item xsi:type="C_DURATION">{range}</item>""");
+        return ExampleOpt.Template(Entry(Item("at0001", value), Term("at0000", "Entry") + Term("at0001", "Duration")));
     }
 
     /// <summary>An entry whose temporal element of <paramref name="rmType"/> has a range whose inclusive lower bound is <paramref name="prefix"/> padded with fractional zeros to <paramref name="length"/> characters.</summary>

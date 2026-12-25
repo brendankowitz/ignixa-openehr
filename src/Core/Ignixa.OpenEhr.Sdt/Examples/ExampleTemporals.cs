@@ -5,6 +5,7 @@
 
 using System.Globalization;
 using System.Text;
+using Ignixa.OpenEhr.Sdt.Formats.Fields;
 using Ignixa.OpenEhr.Templates;
 
 namespace Ignixa.OpenEhr.Sdt.Examples;
@@ -95,7 +96,7 @@ internal static class ExampleTemporals
     /// Returns the example duration: the template's assumed value, else zero of the finest component the pattern allows,
     /// else, when zero is below the range, its inclusive lower end.
     /// </summary>
-    public static string Duration(CDuration? constraint)
+    public static string Duration(CDuration? constraint, SdtLedger ledger)
     {
         if (constraint?.AssumedValue is { Length: > 0 } assumed)
         {
@@ -108,9 +109,14 @@ internal static class ExampleTemporals
             throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
         }
 
-        if (constraint?.Range is { Lower: { } lower } range && lower.Any(character => character is >= '1' and <= '9'))
+        // The OPT parser admits a bound with any number of digits: finding one above zero scans it, charged by its length.
+        if (constraint?.Range is { Lower: { } lower } range)
         {
-            return range.LowerIncluded ? lower : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+            ledger.ChargeWork(SdtLedger.ScanUnits(lower.Length));
+            if (lower.AsSpan().IndexOfAnyInRange('1', '9') >= 0)
+            {
+                return range.LowerIncluded ? lower : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+            }
         }
 
         int split = pattern.IndexOf('T', StringComparison.Ordinal);
