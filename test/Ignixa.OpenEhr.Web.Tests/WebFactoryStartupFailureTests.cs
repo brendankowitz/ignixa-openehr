@@ -16,13 +16,21 @@ namespace Ignixa.OpenEhr.Web.Tests;
 /// </summary>
 public sealed class WebFactoryStartupFailureTests
 {
+    private static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(60);
+
+    [Fact]
+    public void GivenAWebFactory_WhenAnExplicitKestrelPortIsRequested_ThenItIsRejected()
+    {
+        using WebFactory factory = new();
+
+        Should.Throw<NotSupportedException>(() => factory.UseKestrel(12345));
+    }
+
     [Fact]
     public void GivenTheEntryPointDisposesTheHostFirst_WhenStartupThrows_ThenTheTestGetsThatException()
     {
         InvalidOperationException failure = new("The start failed.");
-        using WebFactory factory = DisposingHostFirst((_, _) => throw failure);
-
-        Exception surfaced = Should.Throw<Exception>(() => factory.CreateClient().Dispose());
+        Exception surfaced = ObserveStartupFailure((_, _) => throw failure);
 
         surfaced.ShouldBeSameAs(failure);
     }
@@ -31,14 +39,12 @@ public sealed class WebFactoryStartupFailureTests
     public void GivenTheEntryPointDisposesTheHostFirst_WhenStartupIsCanceled_ThenTheTestGetsTheCancellation()
     {
         CancellationToken startToken = default;
-        using WebFactory factory = DisposingHostFirst((lifetime, cancellationToken) =>
+        Exception surfaced = ObserveStartupFailure((lifetime, cancellationToken) =>
         {
             startToken = cancellationToken;
             lifetime.StopApplication();
             cancellationToken.ThrowIfCancellationRequested();
         });
-
-        Exception surfaced = Should.Throw<Exception>(() => factory.CreateClient().Dispose());
 
         startToken.IsCancellationRequested.ShouldBeTrue();
         surfaced.ShouldBeAssignableTo<OperationCanceledException>()!.CancellationToken.ShouldBe(startToken);
@@ -49,9 +55,7 @@ public sealed class WebFactoryStartupFailureTests
     public void GivenTheEntryPointDisposesTheHostFirst_WhenStartupThrowsObjectDisposed_ThenTheTestGetsThatException()
     {
         ObjectDisposedException failure = new("the startup service's own resource");
-        using WebFactory factory = DisposingHostFirst((_, _) => throw failure);
-
-        Exception surfaced = Should.Throw<Exception>(() => factory.CreateClient().Dispose());
+        Exception surfaced = ObserveStartupFailure((_, _) => throw failure);
 
         surfaced.ShouldBeSameAs(failure);
     }
@@ -61,13 +65,25 @@ public sealed class WebFactoryStartupFailureTests
     public void GivenTheEntryPointDisposesTheHostFirst_WhenThatDisposalThrows_ThenTheTestGetsTheDisposalException()
     {
         ObjectDisposedException failure = new("the startup service's own resource");
-        using WebFactory factory = DisposingHostFirst(
+        Exception surfaced = ObserveStartupFailure(
             (_, _) => throw new InvalidOperationException("The start failed."),
             () => throw failure);
 
-        Exception surfaced = Should.Throw<Exception>(() => factory.CreateClient().Dispose());
-
         surfaced.ShouldBeSameAs(failure);
+    }
+
+    private static Exception ObserveStartupFailure(
+        Action<IHostApplicationLifetime, CancellationToken> start,
+        Action? dispose = null)
+    {
+        Task<Exception> attempt = Task.Run(() =>
+        {
+            using WebFactory factory = DisposingHostFirst(start, dispose);
+            return Should.Throw<Exception>(() => factory.CreateClient().Dispose());
+        });
+
+        attempt.Wait(StartupTimeout).ShouldBeTrue("the startup attempt must finish without deadlocking");
+        return attempt.GetAwaiter().GetResult();
     }
 
     private static WebFactory DisposingHostFirst(
@@ -104,9 +120,6 @@ public sealed class WebFactoryStartupFailureTests
     /// </summary>
     private sealed class DisposedFirstHost(IHost host, int testThread) : IHost, IAsyncDisposable
     {
-        // Only a start that never disposes the host runs into this; it fails the test instead of hanging it.
-        private static readonly TimeSpan DisposalTimeout = TimeSpan.FromSeconds(60);
-
         private readonly TaskCompletionSource _disposalRan = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public IServiceProvider Services
@@ -115,7 +128,7 @@ public sealed class WebFactoryStartupFailureTests
             {
                 if (Environment.CurrentManagedThreadId == testThread)
                 {
-                    _disposalRan.Task.WaitAsync(DisposalTimeout).GetAwaiter().GetResult();
+                    _disposalRan.Task.WaitAsync(StartupTimeout).GetAwaiter().GetResult();
                 }
 
                 return host.Services;

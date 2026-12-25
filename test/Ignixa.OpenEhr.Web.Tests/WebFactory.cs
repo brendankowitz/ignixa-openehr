@@ -72,6 +72,8 @@ internal sealed class WebFactory : WebApplicationFactory<Program>
         }
     }
 
+    public new void UseKestrel(int port) => throw new NotSupportedException("WebFactory starts the host itself; use UseKestrel(Action<KestrelServerOptions>) and options.Listen.");
+
     protected override IHost CreateHost(IHostBuilder builder)
     {
         TaskCompletionSource startObserved = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -85,8 +87,9 @@ internal sealed class WebFactory : WebApplicationFactory<Program>
             builder.ConfigureContainer<ContainerBuilder>((_, container) => configure(container));
         }
 
-        // The base method starts the host in one blocking call, which leaves nowhere to release the gate. All else it does
-        // is apply the port of UseKestrel(int), which no test uses.
+        // The base method starts the host in one blocking call, leaving nowhere to release the gate.
+        // Its explicit port is not applied here, so use the options overload even on base-typed or
+        // WithWebHostBuilder-derived factories, which bypass the guard above.
         try
         {
             IHost host = builder.Build();
