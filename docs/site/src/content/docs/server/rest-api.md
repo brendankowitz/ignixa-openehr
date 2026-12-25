@@ -185,7 +185,9 @@ with `return=representation` gets a 406 before the write. To obtain simplified o
 composition with the desired `Accept`. `return=minimal` does not negotiate a response body.
 
 For simplified COMPOSITION or CONTRIBUTION writes, supply exactly one `openehr-template-id` value. The deprecated
-`openEHR-TEMPLATE_ID` alias is also accepted; multiple values or both names give 400. Neither `format` nor `templateId`
+`openEHR-TEMPLATE_ID` alias is also accepted. Multiple values, both names, or a comma in either value give the same
+400. Because a proxy can join repeated values with commas, a stored template id containing a comma cannot be selected
+for FLAT or STRUCTURED writes; use canonical JSON or XML instead. Neither `format` nor `templateId`
 selects a format or template in the query string. A simplified CONTRIBUTION uses the standard JSON envelope, with each
 `versions[i].data` a simplified COMPOSITION and no `data` for deletions. CONTRIBUTION POST representations and GET
 contain only version references and return canonical JSON for a simplified `Accept`.

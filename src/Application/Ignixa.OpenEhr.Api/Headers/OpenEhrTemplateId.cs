@@ -21,7 +21,7 @@ internal static class OpenEhrTemplateId
             : null;
         if (string.IsNullOrWhiteSpace(value)
             || value is "." or ".."
-            || value.AsSpan().IndexOfAny('/', '\\') >= 0
+            || value.AsSpan().IndexOfAny('/', '\\', ',') >= 0
             || value.Any(char.IsControl)
             || Encoding.UTF8.GetByteCount(value) > options.TemplateIdMaxUtf8Bytes)
         {

@@ -621,8 +621,10 @@ representation"; the EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION pages at spec
   COMPOSITION in the indicated format; deletions omit `data`. POST representations and GET return only version
   references. A simplified `Accept` selects canonical JSON for those responses.
 - **Template selection.** Simplified COMPOSITION and CONTRIBUTION writes require exactly one nonblank
-  `openehr-template-id` value (or the deprecated `openEHR-TEMPLATE_ID` alias). Repeated values or sending both names is
-  400. The server uses the exact id subject to the configured UTF-8 length and template-id path rules. Neither `format`
+  `openehr-template-id` value (or the deprecated `openEHR-TEMPLATE_ID` alias). Repeated values, both names, or a
+  comma in either value return the same 400. HTTP intermediaries can coalesce repeated values with commas, so a
+  stored template id containing a comma cannot be selected for FLAT or STRUCTURED writes; use canonical JSON or XML.
+  The server uses the exact id subject to the configured UTF-8 length and template-id path rules. Neither `format`
   nor `templateId` query parameters select an input or output.
 - **Warnings and terminology.** The non-standard `OpenEhr-Sdt-Warnings` response header carries bounded `code=count`
   pairs on successful simplified writes or Web Template generation, and is omitted when there are none. No warning
