@@ -69,6 +69,34 @@ public class TemplateExampleValueTests
     }
 
     [Theory]
+    [InlineData("DV_DATE_TIME", "<range><lower_included>true</lower_included><upper_included>true</upper_included><lower_unbounded>false</lower_unbounded><upper_unbounded>false</upper_unbounded><lower>2020-01-01T00:00:00Z</lower><upper>2025-01-01T00:00:00Z</upper></range><assumed_value>2030-01-01T00:00:00Z</assumed_value>", "2025-01-01T00:00:00Z")]
+    [InlineData("DV_DATE", "<pattern>YYYY-MM-XX</pattern><assumed_value>2020-01-15</assumed_value>", "2026-12")]
+    [InlineData("DV_TIME", "<timezone_validity>mandatory</timezone_validity><assumed_value>10:00:00</assumed_value>", "02:43:17Z")]
+    public void GivenATemporalDefaultItsConstraintForbids_WhenGenerated_ThenTheClocksOwnChoiceIsTakenInstead(string rmType, string constraint, string expected)
+    {
+        string item = Item("at0001", TemporalItem(rmType, constraint));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe($$"""{"_type":"{{rmType}}","value":"{{expected}}"}""");
+        TemplateValid(result, item);
+    }
+
+    [Theory]
+    [InlineData("DV_DATE_TIME", "<pattern>YYYY-MM-DDTHH:MM:SS</pattern><assumed_value>2001-02-03T04:05:06Z</assumed_value>", "2001-02-03T04:05:06Z")]
+    [InlineData("DV_DATE", "<assumed_value>2001-02-03</assumed_value>", "2001-02-03")]
+    [InlineData("DV_TIME", "<timezone_validity>mandatory</timezone_validity><assumed_value>04:05:06Z</assumed_value>", "04:05:06Z")]
+    public void GivenATemporalDefaultItsConstraintAdmits_WhenGenerated_ThenTheDefaultIsTaken(string rmType, string constraint, string expected)
+    {
+        string item = Item("at0001", TemporalItem(rmType, constraint));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe($$"""{"_type":"{{rmType}}","value":"{{expected}}"}""");
+        TemplateValid(result, item);
+    }
+
+    [Theory]
     [InlineData("2020-01-01T00:00:00", true, "2025-01-01T00:00:00", false, "2024-12-31T23:59:59")]
     [InlineData("2020-01-01T00:00:00", true, "2025-01-01T00:00:00", true, "2025-01-01T00:00:00")]
     [InlineData("2030-06-01T10:00:00Z", false, null, false, "2030-06-01T10:00:01Z")]
@@ -560,6 +588,13 @@ public class TemplateExampleValueTests
             Single(term, Primitive("REAL", $"""<item xsi:type="C_REAL">{range}</item>"""), 1, 1)
             + Single("type", Primitive("INTEGER", $"""<item xsi:type="C_INTEGER"><list>{type}</list></item>"""), 1, 1),
             lower: 1);
+
+    /// <summary>A temporal value of <paramref name="rmType"/> whose primitive holds the elements <paramref name="constraint"/>.</summary>
+    private static string TemporalItem(string rmType, string constraint)
+    {
+        string primitive = rmType["DV_".Length..];
+        return ExampleOpt.Value(rmType, "value", primitive, $"""<item xsi:type="C_{primitive}">{constraint}</item>""");
+    }
 
     private static string TemporalOf(string rmType, string? pattern, string range = "") => rmType switch
     {

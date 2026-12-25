@@ -218,6 +218,18 @@ public class TemplateExampleLimitTests
     }
 
     [Fact]
+    public void GivenALongAssumedDateTime_WhenItsWorkNeedIsMeasured_ThenCheckingItAgainstItsConstraintIsChargedByItsLength()
+    {
+        // The validator's check reads the whole assumed value (any number of fractional digits) and charges by its length.
+        int shorter = Need(LongAssumedDateTime(64 * 1024), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+        WebTemplate longer = LongAssumedDateTime(128 * 1024);
+        int need = Need(longer, nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+
+        (need - shorter).ShouldBeGreaterThanOrEqualTo(64 * 1024 / 64);
+        ExampleHarness.Generate(longer, With(nameof(SdtFormatOptions.MaxWorkUnits), need - 1)).Refusal().Code.ShouldBe("work-limit");
+    }
+
+    [Fact]
     public void GivenATextDefaultComparedWithLongListedTextsOfItsLength_WhenItsWorkNeedIsMeasured_ThenEveryCharacterComparedIsCharged()
     {
         // The default is listed nowhere, so it is compared with every listed text, each as long as it is and differing
@@ -414,6 +426,15 @@ public class TemplateExampleLimitTests
             + $"<terminology_id><value>local</value></terminology_id>{list}</children>";
         string coded = Complex("DV_CODED_TEXT", string.Empty, Single("defining_code", phrase, 1, 1), lower: 1);
         return ExampleOpt.Template(Entry(Item("at0001", coded), terms.ToString()), new WebTemplateOptions { MaxNodes = 1_000_000 });
+    }
+
+    /// <summary>An entry whose date time's assumed value has fractional seconds that make it <paramref name="length"/> characters long.</summary>
+    private static WebTemplate LongAssumedDateTime(int length)
+    {
+        const string Head = "2001-02-03T04:05:06.";
+        string assumed = Head + new string('0', length - Head.Length - 1) + "Z";
+        string value = ExampleOpt.Value("DV_DATE_TIME", "value", "DATE_TIME", $"""<item xsi:type="C_DATE_TIME"><assumed_value>{assumed}</assumed_value></item>""");
+        return ExampleOpt.Template(Entry(Item("at0001", value), Term("at0000", "Entry") + Term("at0001", "Temporal")), new WebTemplateOptions { MaxTextCharacters = 10_000_000 });
     }
 
     /// <summary>An entry whose element repeats <paramref name="repeats"/> times, its value either of the unknown type <paramref name="rmType"/> or a text, in that order.</summary>

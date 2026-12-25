@@ -18,8 +18,8 @@ namespace Ignixa.OpenEhr.Sdt.Examples;
 /// its range bounds are compared as times of day on one fixed date, the bounds normalized to UTC; a bound whose
 /// normalization crosses midnight is not compared (the template validator does not compare it either). A pattern or
 /// range this cannot read, a range no written value meets, or a step out of the representable range (a time past the
-/// day, a date before year 1 or after 9999) refuses <c>unsatisfiable-constraint</c>; an assumed value is taken as the
-/// template's legal default.
+/// day, a date before year 1 or after 9999) refuses <c>unsatisfiable-constraint</c>. An assumed value is taken only where
+/// the template validator admits it against its own constraint; otherwise the value is chosen as above.
 /// </summary>
 internal static class ExampleTemporals
 {
@@ -41,9 +41,9 @@ internal static class ExampleTemporals
     private const int MaxBoundLength = 64;
 
     /// <summary>Returns the example value of a <c>DV_DATE</c>, <c>DV_TIME</c> or <c>DV_DATE_TIME</c> for <paramref name="constraint"/> at <paramref name="now"/>.</summary>
-    public static string Point(string rmType, CTemporal? constraint, DateTime now)
+    public static string Point(string rmType, CTemporal? constraint, DateTime now, SdtLedger ledger)
     {
-        if (constraint?.AssumedValue is { Length: > 0 } assumed)
+        if (constraint?.AssumedValue is { Length: > 0 } assumed && Admits(constraint, assumed, ledger))
         {
             return assumed;
         }
@@ -131,6 +131,14 @@ internal static class ExampleTemporals
             : date.Contains('Y', StringComparison.Ordinal) ? "P0Y"
             : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
     }
+
+    /// <summary>
+    /// Whether <paramref name="constraint"/> admits its own assumed value <paramref name="assumed"/>, decided by the
+    /// template validator's check (its lexical form, pattern, timezone and range), whose work, by the length of the text
+    /// it reads and the bounds it compares, is charged to the example's ledger before each step.
+    /// </summary>
+    private static bool Admits(CPrimitive constraint, string assumed, SdtLedger ledger) =>
+        TemporalConstraint.Check(assumed, constraint, units => ledger.ChargeWork(units)) is null;
 
     /// <summary>
     /// Which components are written: every component of the type the pattern does not forbid (<c>XX</c> or absent), cut

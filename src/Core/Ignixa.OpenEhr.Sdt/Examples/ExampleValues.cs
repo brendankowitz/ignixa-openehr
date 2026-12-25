@@ -52,7 +52,7 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
             "DV_COUNT" => [Bare(SdtValueToken.Integral(Count(node)))],
             "DV_ORDINAL" => Ordinal(node),
             "DV_BOOLEAN" or "BOOLEAN" => [Bare(SdtValueToken.Bool(Boolean(node)))],
-            "DV_DATE" or "DV_TIME" or "DV_DATE_TIME" => [Bare(String(ExampleTemporals.Point(node.RmType, Primitive(node) as CTemporal, now)))],
+            "DV_DATE" or "DV_TIME" or "DV_DATE_TIME" => [Bare(String(ExampleTemporals.Point(node.RmType, Primitive(node) as CTemporal, now, ledger)))],
             "DV_DURATION" => [Bare(String(ExampleTemporals.Duration(Primitive(node) as CDuration, ledger)))],
             "DV_PROPORTION" => Proportion(node),
             "DV_IDENTIFIER" => [new ExampleLeaf(null, "id", String(Text(node, "id", SyntheticIdentifier)))],
