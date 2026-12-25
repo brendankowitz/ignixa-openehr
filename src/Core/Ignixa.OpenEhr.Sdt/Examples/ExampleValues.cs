@@ -353,10 +353,16 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
 
     /// <summary>
     /// A boolean's default when its constraint admits it (the web template lists a boolean's only valid value), else its
-    /// only valid value, else <see langword="true"/>.
+    /// only valid value, else <see langword="true"/>. The web template lists nothing both when both values are valid and
+    /// when neither is, so the source <c>C_BOOLEAN</c> tells them apart: neither refuses <c>unsatisfiable-constraint</c>.
     /// </summary>
     private static bool Boolean(WebTemplateNode node)
     {
+        if (Primitive(node) is CBoolean { TrueValid: false, FalseValid: false })
+        {
+            throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+        }
+
         WebTemplateInput? input = Input(node, null);
         bool? only = input?.List is [var valid] ? valid.Value == "true" : null;
         return input?.DefaultValue is { Kind: WebTemplateScalarKind.Boolean } preset && (only is null || only == preset.BooleanValue)

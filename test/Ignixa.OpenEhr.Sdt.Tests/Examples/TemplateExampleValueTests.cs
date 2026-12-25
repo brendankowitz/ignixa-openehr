@@ -534,6 +534,18 @@ public class TemplateExampleValueTests
     }
 
     [Theory]
+    [InlineData("")]
+    [InlineData("<assumed_value>true</assumed_value>")]
+    public void GivenABooleanNeitherOfWhoseValuesIsValid_WhenGenerated_ThenUnsatisfiableConstraint(string assumed)
+    {
+        // The web template lists a boolean's one valid value, and nothing when both or neither are: the source constraint
+        // tells neither from both.
+        string item = Item("at0001", ExampleOpt.Value("DV_BOOLEAN", "value", "BOOLEAN", $"""<item xsi:type="C_BOOLEAN"><true_valid>false</true_valid><false_valid>false</false_valid>{assumed}</item>"""));
+
+        Generate(item).Refusal().ShouldBe(new SdtIssue("/", "unsatisfiable-constraint", "The template constraint cannot be satisfied.", SdtIssueSeverity.Error));
+    }
+
+    [Theory]
     [InlineData("<pattern>PTHMS</pattern><assumed_value>P5D</assumed_value>", "PT0S")]
     [InlineData("<range><lower_included>true</lower_included><upper_included>true</upper_included><lower_unbounded>false</lower_unbounded><upper_unbounded>false</upper_unbounded><lower>PT0S</lower><upper>PT30M</upper></range><assumed_value>PT1H</assumed_value>", "PT0S")]
     [InlineData("<range><lower_included>true</lower_included><upper_included>true</upper_included><lower_unbounded>false</lower_unbounded><upper_unbounded>false</upper_unbounded><lower>PT1H</lower><upper>PT2H</upper></range><assumed_value>PT30M</assumed_value>", "PT1H")]
