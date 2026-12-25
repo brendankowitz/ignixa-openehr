@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Runtime.InteropServices;
 using Ignixa.OpenEhr.Sdt.Formats.Fields;
 
 namespace Ignixa.OpenEhr.Sdt.Formats.Values;
@@ -52,7 +53,9 @@ internal sealed class SdtValueScope(SdtLedger ledger, string? language = null)
     /// <summary>
     /// Returns <paramref name="items"/> of the template object <paramref name="owner"/> (a coded input, an ordinal
     /// constraint) keyed by <paramref name="key"/>, indexed once per call and charged once, so a term lookup per value is
-    /// not a scan of the list; a key that two items share maps to <see langword="null"/>, as it identifies neither.
+    /// not a scan of the list; a key that two items share maps to <see langword="null"/>, as it identifies neither. Every
+    /// item's key is indexed, used or not, and template text has no length bound of its own: each item costs one unit,
+    /// and one more per whole KiB of its key, charged before the key is hashed (a key under 1 KiB adds nothing).
     /// </summary>
     public IReadOnlyDictionary<string, T?> Index<T>(object owner, IReadOnlyList<T> items, Func<T, string> key)
         where T : class
@@ -68,7 +71,9 @@ internal sealed class SdtValueScope(SdtLedger ledger, string? language = null)
         foreach (T item in items)
         {
             string itemKey = key(item);
-            index[itemKey] = index.ContainsKey(itemKey) ? null : item;
+            Ledger.ChargeWork(itemKey.Length / 1024);
+            ref T? entry = ref CollectionsMarshal.GetValueRefOrAddDefault(index, itemKey, out bool exists);
+            entry = exists ? null : item;
         }
 
         _indexes.Add(owner, index);

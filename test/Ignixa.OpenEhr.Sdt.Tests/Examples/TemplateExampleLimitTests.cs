@@ -248,6 +248,20 @@ public class TemplateExampleLimitTests
     }
 
     [Fact]
+    public void GivenAnOrdinalWithLongCodesItNeverWrites_WhenItsWorkNeedIsMeasured_ThenIndexingEveryRowsCodeIsChargedByItsLength()
+    {
+        // Reading the written ordinal looks its code up in an index of every row's code, built once: hashing each code,
+        // the long ones never written included, costs work by its length.
+        const int Length = 64 * 1024;
+        int few = Need(LongOrdinalRows(8, Length), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+        WebTemplate many = LongOrdinalRows(16, Length);
+        int need = Need(many, nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+
+        (need - few).ShouldBeGreaterThanOrEqualTo(8 * (Length / 1024));
+        ExampleHarness.Generate(many, With(nameof(SdtFormatOptions.MaxWorkUnits), need - 1)).Refusal().Code.ShouldBe("work-limit");
+    }
+
+    [Fact]
     public void GivenAnEmptyLocatableWithALongCodedName_WhenItsTextNeedIsMeasured_ThenItsCodeIsChargedAsItsNameIs()
     {
         // A locatable none of whose children is required is written with its own coded name: its code is queued with its
@@ -487,6 +501,19 @@ public class TemplateExampleLimitTests
         string values = Complex(rmType, string.Empty, lower: 0) + Complex("DV_TEXT", string.Empty, lower: 0);
         string element = Complex("ELEMENT", "at0001", Single("value", values, 1, 1), lower: repeats, upper: null);
         return ExampleOpt.Template(Entry(element, Term("at0000", "Entry") + Term("at0001", "Either")), new WebTemplateOptions { MaxTextCharacters = 10_000_000 });
+    }
+
+    /// <summary>
+    /// An entry whose ordinal's first row has a short local code and is written; <paramref name="count"/> further rows
+    /// have codes of <paramref name="length"/> characters that differ only in their last eight.
+    /// </summary>
+    private static WebTemplate LongOrdinalRows(int count, int length)
+    {
+        string stem = "at" + new string('0', length - 10);
+        string[] codes = [.. Enumerable.Range(0, count).Select(index => stem + index.ToString("D8", System.Globalization.CultureInfo.InvariantCulture))];
+        (int, string)[] rows = [(1, "at0010"), .. codes.Select((code, index) => (index + 2, code))];
+        string terms = Term("at0000", "Entry") + Term("at0001", "Ordinal") + Term("at0010", "One") + string.Concat(codes.Select((code, index) => Term(code, "R" + index.ToString(System.Globalization.CultureInfo.InvariantCulture))));
+        return ExampleOpt.Template(Entry(Item("at0001", Ordinal(rows)), terms), new WebTemplateOptions { MaxTextCharacters = 10_000_000 });
     }
 
     /// <summary>An entry whose ordinal's one row has a local code of <paramref name="length"/> characters.</summary>
