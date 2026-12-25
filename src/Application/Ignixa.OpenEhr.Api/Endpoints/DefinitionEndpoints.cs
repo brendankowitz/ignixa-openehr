@@ -135,7 +135,7 @@ internal static class DefinitionEndpoints
                 return OpenEhrProblemResults.ToResult(webTemplate.Problem, OpenEhrProblemContext.None);
             }
 
-            OpenEhrSdtWarnings.Set(context.Response, webTemplate.Value.Warnings, SdtWarningCount.WebTemplateCodes);
+            OpenEhrSdtWarnings.Set(context.Response, webTemplate.Value.Warnings);
             return new OpenEhrBytesResult(webTemplate.Value.Content, webTemplate.Value.MediaType, StatusCodes.Status200OK);
         }
 
@@ -185,7 +185,7 @@ internal static class DefinitionEndpoints
             return OpenEhrProblemResults.ToResult(result.Problem, OpenEhrProblemContext.None);
         }
 
-        OpenEhrSdtWarnings.Set(context.Response, result.Value.Warnings, SdtWarningCount.Codes);
+        OpenEhrSdtWarnings.Set(context.Response, result.Value.Warnings);
         return OpenEhrSdtContent.Result(result.Value.Document, StatusCodes.Status200OK);
     }
 

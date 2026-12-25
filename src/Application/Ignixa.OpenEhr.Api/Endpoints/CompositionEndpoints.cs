@@ -405,7 +405,7 @@ internal static class CompositionEndpoints
 
     private static IResult WrittenFormatted(HttpContext context, Guid ehrId, FormattedCompositionView result, bool created)
     {
-        OpenEhrSdtWarnings.Set(context.Response, result.Warnings, SdtWarningCount.Codes);
+        OpenEhrSdtWarnings.Set(context.Response, result.Warnings);
         OpenEhrPrefer prefer = OpenEhrPrefer.From(context.Request);
         if (prefer.Return != OpenEhrReturnPreference.Representation)
         {

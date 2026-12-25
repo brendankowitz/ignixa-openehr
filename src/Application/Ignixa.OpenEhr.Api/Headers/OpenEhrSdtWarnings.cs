@@ -12,23 +12,32 @@ namespace Ignixa.OpenEhr.Api.Headers;
 
 internal static class OpenEhrSdtWarnings
 {
+    private static readonly ImmutableArray<string> Codes = SdtWarningCount.Codes.AddRange(SdtWarningCount.WebTemplateCodes);
+
     public static void Set(
         HttpResponse response,
-        ImmutableArray<SdtWarningCount> warnings,
-        ImmutableArray<string> allowedCodes)
+        ImmutableArray<SdtWarningCount> warnings)
     {
         if (warnings.IsDefaultOrEmpty)
         {
             return;
         }
 
-        List<string> pairs = [];
-        foreach (string code in allowedCodes.Add(SdtWarningCount.Other))
+        Span<long> counts = stackalloc long[Codes.Length + 1];
+        counts.Clear();
+        foreach (SdtWarningCount warning in warnings)
         {
-            SdtWarningCount? warning = warnings.FirstOrDefault(item => item.Count > 0 && item.Code == code);
-            if (warning is not null)
+            int index = Codes.IndexOf(warning.Code, StringComparer.Ordinal);
+            counts[index < 0 ? Codes.Length : index] += warning.Count;
+        }
+
+        List<string> pairs = [];
+        for (int index = 0; index < counts.Length; index++)
+        {
+            if (counts[index] > 0)
             {
-                pairs.Add(string.Create(CultureInfo.InvariantCulture, $"{code}={warning.Count}"));
+                string code = index == Codes.Length ? SdtWarningCount.Other : Codes[index];
+                pairs.Add(string.Create(CultureInfo.InvariantCulture, $"{code}={counts[index]}"));
             }
         }
 

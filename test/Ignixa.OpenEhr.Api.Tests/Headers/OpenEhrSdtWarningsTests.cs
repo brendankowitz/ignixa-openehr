@@ -4,7 +4,6 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Api.Headers;
-using Ignixa.OpenEhr.Application.Sdt;
 using Microsoft.AspNetCore.Http;
 
 namespace Ignixa.OpenEhr.Api.Tests.Headers;
@@ -12,17 +11,17 @@ namespace Ignixa.OpenEhr.Api.Tests.Headers;
 public sealed class OpenEhrSdtWarningsTests
 {
     [Fact]
-    public void GivenAggregatedWarnings_WhenWritingTheHeader_ThenOnlyKnownCodesAreEmittedInOrder()
+    public void GivenAggregatedWarnings_WhenWritingTheHeader_ThenKnownCodesAreSummedAndUnknownCodesFoldIntoOther()
     {
         HttpResponse response = new DefaultHttpContext().Response;
 
         OpenEhrSdtWarnings.Set(
             response,
-            [new("other", 2), new("defaulted-time", 751), new("private-marker", 5), new("assumed-reference", 1)],
-            SdtWarningCount.Codes);
+            [new("other", 2), new("defaulted-time", 751), new("private-marker", 5), new("assumed-reference", 1),
+                new("missing-term", 6), new("assumed-reference", 3)]);
 
         response.Headers["OpenEhr-Sdt-Warnings"].ShouldHaveSingleItem()
-            .ShouldBe("assumed-reference=1, defaulted-time=751, other=2");
+            .ShouldBe("assumed-reference=4, defaulted-time=751, missing-term=6, other=7");
     }
 
     [Fact]
@@ -30,7 +29,7 @@ public sealed class OpenEhrSdtWarningsTests
     {
         HttpResponse response = new DefaultHttpContext().Response;
 
-        OpenEhrSdtWarnings.Set(response, [], SdtWarningCount.Codes);
+        OpenEhrSdtWarnings.Set(response, []);
 
         response.Headers.ContainsKey("OpenEhr-Sdt-Warnings").ShouldBeFalse();
     }

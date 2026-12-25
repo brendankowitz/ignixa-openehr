@@ -93,7 +93,7 @@ internal static class ContributionEndpoints
                 return CommitProblem(committed.Problem);
             }
 
-            OpenEhrSdtWarnings.Set(context.Response, committed.Value.Warnings, SdtWarningCount.Codes);
+            OpenEhrSdtWarnings.Set(context.Response, committed.Value.Warnings);
             return Created(context, committed.Value.Contribution);
         }
 
