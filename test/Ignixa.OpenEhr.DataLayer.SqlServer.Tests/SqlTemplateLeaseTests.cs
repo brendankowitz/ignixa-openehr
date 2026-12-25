@@ -108,7 +108,11 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
         {
             DateTime originalExpiry = await TestSql.ScalarAsync<DateTime>(database, ExpirySql);
             await holder.RenewAsync(default);
-            (await TestSql.ScalarAsync<DateTime>(database, ExpirySql)).ShouldBeGreaterThan(originalExpiry);
+            var isHeld = holder.IsHeld;
+            var lost = holder.Lost.IsCompleted;
+            (isHeld, lost).ShouldBe((true, false), "the holder must remain live immediately after renewal");
+            (await TestSql.ScalarAsync<DateTime>(database, ExpirySql))
+                .ShouldBeGreaterThan(originalExpiry, $"post-renewal authority state: IsHeld={isHeld}, Lost.IsCompleted={lost}");
         }
 
         // Takeover allows a full lease lifetime plus the ordinary writer's unchanged 30-second timeout.
