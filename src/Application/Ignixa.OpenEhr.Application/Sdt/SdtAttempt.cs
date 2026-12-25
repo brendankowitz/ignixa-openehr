@@ -17,8 +17,9 @@ namespace Ignixa.OpenEhr.Application.Sdt;
 /// The simplified-format work of one attempt of a command: it decodes each body with the web template of the template
 /// the attempt pinned (<see cref="TemplatePins"/>) and renders the committed copies with the same web template and
 /// options. A web template is generated once per tenant, template id and revision the attempt uses, and cached by the
-/// attempt alone: nothing generated outlives the attempt, and no other request shares it. The read warnings are kept for
-/// the attempt's answer. Owned by one attempt and used by it alone, one call at a time; not thread-safe.
+/// attempt alone: nothing generated outlives the attempt, and no other request shares it. The read warnings, and the
+/// generator warnings of each web template a successful read used, once however many reads used it, are kept for the
+/// attempt's answer. Owned by one attempt and used by it alone, one call at a time; not thread-safe.
 /// </summary>
 /// <remarks>
 /// The codecs are synchronous and take no token: cancellation is checked between them, so a canceled request is never
@@ -33,8 +34,14 @@ internal sealed class SdtAttempt(TemplatePins pins, IFlatFormat flat, IStructure
     private readonly Dictionary<(TenantId TenantId, string TemplateId, TemplateRevision Revision), WebTemplate> _webTemplates = [];
     private readonly List<SdtIssue> _warnings = [];
 
-    /// <summary>Gets the warnings of the attempt's successful reads, counted by code.</summary>
-    public ImmutableArray<SdtWarningCount> Warnings => SdtWarningCount.Of(_warnings);
+    // The web templates of the successful reads; the cache hands out one instance per key, so each is counted once.
+    private readonly HashSet<WebTemplate> _readWith = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// Gets the warnings of the attempt's successful reads and of the web templates they were read with, each web template's
+    /// once, counted together by code.
+    /// </summary>
+    public ImmutableArray<SdtWarningCount> Warnings => SdtWarningCount.Of(_warnings, _readWith.SelectMany(webTemplate => webTemplate.Issues));
 
     /// <summary>
     /// Decodes <paramref name="body"/> with the web template of the template its id names, as the attempt pins it: the
@@ -92,6 +99,7 @@ internal sealed class SdtAttempt(TemplatePins pins, IFlatFormat flat, IStructure
         }
 
         _warnings.AddRange(read.Issues);
+        _readWith.Add(webTemplate);
         return (read.Composition, webTemplate);
     }
 

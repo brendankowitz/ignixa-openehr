@@ -13,7 +13,7 @@ namespace Ignixa.OpenEhr.Application.Sdt;
 /// <param name="MediaType">The media type of <paramref name="Content"/>.</param>
 /// <param name="Content">The UTF-8 JSON, without a byte order mark; owned by the document and never changed.</param>
 /// <param name="Warnings">
-/// The generation's warnings counted by code (<see cref="SdtWarningCount.OfWebTemplate"/>), never their text or paths;
+/// The generation's warnings counted by code (<see cref="SdtWarningCount.Of"/>), never their text or paths;
 /// empty when there were none.
 /// </param>
 public sealed record WebTemplateDocument(string MediaType, ReadOnlyMemory<byte> Content, ImmutableArray<SdtWarningCount> Warnings);

@@ -40,7 +40,8 @@ namespace Ignixa.OpenEhr.Application.Contributions;
 /// is not.</item>
 /// </list>
 /// The answer is the committed contribution, reference-only as the canonical contribution's (no codec runs on it), with the
-/// warnings of the committed attempt's reads counted by code. Every error is a fixed sentence: none quotes the data, the
+/// warnings of the committed attempt's reads, and of the web template they were read with (once, not per payload), counted
+/// by code. Every error is a fixed sentence: none quotes the data, the
 /// template id or a codec's text. The contribution is read back with <see cref="GetContributionQuery"/>, unchanged.
 /// </summary>
 public sealed class CommitSdtContributionHandler(

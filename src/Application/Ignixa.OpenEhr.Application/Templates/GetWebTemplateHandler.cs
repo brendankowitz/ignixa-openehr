@@ -50,7 +50,7 @@ public sealed class GetWebTemplateHandler(TemplateCatalog catalog)
             using var utf8 = new MemoryStream();
             WebTemplateJson.Serialize(webTemplate, utf8);
             cancellationToken.ThrowIfCancellationRequested();
-            return new WebTemplateDocument(WebTemplateJson.MediaType, utf8.ToArray(), SdtWarningCount.OfWebTemplate(webTemplate.Issues));
+            return new WebTemplateDocument(WebTemplateJson.MediaType, utf8.ToArray(), SdtWarningCount.Of([], webTemplate.Issues));
         }
         catch (WebTemplateGenerationException)
         {

@@ -58,6 +58,26 @@ public sealed class GetTemplateExampleHandlerTests
             ["""{"_type":"DV_TEXT","value":"Example text"}""", """{"_type":"DV_COUNT","magnitude":2}"""]);
     }
 
+    [Fact]
+    public async Task GivenATemplateWhoseWebTemplateWarns_WhenItsExampleIsRequested_ThenOnlyTheExamplesOwnWarningsAreCounted()
+    {
+        // The entry's root bound twice in one terminology: its web template warns, its example does not.
+        string count = "<term_definitions code=\"at0003\"><items id=\"text\">Count</items></term_definitions>";
+        string warned = OptText.ReplaceFirst(
+            ExampleOpt.Template(TemplateId),
+            count,
+            count + "<term_bindings terminology=\"SNOMED-CT\">"
+            + "<items code=\"at0000\"><value><terminology_id><value>SNOMED-CT</value></terminology_id><code_string>1</code_string></value></items>"
+            + "<items code=\"at0000\"><value><terminology_id><value>SNOMED-CT</value></terminology_id><code_string>2</code_string></value></items>"
+            + "</term_bindings>");
+        WebTemplateGenerator.Generate(TemplateCatalog.Parse(warned)).Issues.Select(issue => issue.Code).ShouldBe(["duplicate-term-binding"]);
+        await UploadAsync(warned);
+
+        TemplateExampleDocument example = (await QueryAsync(new CompositionOutput.Flat())).Value;
+
+        example.Warnings.ShouldBeEmpty();
+    }
+
     [Theory]
     [MemberData(nameof(Outputs))]
     public async Task GivenEachRepresentation_WhenTheExampleIsRequested_ThenItReadsBackToTheSameComposition(string form)

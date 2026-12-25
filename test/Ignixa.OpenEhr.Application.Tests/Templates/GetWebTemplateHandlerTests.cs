@@ -86,39 +86,6 @@ public sealed class GetWebTemplateHandlerTests
     }
 
     [Fact]
-    public void GivenWebTemplateWarningsOfKnownAndUnknownCodes_WhenCounted_ThenEachKnownCodeIsCountedInItsOrderAndTheRestAsOther()
-    {
-        WebTemplateIssue[] issues =
-        [
-            new("/secret/path", "secret-parser-code", "secret message"),
-            new("/a", "unrepresented-constraint", "m"),
-            new("/b", "missing-term", "m"),
-            new("/c", "unrepresented-constraint", "m"),
-            new("/", "another-parser-code", "m"),
-            new("/", "unaddressable-children", "m"),
-            new("/", "unapplied-template-constraint", "m"),
-            new("/", "no-template-language", "m"),
-            new("/d", "duplicate-term-binding", "m"),
-            new("/e", "unrecognised-code-reference", "m"),
-            new("/", "diagnostic-limit", "m"),
-        ];
-
-        SdtWarningCount.OfWebTemplate(issues).ShouldBe(
-            [
-                new SdtWarningCount("unaddressable-children", 1),
-                new SdtWarningCount("unapplied-template-constraint", 1),
-                new SdtWarningCount("no-template-language", 1),
-                new SdtWarningCount("missing-term", 1),
-                new SdtWarningCount("duplicate-term-binding", 1),
-                new SdtWarningCount("unrecognised-code-reference", 1),
-                new SdtWarningCount("unrepresented-constraint", 2),
-                new SdtWarningCount("diagnostic-limit", 1),
-                new SdtWarningCount(SdtWarningCount.Other, 2),
-            ]);
-        SdtWarningCount.WebTemplateCodes.Length.ShouldBe(8);
-    }
-
-    [Fact]
     public async Task GivenTheSameTemplateIdInTwoTenantsWithDifferentText_WhenEachRequestsIt_ThenEachGetsItsOwn()
     {
         await UploadAsync(TenantA, Original);

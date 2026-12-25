@@ -173,7 +173,7 @@ public sealed class GetTemplateExampleHandler(
             example, webTemplate, request.Output, _flat, _structured, renderOptions, maxCanonicalBytes: renderOptions.MaxOutputBytes, cancellationToken);
         return document is null
             ? new OpenEhrProblem.NotAcceptable(NotRepresentable)
-            : new TemplateExampleDocument(document, SdtWarningCount.Of(generated.Issues));
+            : new TemplateExampleDocument(document, SdtWarningCount.Of(generated.Issues, []));
     }
 
     /// <summary>The refusal of the requested type and detail level, or null for input at required (the defaults).</summary>

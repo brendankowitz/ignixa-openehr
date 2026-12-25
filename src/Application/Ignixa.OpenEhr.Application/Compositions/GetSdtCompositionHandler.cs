@@ -24,7 +24,9 @@ namespace Ignixa.OpenEhr.Application.Compositions;
 /// protections; it is then written with the current one, as no older text is kept. A template the tenant no longer has,
 /// a composition that names none, and a template with no web template are <see cref="OpenEhrProblem.NotAcceptable"/>
 /// with <see cref="SdtRefusals.TemplateUnavailable"/> (the canonical representations remain available); a composition the
-/// format or canonical XML cannot carry is NotAcceptable with <see cref="SdtRefusals.NotRepresentable"/>. The writer's
+/// format or canonical XML cannot carry is NotAcceptable with <see cref="SdtRefusals.NotRepresentable"/>. A FLAT or
+/// STRUCTURED answer carries the generator warnings of the web template it was written with, counted by code; a deleted
+/// version and canonical JSON and XML use none and carry none. The writer's
 /// clock is the injected <see cref="TimeProvider"/>, read once. A stored template that no longer parses
 /// (<see cref="StoredTemplateUnparseableException"/>) and cancellation propagate.
 /// </summary>
@@ -67,7 +69,7 @@ public sealed class GetSdtCompositionHandler(
         VersionView version = selected.Value;
         if (version.IsDeleted)
         {
-            return new SdtCompositionView(version, null);
+            return new SdtCompositionView(version, null, []);
         }
 
         var composition = (Composition)version.Data!;
@@ -85,7 +87,7 @@ public sealed class GetSdtCompositionHandler(
 
         SdtFormatOptions options = _sdtOptions.Create(_timeProvider.GetUtcNow());
         return CompositionRenderer.Render(composition, webTemplate, request.Output, _flat, _structured, options, cancellationToken) is { } document
-            ? new SdtCompositionView(version, document)
+            ? new SdtCompositionView(version, document, SdtWarningCount.Of([], webTemplate?.Issues ?? []))
             : new OpenEhrProblem.NotAcceptable(SdtRefusals.NotRepresentable);
     }
 
