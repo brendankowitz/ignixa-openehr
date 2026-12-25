@@ -34,6 +34,28 @@ public class TemplateExampleValueTests
     }
 
     [Theory]
+    [InlineData("DV_DATE", "YYYY-MM-DD", "2026-12-19")]
+    [InlineData("DV_DATE", "yyyy-??-??", "2026-12-19")]
+    [InlineData("DV_TIME", "HH:MM:SS", "02:43:17")]
+    [InlineData("DV_DATE_TIME", "YYYY-MM-DDTHH:MM:SS", "2026-12-19T02:43:17Z")]
+    public void GivenATemporalPatternOfItsGrammarsGreatestLength_WhenGenerated_ThenItIsReadAsBefore(string rmType, string pattern, string expected)
+    {
+        string item = Item("at0001", TemporalOf(rmType, pattern));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe($$"""{"_type":"{{rmType}}","value":"{{expected}}"}""");
+        TemplateValid(result, item);
+    }
+
+    [Theory]
+    [InlineData("DV_DATE", "YYYY-MM-DD-")]
+    [InlineData("DV_TIME", "HH:MM:SS:")]
+    [InlineData("DV_DATE_TIME", "YYYY-MM-DDTHH:MM:SS:")]
+    public void GivenATemporalPatternOneLongerThanItsGrammar_WhenGenerated_ThenUnsatisfiableConstraint(string rmType, string pattern) =>
+        Generate(Item("at0001", TemporalOf(rmType, pattern))).Refusal().Code.ShouldBe("unsatisfiable-constraint");
+
+    [Theory]
     [InlineData("2020-01-01T00:00:00", true, "2025-01-01T00:00:00", false, "2024-12-31T23:59:59")]
     [InlineData("2020-01-01T00:00:00", true, "2025-01-01T00:00:00", true, "2025-01-01T00:00:00")]
     [InlineData("2030-06-01T10:00:00Z", false, null, false, "2030-06-01T10:00:01Z")]
@@ -498,6 +520,13 @@ public class TemplateExampleValueTests
             Single(term, Primitive("REAL", $"""<item xsi:type="C_REAL">{range}</item>"""), 1, 1)
             + Single("type", Primitive("INTEGER", $"""<item xsi:type="C_INTEGER"><list>{type}</list></item>"""), 1, 1),
             lower: 1);
+
+    private static string TemporalOf(string rmType, string? pattern, string range = "") => rmType switch
+    {
+        "DV_DATE" => Date(pattern, range),
+        "DV_TIME" => Time(pattern, range),
+        _ => DateTime(pattern, range),
+    };
 
     private static SdtReadResult Generate(string item, string? terms = null) =>
         ExampleHarness.Generate(ExampleOpt.Template(Entry(item, terms ?? Terms)));

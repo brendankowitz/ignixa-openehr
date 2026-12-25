@@ -144,6 +144,20 @@ public class TemplateExampleLimitTests
         (many - few).ShouldBeGreaterThanOrEqualTo(2_000);
     }
 
+    [Theory]
+    [InlineData("DV_DATE")]
+    [InlineData("DV_TIME")]
+    [InlineData("DV_DATE_TIME")]
+    public void GivenATemporalPatternLongerThanItsGrammar_WhenGenerated_ThenItIsRefusedBeforeAnyAllocationProportionalToIt(string rmType)
+    {
+        // The pattern is upper-cased and split only after its length is checked against the grammar's longest pattern.
+        long atMillion = Allocated(LongPattern(rmType, 1_000_000), ExampleHarness.Options(), "unsatisfiable-constraint");
+        long atTwoMillion = Allocated(LongPattern(rmType, 2_000_000), ExampleHarness.Options(), "unsatisfiable-constraint");
+
+        atMillion.ShouldBeLessThan(1024 * 1024);
+        atTwoMillion.ShouldBeLessThan(atMillion + (64 * 1024));
+    }
+
     [Fact]
     public void GivenOneLargeValue_WhenGeneratedUnderASmallEncodedCap_ThenItIsRefusedBeforeTheEncodedBufferGrowsToTheValue()
     {
@@ -300,6 +314,20 @@ public class TemplateExampleLimitTests
             + $"<terminology_id><value>local</value></terminology_id>{list}</children>";
         string coded = Complex("DV_CODED_TEXT", string.Empty, Single("defining_code", phrase, 1, 1), lower: 1);
         return ExampleOpt.Template(Entry(Item("at0001", coded), terms.ToString()), new WebTemplateOptions { MaxNodes = 1_000_000 });
+    }
+
+    /// <summary>An entry whose temporal element of <paramref name="rmType"/> has a pattern of its grammar's first component padded to <paramref name="length"/> characters.</summary>
+    private static WebTemplate LongPattern(string rmType, int length)
+    {
+        (string first, string primitive, string item) = rmType switch
+        {
+            "DV_DATE" => ("YYYY-", "DATE", "C_DATE"),
+            "DV_TIME" => ("HH:", "TIME", "C_TIME"),
+            _ => ("YYYY-MM-DDTHH:", "DATE_TIME", "C_DATE_TIME"),
+        };
+        string pattern = first + new string('x', length - first.Length);
+        string value = ExampleOpt.Value(rmType, "value", primitive, $"""<item xsi:type="{item}"><pattern>{pattern}</pattern></item>""");
+        return ExampleOpt.Template(Entry(Item("at0001", value), Term("at0000", "Entry") + Term("at0001", "Temporal")));
     }
 
     /// <summary>An entry whose text element's default is <paramref name="length"/> characters long.</summary>

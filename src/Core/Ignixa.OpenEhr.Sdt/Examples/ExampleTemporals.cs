@@ -32,6 +32,10 @@ internal static class ExampleTemporals
     private const int Minute = 4;
     private const int Second = 5;
 
+    // The longest component patterns of a date and of a time; a date time joins them with T.
+    private const string DatePattern = "YYYY-MM-DD";
+    private const string TimePattern = "HH:MM:SS";
+
     /// <summary>Returns the example value of a <c>DV_DATE</c>, <c>DV_TIME</c> or <c>DV_DATE_TIME</c> for <paramref name="constraint"/> at <paramref name="now"/>.</summary>
     public static string Point(string rmType, CTemporal? constraint, DateTime now)
     {
@@ -129,12 +133,29 @@ internal static class ExampleTemporals
             return written;
         }
 
-        string[] parts = pattern.ToUpperInvariant().Split('T');
-        string? datePart = rmType == "DV_TIME" ? null : parts[0];
-        string? timePart = rmType == "DV_TIME" ? parts[0] : parts.Length == 2 ? parts[1] : null;
-        if (parts.Length > (rmType == "DV_DATE_TIME" ? 2 : 1)
-            || (datePart is not null && !Read(datePart, '-', Year, "YYYY", "MM", "DD", written, required))
-            || (timePart is not null && !Read(timePart, ':', Hour, "HH", "MM", "SS", written, required)))
+        // No accepted pattern is longer than its type's grammar (YYYY-MM-DD, HH:MM:SS, both joined by T), so a longer one
+        // is refused before anything proportional to its length is copied or scanned.
+        int longest = rmType switch
+        {
+            "DV_DATE" => DatePattern.Length,
+            "DV_TIME" => TimePattern.Length,
+            _ => DatePattern.Length + 1 + TimePattern.Length,
+        };
+        if (pattern.Length > longest)
+        {
+            throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+        }
+
+        Span<char> upper = stackalloc char[DatePattern.Length + 1 + TimePattern.Length];
+        ReadOnlySpan<char> normalized = upper[..pattern.AsSpan().ToUpperInvariant(upper)];
+        int split = normalized.IndexOf('T');
+        ReadOnlySpan<char> head = split < 0 ? normalized : normalized[..split];
+        ReadOnlySpan<char> tail = split < 0 ? [] : normalized[(split + 1)..];
+        int parts = split < 0 ? 1 : tail.Contains('T') ? 3 : 2;
+        bool time = rmType == "DV_TIME";
+        if (parts > (rmType == "DV_DATE_TIME" ? 2 : 1)
+            || (!time && !Read(head, '-', Year, "YYYY", "MM", "DD", written, required))
+            || ((time || parts == 2) && !Read(time ? head : tail, ':', Hour, "HH", "MM", "SS", written, required)))
         {
             throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
         }
@@ -153,33 +174,38 @@ internal static class ExampleTemporals
         return written;
     }
 
-    private static bool Read(string part, char delimiter, int start, string first, string second, string third, bool[] written, bool[] required)
+    private static bool Read(ReadOnlySpan<char> part, char delimiter, int start, string first, string second, string third, bool[] written, bool[] required)
     {
-        string[] components = part.Split(delimiter);
-        if (components.Length > 3)
+        if (part.Count(delimiter) > 2)
         {
             return false;
         }
 
-        string[] names = [first, second, third];
-        for (int index = 0; index < components.Length; index++)
+        ReadOnlySpan<string> names = [first, second, third];
+        for (int index = 0; ; index++)
         {
-            string component = components[index];
-            if (component == names[index])
+            int end = part.IndexOf(delimiter);
+            ReadOnlySpan<char> component = end < 0 ? part : part[..end];
+            if (component.Equals(names[index], StringComparison.Ordinal))
             {
                 (written[start + index], required[start + index]) = (true, true);
             }
-            else if (component == "??")
+            else if (component is "??")
             {
                 written[start + index] = true;
             }
-            else if (component != "XX" || (index == 0 && start == Year))
+            else if (component is not "XX" || (index == 0 && start == Year))
             {
                 return false;
             }
-        }
 
-        return true;
+            if (end < 0)
+            {
+                return true;
+            }
+
+            part = part[(end + 1)..];
+        }
     }
 
     private static bool Zoned(string rmType, CTemporal? constraint, bool[] written)
