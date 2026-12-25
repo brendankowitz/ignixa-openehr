@@ -7,6 +7,7 @@ using System.Text.Json;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Rm;
 using Microsoft.Data.SqlClient;
 using TestRm = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestRm;
@@ -65,7 +66,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         WHERE object_id = OBJECT_ID(N'dbo.ObjectVersion') AND name IN (N'IX_ObjectVersion_LatestLive', N'IX_ObjectVersion_NumericFactsIncomplete');
         """;
 
-    private static readonly string[] LatestLedger = ["1:BaselineStorage", "2:Node", "3:NodeQueryIndexes", "4:IngestionReceiptQuery", "5:NumericPathFacts"];
+    private static readonly string[] LatestLedger = ["1:BaselineStorage", "2:Node", "3:NodeQueryIndexes", "4:IngestionReceiptQuery", "5:NumericPathFacts", "6:DomainPorts"];
 
     // EHR ids in SQL Server's uniqueidentifier order, which compares the last group first.
     private static readonly Guid FirstEhr = new("00000000-0000-0000-0000-000000000001");
@@ -167,6 +168,35 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
     }
 
     [SqlServerFact]
+    public async Task GivenVersionFiveDatabaseWithTemplates_WhenDeployingLatest_ThenStoredQueriesAreAddedAndTemplatesAreKept()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, 5, CancellationToken.None);
+        var store = new SqlServerOpenEhrStore(_ => database);
+        var template = new TemplateRecord(
+            "kept", "<template/>", null, null, new DateTimeOffset(2026, 12, 11, 1, 2, 3, TimeSpan.Zero));
+        // A pre-upgrade writer had no Revision column; seed its exact row rather than using the current writer.
+        await TestSql.ExecuteAsync(
+            database,
+            "INSERT dbo.Template (TenantId, TemplateId, OptXml, CreatedTimestamp) VALUES (1, @id, @xml, @created);",
+            ("@id", template.TemplateId),
+            ("@xml", template.OptXml),
+            ("@created", template.CreatedTimestamp.UtcDateTime));
+        (await TestSql.StringsAsync(database, StorageTablesSql)).ShouldNotContain("StoredQuery");
+        (await TestSql.StringsAsync(database, StorageTablesSql)).ShouldNotContain("ItemTag");
+
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.StoredQuery;")).ShouldBe(0);
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.ItemTag;")).ShouldBe(0);
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.CompositionTemplateReference;")).ShouldBe(0);
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.TemplateProtection;")).ShouldBe(0);
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.TemplateAuthorityLease WHERE LeaseId = 1 AND Generation = 0 AND OwnerId IS NULL;")).ShouldBe(1);
+        (await store.GetAsync(new TenantId(1), "kept", CancellationToken.None)).ShouldBe(template);
+    }
+
+    [SqlServerFact]
     public async Task GivenEmptyDatabase_WhenDeploying_ThenEveryStorageTableAndTheLedgerExist()
     {
         string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
@@ -175,18 +205,23 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
 
         (await TestSql.StringsAsync(database, StorageTablesSql)).ShouldBe(
         [
+            "CompositionTemplateReference",
             "Contribution",
             "Ehr",
             "IngestionAssociation",
             "IngestionCheckpoint",
             "IngestionReceipt",
+            "ItemTag",
             "Node",
             "NumericFact",
             "NumericPath",
             "ObjectVersion",
             "SchemaVersion",
+            "StoredQuery",
             "SubjectLink",
             "Template",
+            "TemplateAuthorityLease",
+            "TemplateProtection",
             "VersionedObject",
         ]);
     }
@@ -610,7 +645,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(
             () => SchemaDeployer.DeployAsync(database, 1, CancellationToken.None));
 
-        ex.Message.ShouldContain("version 5");
+        ex.Message.ShouldContain("version 6");
         (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
     }
 
@@ -625,19 +660,28 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         + $"or inconsistent node tree, {incomplete} left incomplete. First refused object UIDs: {string.Join(", ", refused)}. "
         + "See 'Upgrading to schema version 5' in the SQL Server data layer README.";
 
-    // Undoes migration 5 in place, so the store-written rows become a version 4 database.
-    private static Task RevertToVersionFourAsync(string database) =>
-        TestSql.ExecuteAsync(
+    // Undoes migrations 6 and 5 in place, so the store-written rows become a version 4 database.
+    private static async Task RevertToVersionFourAsync(string database)
+    {
+        await TestSql.ExecuteAsync(
             database,
             """
+            DROP TABLE dbo.TemplateAuthorityLease;
+            DROP TABLE dbo.TemplateProtection;
+            DROP TABLE dbo.CompositionTemplateReference;
+            ALTER TABLE dbo.Template DROP COLUMN Revision;
+            DROP TABLE dbo.ItemTag;
+            DROP TABLE dbo.StoredQuery;
             DROP TABLE dbo.NumericFact;
             DROP TABLE dbo.NumericPath;
             DROP INDEX IX_ObjectVersion_NumericFactsIncomplete ON dbo.ObjectVersion;
             DROP INDEX IX_ObjectVersion_LatestLive ON dbo.ObjectVersion;
             ALTER TABLE dbo.ObjectVersion DROP CONSTRAINT DF_ObjectVersion_NumericFactsComplete;
             ALTER TABLE dbo.ObjectVersion DROP COLUMN NumericFactsComplete;
-            DELETE FROM dbo.SchemaVersion WHERE Version = 5;
+            DELETE FROM dbo.SchemaVersion WHERE Version IN (5, 6);
             """);
+        (await TestSql.ScalarAsync<int>(database, "SELECT MAX(Version) FROM dbo.SchemaVersion;")).ShouldBe(4);
+    }
 
     // A COMPOSITION object whose version n holds dataJson[n - 1], all from one contribution; the last is the latest.
     private static async Task InsertLegacyObjectAsync(string database, int tenantId, Guid ehrId, Guid objectUid, IReadOnlyList<string> dataJson)

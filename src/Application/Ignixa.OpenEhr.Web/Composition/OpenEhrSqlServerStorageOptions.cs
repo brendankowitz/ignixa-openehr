@@ -19,7 +19,9 @@ namespace Ignixa.OpenEhr.Web.Composition;
 /// <param name="connectionString">A well-formed SQL Server connection string; the setup has parsed it.</param>
 /// <param name="applySchemaOnStartup">Whether the host deploys the schema before it starts.</param>
 /// <param name="aql">The AQL executor's limits, from <c>OpenEhr:Storage:SqlServer:Aql</c>.</param>
-internal sealed class OpenEhrSqlServerStorageOptions(string connectionString, bool applySchemaOnStartup, SqlServerAqlOptions aql)
+/// <param name="lease">The hosted template authority timing, from <c>OpenEhr:Storage:SqlServer:Lease</c>.</param>
+internal sealed class OpenEhrSqlServerStorageOptions(
+    string connectionString, bool applySchemaOnStartup, SqlServerAqlOptions aql, SqlTemplateLeaseOptions lease)
 {
     /// <summary>Gets the connection string of the database every tenant's data is stored in.</summary>
     public string ConnectionString { get; } = connectionString;
@@ -32,6 +34,9 @@ internal sealed class OpenEhrSqlServerStorageOptions(string connectionString, bo
 
     /// <summary>Gets the limits the <see cref="SqlServerAqlExecutor"/> enforces.</summary>
     public SqlServerAqlOptions Aql { get; } = aql;
+
+    /// <summary>Gets the timing used by the hosted SQL template authority.</summary>
+    public SqlTemplateLeaseOptions Lease { get; } = lease;
 
     /// <summary>
     /// Resolves <paramref name="tenantId"/>'s connection string for the SQL Server store and AQL executor. Every tenant

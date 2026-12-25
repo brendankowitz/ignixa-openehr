@@ -8,6 +8,7 @@ using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Domain.Templates;
+using NSubstitute;
 using static Ignixa.OpenEhr.Application.Tests.FhirIntegration.FhirIntegrationHarness;
 
 namespace Ignixa.OpenEhr.Application.Tests.FhirIntegration;
@@ -23,6 +24,27 @@ public sealed class BootstrapFhirConnectHandlerTests : IDisposable
     private readonly FhirIntegrationHarness _harness = new();
 
     public void Dispose() => _harness.Dispose();
+
+    [Fact]
+    public async Task GivenAStoreWithNoPendingReleaseRecovery_WhenItsPendingReleaseFails_ThenBootstrapPropagatesTheFailure()
+    {
+        _harness.CopyBloodPressure(Tenant);
+        var store = Substitute.For<ITemplateStore, ITemplateLifecycle>();
+        var lifecycle = (ITemplateLifecycle)store;
+        var failure = new InvalidOperationException("The pending reservation could not be released.");
+        lifecycle.ProvisionAsync(Tenant, Arg.Any<string>(), Arg.Any<IReadOnlyList<TemplateRecord>>(), Arg.Any<CancellationToken>())
+            .Returns(call => _harness.Store.ProvisionAsync(Tenant, call.Arg<string>(), call.Arg<IReadOnlyList<TemplateRecord>>(), call.Arg<CancellationToken>()));
+        lifecycle.ProtectAsync(Tenant, Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, TemplateRevision>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<IReadOnlyDictionary<string, TemplateRevision>>().Count == 0
+                && call.Arg<string>().StartsWith(BootstrapFhirConnectHandler.PendingOwnerPrefix, StringComparison.Ordinal)
+                ? Task.FromException<TemplateProtectionResult>(failure)
+                : _harness.Store.ProtectAsync(Tenant, call.Arg<string>(), call.Arg<IReadOnlyDictionary<string, TemplateRevision>>(), call.Arg<CancellationToken>()));
+
+        var thrown = await Should.ThrowAsync<InvalidOperationException>(async () => await BootstrapOverAsync(store));
+
+        thrown.ShouldBeSameAs(failure);
+        _harness.Registry.TryGet(Tenant, out _).ShouldBeTrue();
+    }
 
     [Fact]
     public async Task GivenTheBloodPressureFolder_WhenBootstrapped_ThenTheTemplateIsProvisionedAndAnEngineMappingItIsRegistered()

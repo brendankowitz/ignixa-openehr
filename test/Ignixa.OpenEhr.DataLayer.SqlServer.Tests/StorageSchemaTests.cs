@@ -20,17 +20,21 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
 
     private static readonly string[] StorageTables =
     [
+        "CompositionTemplateReference",
         "Contribution",
         "Ehr",
         "IngestionAssociation",
         "IngestionCheckpoint",
         "IngestionReceipt",
+        "ItemTag",
         "Node",
         "NumericFact",
         "NumericPath",
         "ObjectVersion",
+        "StoredQuery",
         "SubjectLink",
         "Template",
+        "TemplateProtection",
         "VersionedObject",
     ];
 
@@ -56,7 +60,7 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
             FROM sys.tables AS t
             JOIN sys.indexes AS i ON i.object_id = t.object_id AND i.index_id > 0
             JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.key_ordinal = 1
-            WHERE t.name <> N'SchemaVersion' AND COL_NAME(ic.object_id, ic.column_id) <> N'TenantId'
+            WHERE t.name NOT IN (N'SchemaVersion', N'TemplateAuthorityLease') AND COL_NAME(ic.object_id, ic.column_id) <> N'TenantId'
             ORDER BY 1;
             """);
 
@@ -85,9 +89,12 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
 
         tenantScopedForeignKeys.ShouldBe(
         [
+            "CompositionTemplateReference->ObjectVersion",
             "Contribution->Ehr",
             "IngestionAssociation->VersionedObject",
             "IngestionReceipt->Contribution",
+            "ItemTag->ObjectVersion",
+            "ItemTag->VersionedObject",
             "Node->Node",
             "Node->ObjectVersion",
             "NumericFact->Node",
@@ -96,6 +103,7 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
             "ObjectVersion->Contribution",
             "ObjectVersion->VersionedObject",
             "SubjectLink->Ehr",
+            "TemplateProtection->Template",
             "VersionedObject->Ehr",
         ]);
     }
@@ -136,6 +144,7 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
 
         characterColumns.ShouldBe(
         [
+            "CompositionTemplateReference.TemplateId Latin1_General_100_BIN2",
             "Contribution.AuditJson Latin1_General_100_BIN2",
             "Ehr.SystemId Latin1_General_100_BIN2",
             "IngestionAssociation.LogicalId Latin1_General_100_BIN2",
@@ -147,6 +156,9 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
             "IngestionReceipt.ResourceType Latin1_General_100_BIN2",
             "IngestionReceipt.SourceEndpoint Latin1_General_100_BIN2",
             "IngestionReceipt.VersionId Latin1_General_100_BIN2",
+            "ItemTag.TagKey Latin1_General_100_BIN2",
+            "ItemTag.TagValue Latin1_General_100_BIN2",
+            "ItemTag.TargetPath Latin1_General_100_BIN2",
             "Node.AncestorPath Latin1_General_100_BIN2",
             "Node.ArchetypeNodeId Latin1_General_100_BIN2",
             "Node.ArchetypePath Latin1_General_100_BIN2",
@@ -159,6 +171,9 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
             "ObjectVersion.PrecedingVersionUid Latin1_General_100_BIN2",
             "ObjectVersion.VersionUid Latin1_General_100_BIN2",
             "SchemaVersion.Name Latin1_General_100_BIN2",
+            "StoredQuery.Q Latin1_General_100_BIN2",
+            "StoredQuery.QualifiedName Latin1_General_100_BIN2",
+            "StoredQuery.QueryType Latin1_General_100_BIN2",
             "SubjectLink.SubjectId Latin1_General_100_BIN2",
             "SubjectLink.SubjectNamespace Latin1_General_100_BIN2",
             "Template.ArchetypeId Latin1_General_100_BIN2",
@@ -242,7 +257,10 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
             "IngestionCheckpoint.CheckpointTime datetime2(7)",
             "ObjectVersion.TimeCommitted datetime2(7)",
             "SchemaVersion.AppliedAtUtc datetime2(7)",
+            "StoredQuery.Saved datetime2(7)",
             "Template.CreatedTimestamp datetime2(7)",
+            "TemplateAuthorityLease.LeaseExpiresUtc datetime2(7)",
+            "TemplateAuthorityLease.TakeoverNotBeforeUtc datetime2(7)",
             "VersionedObject.TimeCreated datetime2(7)",
         ]);
     }
@@ -466,8 +484,8 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
         TestSql.ExecuteAsync(
             database,
             """
-            INSERT INTO dbo.Template (TenantId, TemplateId, OptXml, Concept, ArchetypeId, CreatedTimestamp)
-            VALUES (@tenantId, @templateId, N'<template/>', NULL, NULL, SYSUTCDATETIME());
+            INSERT INTO dbo.Template (TenantId, TemplateId, OptXml, Concept, ArchetypeId, CreatedTimestamp, Revision)
+            VALUES (@tenantId, @templateId, N'<template/>', NULL, NULL, SYSUTCDATETIME(), HASHBYTES('SHA2_256', '<template/>'));
             """,
             ("@tenantId", tenantId),
             ("@templateId", templateId));

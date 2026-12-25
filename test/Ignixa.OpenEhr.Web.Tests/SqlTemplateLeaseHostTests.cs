@@ -1,0 +1,270 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Data;
+using System.Diagnostics.CodeAnalysis;
+using System.Net;
+using Autofac;
+using Ignixa.OpenEhr.Aql.Ast;
+using Ignixa.OpenEhr.DataLayer.SqlServer;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Aql;
+using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Web.Composition;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using NSubstitute;
+
+namespace Ignixa.OpenEhr.Web.Tests;
+
+[Trait("Category", "Integration")]
+[Collection(ProcessWideHttpEventSources.Name)]
+public sealed class SqlTemplateLeaseHostTests : IAsyncLifetime
+{
+    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(30);
+    private readonly string _database = $"task4_lease_{Guid.NewGuid():N}";
+    private bool _created;
+
+    [SqlServerFact]
+    public async Task GivenTheOwningSessionDies_WhenTheOldHostIsStillAlive_ThenTheStandbyDoesNotImmediatelyAdmit()
+    {
+        await DeployAsync();
+        await using WebFactory first = Host();
+        using HttpClient firstClient = first.CreateClient();
+        await WaitForStatusAsync(firstClient, HttpStatusCode.OK, Deadline);
+        await using WebFactory second = Host();
+        using HttpClient secondClient = second.CreateClient();
+        await WaitForStatusAsync(secondClient, HttpStatusCode.ServiceUnavailable, Deadline);
+
+        using var drain = new ManualResetEventSlim();
+        var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using CancellationTokenRegistration pauseShutdown = first.Services.GetRequiredService<IHostApplicationLifetime>()
+            .ApplicationStopping.Register(() =>
+            {
+                stopping.TrySetResult();
+                drain.Wait(Deadline);
+            });
+
+        try
+        {
+            await KillAuthorityAsync();
+            await stopping.Task.WaitAsync(Deadline);
+            (await ScalarAsync<int>("SELECT 1;")).ShouldBe(1);
+            await AssertStatusAsync(firstClient, "/health/live", HttpStatusCode.OK);
+            await AssertStatusAsync(firstClient, "/health/ready", HttpStatusCode.ServiceUnavailable);
+            // Three polls of the acquisition loop can run while the old HTTP server is still alive.
+            await Task.Delay(TimeSpan.FromSeconds(3));
+            await AssertStatusAsync(secondClient, "/health/ready", HttpStatusCode.ServiceUnavailable);
+        }
+        finally
+        {
+            drain.Set();
+        }
+    }
+
+    [SqlServerFact]
+    public async Task GivenAShorterStandbyConfiguration_WhenTheHolderDies_ThenTakeoverUsesThePersistedHolderDeadline()
+    {
+        await DeployAsync();
+        await using WebFactory first = Lease(Host(commandTimeout: 2), 8, 1, 2);
+        using HttpClient firstClient = first.CreateClient();
+        await WaitForStatusAsync(firstClient, HttpStatusCode.OK, Deadline);
+        await using WebFactory second = Lease(Host(commandTimeout: 1), 4, 1, 1);
+        using HttpClient secondClient = second.CreateClient();
+        await AssertStatusAsync(secondClient, "/health/ready", HttpStatusCode.ServiceUnavailable);
+        await KillAuthorityAsync();
+
+        long generation = await ScalarAsync<long>("SELECT Generation FROM dbo.TemplateAuthorityLease WHERE LeaseId = 1;");
+        DateTime takeover = await ScalarAsync<DateTime>("SELECT TakeoverNotBeforeUtc FROM dbo.TemplateAuthorityLease WHERE LeaseId = 1;");
+        (await ScalarAsync<int>(
+            "SELECT DATEDIFF(second, LeaseExpiresUtc, TakeoverNotBeforeUtc) FROM dbo.TemplateAuthorityLease WHERE LeaseId = 1;"))
+            .ShouldBe(10);
+        await Task.Delay(TimeSpan.FromSeconds(6));
+        await AssertStatusAsync(secondClient, "/health/ready", HttpStatusCode.ServiceUnavailable);
+        (await ScalarAsync<long>("SELECT Generation FROM dbo.TemplateAuthorityLease WHERE LeaseId = 1;")).ShouldBe(generation);
+
+        await WaitForStatusAsync(secondClient, HttpStatusCode.OK, Deadline);
+        (await ScalarAsync<long>("SELECT Generation FROM dbo.TemplateAuthorityLease WHERE LeaseId = 1;")).ShouldBe(generation + 1);
+        (await ScalarAsync<DateTime>("SELECT SYSUTCDATETIME();")).ShouldBeGreaterThanOrEqualTo(takeover);
+    }
+
+    [SqlServerFact]
+    public async Task GivenATenantLockBlocksReconciliation_WhenItIsReleased_ThenTheSameHostBecomesReady()
+    {
+        await DeployAsync();
+        await using var blocker = new SqlConnection(ConnectionString());
+        await blocker.OpenAsync();
+        await using var transaction = (SqlTransaction)await blocker.BeginTransactionAsync();
+        await using SqlCommand command = blocker.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText =
+            """
+            DECLARE @result int;
+            EXEC @result = sys.sp_getapplock @Resource = N'Ignixa.OpenEhr.Tenant.4', @LockMode = N'Exclusive',
+                @LockOwner = N'Transaction', @DbPrincipal = N'public', @LockTimeout = 0;
+            SELECT @result;
+            """;
+        ((int)(await command.ExecuteScalarAsync())!).ShouldBe(0);
+        await using WebFactory factory = Host();
+        using HttpClient client = factory.CreateClient();
+
+        await Task.Delay(TimeSpan.FromSeconds(8));
+        await AssertStatusAsync(client, "/health/live", HttpStatusCode.OK);
+        await AssertStatusAsync(client, "/health/ready", HttpStatusCode.ServiceUnavailable);
+        await transaction.RollbackAsync();
+
+        await WaitForStatusAsync(client, HttpStatusCode.OK, Deadline);
+        (await ScalarAsync<long>("SELECT Generation FROM dbo.TemplateAuthorityLease WHERE LeaseId = 1;")).ShouldBe(1);
+    }
+
+    [SqlServerFact]
+    public async Task GivenAnAdmittedRequestDuringOrderlyStop_WhenItDrains_ThenTheStandbyCanTakeOverWithoutTheQuietPeriod()
+    {
+        await DeployAsync();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        IAqlExecutor executor = Substitute.For<IAqlExecutor>();
+        executor.ExecuteAsync(
+                Arg.Any<TenantId>(), Arg.Any<AqlQuery>(), Arg.Any<IReadOnlyDictionary<string, object?>>(),
+                Arg.Any<int?>(), Arg.Any<int?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => HoldRequestAsync());
+        await using WebFactory first = Host()
+            .WithSetting("OpenEhr:Api:Aql:Enabled", "true")
+            .WithContainer(builder => builder.RegisterInstance(executor).As<IAqlExecutor>());
+        using HttpClient firstClient = first.CreateClient();
+        await WaitForStatusAsync(firstClient, HttpStatusCode.OK, Deadline);
+        await using WebFactory second = Host();
+        using HttpClient secondClient = second.CreateClient();
+        string query = Uri.EscapeDataString("SELECT e/ehr_id/value AS id FROM EHR e");
+        Task<HttpResponseMessage> request = firstClient.GetAsync($"/tenant/4/openehr/v1/query/aql?q={query}");
+        using var stopDeadline = new CancellationTokenSource(Deadline);
+        Task stop;
+        try
+        {
+            await entered.Task.WaitAsync(Deadline);
+            // Drive the hosted shutdown boundary explicitly. TestServer's application-stopping notification
+            // alone does not reliably join host shutdown, and disposal aborts the HTTP client.
+            stop = first.Services.GetRequiredService<OpenEhrServerModule.SqlAuthorityService>().StopAsync(stopDeadline.Token);
+            await Task.Delay(TimeSpan.FromSeconds(2));
+            await AssertStatusAsync(secondClient, "/health/ready", HttpStatusCode.ServiceUnavailable);
+            (await ScalarAsync<int>("SELECT COUNT(*) FROM dbo.TemplateAuthorityLease WHERE OwnerId IS NOT NULL AND Generation = 1;"))
+                .ShouldBe(1);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        using HttpResponseMessage drainedResponse = await request.WaitAsync(Deadline);
+        await stop;
+        (await ScalarAsync<int>("SELECT COUNT(*) FROM dbo.TemplateAuthorityLease WHERE OwnerId IS NULL AND Generation = 1;"))
+            .ShouldBe(1);
+        await first.DisposeAsync();
+        await WaitForStatusAsync(secondClient, HttpStatusCode.OK, Deadline);
+
+        async Task<AqlExecutionResult> HoldRequestAsync()
+        {
+            entered.TrySetResult();
+            await release.Task.WaitAsync(Deadline);
+            // The test observes the request's lifetime, not an AQL result. The host handles this fixed test fault.
+            throw new InvalidOperationException("The test request has drained.");
+        }
+    }
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        if (_created)
+        {
+            await ScalarAsync<int>(
+                """
+                DECLARE @sql nvarchar(max) = N'ALTER DATABASE ' + QUOTENAME(@name)
+                    + N' SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE ' + QUOTENAME(@name);
+                EXEC sys.sp_executesql @sql;
+                SELECT 1;
+                """, server: true);
+        }
+    }
+
+    private async Task DeployAsync()
+    {
+        await ScalarAsync<int>(
+            "DECLARE @sql nvarchar(max) = N'CREATE DATABASE ' + QUOTENAME(@name); EXEC sys.sp_executesql @sql; SELECT 1;",
+            server: true);
+        _created = true;
+        await SchemaDeployer.DeployAsync(ConnectionString(), default);
+    }
+
+    private WebFactory Host(int commandTimeout = 30) => BootstrapFolder.Serve(
+        new WebFactory()
+            .WithSetting("OpenEhr:Authentication:Mode", "LocalDemo")
+            .WithSetting("OpenEhr:Storage:Provider", "SqlServer")
+            .WithSetting("OpenEhr:Storage:SqlServer:ConnectionString", ConnectionString(commandTimeout)), 4);
+
+    private string ConnectionString(int commandTimeout = 30) =>
+        new SqlConnectionStringBuilder(SqlServerFactAttribute.ServerConnection)
+        {
+            InitialCatalog = _database,
+            CommandTimeout = commandTimeout,
+        }.ConnectionString;
+
+    private static WebFactory Lease(WebFactory factory, int lifetime, int renewal, int margin) => factory
+        .WithSetting("OpenEhr:Storage:SqlServer:Lease:LifetimeSeconds", lifetime.ToString(System.Globalization.CultureInfo.InvariantCulture))
+        .WithSetting("OpenEhr:Storage:SqlServer:Lease:RenewalIntervalSeconds", renewal.ToString(System.Globalization.CultureInfo.InvariantCulture))
+        .WithSetting("OpenEhr:Storage:SqlServer:Lease:SafetyMarginSeconds", margin.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+    private static async Task AssertStatusAsync(HttpClient client, string path, HttpStatusCode expected)
+    {
+        using HttpResponseMessage response = await client.GetAsync(path);
+        response.StatusCode.ShouldBe(expected);
+    }
+
+    private static async Task WaitForStatusAsync(HttpClient client, HttpStatusCode status, TimeSpan timeout)
+    {
+        using var deadline = new CancellationTokenSource(timeout);
+        try
+        {
+            while (true)
+            {
+                using HttpResponseMessage response = await client.GetAsync("/health/ready", deadline.Token);
+                if (response.StatusCode == status)
+                {
+                    return;
+                }
+
+                await Task.Delay(100, deadline.Token);
+            }
+        }
+        catch (OperationCanceledException exception) when (deadline.IsCancellationRequested)
+        {
+            throw new TimeoutException("SQL readiness did not reach the expected status before the test deadline.", exception);
+        }
+    }
+
+    private async Task KillAuthorityAsync()
+    {
+        (await ScalarAsync<int>(
+            """
+            DECLARE @spid int = (SELECT request_session_id FROM sys.dm_tran_locks
+                WHERE resource_database_id = DB_ID() AND resource_type = 'APPLICATION' AND request_owner_type = 'SESSION'
+                    AND request_status = 'GRANT');
+            DECLARE @kill nvarchar(40) = N'KILL ' + CONVERT(nvarchar(10), @spid);
+            EXEC sys.sp_executesql @kill;
+            SELECT IIF(@spid IS NULL, 0, 1);
+            """)).ShouldBe(1);
+    }
+
+    [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Callers supply literal SQL; the generated database name is parameterized and quoted.")]
+    private async Task<T> ScalarAsync<T>(string sql, bool server = false)
+    {
+        await using var connection = new SqlConnection(server ? SqlServerFactAttribute.ServerConnection : ConnectionString());
+        await connection.OpenAsync();
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.Add(new SqlParameter("@name", SqlDbType.NVarChar, 128) { Value = _database });
+        return (T)(await command.ExecuteScalarAsync())!;
+    }
+}
