@@ -192,7 +192,25 @@ public class WebTemplateGeneratorBudgetTests
         AssertWorkBoundary(longPattern, need);
     }
 
+    [Fact]
+    public void GivenAValueTypeNameOfManyKiB_WhenGenerated_ThenDispatchingOnItIsChargedOneUnitPerKiB()
+    {
+        const int kib = 8;
+        var shortType = ValueOfType("XX_UNKNOWN");
+        var longType = ValueOfType(new string('X', kib * 1024));
+
+        var need = Work(longType);
+
+        // The value's inputs are chosen by a switch on its RM type name, which hashes the whole name.
+        (need - Work(shortType)).ShouldBe(kib);
+        AssertWorkBoundary(longType, need);
+    }
+
     private static WebTemplateUsage Usage(string file) => WebTemplateTrees.Generate(file).Usage;
+
+    /// <summary>The inline cluster with one element whose value is of the RM type <paramref name="rmType"/>.</summary>
+    private static OperationalTemplate ValueOfType(string rmType) =>
+        OptFixtures.Parse(OptXml.Template(OptXml.Element("at0001", rmType), OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Typed")));
 
     /// <summary>The inline cluster with one element whose duration value has the pattern <paramref name="pattern"/>.</summary>
     private static OperationalTemplate DurationPattern(string pattern) =>

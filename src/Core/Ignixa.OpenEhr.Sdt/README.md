@@ -291,7 +291,8 @@ Constraints an input cannot express are never dropped silently; each one is a wa
 - Term binding keys are hashed only once charged: besides its unit, a binding costs one more per KiB of its code
   when its archetype's bindings are indexed by code, and per KiB of its terminology when it is read, and looking a
   code up costs one per KiB of the code. Keys shorter than 1 KiB add nothing. Likewise a `DV_DURATION` pattern costs
-  one unit per whole KiB before it is normalized into the fields it names.
+  one unit per whole KiB before it is normalized into the fields it names, and a value's RM type name one unit per
+  whole KiB before its inputs are chosen by it.
 - An explicit `name` constraint is charged at its `name` path: one unit for the `name` attribute and one per object
   of it, as for any attribute; for each such object, one unit per attribute and object of its `value` (text) or
   `defining_code` (coded text), each charged before it is inspected. Reading stops at a second object, which leaves

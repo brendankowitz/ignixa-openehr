@@ -40,6 +40,9 @@ internal static class WebTemplateInputBuilder
     /// <param name="context">The generation context.</param>
     public static WebTemplateValueInputs Build(string rmType, CObject? constraint, CArchetypeRoot owner, string path, WebTemplateGenerationContext context)
     {
+        // The switch hashes the whole RM type name, which the OPT supplies at any length: one unit per whole KiB beyond
+        // the value node's own, as for a term binding key (WebTemplateNames.KeyWork).
+        context.ChargeWork(rmType.Length / 1024, path);
         switch (rmType)
         {
             case "DV_TEXT":
