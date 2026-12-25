@@ -44,29 +44,36 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
     [InlineData(true)]
     public async Task GivenATenantWriteLockIsBusy_WhenALifecycleWriteRefuses_ThenTheSameAuthorityRenewsPastItsOldCutoff(bool provision)
     {
+        var lease = new SqlTemplateLeaseOptions(12, 1, 2);
         string database = await StoreSeedRows.DeployAsync(databases);
         using var holder = new SqlTemplateAuthority(
-            database, "fhir-connect:pending:", "fhir-connect", default, new SqlTemplateLeaseOptions(8, 1, 2));
+            database, "fhir-connect:pending:", "fhir-connect", default, lease);
         var store = new SqlServerOpenEhrStore(holder, static () => { });
         (await holder.TryAcquireAsync(default)).ShouldBeTrue();
-        await store.ReconcileTemplateProtectionAsync(new Dictionary<TenantId, bool> { [Tenant] = true }, default);
-        long start = Stopwatch.GetTimestamp();
-        DateTime previousExpiry = await TestSql.ScalarAsync<DateTime>(database, ExpirySql);
+        await store.ReconcileTemplateProtectionAsync(new Dictionary<TenantId, bool>(), default);
 
         await using var blocker = new SqlConnection(database);
         await blocker.OpenAsync();
         await using var transaction = (SqlTransaction)await blocker.BeginTransactionAsync();
         await SqlTenantWriteLock.AcquireAsync(transaction, Tenant, default);
+        await holder.RenewAsync(default);
+        holder.IsHeld.ShouldBeTrue();
+
         using var refusalDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         var refusal = await Should.ThrowAsync<TemplateLifecycleContentionException>(() => provision
             ? store.ProvisionAsync(Tenant, "owner", [Template], refusalDeadline.Token)
             : (Task)store.ProtectAsync(Tenant, "owner", new Dictionary<string, TemplateRevision>(), refusalDeadline.Token));
         refusal.Message.ShouldBe("SQL template lifecycle could not acquire the tenant write lock.");
 
-        // Keep the synthetic lock held throughout the old local lease window, not just until the calls refuse.
+        // Re-baseline after refusal so periodic renewals run for a full local lease window under contention.
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await holder.RenewAsync(deadline.Token);
+        holder.IsHeld.ShouldBeTrue();
+        long start = Stopwatch.GetTimestamp();
+        DateTime previousExpiry = await TestSql.ScalarAsync<DateTime>(database, ExpirySql);
+        TimeSpan oldLocalLeaseWindow = TimeSpan.FromSeconds(lease.LifetimeSeconds - lease.SafetyMarginSeconds);
         using var timer = new PeriodicTimer(holder.RenewalInterval);
-        while (Stopwatch.GetElapsedTime(start) <= TimeSpan.FromSeconds(6))
+        while (Stopwatch.GetElapsedTime(start) <= oldLocalLeaseWindow)
         {
             await timer.WaitForNextTickAsync(deadline.Token);
             await holder.RenewAsync(deadline.Token);
