@@ -444,6 +444,20 @@ public class TemplateExampleValueTests
         Value(result).ShouldBe("""{"_type":"DV_COUNT","magnitude":3}""");
     }
 
+    [Theory]
+    [InlineData("""<range><lower_included>true</lower_included><upper_included>true</upper_included><lower_unbounded>false</lower_unbounded><upper_unbounded>false</upper_unbounded><lower>-5</lower><upper>5</upper></range><assumed_value>500</assumed_value>""", 0)]
+    [InlineData("""<list>1</list><list>2</list><assumed_value>7</assumed_value>""", 1)]
+    [InlineData("""<list>4</list><list>9</list><range><lower_included>true</lower_included><upper_included>true</upper_included><lower_unbounded>false</lower_unbounded><upper_unbounded>false</upper_unbounded><lower>0</lower><upper>5</upper></range><assumed_value>9</assumed_value>""", 4)]
+    public void GivenACountDefaultItsConstraintForbids_WhenGenerated_ThenTheCountsOwnChoiceIsTakenInstead(string magnitude, long expected)
+    {
+        string item = Item("at0001", ExampleOpt.Value("DV_COUNT", "magnitude", "INTEGER", $"""<item xsi:type="C_INTEGER">{magnitude}</item>"""));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe($$"""{"_type":"DV_COUNT","magnitude":{{expected}}}""");
+        TemplateValid(result, item);
+    }
+
     [Fact]
     public void GivenAnExternalCodeListWithoutLabels_WhenGenerated_ThenUnresolvedTermRatherThanAGuessedDisplay()
     {

@@ -278,11 +278,11 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         return leaves;
     }
 
-    /// <summary>A count's default, else its first listed value, else the whole number nearest to zero in its range.</summary>
+    /// <summary>A count's default when its constraint admits it, else its first listed value, else the whole number nearest to zero in its range.</summary>
     private long Count(WebTemplateNode node)
     {
         WebTemplateInput? input = Input(node, null);
-        if (input?.DefaultValue is { Kind: WebTemplateScalarKind.WholeNumber } preset)
+        if (input?.DefaultValue is { Kind: WebTemplateScalarKind.WholeNumber } preset && AdmitsCount(input, preset.IntegerValue))
         {
             return preset.IntegerValue;
         }
@@ -297,6 +297,27 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         return ExampleBounds.Of(input?.Validation?.Range) is { } bounds && ExampleNumbers.NearestWhole(bounds) is { } nearest
             ? nearest
             : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+    }
+
+    /// <summary>
+    /// Whether a count's input admits <paramref name="whole"/> as the template validator reads its <c>C_INTEGER</c>: listed,
+    /// when it lists any, and within its range. The listed values are the web template's own integers, each charged before
+    /// it is read.
+    /// </summary>
+    private bool AdmitsCount(WebTemplateInput input, long whole)
+    {
+        bool listed = input.List.Count == 0;
+        foreach (WebTemplateInputValue item in input.List)
+        {
+            ledger.ChargeWork(1);
+            if (long.TryParse(item.Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long value) && value == whole)
+            {
+                listed = true;
+                break;
+            }
+        }
+
+        return listed && ExampleBounds.Of(input.Validation?.Range) is { } bounds && bounds.Contains(whole);
     }
 
     /// <summary>An ordinal's default row, else its first row: its code, label and ordinal together.</summary>
