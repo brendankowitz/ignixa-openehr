@@ -93,6 +93,47 @@ public sealed class CompositionEndpointsTests
     }
 
     [Theory]
+    [InlineData("application/openehr.wt.flat+json", "application/json")]
+    [InlineData("application/openehr.wt.structured+json", "application/xml")]
+    public async Task GivenAWebTemplateWithWarnings_WhenReadingComposition_ThenOnlySimplifiedRepresentationsReportThem(
+        string simplifiedMediaType, string canonicalMediaType)
+    {
+        const string warningHeader = "OpenEhr-Sdt-Warnings";
+        const string duplicateBinding = """
+            <term_bindings terminology="SNOMED-CT">
+              <items code="at0000"><value><terminology_id><value>SNOMED-CT</value></terminology_id><code_string>12345</code_string></value></items>
+              <items code="at0000"><value><terminology_id><value>SNOMED-CT</value></terminology_id><code_string>67890</code_string></value></items>
+            </term_bindings>
+            """;
+        string opt = Templates.Text(Evaluation)
+            .Replace("</definition>", duplicateBinding + "</definition>", StringComparison.Ordinal);
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        using HttpResponseMessage upload = await client.UploadAsync(Base, Encoding.UTF8.GetBytes(opt));
+        upload.StatusCode.ShouldBe(HttpStatusCode.Created, await upload.Content.ReadAsStringAsync());
+        string ehrId = await client.CreateEhrAsync(Base);
+        string uid = await client.CreateCompositionAsync(ehrId, Compositions.Evaluation, basePath: Base);
+        string path = $"{Base}/ehr/{ehrId}/composition";
+
+        using HttpResponseMessage simplified = await client.SendJsonAsync(
+            HttpMethod.Get, $"{path}/{uid}", null, Header("Accept", simplifiedMediaType));
+        using HttpResponseMessage canonical = await client.SendJsonAsync(
+            HttpMethod.Get, $"{path}/{uid}", null, Header("Accept", canonicalMediaType));
+        using HttpResponseMessage deletion = await client.SendJsonAsync(HttpMethod.Delete, $"{path}/{uid}");
+        using HttpResponseMessage deleted = await client.SendJsonAsync(
+            HttpMethod.Get, $"{path}/{ObjectIdOf(uid)}", null, Header("Accept", simplifiedMediaType));
+
+        simplified.StatusCode.ShouldBe(HttpStatusCode.OK, await simplified.Content.ReadAsStringAsync());
+        simplified.Headers.TryGetValues(warningHeader, out IEnumerable<string>? warnings).ShouldBeTrue();
+        warnings.ShouldBe(["duplicate-term-binding=1"]);
+        canonical.StatusCode.ShouldBe(HttpStatusCode.OK, await canonical.Content.ReadAsStringAsync());
+        canonical.Headers.Contains(warningHeader).ShouldBeFalse();
+        deletion.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        deleted.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        deleted.Headers.Contains(warningHeader).ShouldBeFalse();
+    }
+
+    [Theory]
     [InlineData("application/openehr.wt.flat+json", "application/openehr.wt.structured+json", "openehr-template-id")]
     [InlineData("application/openehr.wt.structured+json", "application/openehr.wt.flat+json", "openEHR-TEMPLATE_ID")]
     public async Task GivenASimplifiedComposition_WhenCreatedThenUpdated_ThenWritesHonorIndependentAcceptAndVersionHeaders(

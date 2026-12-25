@@ -628,9 +628,11 @@ representation"; the EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION pages at spec
   stored template id containing a comma cannot be selected for FLAT or STRUCTURED writes; use canonical JSON or XML.
   The server uses the exact id subject to the configured UTF-8 length and template-id path rules. Neither `format`
   nor `templateId` query parameters select an input or output.
-- **Warnings and terminology.** The non-standard `OpenEhr-Sdt-Warnings` response header carries bounded `code=count`
-  pairs on successful simplified writes or Web Template generation, and is omitted when there are none. No warning
-  text or input is echoed. For interoperability with text-only context terms (including EHRbase participation mode),
+- **Warnings and terminology.** The non-standard `OpenEhr-Sdt-Warnings` response header can appear on successful
+  simplified writes, FLAT or STRUCTURED composition GET 200 responses, Web Template reads, and template examples.
+  It carries at most 14 `code=count` pairs, with unrecognized codes counted as `other`, and is omitted when there are
+  no warnings. Canonical composition reads and deleted composition 204 reads omit it. No warning text or input is
+  echoed. For interoperability with text-only context terms (including EHRbase participation mode),
   configure operator-owned `OpenEhr:Application:Sdt:TerminologyRows`; no terminology is bundled.
 
 ### Contributions

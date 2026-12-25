@@ -193,8 +193,10 @@ selects a format or template in the query string. A simplified CONTRIBUTION uses
 `versions[i].data` a simplified COMPOSITION and no `data` for deletions. CONTRIBUTION POST representations and GET
 contain only version references and return canonical JSON for a simplified `Accept`.
 
-The non-standard `OpenEhr-Sdt-Warnings` header may appear on successful simplified writes, Web Template reads and generated examples; it
-contains only bounded `code=count` pairs. Deployments that exchange text-only context terms such as EHRbase
+The non-standard `OpenEhr-Sdt-Warnings` header may appear on successful simplified writes, FLAT or STRUCTURED
+composition GET 200 responses, Web Template reads, and generated examples. It contains at most 14 `code=count`
+pairs and is omitted when there are no warnings. Canonical composition reads and deleted composition 204 reads omit
+it. Deployments that exchange text-only context terms such as EHRbase
 participation modes must configure operator-owned `OpenEhr:Application:Sdt:TerminologyRows`. The server does not bundle
 those terms.
 

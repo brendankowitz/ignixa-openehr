@@ -162,6 +162,7 @@ internal static class CompositionEndpoints
             }
 
             VersionResults.SetVersionHeaders(context.Response, formatted.Value.Version);
+            OpenEhrSdtWarnings.Set(context.Response, formatted.Value.Warnings);
             return OpenEhrSdtContent.Result(
                 formatted.Value.Document ?? throw new InvalidOperationException("The selected composition has no document."),
                 StatusCodes.Status200OK);
