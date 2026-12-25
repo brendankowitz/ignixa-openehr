@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections.Immutable;
 using Ignixa.OpenEhr.Aql.Ast;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
@@ -31,39 +32,29 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// </remarks>
 internal sealed partial class AqlSqlCompiler
 {
-    private string Conjunction(AqlAnd and)
+    private string Conjunction(ref LoweringState state, AqlAnd and)
     {
-        OperandTrace? outer = _trace;
         var scope = new LeafScope();
         List<(string Text, OperandTrace Trace)> positive = [];
         List<(string Text, OperandTrace Trace)> negated = [];
         foreach (AqlCondition operand in AndOperands(and))
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            var trace = new OperandTrace();
-            _trace = trace;
-            try
+            bool independent = ContainsNot(operand);
+            LoweringState nested = state with { Leaf = independent ? null : scope, Trace = new OperandTrace() };
+            string text = Condition(ref nested, operand);
+            if (independent)
             {
-                if (ContainsNot(operand))
-                {
-                    negated.Add((Condition(operand), trace));
-                    continue;
-                }
+                negated.Add((text, nested.Trace));
+            }
+            else
+            {
+                positive.Add((text, nested.Trace));
+                scope = nested.Leaf!;
+            }
 
-                _leaf = scope;
-                try
-                {
-                    positive.Add((Positive(operand), trace));
-                }
-                finally
-                {
-                    _leaf = null;
-                }
-            }
-            finally
-            {
-                _trace = outer;
-            }
+            // Keep allocations and global joins, but not this operand's local bindings or trace.
+            state = nested with { Leaf = state.Leaf, Trace = state.Trace };
         }
 
         var claimed = new HashSet<string>(positive.SelectMany(p => p.Trace.Keys), StringComparer.Ordinal);
@@ -80,21 +71,26 @@ internal sealed partial class AqlSqlCompiler
             claimed.UnionWith(trace.Keys);
         }
 
-        outer?.Keys.UnionWith(claimed);
-        List<string> parts = [.. Components(positive).Select(c => Witnessed(scope, c.Aliases, string.Join(" AND ", c.Texts)))];
+        state = state with { Trace = state.Trace.Claim(claimed) };
+        List<string> parts = [];
+        foreach (var (aliases, texts) in Components(state, positive))
+        {
+            parts.Add(Witnessed(ref state, scope, aliases, string.Join(" AND ", texts)));
+        }
+
         parts.AddRange(negated.Select(n => n.Text));
         return "(" + string.Join(" AND ", parts) + ")";
     }
 
     /// <summary>Groups operands that share a repeated chain; an operand that shares none is a component of its own.</summary>
-    private List<(HashSet<string> Aliases, List<string> Texts)> Components(List<(string Text, OperandTrace Trace)> operands)
+    private List<(HashSet<string> Aliases, List<string> Texts)> Components(LoweringState state, List<(string Text, OperandTrace Trace)> operands)
     {
         List<(HashSet<string> Aliases, HashSet<string> Repeated, List<string> Texts)> components = [];
         foreach ((string text, OperandTrace trace) in operands)
         {
             _cancellationToken.ThrowIfCancellationRequested();
             var aliases = new HashSet<string>(trace.Aliases, StringComparer.Ordinal);
-            var repeated = new HashSet<string>(trace.Aliases.Where(_repeated.Contains), StringComparer.Ordinal);
+            var repeated = new HashSet<string>(trace.Aliases.Where(state.Repeated.Contains), StringComparer.Ordinal);
             List<string> texts = [text];
             for (int i = components.Count - 1; i >= 0; i--)
             {
@@ -114,16 +110,15 @@ internal sealed partial class AqlSqlCompiler
         return [.. components.Select(c => (c.Aliases, c.Texts))];
     }
 
-    /// <summary>A condition without NOT, as one test over the current scope: AND and OR of leaf tests.</summary>
-    private string Positive(AqlCondition condition)
+    private List<string> Conditions(ref LoweringState state, ImmutableArray<AqlCondition> operands)
     {
-        _cancellationToken.ThrowIfCancellationRequested();
-        return condition switch
+        List<string> parts = [];
+        foreach (AqlCondition operand in operands)
         {
-            AqlAnd and => "(" + string.Join(" AND ", and.Operands.Select(Positive)) + ")",
-            AqlOr or => "(" + string.Join(" OR ", or.Operands.Select(Positive)) + ")",
-            _ => LeafTest(condition),
-        };
+            parts.Add(Condition(ref state, operand));
+        }
+
+        return parts;
     }
 
     private static IEnumerable<AqlCondition> AndOperands(AqlAnd and) =>
@@ -141,20 +136,19 @@ internal sealed partial class AqlSqlCompiler
         };
     }
 
-    private string LogicalOf(string alias) => _logical.GetValueOrDefault(alias, alias);
+    private static string LogicalOf(LoweringState state, string alias) => state.Logical.GetValueOrDefault(alias, alias);
 
     /// <summary>Records that the current condition needs <paramref name="alias"/>, and tests its occurrence if it is repeated.</summary>
-    private void Touch(string alias)
+    private static void Touch(ref LoweringState state, string alias)
     {
-        if (_trace is not { } trace)
+        OperandTrace trace = state.Trace;
+        state = state with
         {
-            return;
-        }
-
-        trace.Aliases.Add(alias);
-        if (_repeated.Contains(alias))
-        {
-            trace.Keys.Add(LogicalOf(alias));
-        }
+            Trace = trace with
+            {
+                Aliases = trace.Aliases.Add(alias),
+                Keys = state.Repeated.Contains(alias) ? trace.Keys.Add(LogicalOf(state, alias)) : trace.Keys,
+            },
+        };
     }
 }

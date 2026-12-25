@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Aql.Ast;
+
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 
 /// <summary>
@@ -13,5 +15,9 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 // An internal control-flow signal that never crosses the assembly boundary (see the remarks), so the public-exception
 // convention does not apply.
 #pragma warning disable CA1064
-internal sealed class AqlNotSupportedException(string message) : Exception(message);
+internal sealed class AqlNotSupportedException(string message, AqlFeature? feature = null) : Exception(message)
+{
+    /// <summary>Gets the first unsupported feature, or <see langword="null"/> when the refusal is not about a feature.</summary>
+    public AqlFeature? Feature { get; } = feature;
+}
 #pragma warning restore CA1064

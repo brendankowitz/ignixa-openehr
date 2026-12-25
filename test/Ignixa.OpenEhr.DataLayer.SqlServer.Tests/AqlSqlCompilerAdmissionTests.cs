@@ -34,6 +34,38 @@ public sealed class AqlSqlCompilerAdmissionTests
     }
 
     [Fact]
+    public void GivenOneDisallowedFeature_WhenCompiling_ThenTheRefusalCarriesIt()
+    {
+        AqlNotSupportedException error = Should.Throw<AqlNotSupportedException>(() => AqlSqlCompiler.Compile(
+            Parse("SELECT TERMINOLOGY('lookup', 'local', 'code=x') FROM COMPOSITION c"),
+            new Dictionary<string, object?>(), tenantId: 1, skip: 0, take: 100));
+
+        error.Feature.ShouldBe(AqlFeature.TerminologyFunction);
+    }
+
+    [Fact]
+    public void GivenSeveralDisallowedFeatures_WhenCompiling_ThenTheRefusalCarriesTheFirstInSortedOrder()
+    {
+        // PathComparison sorts before TerminologyFunction, though the terminology call is written first.
+        AqlNotSupportedException error = Should.Throw<AqlNotSupportedException>(() => AqlSqlCompiler.Compile(
+            Parse("SELECT TERMINOLOGY('lookup', 'local', 'code=x') FROM COMPOSITION c WHERE c/name/value = c/language/code_string"),
+            new Dictionary<string, object?>(), tenantId: 1, skip: 0, take: 100));
+
+        error.Feature.ShouldBe(AqlFeature.PathComparison);
+        error.Message.ShouldBe("Unsupported SQL Server AQL features: PathComparison, TerminologyFunction.");
+    }
+
+    [Fact]
+    public void GivenARefusalThatIsNotAFeature_WhenCompiling_ThenItCarriesNoFeature()
+    {
+        AqlNotSupportedException error = Should.Throw<AqlNotSupportedException>(() => AqlSqlCompiler.Compile(
+            Parse("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value = NULL"),
+            new Dictionary<string, object?>(), tenantId: 1, skip: 0, take: 100));
+
+        error.Feature.ShouldBeNull();
+    }
+
+    [Fact]
     public void GivenUnsupportedFeatureAndOverBudgetAst_WhenCompiling_ThenTheFeatureIsRefusedFirst()
     {
         AqlQuery query = Parse("SELECT TERMINOLOGY('lookup', 'local', 'code=x'), c/uid/value FROM COMPOSITION c");
