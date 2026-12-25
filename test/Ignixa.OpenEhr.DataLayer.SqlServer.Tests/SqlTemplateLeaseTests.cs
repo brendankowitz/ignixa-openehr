@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Data;
 using System.Diagnostics;
 using System.Reflection;
 using Ignixa.OpenEhr.Domain;
@@ -100,13 +101,15 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
     public async Task GivenTheDefaultCommandTimeoutExceedsTheLeaseBudget_WhenPersistingTheLease_ThenOnlyTheSessionTimeoutIsCapped(bool renew)
     {
         string database = await StoreSeedRows.DeployAsync(databases);
+        var lease = new SqlTemplateLeaseOptions(8, 1, 2);
         using var holder = new SqlTemplateAuthority(
-            database, "fhir-connect:pending:", "fhir-connect", default, new SqlTemplateLeaseOptions(8, 1, 2));
+            database, "fhir-connect:pending:", "fhir-connect", default, lease);
         (await holder.TryAcquireAsync(default)).ShouldBeTrue();
 
         if (renew)
         {
             DateTime originalExpiry = await TestSql.ScalarAsync<DateTime>(database, ExpirySql);
+            await WaitForDatabaseClockAfterAcquireAsync(database, originalExpiry, lease.LifetimeSeconds);
             await holder.RenewAsync(default);
             var isHeld = holder.IsHeld;
             var lost = holder.Lost.IsCompleted;
@@ -280,6 +283,31 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
 
     private static Task ExpireDatabaseLeaseAsync(string database) =>
         TestSql.ExecuteAsync(database, "UPDATE dbo.TemplateAuthorityLease SET LeaseExpiresUtc = DATEADD(second, -1, SYSUTCDATETIME()) WHERE LeaseId = 1;");
+
+    private static async Task WaitForDatabaseClockAfterAcquireAsync(string database, DateTime originalExpiry, int lifetimeSeconds)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        await using var connection = new SqlConnection(database);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT CAST(CASE WHEN SYSUTCDATETIME() > DATEADD(second, -@lifetime, @expiry) THEN 1 ELSE 0 END AS bit);";
+        command.Parameters.Add("@lifetime", SqlDbType.Int).Value = lifetimeSeconds;
+        SqlParameter expiry = command.Parameters.Add("@expiry", SqlDbType.DateTime2);
+        expiry.Scale = 7;
+        expiry.Value = originalExpiry;
+
+        try
+        {
+            await connection.OpenAsync(deadline.Token);
+            while (await command.ExecuteScalarAsync(deadline.Token) is not true)
+            {
+                await Task.Delay(10, deadline.Token);
+            }
+        }
+        catch (OperationCanceledException exception) when (deadline.IsCancellationRequested)
+        {
+            throw new TimeoutException("The database clock did not pass the lease acquisition instant within two seconds.", exception);
+        }
+    }
 
     private static async Task WaitForBlockedRequestAsync(string database, int blockingSession, CancellationToken cancellationToken)
     {
