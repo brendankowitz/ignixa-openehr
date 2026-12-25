@@ -431,7 +431,7 @@ describe('agentNameProblems', () => {
   const PAGE_PATH = 'dist/guides/x/index.html';
   const NAMES = [
     'Anvil', 'Auk', 'Bison', 'Cormorant', 'Falcon', 'Gannet', 'Heron', 'Ibis', 'Kite', 'Merlin', 'Petrel', 'Rook', 'Tern', 'Wren',
-    'Osprey', 'Plover', 'Shrike', 'Bunting', 'Curlew', 'Egret', 'Dunlin', 'Harrier', 'Godwit', 'Finch', 'Siskin', 'Linnet',
+    'Osprey', 'Plover', 'Shrike', 'Bunting', 'Curlew', 'Egret', 'Dunlin', 'Harrier', 'Godwit', 'Finch', 'Siskin', 'Linnet', 'Avocet',
   ];
   const at = (where, name) => `${PAGE_PATH}:${where}: names agent ${name}`;
 
@@ -441,7 +441,7 @@ describe('agentNameProblems', () => {
     assert.doesNotMatch(problems.join('\n'), /Owner|reviewed|notes/);
   });
 
-  it('reports each of the twenty-six names', () => {
+  it('reports each listed name', () => {
     for (const name of NAMES) {
       assert.deepEqual(agentNameProblems(PAGE_PATH, `<p>${name}</p>`), [at('1:4', name)], name);
     }
@@ -486,6 +486,7 @@ describe('agentNameProblems', () => {
       '<abbr title="Kite">k</abbr> <p data-agent="Heron" aria-label="Rook" class="Wren">x</p> <img alt="Merlin" src="x.png">',
       '<p>Bisons and Kites, a lowercase kite and bison, Ternary, KiteProbe, MerlinX</p>',
       '<p>Ospreys, a lowercase osprey, Finches, Linnets, OspreyProbe, Plovers</p>',
+      '<p>Avocets, a lowercase avocet, AvocetProbe</p>',
       '<script>const Tern = "Wren";</script> <style>.Wren::after { content: "Tern" }</style>',
       '<template><p>Owner: Tern</p></template> <!-- Owner: Tern --> <noscript><style>.Ibis{}</style></noscript>',
     ].join('\n');
