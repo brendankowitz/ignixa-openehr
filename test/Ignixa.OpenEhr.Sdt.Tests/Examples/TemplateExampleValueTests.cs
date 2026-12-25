@@ -56,6 +56,19 @@ public class TemplateExampleValueTests
         Generate(Item("at0001", TemporalOf(rmType, pattern))).Refusal().Code.ShouldBe("unsatisfiable-constraint");
 
     [Theory]
+    [InlineData("DV_TIME", "00:00:00.1234567+00:00", "02:43:17Z")]
+    [InlineData("DV_DATE_TIME", "2020-01-01T00:00:00.1234567+00:00", "2026-12-19T02:43:17Z")]
+    public void GivenTheLongestRangeBoundTheExampleReads_WhenGenerated_ThenItIsReadAsBefore(string rmType, string lower, string expected)
+    {
+        string item = Item("at0001", TemporalOf(rmType, null, Range("range", lower, true, null, false)));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe($$"""{"_type":"{{rmType}}","value":"{{expected}}"}""");
+        TemplateValid(result, item);
+    }
+
+    [Theory]
     [InlineData("2020-01-01T00:00:00", true, "2025-01-01T00:00:00", false, "2024-12-31T23:59:59")]
     [InlineData("2020-01-01T00:00:00", true, "2025-01-01T00:00:00", true, "2025-01-01T00:00:00")]
     [InlineData("2030-06-01T10:00:00Z", false, null, false, "2030-06-01T10:00:01Z")]

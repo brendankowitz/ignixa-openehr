@@ -158,6 +158,19 @@ public class TemplateExampleLimitTests
         atTwoMillion.ShouldBeLessThan(atMillion + (64 * 1024));
     }
 
+    [Theory]
+    [InlineData("DV_TIME", "10:00:00.")]
+    [InlineData("DV_DATE_TIME", "2020-01-01T00:00:00.")]
+    public void GivenATemporalRangeBoundLongerThanAnyReadableBound_WhenGenerated_ThenItIsRefusedBeforeAnyAllocationProportionalToIt(string rmType, string prefix)
+    {
+        // The OPT parser admits any number of fractional digits; the bound is read for its zone and parsed only after its length is checked against the longest bound read.
+        long atMillion = Allocated(LongBound(rmType, prefix, 1_000_000), ExampleHarness.Options(), "unsatisfiable-constraint");
+        long atTwoMillion = Allocated(LongBound(rmType, prefix, 2_000_000), ExampleHarness.Options(), "unsatisfiable-constraint");
+
+        atMillion.ShouldBeLessThan(1024 * 1024);
+        atTwoMillion.ShouldBeLessThan(atMillion + (64 * 1024));
+    }
+
     [Fact]
     public void GivenATextDefaultComparedWithLongListedTextsOfItsLength_WhenItsWorkNeedIsMeasured_ThenEveryCharacterComparedIsCharged()
     {
@@ -355,6 +368,14 @@ public class TemplateExampleLimitTests
             + $"<terminology_id><value>local</value></terminology_id>{list}</children>";
         string coded = Complex("DV_CODED_TEXT", string.Empty, Single("defining_code", phrase, 1, 1), lower: 1);
         return ExampleOpt.Template(Entry(Item("at0001", coded), terms.ToString()), new WebTemplateOptions { MaxNodes = 1_000_000 });
+    }
+
+    /// <summary>An entry whose temporal element of <paramref name="rmType"/> has a range whose inclusive lower bound is <paramref name="prefix"/> padded with fractional zeros to <paramref name="length"/> characters.</summary>
+    private static WebTemplate LongBound(string rmType, string prefix, int length)
+    {
+        string range = Range("range", prefix + new string('0', length - prefix.Length), true, null, false);
+        string value = rmType == "DV_TIME" ? Time(null, range) : ExampleOpt.DateTime(null, range);
+        return ExampleOpt.Template(Entry(Item("at0001", value), Term("at0000", "Entry") + Term("at0001", "Temporal")));
     }
 
     /// <summary>An entry whose temporal element of <paramref name="rmType"/> has a pattern of its grammar's first component padded to <paramref name="length"/> characters.</summary>

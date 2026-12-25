@@ -36,6 +36,9 @@ internal static class ExampleTemporals
     private const string DatePattern = "YYYY-MM-DD";
     private const string TimePattern = "HH:MM:SS";
 
+    // At least the longest range bound Bound can read; a longer one is unreadable.
+    private const int MaxBoundLength = 64;
+
     /// <summary>Returns the example value of a <c>DV_DATE</c>, <c>DV_TIME</c> or <c>DV_DATE_TIME</c> for <paramref name="constraint"/> at <paramref name="now"/>.</summary>
     public static string Point(string rmType, CTemporal? constraint, DateTime now)
     {
@@ -51,6 +54,14 @@ internal static class ExampleTemporals
             _ => (Year, Second),
         };
         bool[] written = Components(constraint?.Pattern, rmType, first, last);
+
+        // Bound reads no bound longer than a date time with seven fractional digits and an offset (33 characters); the OPT
+        // parser admits any number of fractional digits, so a longer bound is refused before it is scanned or copied.
+        if (constraint?.Range is { } bounds && (bounds.Lower?.Length > MaxBoundLength || bounds.Upper?.Length > MaxBoundLength))
+        {
+            throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+        }
+
         bool zoned = Zoned(rmType, constraint, written);
         string text = Format(now, written, zoned);
         if (constraint?.Range is not { } range)
