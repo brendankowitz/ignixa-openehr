@@ -202,6 +202,22 @@ public class TemplateExampleLimitTests
     }
 
     [Fact]
+    public void GivenALongUnknownValueTypeBeforeAKnownOne_WhenEachRepeatDispatchesOnIt_ThenEveryDispatchIsChargedByTheTypeNamesLength()
+    {
+        // Each repeat's value tries the unknown type first: dispatching on its name hashes it whole before it is refused.
+        const int Length = 64 * 1024;
+        string longType = new('X', Length);
+        int shortEight = Need(UnknownThenText("XX_UNKNOWN", 8), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+        int shortSixteen = Need(UnknownThenText("XX_UNKNOWN", 16), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+        int longEight = Need(UnknownThenText(longType, 8), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+        WebTemplate many = UnknownThenText(longType, 16);
+        int longSixteen = Need(many, nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+
+        ((longSixteen - longEight) - (shortSixteen - shortEight)).ShouldBeGreaterThanOrEqualTo(8 * ((Length / 1024) - 1));
+        ExampleHarness.Generate(many, With(nameof(SdtFormatOptions.MaxWorkUnits), longSixteen - 1)).Refusal().Code.ShouldBe("work-limit");
+    }
+
+    [Fact]
     public void GivenATextDefaultComparedWithLongListedTextsOfItsLength_WhenItsWorkNeedIsMeasured_ThenEveryCharacterComparedIsCharged()
     {
         // The default is listed nowhere, so it is compared with every listed text, each as long as it is and differing
@@ -398,6 +414,14 @@ public class TemplateExampleLimitTests
             + $"<terminology_id><value>local</value></terminology_id>{list}</children>";
         string coded = Complex("DV_CODED_TEXT", string.Empty, Single("defining_code", phrase, 1, 1), lower: 1);
         return ExampleOpt.Template(Entry(Item("at0001", coded), terms.ToString()), new WebTemplateOptions { MaxNodes = 1_000_000 });
+    }
+
+    /// <summary>An entry whose element repeats <paramref name="repeats"/> times, its value either of the unknown type <paramref name="rmType"/> or a text, in that order.</summary>
+    private static WebTemplate UnknownThenText(string rmType, int repeats)
+    {
+        string values = Complex(rmType, string.Empty, lower: 0) + Complex("DV_TEXT", string.Empty, lower: 0);
+        string element = Complex("ELEMENT", "at0001", Single("value", values, 1, 1), lower: repeats, upper: null);
+        return ExampleOpt.Template(Entry(element, Term("at0000", "Entry") + Term("at0001", "Either")), new WebTemplateOptions { MaxTextCharacters = 10_000_000 });
     }
 
     /// <summary>A template in <paramref name="language"/> whose entry requires <paramref name="repeats"/> repeats of a local coded text with one labelled code.</summary>

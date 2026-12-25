@@ -41,7 +41,8 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
     /// <summary>Returns the fields of <paramref name="node"/>'s value; <paramref name="group"/> names the openEHR rows a coded value may come from.</summary>
     public IReadOnlyList<ExampleLeaf> Choose(WebTemplateNode node, string? group)
     {
-        ledger.ChargeWork(1 + node.Inputs.Count);
+        // Dispatching on the RM type hashes its whole name, which the template supplies: charged by its length too.
+        ledger.ChargeWork(1 + node.Inputs.Count + SdtLedger.ScanUnits(node.RmType.Length));
         return node.RmType switch
         {
             "DV_TEXT" or "STRING" => [Bare(Text(node, null))],
