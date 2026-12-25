@@ -29,21 +29,21 @@ public sealed class TemplateExampleEndpointTests
     }
 
     [Theory]
-    [InlineData("?type=example-selector-marker")]
-    [InlineData("?type=input&type=input")]
-    [InlineData("?detail_level=required&detail_level=required")]
-    public async Task GivenUnsupportedOrRepeatedExampleSelectors_WhenRead_Then400WithoutEcho(string query)
+    [InlineData("?type=example-selector-marker", "The example type must be input or output, and the detail level required, medium or complete.")]
+    [InlineData("?type=input&type=input", "type and detail_level must each occur at most once.")]
+    [InlineData("?detail_level=required&detail_level=required", "type and detail_level must each occur at most once.")]
+    public async Task GivenUnsupportedOrRepeatedExampleSelectors_WhenRead_Then400WithoutEcho(string query, string expectedError)
     {
-        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
+        await using OpenEhrFactory factory = FactoryWithCategory();
         using HttpClient client = factory.CreateClient();
         await client.UploadEvaluationTemplateAsync();
 
         using HttpResponseMessage response = await client.GetAsync(ExamplePath() + query);
 
-        ((int)response.StatusCode).ShouldBe(400);
+        (_, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
+        errors.ShouldHaveSingleItem().ShouldBe(expectedError);
         response.Headers.CacheControl.ShouldNotBeNull().NoStore.ShouldBeTrue();
         response.Headers.Vary.ShouldContain("Accept");
-        (await response.Content.ReadAsStringAsync()).ShouldNotContain("example-selector-marker");
     }
 
     [Theory]
