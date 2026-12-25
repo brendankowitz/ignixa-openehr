@@ -83,11 +83,6 @@ public static class TemplateExampleGenerator
                 throw SdtRefusals.Refuse(SdtIssueCodes.UnsupportedTemplate, SdtIssueCodes.UnsupportedTemplateMessage, ordinal: null);
             }
 
-            // The template validator reports a template's own parser warnings against every composition: none is valid.
-            if (webTemplate.Source!.Issues.Count > 0)
-            {
-                throw SdtRefusals.Refuse(SdtIssueCodes.UnsupportedTemplate, SdtIssueCodes.UnsupportedTemplateMessage, ordinal: null);
-            }
             IReadOnlyList<ExampleField> fields = new ExampleBuilder(webTemplate, ledger, cancellationToken).Build();
             cancellationToken.ThrowIfCancellationRequested();
             result = Read(webTemplate, fields, ledger, cancellationToken);

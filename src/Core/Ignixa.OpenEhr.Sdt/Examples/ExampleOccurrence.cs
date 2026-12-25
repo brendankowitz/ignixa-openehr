@@ -473,7 +473,7 @@ internal sealed class ExampleOccurrence
             Group? group = step.UseSite is null ? null : _groups.GetValueOrDefault(step.UseSite);
             if (group is null)
             {
-                group = new Group(step.UseSite, disposition);
+                group = new Group(disposition);
                 Members.Add(group);
                 if (step.UseSite is not null)
                 {
@@ -486,10 +486,8 @@ internal sealed class ExampleOccurrence
     }
 
     /// <summary>The children generated from one constraint object: they share its occurrences.</summary>
-    private sealed class Group(CObject? site, ExampleDisposition disposition)
+    private sealed class Group(ExampleDisposition disposition)
     {
-        public CObject? Site { get; } = site;
-
         public ExampleDisposition Disposition { get; } = disposition;
 
         public List<int> Children { get; } = [];
