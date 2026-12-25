@@ -42,6 +42,8 @@ An extended value whose seconds field is exactly `60` (for example `2026-12-31T2
 
 A complete offset-bearing value that cannot be converted exactly by the SQL executor returns `NotSupported` for every chronological use, including comparisons. This covers impossible dates or times (such as `2026-02-30T10:00:00.5Z`), leap seconds whose `:59` form cannot be converted, and valid openEHR spellings the executor does not support, such as compact date-times (`20260101T100000Z`), comma fractions (`2026-01-01T10:00:00,5Z`), and compact leap seconds (`20260101T100060Z`). Genuinely offsetless values and hour-only or hour-minute ISO forms without seconds, extended or compact, match no instant comparison and make `ORDER BY` and `MIN`/`MAX` return `NotSupported`.
 
+Short numeric offsets (`±hh` and `±hhmm`) count as offsets, not as missing offsets. Complete values with those spellings, such as `2026-01-01T10:00:00+02` and `20260101T100000+0200`, return `NotSupported` for chronological operations; incomplete hour and hour-minute forms still match no instant comparison.
+
 Numeric comparisons use exact decimals with magnitude below `10^20` and no nonzero digits after the 18th fractional place; stored exponential notation is unsupported. Returned numeric scalars, including extrema, must also fit the materializer's 28-significant-digit limit. An unsupported scalar encountered during evaluation can fail the query as a whole with `NotSupported`.
 
 ### Numeric population counts (schema 5)

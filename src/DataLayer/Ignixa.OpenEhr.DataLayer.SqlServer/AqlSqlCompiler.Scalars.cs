@@ -76,28 +76,38 @@ internal sealed partial class AqlSqlCompiler
     private const string TwoDigits = "[0-9][0-9]";
     private const string ExtendedHour = TwoDigits + TwoDigits + "-" + TwoDigits + "-" + TwoDigits + "T" + TwoDigits;
     private const string CompactHour = TwoDigits + TwoDigits + TwoDigits + TwoDigits + "T" + TwoDigits;
-    private const string ColonOffset = "[-+]" + TwoDigits + ":" + TwoDigits;
+    private const string HourOffset = "[-+]" + TwoDigits;
+    private const string CompactOffset = HourOffset + TwoDigits;
+    private const string ColonOffset = HourOffset + ":" + TwoDigits;
 
     private static readonly string[] MissingSecondsTimes = [ExtendedHour, ExtendedHour + ":" + TwoDigits, CompactHour, CompactHour + TwoDigits];
-    private static readonly string[] MissingSecondsOffsets = ["Z", ColonOffset];
+    private static readonly string[] MissingSecondsOffsets = ["Z", ColonOffset, HourOffset, CompactOffset];
 
     /// <summary>Only a whole hour or hour-minute ISO shape with an offset stays unmatched rather than refused.</summary>
     private static string MissingSecondsShape(string v) =>
         string.Join(" OR ", MissingSecondsTimes.SelectMany(time =>
             MissingSecondsOffsets.Select(offset => $"{v} COLLATE {Bin2} LIKE N'{time}{offset}'")));
 
+    // Require a time before the short suffix so a date's own hyphens are not mistaken for an offset.
+    private static string ShortOffsetShape(string v) =>
+        $"({v} COLLATE {Bin2} LIKE N'%T{TwoDigits}%{HourOffset}' OR {v} COLLATE {Bin2} LIKE N'%T{TwoDigits}%{CompactOffset}')";
+
     /// <summary>
-    /// The instant of a stored offset-bearing date-time. NULL when it has no offset, or has one but no seconds (an
-    /// incomplete value, unmatched and refused by ordering and extrema). A fraction past seven digits raises first for complete values, a canonical
-    /// <c>:60</c> is the next second with its fraction and offset kept, and any other offset-bearing lexeme that does not
-    /// convert raises rather than being treated as absent.
+    /// The instant of a stored offset-bearing date-time. Offsetless and incomplete forms yield NULL. A fraction past
+    /// seven digits raises before conversion; short offsets on complete values are recognized but not converted.
+    /// A canonical <c>:60</c> is the next second with its fraction and offset kept. Other offset-bearing values that
+    /// cannot be converted raise rather than being treated as absent.
     /// </summary>
-    private static string ExactStoredInstant(string v) =>
-        $"(CASE WHEN {OffsetShape(v)} THEN CASE WHEN {MissingSecondsShape(v)} THEN NULL WHEN {v} COLLATE {Bin2} LIKE "
-        + $"N'%.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]%' THEN "
-        + $"CONVERT(datetimeoffset(7), {AqlUnsupportedValue.Raise(AqlUnsupportedValue.InstantPrecision, v)}) "
-        + $"WHEN {v} COLLATE {Bin2} LIKE {LeapSecondShape} THEN {LeapSecondInstant(v)} "
-        + $"ELSE COALESCE(TRY_CONVERT(datetimeoffset(7), {v}, 127), {InvalidInstant(v)}) END END)";
+    private static string ExactStoredInstant(string v)
+    {
+        string shortOffset = ShortOffsetShape(v);
+        return $"(CASE WHEN {OffsetShape(v)} OR {shortOffset} THEN CASE WHEN {MissingSecondsShape(v)} THEN NULL "
+            + $"WHEN {v} COLLATE {Bin2} LIKE N'%.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]%' THEN "
+            + $"CONVERT(datetimeoffset(7), {AqlUnsupportedValue.Raise(AqlUnsupportedValue.InstantPrecision, v)}) "
+            + $"WHEN {shortOffset} THEN {InvalidInstant(v)} "
+            + $"WHEN {v} COLLATE {Bin2} LIKE {LeapSecondShape} THEN {LeapSecondInstant(v)} "
+            + $"ELSE COALESCE(TRY_CONVERT(datetimeoffset(7), {v}, 127), {InvalidInstant(v)}) END END)";
+    }
 
     private static string InvalidInstant(string v) =>
         $"CONVERT(datetimeoffset(7), {AqlUnsupportedValue.Raise(AqlUnsupportedValue.InstantInvalid, v)})";

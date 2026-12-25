@@ -300,7 +300,58 @@ public sealed class SqlServerAqlExecutorTemporalOrderingTests(SqlServerTestDatab
     [InlineData("20260101T100000Z")]
     [InlineData("2026-01-01T10:00:00,5Z")]
     [InlineData("20260101T100060Z")]
-    public async Task GivenAnUnconvertibleOffsetBearingDateTime_WhenUsingChronologicalOperations_ThenItIsRefusedWithoutLeakingTheValue(string invalid)
+    public Task GivenAnUnconvertibleOffsetBearingDateTime_WhenUsingChronologicalOperations_ThenItIsRefusedWithoutLeakingTheValue(string invalid) =>
+        ChronologicalUsesShouldRefuseAsync(invalid);
+
+    [SqlServerTheory]
+    [InlineData("2026-01-01T10:00:00+02")]
+    [InlineData("2026-01-01T10:00:00-02")]
+    [InlineData("20260101T100000+0200")]
+    [InlineData("20260101T100000-0200")]
+    [InlineData("2026-01-01T10:00:60.5-0200")]
+    public Task GivenACompleteDateTimeWithAShortOffset_WhenUsingChronologicalOperations_ThenItIsRefusedWithoutLeakingTheValue(string unsupported) =>
+        ChronologicalUsesShouldRefuseAsync(unsupported);
+
+    [SqlServerFact]
+    public async Task GivenDateTimesWithoutAnOffsetOrWithoutSeconds_WhenComparingOrOrdering_ThenTheyStayUnmatchedAndOrderingIsNotSupported()
+    {
+        const string Exact = "2026-01-01T10:00:00Z";
+        string database = await SeedTimesAsync(
+            Exact,
+            "2026-01",
+            "2026-01-01",
+            "20260101",
+            "2026-01-01T10:00:00",
+            "20260101T100000",
+            "2026-01-01T10:00:60",
+            "2026-01-01T10:00:60.5",
+            "2026-01-01T10Z",
+            "2026-01-01T10+02:00",
+            "2026-01-01T10-02:00",
+            "2026-01-01T10+02",
+            "2026-01-01T10:00Z",
+            "2026-01-01T10:00+02:00",
+            "2026-01-01T10:00-0200",
+            "20260101T10Z",
+            "20260101T10+0200",
+            "20260101T1000Z",
+            "20260101T1000-02",
+            "20260101T1000-02:00");
+
+        await WhereShouldReturnAsync(database, ">=", "2026-01-01T00:00:00Z", [Exact]);
+        await WhereShouldReturnAsync(database, "<", "2030-01-01T00:00:00Z", [Exact]);
+        foreach (string aql in new[]
+        {
+            "SELECT " + EventTime + FromBp + " ORDER BY " + EventTime,
+            "SELECT MIN(" + EventTime + ")" + FromBp,
+            "SELECT MAX(" + EventTime + ")" + FromBp,
+        })
+        {
+            (await QueryAsync(database, aql)).ShouldBeOfType<AqlExecutionResult.NotSupported>(aql).Reason.ShouldContain("need a complete instant");
+        }
+    }
+
+    private async Task ChronologicalUsesShouldRefuseAsync(string invalid)
     {
         string database = await SeedTimesAsync("2026-01-01T10:00:00Z", invalid);
         RowsOf(await QueryAsync(database, "SELECT " + EventTime + FromBp))
@@ -320,37 +371,6 @@ public sealed class SqlServerAqlExecutorTemporalOrderingTests(SqlServerTestDatab
             var refusal = (await QueryAsync(database, aql)).ShouldBeOfType<AqlExecutionResult.NotSupported>(aql);
             refusal.Reason.ShouldContain("cannot be converted exactly by the SQL executor");
             refusal.Reason.ShouldNotContain(invalid);
-        }
-    }
-
-    [SqlServerFact]
-    public async Task GivenDateTimesWithoutAnOffsetOrWithoutSeconds_WhenComparingOrOrdering_ThenTheyStayUnmatchedAndOrderingIsNotSupported()
-    {
-        const string Exact = "2026-01-01T10:00:00Z";
-        string database = await SeedTimesAsync(
-            Exact,
-            "2026-01-01T10:00:60",
-            "2026-01-01T10:00:60.5",
-            "2026-01-01T10:00:60.5-0200",
-            "2026-01-01T10Z",
-            "2026-01-01T10+02:00",
-            "2026-01-01T10-02:00",
-            "2026-01-01T10:00Z",
-            "2026-01-01T10:00+02:00",
-            "20260101T10Z",
-            "20260101T1000Z",
-            "20260101T1000-02:00");
-
-        await WhereShouldReturnAsync(database, ">=", "2026-01-01T00:00:00Z", [Exact]);
-        await WhereShouldReturnAsync(database, "<", "2030-01-01T00:00:00Z", [Exact]);
-        foreach (string aql in new[]
-        {
-            "SELECT " + EventTime + FromBp + " ORDER BY " + EventTime,
-            "SELECT MIN(" + EventTime + ")" + FromBp,
-            "SELECT MAX(" + EventTime + ")" + FromBp,
-        })
-        {
-            (await QueryAsync(database, aql)).ShouldBeOfType<AqlExecutionResult.NotSupported>(aql).Reason.ShouldContain("need a complete instant");
         }
     }
 

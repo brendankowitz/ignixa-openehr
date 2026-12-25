@@ -21,6 +21,7 @@ public sealed class AqlSqlCompilerInstantRefusalTests
     [InlineData("SELECT " + EventTime + FromBp + " WHERE " + EventTime + " >= '2026-01-01T00:00:00Z'")]
     [InlineData("SELECT " + EventTime + FromBp + " ORDER BY " + EventTime)]
     [InlineData("SELECT MIN(" + EventTime + ")" + FromBp)]
+    [InlineData("SELECT MAX(" + EventTime + ")" + FromBp)]
     public void GivenAChronologicalUseOfADateTime_WhenCompiling_ThenEveryUnconvertibleOffsetBearingValueRaisesAFixedRefusal(string statement)
     {
         string sql = AqlSqlCompiler.Compile(Parse(statement), new Dictionary<string, object?>(), tenantId: 1, skip: 0, take: 100).Sql;
