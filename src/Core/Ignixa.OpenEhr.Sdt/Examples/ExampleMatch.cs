@@ -8,8 +8,9 @@ using Ignixa.OpenEhr.Sdt.Formats.Fields;
 namespace Ignixa.OpenEhr.Sdt.Examples;
 
 /// <summary>
-/// The one ordinal text comparison of example generation, charged by what it reads: template text has no length bound
-/// of its own, so a comparison is paid for in proportion to the characters it may scan, before it scans them.
+/// The ordinal text comparisons of example generation, charged by what they read: template text and a caller's
+/// terminology rows have no length bound of their own, so a comparison is paid for in proportion to the characters it
+/// may scan, before it scans them.
 /// </summary>
 internal static class ExampleMatch
 {
@@ -27,5 +28,16 @@ internal static class ExampleMatch
 
         ledger.ChargeWork(SdtLedger.ScanUnits(value.Length));
         return string.Equals(value, expected, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="value"/> sorts ordinally before <paramref name="other"/>, charged
+    /// <see cref="SdtLedger.ScanUnits"/> of the shorter length, the most the comparison reads, before it is made
+    /// (<c>work-limit</c>).
+    /// </summary>
+    public static bool Precedes(SdtLedger ledger, string value, string other)
+    {
+        ledger.ChargeWork(SdtLedger.ScanUnits(Math.Min(value.Length, other.Length)));
+        return string.CompareOrdinal(value, other) < 0;
     }
 }

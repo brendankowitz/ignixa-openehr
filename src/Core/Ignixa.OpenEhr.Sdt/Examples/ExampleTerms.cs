@@ -137,30 +137,28 @@ internal sealed class ExampleTerms(SdtLedger ledger, string language, string def
         return item.LocalizedLabels.TryGetValue(language, out string? localized) ? localized : _inDefaultLanguage ? item.Label : null;
     }
 
-    /// <summary>The row of <paramref name="group"/> in the composition's language with the ordinally first code that identifies one row.</summary>
+    /// <summary>
+    /// The row of <paramref name="group"/> in the composition's language with the ordinally first code that identifies one
+    /// row, found in one pass rather than by sorting: the caller's rows are not length-bounded, so each row's language
+    /// comparison, its code's lookup and its comparison with the first so far are each charged by what they read
+    /// (<see cref="ExampleMatch"/>, <see cref="SdtTerminologyIndex"/>). The group is one of the fixed names of
+    /// <see cref="GroupOf"/>, so comparing a row's group with it reads at most that name.
+    /// </summary>
     private ExampleCoded? FirstRow(string group)
     {
-        var codes = new List<string>();
+        SdtTerminologyRow? first = null;
         foreach (SdtTerminologyRow row in ledger.Options.TerminologyRows)
         {
             ledger.ChargeWork(1);
-            if (row.Group == group && row.Language == language)
+            if (row.Group == group && ExampleMatch.Equal(ledger, row.Language, language)
+                && _rows.ByCode(group, language, row.Code) is { } identified
+                && (first is null || ExampleMatch.Precedes(ledger, identified.Code, first.Code)))
             {
-                codes.Add(row.Code);
+                first = identified;
             }
         }
 
-        ledger.ChargeWork(codes.Count);
-        codes.Sort(StringComparer.Ordinal);
-        foreach (string code in codes)
-        {
-            if (_rows.ByCode(group, language, code) is { } row)
-            {
-                return Coded(row.Code, row.Display, SdtTerms.OpenEhr);
-            }
-        }
-
-        return null;
+        return first is null ? null : Coded(first.Code, first.Display, SdtTerms.OpenEhr);
     }
 
     private ExampleCoded? Stated(string group) =>

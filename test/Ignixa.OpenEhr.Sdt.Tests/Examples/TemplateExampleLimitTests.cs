@@ -262,6 +262,38 @@ public class TemplateExampleLimitTests
     }
 
     [Fact]
+    public void GivenRowsInALanguageOfTheCompositionsLengthThatDiffersAtItsEnd_WhenAnUnlistedGroupIsChosen_ThenEveryLanguageComparedIsCharged()
+    {
+        // The caller's rows are not length-bounded: choosing the category from them compares every row's language with
+        // the composition's, which reads a near miss of the same length whole and one a character longer not at all.
+        // Both kinds are indexed alike, so the difference is the comparisons.
+        const int Length = 64 * 1024;
+        string language = new('e', Length);
+        WebTemplate template = LabelledRepeats(language, 1);
+        int far = Need(template, nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits, OtherLanguageRows(language, 16, near: false));
+        ImmutableArray<SdtTerminologyRow> near = OtherLanguageRows(language, 16, near: true);
+        int need = Need(template, nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits, near);
+
+        (need - far).ShouldBeGreaterThanOrEqualTo(16 * ((Length / 1024) - 1));
+        ExampleHarness.Generate(template, With(nameof(SdtFormatOptions.MaxWorkUnits), need - 1, near)).Refusal().Code.ShouldBe("work-limit");
+    }
+
+    [Fact]
+    public void GivenRowsOfAnUnlistedGroupWithLongCodes_WhenTheOrdinallyFirstCodeIsChosen_ThenEveryCodeReadIsCharged()
+    {
+        // Finding the ordinally first code of the category's rows reads each long code beyond indexing it: it is looked up,
+        // and once compared with the first so far. Sorting them read them uncharged.
+        const int Length = 64 * 1024;
+        WebTemplate template = Repeated(1);
+        int few = Need(template, nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits, LongCodeRows(8, Length));
+        ImmutableArray<SdtTerminologyRow> many = LongCodeRows(16, Length);
+        int need = Need(template, nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits, many);
+
+        (need - few).ShouldBeGreaterThanOrEqualTo(8 * 2 * (Length / 1024));
+        ExampleHarness.Generate(template, With(nameof(SdtFormatOptions.MaxWorkUnits), need - 1, many)).Refusal().Code.ShouldBe("work-limit");
+    }
+
+    [Fact]
     public void GivenAnEmptyLocatableWithALongCodedName_WhenItsTextNeedIsMeasured_ThenItsCodeIsChargedAsItsNameIs()
     {
         // A locatable none of whose children is required is written with its own coded name: its code is queued with its
@@ -501,6 +533,26 @@ public class TemplateExampleLimitTests
         string values = Complex(rmType, string.Empty, lower: 0) + Complex("DV_TEXT", string.Empty, lower: 0);
         string element = Complex("ELEMENT", "at0001", Single("value", values, 1, 1), lower: repeats, upper: null);
         return ExampleOpt.Template(Entry(element, Term("at0000", "Entry") + Term("at0001", "Either")), new WebTemplateOptions { MaxTextCharacters = 10_000_000 });
+    }
+
+    /// <summary>
+    /// The operator rows, the category <c>433</c> in <paramref name="language"/>, and <paramref name="count"/> category rows
+    /// in other languages: when <paramref name="near"/>, of its length and differing only in their last eight characters;
+    /// otherwise those languages with one more character.
+    /// </summary>
+    private static ImmutableArray<SdtTerminologyRow> OtherLanguageRows(string language, int count, bool near) =>
+    [
+        .. ExampleHarness.Rows,
+        new("composition category", language, "433", "event"),
+        .. Enumerable.Range(0, count).Select(index => new SdtTerminologyRow(
+            "composition category", language[..^8] + index.ToString("D8", System.Globalization.CultureInfo.InvariantCulture) + (near ? string.Empty : "x"), "433", "event")),
+    ];
+
+    /// <summary>The operator rows and <paramref name="count"/> English category rows whose codes, of <paramref name="length"/> characters, differ only in their last eight and sort after every other.</summary>
+    private static ImmutableArray<SdtTerminologyRow> LongCodeRows(int count, int length)
+    {
+        string stem = "9" + new string('0', length - 9);
+        return [.. ExampleHarness.Rows, .. Enumerable.Range(0, count).Select(index => new SdtTerminologyRow("composition category", "en", stem + index.ToString("D8", System.Globalization.CultureInfo.InvariantCulture), "long"))];
     }
 
     /// <summary>
