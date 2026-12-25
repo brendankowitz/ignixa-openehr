@@ -479,7 +479,8 @@ EHR_STATUS body on an EHR create still gets the default status). See [Problem ma
   before anything reaches Medino). A version uid (`uuid::system_id::version`) is read as before.
 - **Order of checks.** The content negotiation filter runs before the endpoint: an `Accept` that allows no
   representation the route produces (406) and a request body of a content type the route does not consume (415) are
-  answered first, so a 415 is given before the `return=identifier` 406 below, whatever `Prefer` and `Accept` say. Then
+  answered first. For COMPOSITION POST and PUT, the filter negotiates `Accept` only with `return=representation`.
+  A 415 is given before the `return=identifier` 406 below, whatever `Prefer` and `Accept` say. Then
   for RM writes, a `return=identifier` that `Accept` refuses (406), then route identifiers, then
   `If-Match`, then the audit headers, then the body
   (over `Api:MaxJsonBodyBytes`: 413); the first that fails is the answer (400 otherwise), before

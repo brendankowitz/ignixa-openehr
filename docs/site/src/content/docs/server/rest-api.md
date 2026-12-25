@@ -431,7 +431,7 @@ concrete `type/subtype` without wildcards or parameters, or mapping the endpoint
 
 | Check | Rule | Failure |
 | --- | --- | --- |
-| `Accept` | A request without `Accept` is acceptable. Otherwise some produced type must be accepted with `q` greater than 0. For each produced type, the most specific matching range (`type/subtype`, then `type/*`, then `*/*`) decides its quality, as RFC 9110 section 12.5.1 describes. | 406 |
+| `Accept` | When negotiating a representation, a request without `Accept` is acceptable. Otherwise some produced type must be accepted with `q` greater than 0. COMPOSITION POST and PUT negotiate a representation only with `Prefer: return=representation`; `return=minimal` does not check `Accept`, and `return=identifier` checks that JSON is acceptable. For each produced type, the most specific matching range (`type/subtype`, then `type/*`, then `*/*`) decides its quality, as RFC 9110 section 12.5.1 describes. | 406 |
 | `Content-Type` | When the request can carry a body, its content type must be one the endpoint consumes. | 415 |
 
 Media type parameters (such as `charset`) are ignored, and type names compare case-insensitively. The 406 and 415
