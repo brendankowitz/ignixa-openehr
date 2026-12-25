@@ -93,12 +93,12 @@ internal static class ExampleTemporals
     }
 
     /// <summary>
-    /// Returns the example duration: the template's assumed value, else zero of the finest component the pattern allows,
-    /// else, when zero is below the range, its inclusive lower end.
+    /// Returns the example duration: the template's assumed value where the template validator admits it, else zero of
+    /// the finest component the pattern allows, else, when zero is below the range, its inclusive lower end.
     /// </summary>
     public static string Duration(CDuration? constraint, SdtLedger ledger)
     {
-        if (constraint?.AssumedValue is { Length: > 0 } assumed)
+        if (constraint?.AssumedValue is { Length: > 0 } assumed && Admits(constraint, assumed, ledger))
         {
             return assumed;
         }

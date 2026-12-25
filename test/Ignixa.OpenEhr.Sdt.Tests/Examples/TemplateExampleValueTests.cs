@@ -499,6 +499,31 @@ public class TemplateExampleValueTests
         TemplateValid(result, item);
     }
 
+    [Theory]
+    [InlineData("<pattern>PTHMS</pattern><assumed_value>P5D</assumed_value>", "PT0S")]
+    [InlineData("<range><lower_included>true</lower_included><upper_included>true</upper_included><lower_unbounded>false</lower_unbounded><upper_unbounded>false</upper_unbounded><lower>PT0S</lower><upper>PT30M</upper></range><assumed_value>PT1H</assumed_value>", "PT0S")]
+    [InlineData("<range><lower_included>true</lower_included><upper_included>true</upper_included><lower_unbounded>false</lower_unbounded><upper_unbounded>false</upper_unbounded><lower>PT1H</lower><upper>PT2H</upper></range><assumed_value>PT30M</assumed_value>", "PT1H")]
+    public void GivenADurationDefaultItsConstraintForbids_WhenGenerated_ThenTheDurationsOwnChoiceIsTakenInstead(string constraint, string expected)
+    {
+        string item = Item("at0001", ExampleOpt.Value("DV_DURATION", "value", "DURATION", $"""<item xsi:type="C_DURATION">{constraint}</item>"""));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe($$"""{"_type":"DV_DURATION","value":"{{expected}}"}""");
+        TemplateValid(result, item);
+    }
+
+    [Fact]
+    public void GivenADurationDefaultItsConstraintAdmits_WhenGenerated_ThenTheDefaultIsTaken()
+    {
+        string item = Item("at0001", ExampleOpt.Value("DV_DURATION", "value", "DURATION", """<item xsi:type="C_DURATION"><pattern>PTHM</pattern><assumed_value>PT10M</assumed_value></item>"""));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe("""{"_type":"DV_DURATION","value":"PT10M"}""");
+        TemplateValid(result, item);
+    }
+
     [Fact]
     public void GivenAnExternalCodeListWithoutLabels_WhenGenerated_ThenUnresolvedTermRatherThanAGuessedDisplay()
     {

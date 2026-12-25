@@ -714,7 +714,11 @@ the source OPT and the RM metadata, not from the visible `min` alone (`ExampleOc
 `ExampleValues` chooses each value from the node's inputs and the source constraint of its value branch, charging the
 work and text before the value is built:
 
-* **Legal defaults first**: an assumed value or template default where one exists.
+* **Legal defaults first**: an assumed value or template default where one exists and its constraint admits it, as the
+  template validator reads that constraint (a count's list and range, a boolean's valid values, a date, time, date time
+  or duration's lexical form, pattern, zone and range, a text's list and pattern, a code's or ordinal's list, a quantity's
+  unit rows); otherwise the value is chosen as below, as if there were no default. The check is charged by the text it
+  reads.
 * **Coded values** (`ExampleTerms`): the first listed code that has a display, the display from the template's label in
   the composition's language (for openEHR codes, the label the web template's rubric provider gave), else the caller's
   `TerminologyRows` row for that code, else the setting `238` / `other care` that Simplified Formats 6.16 states. An
