@@ -443,6 +443,28 @@ public class TemplateExampleValueTests
     }
 
     [Fact]
+    public void GivenALocalCodedDefaultTheListDoesNotHold_WhenGenerated_ThenTheFirstListedCodeIsTaken()
+    {
+        string terms = Terms + Term("at0010", "Low") + Term("at0011", "High") + Term("at0012", "Other");
+        string item = Item("at0001", CodedTextWithDefault("at0012", "at0010", "at0011"));
+
+        SdtReadResult result = Generate(item, terms);
+
+        Value(result).ShouldBe("""{"_type":"DV_CODED_TEXT","defining_code":{"_type":"CODE_PHRASE","code_string":"at0010","terminology_id":{"_type":"TERMINOLOGY_ID","value":"local"}},"value":"Low"}""");
+    }
+
+    [Fact]
+    public void GivenAnOrdinalDefaultNoRowHolds_WhenGenerated_ThenTheFirstRowsCompleteTupleIsTaken()
+    {
+        string terms = Terms + Term("at0010", "One") + Term("at0011", "Two") + Term("at0012", "Three");
+        string item = Item("at0001", Ordinal([(1, "at0010"), (2, "at0011")], assumed: (3, "at0012")));
+
+        DvOrdinal ordinal = OrdinalOf(Generate(item, terms));
+
+        (ordinal.Value, ordinal.Symbol!.Value, ordinal.Symbol.DefiningCode!.CodeString).ShouldBe((1, "One", "at0010"));
+    }
+
+    [Fact]
     public void GivenOrdinalRowsOutOfOrdinalOrder_WhenGenerated_ThenTheFirstRowInTemplateOrderIsTakenAsOneTuple()
     {
         string terms = Terms + Term("at0010", "One") + Term("at0011", "Two");
