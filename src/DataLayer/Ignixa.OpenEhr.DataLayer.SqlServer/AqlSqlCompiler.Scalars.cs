@@ -73,26 +73,31 @@ internal sealed partial class AqlSqlCompiler
 
     private const string LeapSecondLocalLimit = "CONVERT(datetime2(7), N'9999-12-31T23:59:59', 126)";
 
-    /// <summary>
-    /// A date and an hour and minute with no seconds, followed by an offset (<c>yyyy-MM-ddTHH:mm</c> then <c>Z</c>,
-    /// <c>+</c> or <c>-</c>): the one incomplete offset-bearing date-time that stays unmatched rather than refused.
-    /// </summary>
-    private const string MissingSecondsShape = "N'[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9][-+Z]%'";
+    private const string TwoDigits = "[0-9][0-9]";
+    private const string ExtendedHour = TwoDigits + TwoDigits + "-" + TwoDigits + "-" + TwoDigits + "T" + TwoDigits;
+    private const string CompactHour = TwoDigits + TwoDigits + TwoDigits + TwoDigits + "T" + TwoDigits;
+    private const string ColonOffset = "[-+]" + TwoDigits + ":" + TwoDigits;
+
+    private static readonly string[] MissingSecondsTimes = [ExtendedHour, ExtendedHour + ":" + TwoDigits, CompactHour, CompactHour + TwoDigits];
+    private static readonly string[] MissingSecondsOffsets = ["Z", ColonOffset];
+
+    /// <summary>Only a whole hour or hour-minute ISO shape with an offset stays unmatched rather than refused.</summary>
+    private static string MissingSecondsShape(string v) =>
+        string.Join(" OR ", MissingSecondsTimes.SelectMany(time =>
+            MissingSecondsOffsets.Select(offset => $"{v} COLLATE {Bin2} LIKE N'{time}{offset}'")));
 
     /// <summary>
     /// The instant of a stored offset-bearing date-time. NULL when it has no offset, or has one but no seconds (an
-    /// incomplete value, unmatched and refused only by ordering). A fraction past seven digits raises first, a canonical
+    /// incomplete value, unmatched and refused by ordering and extrema). A fraction past seven digits raises first for complete values, a canonical
     /// <c>:60</c> is the next second with its fraction and offset kept, and any other offset-bearing lexeme that does not
     /// convert raises rather than being treated as absent.
     /// </summary>
     private static string ExactStoredInstant(string v) =>
-        $"(CASE WHEN {OffsetShape(v)} THEN CASE WHEN {v} COLLATE {Bin2} LIKE "
+        $"(CASE WHEN {OffsetShape(v)} THEN CASE WHEN {MissingSecondsShape(v)} THEN NULL WHEN {v} COLLATE {Bin2} LIKE "
         + $"N'%.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]%' THEN "
         + $"CONVERT(datetimeoffset(7), {AqlUnsupportedValue.Raise(AqlUnsupportedValue.InstantPrecision, v)}) "
         + $"WHEN {v} COLLATE {Bin2} LIKE {LeapSecondShape} THEN {LeapSecondInstant(v)} "
-        + $"ELSE COALESCE(TRY_CONVERT(datetimeoffset(7), {v}, 127), "
-        + $"CASE WHEN LEN({v}) IN (17, 22) AND {v} COLLATE {Bin2} LIKE {MissingSecondsShape} "
-        + $"THEN NULL ELSE {InvalidInstant(v)} END) END END)";
+        + $"ELSE COALESCE(TRY_CONVERT(datetimeoffset(7), {v}, 127), {InvalidInstant(v)}) END END)";
 
     private static string InvalidInstant(string v) =>
         $"CONVERT(datetimeoffset(7), {AqlUnsupportedValue.Raise(AqlUnsupportedValue.InstantInvalid, v)})";

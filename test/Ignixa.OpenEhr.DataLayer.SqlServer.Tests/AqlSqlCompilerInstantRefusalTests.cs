@@ -27,21 +27,9 @@ public sealed class AqlSqlCompilerInstantRefusalTests
 
         sql.ShouldContain("AQL_UNSUPPORTED:instant_precision:");
         sql.ShouldContain("AQL_UNSUPPORTED:instant_range:");
-        // The ordinary conversion and the leap-second basis refuse instead of yielding NULL; only a missing seconds field stays NULL.
-        CountOf(sql, "AQL_UNSUPPORTED:instant_invalid:").ShouldBeGreaterThanOrEqualTo(2);
-        sql.ShouldContain("T[0-9][0-9]:[0-9][0-9][-+Z]%' THEN NULL ELSE CONVERT(datetimeoffset(7), CONVERT(nvarchar(max), CONVERT(int, N'AQL_UNSUPPORTED:instant_invalid:'");
+        const string InvalidInstant = "CONVERT(datetimeoffset(7), CONVERT(nvarchar(max), CONVERT(int, N'AQL_UNSUPPORTED:instant_invalid:'";
+        sql.ShouldContain($", 127), {InvalidInstant}");
         sql.ShouldContain("TRY_CONVERT(datetimeoffset(7), STUFF(");
-        sql.ShouldContain(" IS NULL THEN CONVERT(datetimeoffset(7), CONVERT(nvarchar(max), CONVERT(int, N'AQL_UNSUPPORTED:instant_invalid:'");
-    }
-
-    private static int CountOf(string text, string value)
-    {
-        int count = 0;
-        for (int index = text.IndexOf(value, StringComparison.Ordinal); index >= 0; index = text.IndexOf(value, index + value.Length, StringComparison.Ordinal))
-        {
-            count++;
-        }
-
-        return count;
+        sql.ShouldContain($" IS NULL THEN {InvalidInstant}");
     }
 }
