@@ -361,14 +361,13 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         }
 
         ExampleBounds positive = bounds.Lower is { Sign: > 0 } ? bounds : bounds with { Lower = ExampleEnd.ExcludedZero };
-        double? chosen = ExampleNumbers.Nearest(positive, whole);
-        if (chosen is null && (bounds.Upper is not { } upper || upper.Sign < 0 || (upper.Sign == 0 && !upper.Included)))
+        if (ExampleNumbers.Nearest(positive, whole) is { } chosen)
         {
-            ExampleBounds negative = bounds with { Upper = ExampleEnd.ExcludedZero };
-            chosen = ExampleNumbers.Nearest(negative, whole);
+            return chosen;
         }
 
-        return chosen ?? throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+        ExampleBounds negative = bounds.Upper is { Sign: < 0 } ? bounds : bounds with { Upper = ExampleEnd.ExcludedZero };
+        return ExampleNumbers.Nearest(negative, whole) ?? throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
     }
 
     /// <summary>An interval's first bound that has a value; the other bound is left unbounded.</summary>

@@ -262,12 +262,35 @@ public class TemplateExampleValueTests
     [InlineData("-1.0E300", "1.0E300")]
     public void GivenARatioNumeratorRangeAdmittingZeroWithAnEndThatHasNoDecimalForm_WhenGenerated_ThenTheNumeratorIsZero(string lower, string upper)
     {
-        string item = Item("at0001", Ratio(Range("range", lower, true, upper, true)));
+        string item = Item("at0001", Proportion("numerator", Range("range", lower, true, upper, true), 0));
 
         SdtReadResult result = Generate(item);
 
-        DvProportion proportion = (DvProportion)((Element)((ItemTree)((AdminEntry)result.Example().Content![0]).Data!).Items![0]).Value!;
+        DvProportion proportion = ProportionOf(result);
         (proportion.Numerator, proportion.Type).ShouldBe((0d, 0));
+        TemplateValid(result, item);
+    }
+
+    [Theory]
+    [InlineData(0, "-2", true, -2d)]
+    [InlineData(3, "-2", true, -2d)]
+    [InlineData(0, "0", true, -0.000001)]
+    [InlineData(3, "0", true, -1d)]
+    [InlineData(0, "-2", false, -2.000001)]
+    [InlineData(3, "-2", false, -3d)]
+    [InlineData(0, "0.0000001", true, -0.000001)]
+    [InlineData(3, "0.5", true, -1d)]
+    public void GivenNoPositiveDenominatorOnTheGrid_WhenGenerated_ThenTheNearestAdmittedNegativeIsTaken(
+        int type, string upper, bool included, double expected)
+    {
+        string item = Item("at0001", Proportion("denominator", Range("range", "-10", included, upper, included), type));
+
+        SdtReadResult result = Generate(item);
+
+        DvProportion proportion = ProportionOf(result);
+        proportion.Type.ShouldBe(type);
+        proportion.Denominator.ShouldNotBe(0d);
+        proportion.Denominator.ShouldBe(expected);
         TemplateValid(result, item);
     }
 
@@ -439,13 +462,13 @@ public class TemplateExampleValueTests
     public void GivenATextPatternTheSyntheticTextDoesNotMatch_WhenGenerated_ThenUnsatisfiableConstraint(string pattern) =>
         Generate(Item("at0001", PatternText(pattern))).Refusal().Code.ShouldBe("unsatisfiable-constraint");
 
-    /// <summary>A ratio (proportion type 0) whose real numerator lies in <paramref name="range"/>; its denominator is unconstrained.</summary>
-    private static string Ratio(string range) =>
+    /// <summary>A proportion with one constrained real term and a fixed type.</summary>
+    private static string Proportion(string term, string range, int type) =>
         Complex(
             "DV_PROPORTION",
             string.Empty,
-            Single("numerator", Primitive("REAL", $"""<item xsi:type="C_REAL">{range}</item>"""), 1, 1)
-            + Single("type", Primitive("INTEGER", """<item xsi:type="C_INTEGER"><list>0</list></item>"""), 1, 1),
+            Single(term, Primitive("REAL", $"""<item xsi:type="C_REAL">{range}</item>"""), 1, 1)
+            + Single("type", Primitive("INTEGER", $"""<item xsi:type="C_INTEGER"><list>{type}</list></item>"""), 1, 1),
             lower: 1);
 
     private static SdtReadResult Generate(string item, string? terms = null) =>
@@ -462,6 +485,9 @@ public class TemplateExampleValueTests
     /// <summary>The first item's value, a quantity.</summary>
     private static DvQuantity QuantityOf(SdtReadResult result) =>
         (DvQuantity)((Element)((ItemTree)((AdminEntry)result.Example().Content![0]).Data!).Items![0]).Value!;
+
+    private static DvProportion ProportionOf(SdtReadResult result) =>
+        (DvProportion)((Element)((ItemTree)((AdminEntry)result.Example().Content![0]).Data!).Items![0]).Value!;
 
     /// <summary>The example has no RM finding and no template finding against the source OPT of <paramref name="item"/>'s template.</summary>
     private static void TemplateValid(SdtReadResult result, string item)
