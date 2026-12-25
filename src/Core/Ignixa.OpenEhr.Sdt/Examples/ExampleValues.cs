@@ -327,13 +327,13 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         return listed && ExampleBounds.Of(input.Validation?.Range) is { } bounds && bounds.Contains(whole);
     }
 
-    /// <summary>An ordinal's default row, else its first row: its code, label and ordinal together.</summary>
+    /// <summary>An ordinal's default row, else its first row: its code, label and ordinal together, the code charged as its label is.</summary>
     private IReadOnlyList<ExampleLeaf> Ordinal(WebTemplateNode node)
     {
         (WebTemplateInputValue item, string display) = terms.Ordinal(node);
         return
         [
-            new ExampleLeaf(null, "code", SdtValueToken.String(item.Value)),
+            new ExampleLeaf(null, "code", String(item.Value)),
             new ExampleLeaf(null, "value", SdtValueToken.String(display)),
             new ExampleLeaf(null, "ordinal", SdtValueToken.Integral(item.Ordinal!.Value)),
         ];

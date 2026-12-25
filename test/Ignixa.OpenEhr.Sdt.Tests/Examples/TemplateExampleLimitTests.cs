@@ -234,6 +234,34 @@ public class TemplateExampleLimitTests
     }
 
     [Fact]
+    public void GivenAnOrdinalWithALongCode_WhenItsTextNeedIsMeasured_ThenItsCodeIsChargedAsItsLabelIs()
+    {
+        // The ordinal's code is queued for reading with its label: planning charges both as text before queueing them, then
+        // reading charges the code again.
+        const int Length = 64 * 1024;
+        int shorter = Need(LongOrdinalCode(Length), nameof(SdtFormatOptions.MaxTextCharacters), (int)TemplateExampleGenerator.MaxTextCharacters);
+        WebTemplate longer = LongOrdinalCode(2 * Length);
+        int need = Need(longer, nameof(SdtFormatOptions.MaxTextCharacters), (int)TemplateExampleGenerator.MaxTextCharacters);
+
+        (need - shorter).ShouldBeGreaterThanOrEqualTo(2 * Length);
+        ExampleHarness.Generate(longer, With(nameof(SdtFormatOptions.MaxTextCharacters), need - 1)).Refusal().Code.ShouldBe("text-limit");
+    }
+
+    [Fact]
+    public void GivenAnEmptyLocatableWithALongCodedName_WhenItsTextNeedIsMeasured_ThenItsCodeIsChargedAsItsNameIs()
+    {
+        // A locatable none of whose children is required is written with its own coded name: its code is queued with its
+        // text, so planning charges both before queueing them, then reading charges the code again.
+        const int Length = 64 * 1024;
+        int shorter = Need(LongCodedName(Length), nameof(SdtFormatOptions.MaxTextCharacters), (int)TemplateExampleGenerator.MaxTextCharacters);
+        WebTemplate longer = LongCodedName(2 * Length);
+        int need = Need(longer, nameof(SdtFormatOptions.MaxTextCharacters), (int)TemplateExampleGenerator.MaxTextCharacters);
+
+        (need - shorter).ShouldBeGreaterThanOrEqualTo(2 * Length);
+        ExampleHarness.Generate(longer, With(nameof(SdtFormatOptions.MaxTextCharacters), need - 1)).Refusal().Code.ShouldBe("text-limit");
+    }
+
+    [Fact]
     public void GivenALongAssumedDateTime_WhenItsWorkNeedIsMeasured_ThenCheckingItAgainstItsConstraintIsChargedByItsLength()
     {
         // The validator's check reads the whole assumed value (any number of fractional digits) and charges by its length.
@@ -459,6 +487,22 @@ public class TemplateExampleLimitTests
         string values = Complex(rmType, string.Empty, lower: 0) + Complex("DV_TEXT", string.Empty, lower: 0);
         string element = Complex("ELEMENT", "at0001", Single("value", values, 1, 1), lower: repeats, upper: null);
         return ExampleOpt.Template(Entry(element, Term("at0000", "Entry") + Term("at0001", "Either")), new WebTemplateOptions { MaxTextCharacters = 10_000_000 });
+    }
+
+    /// <summary>An entry whose ordinal's one row has a local code of <paramref name="length"/> characters.</summary>
+    private static WebTemplate LongOrdinalCode(int length)
+    {
+        string code = "at" + new string('0', length - 2);
+        return ExampleOpt.Template(Entry(Item("at0001", Ordinal([(1, code)])), Term("at0000", "Entry") + Term("at0001", "Ordinal") + Term(code, "One")), new WebTemplateOptions { MaxTextCharacters = 10_000_000 });
+    }
+
+    /// <summary>A required section that holds nothing, named by the one local code of <paramref name="length"/> characters.</summary>
+    private static WebTemplate LongCodedName(int length)
+    {
+        string code = "at" + new string('0', length - 2);
+        string name = Single("name", Complex("DV_CODED_TEXT", string.Empty, Single("defining_code", CodePhrase("local", code), 1, 1), lower: 1), 1, 1);
+        string section = Required(Root("SECTION", "openEHR-EHR-SECTION.sdt_named.v1", name, Term("at0000", "Section") + Term(code, "Coded")));
+        return WebTemplateGenerator.Generate(OptFixtures.Parse(Composition(section)), new WebTemplateOptions { MaxTextCharacters = 10_000_000 });
     }
 
     /// <summary>

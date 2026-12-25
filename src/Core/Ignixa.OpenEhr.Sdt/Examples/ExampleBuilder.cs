@@ -166,9 +166,11 @@ internal sealed class ExampleBuilder
         ImmutableArray<FlatSegment> segments = ExamplePath.Segments(path).Add(new FlatSegment("name", isRmAttribute: true, index: null, new SdtSpan(0, 5), indexSpan: null));
         if (node.NameCode is { } code)
         {
+            // A coded name is its code and terminology too, charged as its text is before any of them is queued.
+            _ledger.ChargeText((long)code.Length + SdtTerms.Local.Length);
             _fields.Add(Field(segments, "code", SdtValueToken.String(code)));
             _fields.Add(Field(segments, "value", SdtValueToken.String(name)));
-            _fields.Add(Field(segments, "terminology", SdtValueToken.String("local")));
+            _fields.Add(Field(segments, "terminology", SdtValueToken.String(SdtTerms.Local)));
         }
         else
         {
