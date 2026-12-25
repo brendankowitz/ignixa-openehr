@@ -100,8 +100,16 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
     /// <summary>The text a node's text input admits (see <see cref="SelectText{T}"/>); <paramref name="synthetic"/> when it has no input.</summary>
     private string Text(WebTemplateNode node, string? suffix, string synthetic) =>
         Input(node, suffix) is { } input
-            ? SelectText(input.DefaultValue is { Kind: WebTemplateScalarKind.Text } preset ? preset.TextValue : null, input.List, item => item.Value, input.ListOpen, input.Validation?.Pattern, synthetic)
+            ? SelectText(input.DefaultValue is { Kind: WebTemplateScalarKind.Text } preset ? preset.TextValue : null, input.List, item => item.Value, input.ListOpen, Pattern(node, input), synthetic)
             : synthetic;
+
+    /// <summary>
+    /// The pattern of a text input: its validation's, else, for the node's own value, an explicit empty pattern of its
+    /// source <c>C_STRING</c>. The web template writes no empty pattern (a validation keeps none), but the template
+    /// validator keeps it and admits only the empty text against it, so the example must too.
+    /// </summary>
+    private static string? Pattern(WebTemplateNode node, WebTemplateInput input) =>
+        input.Validation?.Pattern ?? (input.Suffix is null && Primitive(node) is CString { Pattern: "" } ? string.Empty : null);
 
     /// <summary>
     /// The one text selector of ordinary text and of a merged coded text's <c>|other</c>: <paramref name="preset"/> when it

@@ -662,6 +662,17 @@ public class TemplateExampleValueTests
         Generate(Item("at0001", PatternText(pattern))).Refusal().Code.ShouldBe("unsatisfiable-constraint");
 
     [Theory]
+    [InlineData("<pattern></pattern>")]
+    [InlineData("<pattern></pattern><list>Alpha</list><list_open>true</list_open>")]
+    public void GivenAnExplicitEmptyTextPattern_WhenGenerated_ThenUnsatisfiableConstraintAsTheValidatorAdmitsOnlyEmptyText(string text)
+    {
+        // The web template writes no empty pattern, but the template validator keeps it: it admits only the empty text,
+        // which no text value may be.
+        Generate(Item("at0001", ExampleOpt.Value("DV_TEXT", "value", "STRING", $"""<item xsi:type="C_STRING">{text}</item>""")))
+            .Refusal().ShouldBe(new SdtIssue("/", "unsatisfiable-constraint", "The template constraint cannot be satisfied.", SdtIssueSeverity.Error));
+    }
+
+    [Theory]
     [InlineData("Ex)(ample text")]
     [InlineData("a)|(Example text")]
     public void GivenATextPatternThatCompilesOnlyInsideTheWholeStringWrapper_WhenGenerated_ThenUnsatisfiableConstraintAsTheValidatorRejectsEveryText(string pattern)
