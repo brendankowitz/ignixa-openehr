@@ -559,6 +559,17 @@ public class TemplateExampleValueTests
         TemplateValid(result, item);
     }
 
+    [Theory]
+    [InlineData("<pattern>PTM</pattern>", "PT1H", true, null, false)]
+    [InlineData("", null, false, "PT0S", false)]
+    public void GivenADurationWhoseFallbackItsConstraintForbids_WhenGenerated_ThenUnsatisfiableConstraint(string pattern, string? lower, bool lowerIncluded, string? upper, bool upperIncluded)
+    {
+        // The inclusive lower end of a range above zero is outside the pattern; zero is past an excluded upper end.
+        string item = Item("at0001", ExampleOpt.Value("DV_DURATION", "value", "DURATION", $"""<item xsi:type="C_DURATION">{pattern}{Range("range", lower, lowerIncluded, upper, upperIncluded)}</item>"""));
+
+        Generate(item).Refusal().ShouldBe(new SdtIssue("/", "unsatisfiable-constraint", "The template constraint cannot be satisfied.", SdtIssueSeverity.Error));
+    }
+
     [Fact]
     public void GivenADurationDefaultItsConstraintAdmits_WhenGenerated_ThenTheDefaultIsTaken()
     {

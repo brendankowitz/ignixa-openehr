@@ -94,7 +94,9 @@ internal static class ExampleTemporals
 
     /// <summary>
     /// Returns the example duration: the template's assumed value where the template validator admits it, else zero of
-    /// the finest component the pattern allows, else, when zero is below the range, its inclusive lower end.
+    /// the finest component the pattern allows, else, when zero is below the range, its inclusive lower end. The fallback
+    /// is taken only where the same validator check admits it too (the lower end may lie outside the pattern, and zero
+    /// past an excluded upper end); otherwise <c>unsatisfiable-constraint</c>.
     /// </summary>
     public static string Duration(CDuration? constraint, SdtLedger ledger)
     {
@@ -103,6 +105,15 @@ internal static class ExampleTemporals
             return assumed;
         }
 
+        string fallback = DurationFallback(constraint, ledger);
+        return constraint is null || Admits(constraint, fallback, ledger)
+            ? fallback
+            : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+    }
+
+    /// <summary>The one duration the constraint's range and pattern point to, before the validator checks it: zero of the finest allowed component, or a range's inclusive lower end above zero.</summary>
+    private static string DurationFallback(CDuration? constraint, SdtLedger ledger)
+    {
         string pattern = constraint?.Pattern ?? "PYMWDTHMS";
         if (pattern.Length > "PYMWDTHMS".Length || !pattern.StartsWith('P'))
         {
