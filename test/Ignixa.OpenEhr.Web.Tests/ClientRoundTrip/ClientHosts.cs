@@ -3,10 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using Autofac;
-using Ignixa.OpenEhr.Application.Admin;
+using System.Text;
 using Ignixa.OpenEhr.Client;
-using Ignixa.OpenEhr.Domain.Purge;
 using Ignixa.OpenEhr.Serialization;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.DependencyInjection;
@@ -19,6 +17,10 @@ namespace Ignixa.OpenEhr.Web.Tests.ClientRoundTrip;
 /// </summary>
 internal static class ClientHosts
 {
+    internal const string PurgeKeyId = "test:purge-v1";
+    internal const string PurgeSecret = "q47-printable-test-marker-not-a-production-key";
+    internal static readonly string PurgeMaterial = Convert.ToBase64String(Encoding.UTF8.GetBytes(PurgeSecret));
+
     /// <summary>The shipped single tenant with the <c>LocalDemo</c> authentication, so no token is needed.</summary>
     public static WebFactory LocalDemo() => new WebFactory().WithSetting("OpenEhr:Authentication:Mode", "LocalDemo");
 
@@ -65,9 +67,10 @@ internal static class ClientHosts
             allowInsecureCredentialTransport: true);
 
     /// <summary>
-    /// <see cref="MultiTenantJwt"/> with a purge key, which a host must supply before any physical delete is possible (without one
-    /// the server answers 501). An ephemeral key suits a host whose data does not outlive the process.
+    /// <see cref="MultiTenantJwt"/> with the shipped purge key configuration (without it the server answers 501).
     /// </summary>
     public static WebFactory MultiTenantJwtWithPurgeKey() => MultiTenantJwt()
-        .WithContainer(builder => builder.RegisterType<EphemeralPurgeKeyProvider>().As<IPurgeKeyProvider>().SingleInstance());
+        .WithAppSetting("OpenEhr:PurgeKeys:CurrentKeyId", PurgeKeyId)
+        .WithAppSetting("OpenEhr:PurgeKeys:Keys:0:Id", PurgeKeyId)
+        .WithAppSetting("OpenEhr:PurgeKeys:Keys:0:Material", PurgeMaterial);
 }
