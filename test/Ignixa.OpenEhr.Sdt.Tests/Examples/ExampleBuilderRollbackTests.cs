@@ -3,7 +3,6 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Diagnostics;
 using Ignixa.OpenEhr.Sdt.Examples;
 using Ignixa.OpenEhr.Sdt.Formats.Fields;
 using static Ignixa.OpenEhr.Sdt.Tests.Examples.ExampleOpt;
@@ -17,66 +16,61 @@ namespace Ignixa.OpenEhr.Sdt.Tests.Examples;
 /// </summary>
 public class ExampleBuilderRollbackTests
 {
-    private const int Actions = 4_000;
-    private const int Choices = 1_000;
-    private const int Repeats = 25;
+    private const int Actions = 100;
+    private const int Choices = 20;
+    private const int Repeats = 5;
+
+    // Each failed value choice is one rollback of the element occurrence that tried it.
+    private const int Rollbacks = Choices * Repeats;
 
     [Fact]
-    public void GivenManyActionsAndManyFailedValueChoices_WhenTheActionsComeFirst_ThenTheBuildCostsAboutWhatItCostsWithTheFailuresFirst()
+    public void GivenManyActionsAndManyFailedValueChoices_WhenTheActionsComeFirst_ThenEachRollbackExaminesLogarithmicallyManyOwners()
     {
-        // The same 4,000 actions and 25,000 failed value choices, charged the same work in either order. Rescanning the
-        // actions planned so far on every failure made the actions-first order cost an extra actions x failures (about
-        // 10^8 scanned owners, several times the build) that no limit charged; restoring the time owners does not depend
-        // on how many precede the failure, so the order costs nothing. The builder runs alone, under limits past the
-        // example caps, so the cross term is measurable. Timed as the fastest of several interleaved runs, after warm-up.
-        WebTemplate failuresFirst = ActionsAndFailedChoices(actionsFirst: false);
-        WebTemplate actionsFirst = ActionsAndFailedChoices(actionsFirst: true);
-        (int fields, long work) = Build(failuresFirst);
-        Build(actionsFirst).ShouldBe((fields, work));
+        // The same actions and failed value choices, in either order, plan the same fields and are charged the same work.
+        // Each rollback finds the first time owner at or past its mark by halving, so the owners it examines are about
+        // log2(actions) per rollback, whatever the order; a rescan of every earlier owner (RemoveAll) examined all of them
+        // each time, actions x rollbacks, doubling with the actions. After the failures, no owner precedes a rollback, so
+        // none is examined; doubling the actions adds about one probe per rollback, not another batch of actions.
+        Outcome failuresFirst = Build(Actions, actionsFirst: false);
+        Outcome actionsFirst = Build(Actions, actionsFirst: true);
+        Outcome doubled = Build(2 * Actions, actionsFirst: true);
 
-        long fastestFailuresFirst = long.MaxValue;
-        long fastestActionsFirst = long.MaxValue;
-        for (int run = 0; run < 3; run++)
-        {
-            fastestFailuresFirst = Math.Min(fastestFailuresFirst, Ticks(failuresFirst));
-            fastestActionsFirst = Math.Min(fastestActionsFirst, Ticks(actionsFirst));
-        }
-
-        ((double)fastestActionsFirst / fastestFailuresFirst).ShouldBeLessThan(1.5, "the failures cost the same after the actions as before them");
+        (actionsFirst.Fields, actionsFirst.Work).ShouldBe((failuresFirst.Fields, failuresFirst.Work));
+        failuresFirst.Examined.ShouldBe(0, "no owner precedes the failures, so none is examined");
+        actionsFirst.Examined.ShouldBeGreaterThan(0, "the probe counts the owners the rollbacks examine");
+        actionsFirst.Examined.ShouldBeLessThanOrEqualTo(Rollbacks * (Log2Ceiling(Actions + 1) + 1), "a rollback halves the owners, it does not scan them");
+        (doubled.Examined - actionsFirst.Examined).ShouldBeLessThanOrEqualTo(Rollbacks, "twice the owners costs one more halving per rollback, not Actions x Rollbacks more");
     }
 
-    private static (int Fields, long Work) Build(WebTemplate template)
-    {
-        var ledger = new SdtLedger(Unbounded());
-        int fields = new ExampleBuilder(template, ledger, CancellationToken.None).Build().Count;
-        return (fields, ledger.Work);
-    }
+    private static int Log2Ceiling(int value) => (int)Math.Ceiling(Math.Log2(value));
 
-    private static long Ticks(WebTemplate template)
+    private static Outcome Build(int actions, bool actionsFirst)
     {
         var ledger = new SdtLedger(Unbounded());
-        long start = Stopwatch.GetTimestamp();
-        _ = new ExampleBuilder(template, ledger, CancellationToken.None).Build();
-        return Stopwatch.GetTimestamp() - start;
+        var builder = new ExampleBuilder(ActionsAndFailedChoices(actions, actionsFirst), ledger, CancellationToken.None);
+        int fields = builder.Build().Count;
+        return new Outcome(fields, ledger.Work, builder.RollbackOwnersExamined);
     }
 
     private static SdtFormatOptions Unbounded() =>
         ExampleHarness.Options(options: new SdtFormatOptions { MaxNodes = int.MaxValue, MaxWorkUnits = int.MaxValue, MaxTextCharacters = long.MaxValue });
 
     /// <summary>
-    /// A composition holding <see cref="Actions"/> required actions and an entry whose element must occur
+    /// A composition holding <paramref name="actions"/> required actions and an entry whose element must occur
     /// <see cref="Repeats"/> times, each trying <see cref="Choices"/> value choices with no example (a unitless quantity)
     /// before its count; the actions first or last.
     /// </summary>
-    private static WebTemplate ActionsAndFailedChoices(bool actionsFirst)
+    private static WebTemplate ActionsAndFailedChoices(int actions, bool actionsFirst)
     {
         string action = Root(
             "ACTION",
             "openEHR-EHR-ACTION.sdt_example.v1",
             Single("description", Complex("ITEM_TREE", "at0001", Multiple("items", Item("at0002", Complex("DV_TEXT", string.Empty, lower: 1))), lower: 1), 1, 1),
-            Term("at0000", "Action") + Term("at0001", "Tree") + Term("at0002", "Detail")).Replace(Occurrences(0, 1), Occurrences(Actions, null), StringComparison.Ordinal);
+            Term("at0000", "Action") + Term("at0001", "Tree") + Term("at0002", "Detail")).Replace(Occurrences(0, 1), Occurrences(actions, null), StringComparison.Ordinal);
         string values = string.Concat(Enumerable.Repeat(UnitlessQuantity(), Choices)) + Complex("DV_COUNT", string.Empty, lower: 1);
         string entry = Entry(Complex("ELEMENT", "at0001", Single("value", values), Repeats, null), Term("at0000", "Entry") + Term("at0001", "Choice"));
         return WebTemplateGenerator.Generate(OptFixtures.Parse(Composition(actionsFirst ? action + entry : entry + action)), new WebTemplateOptions { MaxNodes = 1_000_000 });
     }
+
+            private readonly record struct Outcome(int Fields, long Work, long Examined);
 }

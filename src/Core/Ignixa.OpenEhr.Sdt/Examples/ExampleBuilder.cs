@@ -58,6 +58,9 @@ internal sealed class ExampleBuilder
         _values = new ExampleValues(ledger, _terms, _now);
     }
 
+    /// <summary>Time owners probed or removed by all rollbacks so far; read only by tests, which pin the rollback's cost.</summary>
+    internal long RollbackOwnersExamined { get; private set; }
+
     /// <summary>Plans every field of the example; refuses (<see cref="SdtRefusalException"/>) when a requirement has no example.</summary>
     public IReadOnlyList<ExampleField> Build()
     {
@@ -184,6 +187,7 @@ internal sealed class ExampleBuilder
         while (low < high)
         {
             int middle = low + ((high - low) / 2);
+            RollbackOwnersExamined++;
             if (_timeOwners[middle] < mark)
             {
                 low = middle + 1;
@@ -194,6 +198,7 @@ internal sealed class ExampleBuilder
             }
         }
 
+        RollbackOwnersExamined += _timeOwners.Count - low;
         _timeOwners.RemoveRange(low, _timeOwners.Count - low);
     }
 
