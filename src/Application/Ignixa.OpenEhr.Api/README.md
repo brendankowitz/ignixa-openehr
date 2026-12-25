@@ -631,7 +631,8 @@ representation"; the EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION pages at spec
 
 ### Contributions
 
-The body is the spec's `NewContribution`, in canonical JSON or canonical XML by its `Content-Type`, read as strictly as
+Except for the simplified input described above, the body is the spec's `NewContribution`, in canonical JSON or
+canonical XML by its `Content-Type`, read as strictly as
 `OpenEhrJson` and `OpenEhrXml` read RM objects (`ContributionRequest`). In JSON it is
 a JSON object with only the spec's attributes, each at most once (`null` is absent), every RM value in it read by
 `OpenEhrJson` at its static type; XML is described [below](#a-newcontribution-in-xml).
