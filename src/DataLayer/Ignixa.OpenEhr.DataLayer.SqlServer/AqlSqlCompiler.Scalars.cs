@@ -74,25 +74,38 @@ internal sealed partial class AqlSqlCompiler
     private const string LeapSecondLocalLimit = "CONVERT(datetime2(7), N'9999-12-31T23:59:59', 126)";
 
     /// <summary>
-    /// The instant of a stored offset-bearing date-time (NULL when it is not one): a fraction past seven digits raises
-    /// first, and a canonical <c>:60</c> is the next second with its fraction and offset kept.
+    /// A date and an hour and minute with no seconds, followed by an offset (<c>yyyy-MM-ddTHH:mm</c> then <c>Z</c>,
+    /// <c>+</c> or <c>-</c>): the one incomplete offset-bearing date-time that stays unmatched rather than refused.
+    /// </summary>
+    private const string MissingSecondsShape = "N'[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9][Z+-]%'";
+
+    /// <summary>
+    /// The instant of a stored offset-bearing date-time. NULL when it has no offset, or has one but no seconds (an
+    /// incomplete value, unmatched and refused only by ordering). A fraction past seven digits raises first, a canonical
+    /// <c>:60</c> is the next second with its fraction and offset kept, and any other offset-bearing lexeme that does not
+    /// convert raises rather than being treated as absent.
     /// </summary>
     private static string ExactStoredInstant(string v) =>
         $"(CASE WHEN {OffsetShape(v)} THEN CASE WHEN {v} COLLATE {Bin2} LIKE "
         + $"N'%.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]%' THEN "
         + $"CONVERT(datetimeoffset(7), {AqlUnsupportedValue.Raise(AqlUnsupportedValue.InstantPrecision, v)}) "
         + $"WHEN {v} COLLATE {Bin2} LIKE {LeapSecondShape} THEN {LeapSecondInstant(v)} "
-        + $"ELSE TRY_CONVERT(datetimeoffset(7), {v}, 127) END END)";
+        + $"ELSE COALESCE(TRY_CONVERT(datetimeoffset(7), {v}, 127), "
+        + $"CASE WHEN {v} COLLATE {Bin2} LIKE {MissingSecondsShape} THEN NULL ELSE {InvalidInstant(v)} END) END END)";
+
+    private static string InvalidInstant(string v) =>
+        $"CONVERT(datetimeoffset(7), {AqlUnsupportedValue.Raise(AqlUnsupportedValue.InstantInvalid, v)})";
 
     /// <summary>
     /// The next second after the stored <c>:60</c> lexeme <paramref name="v"/>, parsed as <c>:59</c> and advanced by one
-    /// second. NULL when the lexeme is not an instant at :59 either. Raises when the next second leaves SQL's range, in
-    /// UTC or in local time, so the addition never overflows.
+    /// second. Raises when the lexeme is not an instant at :59, and when the next second leaves SQL's range, in UTC or
+    /// in local time, so the addition never overflows.
     /// </summary>
     private static string LeapSecondInstant(string v)
     {
         string basis = $"TRY_CONVERT(datetimeoffset(7), STUFF({v}, 18, 2, N'59'), 127)";
-        return $"(CASE WHEN {basis} >= {LeapSecondUtcLimit} OR CONVERT(datetime2(7), {basis}) >= {LeapSecondLocalLimit} "
+        return $"(CASE WHEN {basis} IS NULL THEN {InvalidInstant(v)} "
+            + $"WHEN {basis} >= {LeapSecondUtcLimit} OR CONVERT(datetime2(7), {basis}) >= {LeapSecondLocalLimit} "
             + $"THEN CONVERT(datetimeoffset(7), {AqlUnsupportedValue.Raise(AqlUnsupportedValue.InstantRange, v)}) "
             + $"ELSE DATEADD(SECOND, 1, {basis}) END)";
     }
