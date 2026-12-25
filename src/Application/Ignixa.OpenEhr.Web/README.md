@@ -49,6 +49,10 @@ Set-Clipboard -Value ''
 
 ### Rotate and recover
 
+This procedure is for a durable store that supports physical delete. Restarting
+with a volatile store discards its data, tombstones, and sync checkpoints; the
+key ring does not preserve them.
+
 1. Add a new entry with a **new ID** and new material. Keep the old entry and
    leave it current. Roll out that expanded ring and restart **all** instances
    that share data before making any instance write digests with the new key.
