@@ -935,9 +935,13 @@ authenticated `TenantId` (never tenant 0). The shared types:
 the conformance statement. It carries the `Warnings` as comma-separated `code=count` pairs in their order, for example
 `OpenEhr-Sdt-Warnings: context-unused=2, defaulted-time=1`, omitted when `Warnings` is empty. Its pairs are bounded
 whatever the request: at most 14 pairs, one per code of the shared allowlist and `other`, in its order. A count is
-bounded by what it sums: one read's warnings are at most its issue limit (`SdtFormatOptions.MaxIssues`) and a web
-template's at most the generator's 1,025, counted once per command; but a contribution's read counts are summed over its
-payloads, so one can reach the sum of the payloads' warning counts, up to the issue limit times the number of payloads,
+bounded by what it sums. A successful read has at most `SdtFormatOptions.MaxIssues` − 1 warnings (1,023 by default):
+the last slot is reserved for the read's own `diagnostic-limit` refusal, so a read that would warn once more is refused
+(`The body exceeds a limit of the simplified format. (diagnostic-limit)`, 422, or 400 for a contribution; an example
+whose read is refused so is 400 without the code) and answers no warnings. That refusal is distinct from the web
+template's `diagnostic-limit` warning, which is the only `diagnostic-limit` a count carries. A web template's warnings
+are at most the generator's 1,025, counted once per command; but a contribution's read counts are summed over its
+payloads, so one can reach the sum of the payloads' warning counts, up to `MaxIssues` − 1 times the number of payloads,
 plus the web template's. The Api sends each count as it is and must
 not clamp it at one payload's limit. The RM JSON is never changed to carry warnings.
 
@@ -961,9 +965,13 @@ representations remain available). The writer's clock is one read of the injecte
 
 **Contribution.** One template id and one shape hold for every payload: data of another template or shape is refused.
 A creation (249) or a composition update (250, 251, 252) carries its composition as data; a deletion (523) carries none.
-The data is always a composition, so a contribution cannot update an EHR_STATUS through a simplified format. Before any
+The data is always a composition, so a contribution cannot update an EHR_STATUS through a simplified format. A deletion
+is always of a composition: one whose preceding version is the EHR's directory (a FOLDER) is refused with the kind
+mismatch (`versions[i]: The version's content and its preceding version are of different kinds (composition,
+directory).`, 400), and the directory is not deleted. Before any
 body is parsed: the envelope (no versions, a nil contribution uid, the audit), the data rules per version, then 64 MiB
-of data in all; then every body is parsed once, in order. Each attempt decodes the payloads one after another with its
+of data in all, then more payloads than one attempt can share its budget between (`SdtFormatOptionsFactory.MaxPayloads`,
+400,000); then every body is parsed once, in order. Each attempt decodes the payloads one after another with its
 pinned templates and each payload's `1/N` share of the budget (`N` the payloads, deletions excluded), checking
 cancellation between them, takes each payload's canonical JSON as the writes do, and plans every version through the
 canonical contribution's planning (the duplicate-object check included), template check, contribution uid replay
@@ -976,7 +984,7 @@ after a template change decodes every original payload again, and one that now d
 
 | Condition | `OpenEhrProblem` | HTTP |
 | --- | --- | --- |
-| A body that is not one well-formed JSON value in valid UTF-8 within 64 MiB and depth 128; key syntax, shape, a duplicate field, an unknown root, key, context field or suffix; a contribution version's data of another template or shape, a deletion with data, a creation or update without data, more than 64 MiB of data in all; every request error of the canonical writes | `Invalid` | 400 |
+| A body that is not one well-formed JSON value in valid UTF-8 within 64 MiB and depth 128; key syntax, shape, a duplicate field, an unknown root, key, context field or suffix; a contribution version's data of another template or shape, a deletion with data, a creation or update without data, more than 64 MiB of data in all, more payloads than `SdtFormatOptionsFactory.MaxPayloads` (400,000; `The contribution has more compositions than the server decodes in one request.`); a contribution deletion whose preceding version is the directory (the kind mismatch; nothing is deleted); every request error of the canonical writes | `Invalid` | 400 |
 | `GetTemplateExampleQuery`: a `type` or `detail_level` ITS-REST 1.1.0 defines other than `input` and `required` (`Only the example of type input at detail level required is supported.`), or one it does not define, compared ordinally (`The example type must be input or output, and the detail level required, medium or complete.`), both before any template is read; a template with no web template, or whose example cannot be constructed (`The template's example cannot be constructed: {reason}. ({code})`, the reason and code only for an allowlisted code); an example with any RM, template or template gate finding, the gate's taken on a disposable create plan with the version uid a commit would assign (`The template's example does not validate against the template.`, no finding reported) | `Invalid` | 400 |
 | `GetTemplateExampleQuery`: a template id the tenant has no template with (another tenant's included) | `NotFound` | 404 |
 | The EHR, or the composition or version, is not found | `EhrNotFound`, `NotFound` | 404 |
@@ -985,7 +993,7 @@ after a template change decodes every original payload again, and one that now d
 | A preceding version that is not the latest | `VersionConflict` | 412 with the latest version as the weak `ETag` on the update (`If-Match`); 409 on the contribution |
 | A contribution deletion whose preceding version is not the latest | `NotLatest` | 409 |
 | The EHR is not modifiable | `NotModifiable` | 409 |
-| The requested format cannot write the composition or the example, or canonical XML cannot carry it; on the read, the version's template is not available as a web template | `NotAcceptable` | 406 |
+| The requested format cannot write the composition or the example, or canonical XML cannot carry it; the example's representation is larger than `TemplateExampleGenerator.MaxEncodedBytes` (10 MiB), or the lesser `SdtFormatOptions.MaxOutputBytes`, canonical JSON and XML measured as serialized (`The example cannot be represented in the requested format.`); on the read, the version's template is not available as a web template | `NotAcceptable` | 406 |
 | Transport only, decided by the Api before any request is sent | none | 415 for an unsupported `Content-Type`; 413 for a body over the Api's limit; 406 when no representation the request accepts exists |
 
 Each error is a fixed sentence, a read's refusal followed by its allowlisted code in parentheses (`{sentence} ({code})`),
@@ -1022,9 +1030,10 @@ template id or a codec's text. The Api answers `NotAcceptable` with its fixed ne
   permits), never a fallback to another level. `Accept` selects the representation as for a composition read
   (`application/json`, the default, `application/xml`, `application/openehr.wt.flat+json`,
   `application/openehr.wt.structured+json`; 406 when none is acceptable; `Vary: Accept`). The example is generated on
-  every request, has no uid and is not stored, so every response of the route carries `Cache-Control: no-store`. An
-  event composition's category, and an unlisted setting or ISM state, need the operator's terminology rows: without
-  them the example is 400 (`unresolved-term`).
+  every request, has no uid and is not stored, so every response of the route carries `Cache-Control: no-store`. The
+  composition's category, and an unlisted ISM state, need the operator's terminology rows: without them the example is
+  400 (`unresolved-term`). An unlisted setting does not: without a `setting` row in the composition's language it is
+  `238` / `other care` (Simplified Formats 6.16).
 - **Operator terminology.** Interoperable reads of text-only context terms depend on the operator's rows (see the
   [terminology note](#simplified-formats) above); without them a text-only participation mode is refused with
   `unresolved-term`.

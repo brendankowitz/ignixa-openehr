@@ -807,9 +807,11 @@ from the web template's ids, which come from the template's terms) is not report
 | `unsupported-template` | No source OPT, a reserved root id, or parser warnings the template validator reports against every composition. |
 | any read refusal or limit code | Reading the planned fields refused them (for example `missing-required` for a name no term derives). |
 
-**Terminology prerequisite.** An event composition's category, an unlisted setting or ISM state needs either the web
+**Terminology prerequisite.** The composition's category and an unlisted ISM state need a display from the web
 template's rubric provider or the caller's terminology rows; without either, the example is `unresolved-term`, never a
-guessed display. A host therefore supplies the same operator rows it reads with (see Terminology rows).
+guessed display. An unlisted setting does not: when the caller has no `setting` row in the composition's language, it is
+the built-in pair `238` / `other care` (Simplified Formats 6.16). A host therefore supplies the same operator rows it
+reads with (see Terminology rows).
 
 ### Corpus
 
