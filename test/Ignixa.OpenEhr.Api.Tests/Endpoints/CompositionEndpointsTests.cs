@@ -146,9 +146,11 @@ public sealed class CompositionEndpointsTests
     public async Task GivenSimplifiedOnlyAccept_WhenPostingCanonicalComposition_ThenOnlyMinimalCanCommit(
         string prefer, HttpStatusCode expected)
     {
-        await using OpenEhrFactory factory = Factory();
+        ConcurrentQueue<object> requests = new();
+        await using OpenEhrFactory factory = Factory().WithContainer(builder => RecordingMediator.Register(builder, requests));
         using HttpClient client = factory.CreateClient();
         string ehrId = await ArrangeEhrAsync(client, Base);
+        requests.Clear();
 
         using HttpResponseMessage response = await client.SendJsonAsync(
             HttpMethod.Post, $"{Base}/ehr/{ehrId}/composition", Compositions.Evaluation,
@@ -157,6 +159,7 @@ public sealed class CompositionEndpointsTests
         response.StatusCode.ShouldBe(expected);
         if (expected == HttpStatusCode.NotAcceptable)
         {
+            requests.ShouldBeEmpty();
             response.Headers.Location.ShouldBeNull();
             response.Headers.ETag.ShouldBeNull();
         }
@@ -164,6 +167,25 @@ public sealed class CompositionEndpointsTests
         {
             (await response.Content.ReadAsByteArrayAsync()).ShouldBeEmpty();
         }
+    }
+
+    [Fact]
+    public async Task GivenSimplifiedOnlyAccept_WhenUpdatingCanonicalComposition_Then406BeforeDispatch()
+    {
+        ConcurrentQueue<object> requests = new();
+        await using OpenEhrFactory factory = Factory().WithContainer(builder => RecordingMediator.Register(builder, requests));
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client, Base);
+        string uid = await client.CreateCompositionAsync(ehrId, Compositions.Evaluation, basePath: Base);
+        requests.Clear();
+
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            HttpMethod.Put, $"{Base}/ehr/{ehrId}/composition/{ObjectIdOf(uid)}", Compositions.Evaluation,
+            Header("If-Match", $"\"{uid}\""), Header("Prefer", "return=representation"),
+            Header("Accept", "application/openehr.wt.flat+json"));
+
+        response.StatusCode.ShouldBe(HttpStatusCode.NotAcceptable);
+        requests.ShouldBeEmpty();
     }
 
     [Theory]
