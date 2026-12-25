@@ -24,7 +24,9 @@ namespace Ignixa.OpenEhr.Application.Contributions;
 /// (<see cref="DeletionWithData"/>) and a creation or update without data (<see cref="DataRequired"/>), all
 /// <see cref="OpenEhrProblem.Invalid"/> listed together; then more than 64 MiB of data in all
 /// (<see cref="TooMuchData"/>), and more payloads than one attempt can share its budget between
-/// (<see cref="TooManyPayloads"/>), each Invalid alone.</item>
+/// (<see cref="TooManyPayloads"/>), each Invalid alone. Each version is captured as it is checked (its body, which owns
+/// its bytes, its preceding version uid and its audit as resolved, see <see cref="VersionDescriptor"/>), and every attempt
+/// reads only those: never the caller's list or objects, which it may change while an attempt is in flight.</item>
 /// <item>Each payload is parsed once, in order (<see cref="ParsedSdtBody"/>), and kept through every attempt; the first
 /// that is not well-formed JSON is Invalid.</item>
 /// <item>Each attempt decodes the payloads one after another, checking cancellation between them, with the web template of
@@ -98,37 +100,39 @@ public sealed class CommitSdtContributionHandler(
             return new OpenEhrProblem.Invalid([ContributionCommit.NoVersions]);
         }
 
+        // Every attempt reads only what is captured here, before the first await: the request's list and its versions'
+        // uids and audits are the caller's, which it may change while an attempt is in flight.
         List<string> errors = [];
         ResolvedAudit? audit = ContributionCommit.CheckEnvelope(request.ContributionUid, request.Audit, errors);
-        bool[] creates = CheckVersions(request, errors);
-        if (errors.Count > 0)
+        OwnedVersion[]? owned = CheckVersions(request, errors);
+        if (owned is null || errors.Count > 0)
         {
             return new OpenEhrProblem.Invalid(errors);
         }
 
         // Bounded in all before anything is parsed: each body is bounded by the transport, but not their sum.
-        if (versions.Sum(version => (long)(version.Data?.Length ?? 0)) > ParsedSdtBody.MaxBytes)
+        if (owned.Sum(version => (long)(version.Data?.Length ?? 0)) > ParsedSdtBody.MaxBytes)
         {
             return new OpenEhrProblem.Invalid([TooMuchData]);
         }
 
-        int payloadCount = versions.Count(version => version.Data is not null);
+        int payloadCount = owned.Count(version => version.Data is not null);
         if (payloadCount > SdtFormatOptionsFactory.MaxPayloads)
         {
             return new OpenEhrProblem.Invalid([TooManyPayloads]);
         }
 
-        var parsed = new ParsedSdtBody?[versions.Count];
+        var parsed = new ParsedSdtBody?[owned.Length];
         try
         {
-            if (Parse(versions, parsed, cancellationToken) is { } malformed)
+            if (Parse(owned, parsed, cancellationToken) is { } malformed)
             {
                 return malformed;
             }
 
             // One instant for every payload and both attempts; a contribution of deletions alone decodes nothing.
             SdtFormatOptions codecOptions = _sdtOptions.Create(_timeProvider.GetUtcNow(), Math.Max(payloadCount, 1));
-            var meanings = new SdtMeanings(versions.Count);
+            var meanings = new SdtMeanings(owned.Length);
             ImmutableArray<SdtWarningCount> warnings = [];
             OpenEhrResult<ContributionView> committed = await _commit.CommitAsync(
                 request.TenantId,
@@ -139,7 +143,7 @@ public sealed class CommitSdtContributionHandler(
                 {
                     var attempt = new SdtAttempt(pins, _flat, _structured, codecOptions);
                     OpenEhrResult<IReadOnlyList<VersionPlan>> prepared = await PrepareAsync(
-                        versions, parsed, creates, attempt, meanings, cancellationToken);
+                        owned, parsed, attempt, meanings, cancellationToken);
                     warnings = prepared.IsSuccess ? attempt.Warnings : [];
                     return prepared;
                 },
@@ -156,46 +160,50 @@ public sealed class CommitSdtContributionHandler(
         }
     }
 
-    // The request errors that need no body parsed, per version; returns which versions are creations (a version whose
-    // change type is invalid is not, and its planning reports the change type).
-    private static bool[] CheckVersions(CommitSdtContributionCommand request, List<string> errors)
+    // The request errors that need no body parsed, per version, and each version as captured: its data (an owned body) and
+    // its descriptor (its preceding version uid and resolved audit, see VersionDescriptor); null when a version is missing.
+    // A version whose change type is invalid is captured as such, and its planning reports the change type.
+    private static OwnedVersion[]? CheckVersions(CommitSdtContributionCommand request, List<string> errors)
     {
-        bool[] creates = new bool[request.Versions.Count];
-        for (int i = 0; i < request.Versions.Count; i++)
+        var owned = new OwnedVersion[request.Versions.Count];
+        bool complete = true;
+        for (int i = 0; i < owned.Length; i++)
         {
             string label = ContributionCommit.Label(i);
             if (request.Versions[i] is not { } version)
             {
                 errors.Add($"{label}: {ContributionCommit.MissingVersion}");
+                complete = false;
                 continue;
             }
 
             ArgumentNullException.ThrowIfNull(version.Audit, nameof(request));
-            if (version.Data is { } data && (!string.Equals(data.TemplateId, request.TemplateId, StringComparison.Ordinal) || data.Shape != request.Shape))
+            SdtBody? data = version.Data;
+            if (data is not null && (!string.Equals(data.TemplateId, request.TemplateId, StringComparison.Ordinal) || data.Shape != request.Shape))
             {
                 errors.Add($"{label}: {OtherTemplateOrShape}");
             }
 
-            OpenEhrResult<VersionOperation> operation = CommitAudits.OperationOf(version.Audit.ChangeType);
-            if (!operation.IsSuccess)
+            var descriptor = VersionDescriptor.ForContributionVersion(version.PrecedingVersionUid, version.Audit);
+            owned[i] = new OwnedVersion(data, descriptor);
+            if (!descriptor.Operation.IsSuccess)
             {
                 continue;
             }
 
-            creates[i] = operation.Value == VersionOperation.Create;
-            if (operation.Value == VersionOperation.Delete ? version.Data is not null : version.Data is null)
+            if (descriptor.Operation.Value == VersionOperation.Delete ? data is not null : data is null)
             {
-                errors.Add($"{label}: {(version.Data is null ? DataRequired : DeletionWithData)}");
+                errors.Add($"{label}: {(data is null ? DataRequired : DeletionWithData)}");
             }
         }
 
-        return creates;
+        return complete ? owned : null;
     }
 
     // Parses every body once, in order, into parsed (the caller disposes them); the first that does not parse is the answer.
-    private static OpenEhrProblem? Parse(IReadOnlyList<SdtContributionVersion> versions, ParsedSdtBody?[] parsed, CancellationToken cancellationToken)
+    private static OpenEhrProblem? Parse(OwnedVersion[] versions, ParsedSdtBody?[] parsed, CancellationToken cancellationToken)
     {
-        for (int i = 0; i < versions.Count; i++)
+        for (int i = 0; i < versions.Length; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (versions[i].Data is not { } data)
@@ -217,26 +225,26 @@ public sealed class CommitSdtContributionHandler(
 
     // One attempt's plans: every payload decoded with the attempt's pins, one after another, then every version planned.
     private static async Task<OpenEhrResult<IReadOnlyList<VersionPlan>>> PrepareAsync(
-        IReadOnlyList<SdtContributionVersion> versions,
+        OwnedVersion[] versions,
         ParsedSdtBody?[] parsed,
-        bool[] creates,
         SdtAttempt attempt,
         SdtMeanings meanings,
         CancellationToken cancellationToken)
     {
-        var plannings = new VersionPlanning?[versions.Count];
-        for (int i = 0; i < versions.Count; i++)
+        var plannings = new VersionPlanning?[versions.Length];
+        for (int i = 0; i < versions.Length; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            SdtContributionVersion version = versions[i];
+            VersionDescriptor version = versions[i].Descriptor;
             if (parsed[i] is not { } body)
             {
-                plannings[i] = VersionPlan.ContributionVersion(version.PrecedingVersionUid, version.Audit);
+                plannings[i] = VersionPlan.ContributionVersion(version);
                 continue;
             }
 
+            bool create = version.Operation is { IsSuccess: true, Value: VersionOperation.Create };
             OpenEhrResult<(CanonicalSnapshot Content, WebTemplate WebTemplate)> decoded =
-                await attempt.DecodeContentAsync(body, creates[i], cancellationToken);
+                await attempt.DecodeContentAsync(body, create, cancellationToken);
             if (!decoded.IsSuccess)
             {
                 return Labelled(i, decoded.Problem);
@@ -248,7 +256,7 @@ public sealed class CommitSdtContributionHandler(
                 return changed;
             }
 
-            plannings[i] = VersionPlan.ContributionVersion(version.PrecedingVersionUid, version.Audit, decoded.Value.Content);
+            plannings[i] = VersionPlan.ContributionVersion(version, decoded.Value.Content);
         }
 
         List<string> errors = [];
@@ -270,4 +278,7 @@ public sealed class CommitSdtContributionHandler(
             _ => problem,
         };
     }
+
+    // A version as the command captured it before its first await: its owned body, or none, and its descriptor.
+    private sealed record OwnedVersion(SdtBody? Data, VersionDescriptor Descriptor);
 }

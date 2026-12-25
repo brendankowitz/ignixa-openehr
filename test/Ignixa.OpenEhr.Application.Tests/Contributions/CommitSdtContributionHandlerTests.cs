@@ -355,6 +355,55 @@ public sealed class CommitSdtContributionHandlerTests
     }
 
     [Fact]
+    public async Task GivenTheCallerRewritingItsVersionsWhileTheFirstAttemptIsAtTheStore_WhenATemplateChangeIsRetried_ThenTheCommittedVersionsAreTheOriginalDescriptors()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+
+        // The modified composition is of the canonical test template, so the simplified-format template stays unreferenced
+        // and replaceable.
+        VersionView other = await App.CreateCompositionAsync(Tenant, ehr.EhrId);
+        var description = new DvText { Value = "Original" };
+        var preceding = new ObjectVersionId { Value = other.Uid.Value };
+        List<SdtContributionVersion> versions =
+        [
+            new(FlatBody(FlatFields("One")), null, ApplicationHarness.ChangeType(Creation) with { Description = description }),
+            new(FlatBody(FlatFields("Two")), preceding, ApplicationHarness.ChangeType(Modification) with { Description = description }),
+        ];
+        var recorded = new RecordingUnitOfWork(App.Store);
+        bool rewritten = false;
+        var racing = new InterleavingUnitOfWork(recorded, async () =>
+        {
+            if (rewritten)
+            {
+                return;
+            }
+
+            // The caller rewrites what its list holds while the first attempt is at the store, which finds the template changed.
+            rewritten = true;
+            description.Value = "Rewritten";
+            preceding.Value = $"{Guid.NewGuid():D}::{ApplicationHarness.SystemIdA}::1";
+            versions[0] = new(FlatBody(FlatFields("Replaced")), null, ApplicationHarness.ChangeType(Creation) with { Description = new DvText { Value = "Replaced" } });
+            (await App.Store.ReplaceAsync(Tenant, Record(SdtTemplateId, Conforming), CancellationToken.None))
+                .ShouldBeOfType<TemplateChangeResult.Replaced>();
+        });
+
+        OpenEhrResult<SdtContributionView> result = await Handler(racing).HandleAsync(
+            new CommitSdtContributionCommand(Tenant, ehr.EhrId, SdtTemplateId, SdtShape.Flat, versions, AuditInput.Empty), CancellationToken.None);
+
+        result.ToString().ShouldStartWith("Success(");
+        recorded.Commits.Count.ShouldBe(TemplateCheckedCommit.MaxAttempts);
+        IReadOnlyList<ContributionVersionRef> committed = result.Value.Contribution.Versions;
+        committed[1].Uid.Value.ShouldBe($"{other.Uid.ObjectIdPart}::{ApplicationHarness.SystemIdA}::2");
+        (await NameOfAsync(ehr, committed[0].Uid)).ShouldBe("One");
+        (await NameOfAsync(ehr, committed[1].Uid)).ShouldBe("Two");
+        foreach (ContributionVersionRef version in committed)
+        {
+            (await App.Store.GetVersionAsync(Tenant, ehr.EhrId, version.Uid, CancellationToken.None)).ShouldNotBeNull()
+                .CommitAudit.Description.ShouldNotBeNull().Value.ShouldBe("Original");
+        }
+    }
+
+    [Fact]
     public async Task GivenTwoPayloads_WhenAPayloadsCanonicalJsonIsExactlyItsShareOfTheOutputBudget_ThenItIsCommitted()
     {
         EhrView ehr = await _fixture.ProvisionAsync(OptXml);

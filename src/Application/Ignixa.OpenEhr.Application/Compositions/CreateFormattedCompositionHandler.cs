@@ -5,6 +5,7 @@
 using Ignixa.OpenEhr.Application.Sdt;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Application.Versioning;
+using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Sdt;
 using Medino;
@@ -42,13 +43,16 @@ public sealed class CreateFormattedCompositionHandler(
     public Task<OpenEhrResult<FormattedCompositionView>> HandleAsync(CreateFormattedCompositionCommand request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+
+        // Captured before the first await: every attempt plans with the audit as the request gave it.
+        VersionDescriptor version = VersionDescriptor.For(VersionOperation.Create, null, request.Audit);
         return _commit.CommitAsync(
             request.TenantId,
             request.EhrId,
             request.Body,
             request.Output,
             create: true,
-            content => VersionPlan.NewComposition(content, request.Audit),
+            content => VersionPlan.NewComposition(content, version),
             cancellationToken);
     }
 }
