@@ -102,7 +102,8 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
     /// The one text selector of ordinary text and of a merged coded text's <c>|other</c>: <paramref name="preset"/> when it
     /// is legal (the list is empty or open, or lists it, and the pattern admits it), else the first listed value the
     /// pattern admits, else <paramref name="synthetic"/> where neither a closed list nor the pattern forbids it; otherwise
-    /// <c>unsatisfiable-constraint</c>. Each listed value is charged before it is compared.
+    /// <c>unsatisfiable-constraint</c>. Each listed value is charged before it is compared, and the comparison by the
+    /// characters it reads (<see cref="ExampleMatch"/>).
     /// </summary>
     private string SelectText<T>(string? preset, IReadOnlyList<T> list, Func<T, string> valueOf, bool open, string? pattern, string synthetic)
     {
@@ -174,12 +175,13 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
             ? SelectText(text.AssumedValue, text.List, item => item, text.ListOpen is true, text.Pattern, SyntheticText)
             : SyntheticText;
 
+    /// <summary>Whether <paramref name="list"/> holds <paramref name="value"/>: each entry charged before it is visited, and its comparison by the characters it reads (<see cref="ExampleMatch"/>).</summary>
     private bool Listed<T>(IReadOnlyList<T> list, Func<T, string> valueOf, string value)
     {
         foreach (T item in list)
         {
             ledger.ChargeWork(1);
-            if (valueOf(item) == value)
+            if (ExampleMatch.Equal(ledger, valueOf(item), value))
             {
                 return true;
             }

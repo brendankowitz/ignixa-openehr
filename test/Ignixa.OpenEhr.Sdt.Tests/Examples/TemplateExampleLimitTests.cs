@@ -159,6 +159,20 @@ public class TemplateExampleLimitTests
     }
 
     [Fact]
+    public void GivenATextDefaultComparedWithLongListedTextsOfItsLength_WhenItsWorkNeedIsMeasured_ThenEveryCharacterComparedIsCharged()
+    {
+        // The default is listed nowhere, so it is compared with every listed text, each as long as it is and differing
+        // only at its end: the work grows with the characters compared, not only with the entries.
+        const int Length = 64 * 1024;
+        int few = Need(UnlistedTextDefault(8, Length), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+        WebTemplate many = UnlistedTextDefault(16, Length);
+        int need = Need(many, nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+
+        (need - few).ShouldBeGreaterThanOrEqualTo(8 * (Length / 1024));
+        ExampleHarness.Generate(many, With(nameof(SdtFormatOptions.MaxWorkUnits), need - 1)).Refusal().Code.ShouldBe("work-limit");
+    }
+
+    [Fact]
     public void GivenOneLargeValue_WhenGeneratedUnderASmallEncodedCap_ThenItIsRefusedBeforeTheEncodedBufferGrowsToTheValue()
     {
         SdtFormatOptions small = With(nameof(SdtFormatOptions.MaxOutputBytes), 4_096);
@@ -328,6 +342,18 @@ public class TemplateExampleLimitTests
         string pattern = first + new string('x', length - first.Length);
         string value = ExampleOpt.Value(rmType, "value", primitive, $"""<item xsi:type="{item}"><pattern>{pattern}</pattern></item>""");
         return ExampleOpt.Template(Entry(Item("at0001", value), Term("at0000", "Entry") + Term("at0001", "Temporal")));
+    }
+
+    /// <summary>
+    /// An entry whose text element lists <paramref name="count"/> texts of <paramref name="length"/> characters that differ
+    /// only in their last eight, and whose default, of the same length, is none of them.
+    /// </summary>
+    private static WebTemplate UnlistedTextDefault(int count, int length)
+    {
+        string stem = new('a', length - 8);
+        string list = string.Concat(Enumerable.Range(0, count).Select(index => "<list>" + stem + index.ToString("D8", System.Globalization.CultureInfo.InvariantCulture) + "</list>"));
+        string value = ExampleOpt.Value("DV_TEXT", "value", "STRING", $"""<item xsi:type="C_STRING">{list}<assumed_value>{stem}99999999</assumed_value></item>""");
+        return ExampleOpt.Template(Entry(Item("at0001", value), Term("at0000", "Entry") + Term("at0001", "Listed")), new WebTemplateOptions { MaxTextCharacters = 10_000_000 });
     }
 
     /// <summary>An entry whose text element's default is <paramref name="length"/> characters long.</summary>
