@@ -18,6 +18,13 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
     private static readonly TemplateRecord Template = new("test", "<test/>", null, null, DateTimeOffset.UnixEpoch);
     private const string ExpirySql = "SELECT LeaseExpiresUtc FROM dbo.TemplateAuthorityLease WHERE LeaseId = 1;";
 
+    [Fact]
+    public void GivenAReleaseFault_WhenClassified_ThenDisposalIsNotRecoverableButContentionIs()
+    {
+        SqlServerOpenEhrStore.IsPendingReleaseFailure(new ObjectDisposedException(nameof(SqlTemplateAuthority))).ShouldBeFalse();
+        SqlServerOpenEhrStore.IsPendingReleaseFailure(new TemplateLifecycleContentionException()).ShouldBeTrue();
+    }
+
     [SqlServerFact]
     public async Task GivenTheSessionStillHoldsItsLock_WhenTheDatabaseGenerationChanges_ThenTheTransactionCannotProvision()
     {

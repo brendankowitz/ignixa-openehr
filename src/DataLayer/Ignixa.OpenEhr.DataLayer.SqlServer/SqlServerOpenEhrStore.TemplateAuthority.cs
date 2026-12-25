@@ -96,7 +96,7 @@ public sealed partial class SqlServerOpenEhrStore
             {
                 await ReleaseKnownEndedAsync(pending.Tenant, pending.Owner, cancellationToken);
             }
-            catch (Exception exception) when (SqlTemplateAuthority.IsOperationFailure(exception))
+            catch (Exception exception) when (IsPendingReleaseFailure(exception))
             {
                 // ReleaseKnownEndedAsync already reported the fault and requeued it if still authoritative.
             }
@@ -107,6 +107,9 @@ public sealed partial class SqlServerOpenEhrStore
         _authority is { } authority
         && owner.StartsWith(authority.PendingOwnerPrefix, StringComparison.Ordinal)
         && Guid.TryParseExact(owner.AsSpan(authority.PendingOwnerPrefix.Length), "D", out _);
+
+    internal static bool IsPendingReleaseFailure(Exception exception) =>
+        exception is not ObjectDisposedException && SqlTemplateAuthority.IsOperationFailure(exception);
 
     private async Task ReleaseKnownEndedAsync(
         TenantId tenantId, string owner, CancellationToken cancellationToken)
@@ -124,7 +127,7 @@ public sealed partial class SqlServerOpenEhrStore
                 },
                 cancellationToken);
         }
-        catch (Exception exception) when (_authority!.PreviouslyHeld && SqlTemplateAuthority.IsOperationFailure(exception))
+        catch (Exception exception) when (_authority!.PreviouslyHeld && IsPendingReleaseFailure(exception))
         {
             if (_authority.IsHeld)
             {

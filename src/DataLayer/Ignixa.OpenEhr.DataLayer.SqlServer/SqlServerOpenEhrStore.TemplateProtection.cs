@@ -52,7 +52,7 @@ public sealed partial class SqlServerOpenEhrStore
                 await ReleaseKnownEndedAsync(tenantId, owner, cancellationToken);
             }
             catch (Exception exception) when (canRecover && !cancellationToken.IsCancellationRequested
-                && SqlTemplateAuthority.IsOperationFailure(exception))
+                && IsPendingReleaseFailure(exception))
             {
                 // ReleaseKnownEndedAsync already reported the fault. The active host retries this exact owner;
                 // if authority was lost, its successor reconciles the reservation before serving.
