@@ -768,11 +768,13 @@ staging, context and materialization share one ledger). Repeats are charged befo
 before they are scanned and values before they are built, so a minimum of a million repeats is refused at the node cap
 without allocating per repeat. An occurrence's plan is charged by its number of children before its arrays are
 allocated, and finding a default in a code list charges each entry it compares. The encoded values are written (a
-string in 256-character segments) into a buffer that never grows past the encoded cap plus 8 KiB, more than one write
-asks for: the JSON writer reserves up to 18 bytes a character of an escaped segment (3 bytes for each character of a
-`\uXXXX` escape), 4,608 bytes, or its own 4 KiB growth. The cap itself is exact, checked after each segment, escaped
-text included, so one large value is refused before the buffer grows to its size. The template parser reads at most 64
-nested constraint objects, so the depth cap admits the deepest template it reads.
+string in 256-character segments) into a buffer whose hard allocation bound is the encoded cap plus 8 KiB: a request
+for room past it is refused `output-limit` before anything is allocated. Separately, the JSON writer's largest single
+request is 4,608 bytes (a 256-character segment, up to 6 escaped characters each for a `\uXXXX` escape, 3 bytes
+reserved for each), so every request is granted while the bytes written are at or below the cap. The cap itself is
+exact, checked after each segment, escaped text included, so one large value is refused before the buffer grows to its
+size. The template parser reads at most 64 nested constraint objects, so the depth cap admits the deepest template it
+reads.
 
 | Cap (`TemplateExampleGenerator`) | Value | Code |
 |---|---|---|
