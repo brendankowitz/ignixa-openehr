@@ -178,7 +178,34 @@ public class WebTemplateGeneratorBudgetTests
         AssertWorkBoundary(longKeys, need);
     }
 
+    [Fact]
+    public void GivenADurationPatternOfManyKiB_WhenGenerated_ThenNormalizingItIsChargedOneUnitPerKiB()
+    {
+        const int kib = 8;
+        var shortPattern = DurationPattern("PYMWDTHMS");
+        var longPattern = DurationPattern("PT" + new string('s', (kib * 1024) - 2));
+
+        var need = Work(longPattern);
+
+        // The pattern is upper-cased and split into its date and time designators, then scanned once per field.
+        (need - Work(shortPattern)).ShouldBe(kib);
+        AssertWorkBoundary(longPattern, need);
+    }
+
     private static WebTemplateUsage Usage(string file) => WebTemplateTrees.Generate(file).Usage;
+
+    /// <summary>The inline cluster with one element whose duration value has the pattern <paramref name="pattern"/>.</summary>
+    private static OperationalTemplate DurationPattern(string pattern) =>
+        OptFixtures.Parse(OptXml.Template(
+            OptXml.Complex(
+                "ELEMENT",
+                "at0001",
+                OptXml.Single("value", OptXml.Complex(
+                    "DV_DURATION",
+                    string.Empty,
+                    OptXml.Single("value", $"""<children xsi:type="C_PRIMITIVE_OBJECT"><rm_type_name>DURATION</rm_type_name>{OptXml.Occurrences(1, 1)}<node_id /><item xsi:type="C_DURATION"><pattern>{pattern}</pattern></item></children>""", 1, 1),
+                    lower: 1))),
+            OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Duration")));
 
     /// <summary>The inline cluster with one element, whose code and the unmatched code <paramref name="unmatched"/> are bound in <paramref name="terminology"/>.</summary>
     private static OperationalTemplate Bound(string terminology, string unmatched) =>

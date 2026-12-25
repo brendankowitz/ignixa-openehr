@@ -368,6 +368,8 @@ internal static class WebTemplateInputBuilder
             value.Unrepresented("value");
         }
 
+        // Normalizing the pattern copies and scans it a fixed number of times: one unit per whole KiB beyond the duration's own.
+        context.ChargeWork((duration?.Pattern?.Length ?? 0) / 1024, path);
         var (dateSide, timeSide) = DurationSides(duration?.Pattern);
         var nonNegative = WebTemplateIntervals.Validation(new WebTemplateInterval(WebTemplateScalar.FromInteger(0), true, null, false));
         return
