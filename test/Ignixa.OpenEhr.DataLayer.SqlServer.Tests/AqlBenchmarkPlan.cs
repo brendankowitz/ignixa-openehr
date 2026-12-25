@@ -24,6 +24,9 @@ internal static class AqlBenchmarkPlan
 {
     private const string ShowplanColumn = "Microsoft SQL Server 2005 XML Showplan";
     private const string NodeTable = "[Node]";
+    private const int DatabaseInTransition = 952;
+    internal const int MaxLastPlanAttempts = 5;
+    private static readonly TimeSpan LastPlanRetryDelay = TimeSpan.FromSeconds(1);
     private static readonly XNamespace Plan = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
 
     public static async Task<string> VerifyIndexedAsync(string database, CompiledAqlQuery compiled, int execution)
@@ -37,12 +40,35 @@ internal static class AqlBenchmarkPlan
             CROSS APPLY sys.dm_exec_query_plan_stats(s.plan_handle) p
             WHERE p.dbid = DB_ID() AND RIGHT(t.text, LEN(@sql)) = @sql;
             """;
-        var last = (await TestSql.QueryAsync(database, Sql,
+        // Only this read-only lookup is retried: the sampled executions and the assertions below must never be.
+        (var rows, int retries) = await RetryDatabaseTransitionAsync(() => TestSql.QueryAsync(database, Sql,
             r => (Executions: r.GetInt64(0), Reads: r.GetInt64(1), Spills: r.GetInt64(2), Xml: r.GetString(3)),
-            ("@sql", compiled.Sql))).Single();
+            ("@sql", compiled.Sql)), LastPlanRetryDelay);
+        var last = rows.Single();
         last.Executions.ShouldBe((long)execution);
         string proof = IndexedProof(XDocument.Parse(last.Xml));
-        return FormattableString.Invariant($"  execution={execution} logical reads={last.Reads} spilled pages={last.Spills} {proof}");
+        string transition = retries == 0 ? string.Empty : FormattableString.Invariant($" (last-plan read retried {retries}x after SQL error {DatabaseInTransition})");
+        return FormattableString.Invariant($"  execution={execution} logical reads={last.Reads} spilled pages={last.Spills} {proof}{transition}");
+    }
+
+    /// <summary>
+    /// Runs an idempotent read, retrying only SQL error 952 (database in transition) up to <see cref="MaxLastPlanAttempts"/>
+    /// attempts in all, <paramref name="delay"/> apart. The final 952 and every other failure surface unchanged.
+    /// </summary>
+    /// <returns>The value and how many 952 errors preceded it.</returns>
+    internal static async Task<(T Value, int Retries)> RetryDatabaseTransitionAsync<T>(Func<Task<T>> read, TimeSpan delay)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return (await read(), attempt - 1);
+            }
+            catch (SqlException error) when (error.Number == DatabaseInTransition && attempt < MaxLastPlanAttempts)
+            {
+                await Task.Delay(delay);
+            }
+        }
     }
 
     private static string IndexedProof(XDocument document)

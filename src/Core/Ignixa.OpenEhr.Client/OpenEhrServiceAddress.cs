@@ -13,10 +13,11 @@ namespace Ignixa.OpenEhr.Client;
 /// </summary>
 public sealed class OpenEhrServiceAddress
 {
-    private OpenEhrServiceAddress(Uri baseUri, Uri? templateAdminBaseUri)
+    private OpenEhrServiceAddress(Uri baseUri, Uri? templateAdminBaseUri, Uri? adminEhrBaseUri)
     {
         BaseUri = baseUri;
         TemplateAdminBaseUri = templateAdminBaseUri;
+        AdminEhrBaseUri = adminEhrBaseUri;
     }
 
     /// <summary>The API base, always absolute and ending in <c>/openehr/v1/</c>.</summary>
@@ -28,6 +29,12 @@ public sealed class OpenEhrServiceAddress
     /// tenant-qualified only.
     /// </summary>
     internal Uri? TemplateAdminBaseUri { get; }
+
+    /// <summary>
+    /// <c>{serverRoot}/tenant/{tenantId}/admin/ehr/</c>, the tenant-admin physical delete routes, beside <see cref="BaseUri"/>;
+    /// null for <see cref="SingleTenant"/> for the same reason as <see cref="TemplateAdminBaseUri"/>.
+    /// </summary>
+    internal Uri? AdminEhrBaseUri { get; }
 
     /// <exception cref="ArgumentException">
     /// <paramref name="serverRoot"/> is not an absolute http(s) URI free of user information, query and fragment, or its path has a
@@ -46,7 +53,7 @@ public sealed class OpenEhrServiceAddress
                 nameof(serverRoot));
         }
 
-        return new(address, templateAdminBaseUri: null);
+        return new(address, templateAdminBaseUri: null, adminEhrBaseUri: null);
     }
 
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="tenantId"/> is not positive.</exception>
@@ -55,7 +62,10 @@ public sealed class OpenEhrServiceAddress
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(tenantId);
         string tenant = string.Create(CultureInfo.InvariantCulture, $"tenant/{tenantId}/");
-        return new(Combine(serverRoot, tenant + "openehr/v1/"), Combine(serverRoot, tenant + "admin/definition/template/adl1.4/"));
+        return new(
+            Combine(serverRoot, tenant + "openehr/v1/"),
+            Combine(serverRoot, tenant + "admin/definition/template/adl1.4/"),
+            Combine(serverRoot, tenant + "admin/ehr/"));
     }
 
     private static Uri Combine(Uri serverRoot, string apiPath)

@@ -59,7 +59,8 @@ Deferred beyond v0.1: FLAT and STRUCTURED formats, web templates and the demogra
 
 The [`Ignixa.OpenEhr.Client`](/ignixa-openehr/core-sdk/client/) library implements the client side of the openEHR REST
 endpoints above: system options, templates (and the tenant-admin template replace and delete), EHR, EHR_STATUS,
-compositions, contributions, item tags, ad-hoc AQL and stored queries. It sends and reads canonical JSON, or canonical
+compositions, the EHR directory, contributions, item tags, ad-hoc AQL and stored queries, and the tenant-admin physical
+delete of an EHR or a composition. It sends and reads canonical JSON, or canonical
 XML on request.
 
 The FHIR Connect operations and the FHIR sync job's admin route are not part of the openEHR REST API and are mapped
