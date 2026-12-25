@@ -65,7 +65,7 @@ internal sealed record FhirPathOutcome(int? Start, string? Error, IReadOnlyList<
     {
         if (start is not { } offset)
         {
-            var (steps, refusal, _) = PublishedFhirPathParser.ParseForResolve(text, atResourceRoot: true);
+            var (steps, refusal) = PublishedFhirPathParser.ParseForResolve(text);
             return new(null, refusal, Describe(steps), null);
         }
 
