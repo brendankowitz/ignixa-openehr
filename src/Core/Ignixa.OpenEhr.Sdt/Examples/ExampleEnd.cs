@@ -15,9 +15,6 @@ namespace Ignixa.OpenEhr.Sdt.Examples;
 /// </summary>
 internal sealed record ExampleEnd
 {
-    /// <summary>Beyond this a decimal anchor and one grid step past it could overflow decimal; such an end has no anchor.</summary>
-    private const double AnchorLimit = 7.9e27;
-
     private readonly double? _real;
 
     private ExampleEnd(decimal? anchor, double? real, bool included)
@@ -34,7 +31,7 @@ internal sealed record ExampleEnd
     /// <summary>
     /// Gets where a grid search starts from this end: a whole end itself; for a real end, the shortest decimal that reads
     /// back as its double, else the nearest decimal (an end finer than decimal's 28 places), else <see langword="null"/>
-    /// (an end beyond decimal's range, from which no grid point is searched).
+    /// (an end beyond decimal's range).
     /// </summary>
     public decimal? Anchor { get; }
 
@@ -51,23 +48,33 @@ internal sealed record ExampleEnd
     public static ExampleEnd? Real(double value, bool included) =>
         double.IsNaN(value) ? null : new ExampleEnd(AnchorOf(value), value, included);
 
-    /// <summary>
-    /// The decimal a grid search starts from when it searches past this real end's double, toward the inside
-    /// (<paramref name="upward"/> for a lower end): the anchor of the next double, or <see langword="null"/> for a whole
-    /// end or a next double with no anchor. A grid point at or past it is not stored as the end itself.
-    /// </summary>
-    public decimal? NextAnchor(bool upward) =>
-        _real is { } real ? AnchorOf(upward ? Math.BitIncrement(real) : Math.BitDecrement(real)) : null;
+    /// <summary>The first double on the inner side of a real end, including the end itself only when permitted.</summary>
+    public double? FirstReal(bool upward)
+    {
+        if (Included || _real is not { } real)
+        {
+            return _real;
+        }
+
+        return upward ? Math.BitIncrement(real) : Math.BitDecrement(real);
+    }
 
     /// <summary>Whether <paramref name="value"/> lies on this end's inner side, as a <paramref name="lower"/> end or an upper one.</summary>
     public bool Admits(decimal value, bool lower)
     {
         int order = _real is { } real ? ExampleBounds.Stored(value).CompareTo(real) : value.CompareTo(Anchor.GetValueOrDefault());
-        return order == 0 ? Included : (order > 0) == lower;
+        return AdmitsOrder(order, lower);
     }
 
-    private static decimal? AnchorOf(double value) =>
-        double.IsFinite(value) && Math.Abs(value) < AnchorLimit
+    /// <summary>Checks a stored real directly, including when it has no decimal form.</summary>
+    public bool AdmitsReal(double value, bool lower) =>
+        AdmitsOrder(value.CompareTo(_real ?? ExampleBounds.Stored(Anchor.GetValueOrDefault())), lower);
+
+    private bool AdmitsOrder(int order, bool lower) => order == 0 ? Included : (order > 0) == lower;
+
+    /// <summary>Let the decimal parser decide whether the round-trip spelling fits, without reserving space for a step.</summary>
+    public static decimal? AnchorOf(double value) =>
+        double.IsFinite(value)
             && decimal.TryParse(value.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out decimal anchor)
                 ? anchor
                 : null;

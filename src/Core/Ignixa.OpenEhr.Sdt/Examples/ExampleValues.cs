@@ -251,7 +251,7 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
     }
 
     /// <summary>The assumed quantity's magnitude and written precision when it is legal for <paramref name="row"/>, else <see langword="null"/>.</summary>
-    private static (decimal Magnitude, int? Places)? Assumed(QuantityValue assumed, CQuantityItem row)
+    private static (double Magnitude, int? Places)? Assumed(QuantityValue assumed, CQuantityItem row)
     {
         if (assumed.Units != row.Units || ExampleBounds.Exact(assumed.Magnitude) is not { } magnitude
             || ExampleBounds.Of(row.Magnitude) is not { } bounds || !bounds.Contains(magnitude))
@@ -260,14 +260,14 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         }
 
         int? places = ExampleNumbers.PrecisionOf(magnitude, assumed.Precision, row.Precision);
-        return places is null && (assumed.Precision is not null || row.Precision is not null) ? null : (magnitude, places);
+        return places is null && (assumed.Precision is not null || row.Precision is not null) ? null : (assumed.Magnitude, places);
     }
 
-    private List<ExampleLeaf> QuantityLeaves(CQuantityItem row, decimal magnitude, int? places)
+    private List<ExampleLeaf> QuantityLeaves(CQuantityItem row, double magnitude, int? places)
     {
         List<ExampleLeaf> leaves =
         [
-            new ExampleLeaf(null, "magnitude", SdtValueToken.Number(ExampleBounds.Stored(magnitude))),
+            new ExampleLeaf(null, "magnitude", SdtValueToken.Number(magnitude)),
             new ExampleLeaf(null, "unit", String(row.Units)),
         ];
         if (places is { } written)
@@ -334,26 +334,26 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         string kind = node.ProportionTypes.Count > 0 ? node.ProportionTypes[0] : ProportionKinds[0];
         int type = Array.IndexOf(ProportionKinds, kind);
         bool whole = type >= 3;
-        decimal denominator = kind switch
+        double denominator = kind switch
         {
-            "unitary" => 1m,
-            "percent" => 100m,
+            "unitary" => 1d,
+            "percent" => 100d,
             _ => Nonzero(ExampleBounds.Of(Input(node, "denominator")?.Validation?.Range), whole),
         };
-        decimal numerator = ExampleBounds.Of(Input(node, "numerator")?.Validation?.Range) is { } bounds
-            && (whole ? ExampleNumbers.NearestWhole(bounds) : ExampleNumbers.Nearest(bounds)) is { } nearest
+        double numerator = ExampleBounds.Of(Input(node, "numerator")?.Validation?.Range) is { } bounds
+            && ExampleNumbers.Nearest(bounds, whole) is { } nearest
                 ? nearest
                 : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
         return
         [
-            new ExampleLeaf(null, "numerator", SdtValueToken.Number(ExampleBounds.Stored(numerator))),
-            new ExampleLeaf(null, "denominator", SdtValueToken.Number(ExampleBounds.Stored(denominator))),
+            new ExampleLeaf(null, "numerator", SdtValueToken.Number(numerator)),
+            new ExampleLeaf(null, "denominator", SdtValueToken.Number(denominator)),
             new ExampleLeaf(null, "type", SdtValueToken.Integral(type < 0 ? 0 : type)),
         ];
     }
 
     /// <summary>The value nearest to zero in <paramref name="bounds"/> that is not zero, as a denominator must be.</summary>
-    private static decimal Nonzero(ExampleBounds? bounds, bool whole)
+    private static double Nonzero(ExampleBounds? bounds, bool whole)
     {
         if (bounds is null)
         {
@@ -361,11 +361,11 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         }
 
         ExampleBounds positive = bounds.Lower is { Sign: > 0 } ? bounds : bounds with { Lower = ExampleEnd.ExcludedZero };
-        decimal? chosen = whole ? ExampleNumbers.NearestWhole(positive) : ExampleNumbers.Nearest(positive);
+        double? chosen = ExampleNumbers.Nearest(positive, whole);
         if (chosen is null && (bounds.Upper is not { } upper || upper.Sign < 0 || (upper.Sign == 0 && !upper.Included)))
         {
             ExampleBounds negative = bounds with { Upper = ExampleEnd.ExcludedZero };
-            chosen = whole ? ExampleNumbers.NearestWhole(negative) : ExampleNumbers.Nearest(negative);
+            chosen = ExampleNumbers.Nearest(negative, whole);
         }
 
         return chosen ?? throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);

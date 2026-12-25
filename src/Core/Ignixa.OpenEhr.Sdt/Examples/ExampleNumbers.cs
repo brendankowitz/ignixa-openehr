@@ -15,7 +15,7 @@ namespace Ignixa.OpenEhr.Sdt.Examples;
 /// found by directed rounding at the grid's places, never by scaling a bound, so no bound overflows. Decimal only finds
 /// candidates: membership is decided by <see cref="ExampleBounds.Contains"/>, against a real end's own double, so a
 /// grid point that rounds back onto an excluded end is replaced by the first grid point at or past the next double, and
-/// an end with no decimal form (<c>-1e-30</c>, <c>1e300</c>) still bounds a range that admits zero.
+/// a whole double beyond decimal's range lies on every grid.
 /// </summary>
 internal static class ExampleNumbers
 {
@@ -29,11 +29,10 @@ internal static class ExampleNumbers
     private const int FinestPlaces = 6;
 
     /// <summary>
-    /// Returns the real nearest to zero within <paramref name="bounds"/> on the grid of <see cref="FinestPlaces"/> decimal
-    /// places, which holds every coarser grid's points, or <see langword="null"/> when the range holds no grid point
-    /// whose double lies within it.
+    /// Returns the real nearest to zero within <paramref name="bounds"/> at <see cref="FinestPlaces"/> decimal
+    /// places (zero places for a fraction term), or <see langword="null"/> when no grid point is admitted.
     /// </summary>
-    public static decimal? Nearest(ExampleBounds bounds) => OnGrid(bounds, FinestPlaces);
+    public static double? Nearest(ExampleBounds bounds, bool whole = false) => OnGrid(bounds, whole ? 0 : FinestPlaces);
 
     /// <summary>
     /// Solves a quantity row's magnitude and precision together: the value nearest to zero within
@@ -42,7 +41,7 @@ internal static class ExampleNumbers
     /// An unconstrained precision is not written (<see langword="null"/> places). <see langword="null"/> when no admitted
     /// precision has a grid point in the range.
     /// </summary>
-    public static (decimal Value, int? Places)? Nearest(ExampleBounds bounds, Interval<int>? precision)
+    public static (double Value, int? Places)? Nearest(ExampleBounds bounds, Interval<int>? precision)
     {
         if (precision is null)
         {
@@ -50,16 +49,16 @@ internal static class ExampleNumbers
         }
 
         ExampleBounds allowed = ExampleBounds.Of(precision);
-        (decimal Value, int? Places)? best = null;
+        (double Value, int? Places)? best = null;
         for (int places = 0; places <= MaxPlaces; places++)
         {
-            if (allowed.Contains(places) && OnGrid(bounds, places) is { } value && (best is null || Nearer(value, best.Value.Value)))
+            if (allowed.Contains(places) && OnGrid(bounds, places) is { } value && (best is null || Math.Abs(value) < Math.Abs(best.Value.Value)))
             {
                 best = (value, places);
             }
         }
 
-        if (allowed.Contains(-1) && Nearest(bounds) is { } unlimited && (best is null || Nearer(unlimited, best.Value.Value)))
+        if (allowed.Contains(-1) && Nearest(bounds) is { } unlimited && (best is null || Math.Abs(unlimited) < Math.Abs(best.Value.Value)))
         {
             best = (unlimited, -1);
         }
@@ -97,46 +96,48 @@ internal static class ExampleNumbers
     }
 
     /// <summary>Returns the whole number nearest to zero within <paramref name="bounds"/>, or <see langword="null"/> when there is none.</summary>
-    public static long? NearestWhole(ExampleBounds bounds) => OnGrid(bounds, 0) is { } value && value is >= long.MinValue and <= long.MaxValue ? (long)value : null;
+    public static long? NearestWhole(ExampleBounds bounds) =>
+        DecimalOnGrid(bounds, 0) is { } value && value is >= long.MinValue and <= long.MaxValue ? (long)value : null;
 
     /// <summary>Whether <paramref name="value"/> has at most <paramref name="places"/> decimal places (any, for <c>-1</c>).</summary>
     private static bool OnGridAt(decimal value, int places) =>
         places < 0 || (places <= MaxPlaces && Math.Round(value, places, MidpointRounding.ToZero) == value);
 
-    /// <summary>Whether the double stored for <paramref name="value"/> is nearer to zero than that of <paramref name="than"/>; a tie keeps the earlier, fewer places.</summary>
-    private static bool Nearer(decimal value, decimal than) => Math.Abs(ExampleBounds.Stored(value)) < Math.Abs(ExampleBounds.Stored(than));
+    private static double? OnGrid(ExampleBounds bounds, int places)
+    {
+        if (DecimalOnGrid(bounds, places) is { } point)
+        {
+            return ExampleBounds.Stored(point);
+        }
 
-    /// <summary>
-    /// The grid point nearest to zero within <paramref name="bounds"/> at <paramref name="places"/>, judged by
-    /// <see cref="ExampleBounds.Contains"/> (a real end against the stored double). The candidates, in order from the end
-    /// nearest zero inward: the first grid point at or past the end's decimal anchor; the next (the end was excluded and on
-    /// the grid, or its anchor is a nearest decimal just short of it); and, past a real end, the first grid point at or
-    /// past the next double, for a grid point that is stored as the end itself. Membership never uses the anchor.
-    /// </summary>
-    private static decimal? OnGrid(ExampleBounds bounds, int places)
+        // A decimal step can round back onto an excluded end, or the end can be outside decimal altogether.
+        (ExampleEnd? end, bool upward) = bounds.SearchStart;
+        if (end?.FirstReal(upward) is not { } first)
+        {
+            return null;
+        }
+
+        // Beyond decimal's range every finite double is integral, so it lies on every supported grid.
+        if (double.IsInteger(first))
+        {
+            return bounds.ContainsReal(first) ? first : null;
+        }
+
+        return ExampleEnd.AnchorOf(first) is { } anchor && Toward(anchor, places, upward) is var next && bounds.Contains(next)
+            ? ExampleBounds.Stored(next)
+            : null;
+    }
+
+    /// <summary>Try the nearest decimal grid point and one step inward. Counts stay exact even beyond double's integer precision.</summary>
+    private static decimal? DecimalOnGrid(ExampleBounds bounds, int places)
     {
         if (bounds.Contains(0m))
         {
             return 0m;
         }
 
-        bool upward;
-        ExampleEnd end;
-        if (bounds.Lower is { Sign: >= 0 } lower)
-        {
-            (upward, end) = (true, lower);
-        }
-        else if (bounds.Upper is { } upper)
-        {
-            (upward, end) = (false, upper);
-        }
-        else
-        {
-            return null;
-        }
-
-        // An end beyond decimal's range has no grid point to search from.
-        if (end.Anchor is not { } anchor)
+        (ExampleEnd? end, bool upward) = bounds.SearchStart;
+        if (end?.Anchor is not { } anchor)
         {
             return null;
         }
@@ -147,13 +148,14 @@ internal static class ExampleNumbers
             return first;
         }
 
-        decimal second = first + (upward ? Step(places) : -Step(places));
-        if (bounds.Contains(second))
+        // A step is at most one, and decimal has no fractional places left at either limit.
+        if (upward ? first == decimal.MaxValue : first == decimal.MinValue)
         {
-            return second;
+            return null;
         }
 
-        return end.NextAnchor(upward) is { } next && Toward(next, places, upward) is var third && bounds.Contains(third) ? third : null;
+        decimal second = first + (upward ? Step(places) : -Step(places));
+        return bounds.Contains(second) ? second : null;
     }
 
     /// <summary>Rounds <paramref name="value"/> to <paramref name="places"/> away from the end it starts at: up, or down.</summary>

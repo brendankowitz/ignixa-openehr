@@ -741,10 +741,10 @@ work and text before the value is built:
   candidate, so an end with no decimal form (finer than decimal's 28 places, such as `-1e-30`, or beyond its range,
   such as `1e300`) still bounds a range, and `[-1e-30..1]` or `[-1e300..1e300]` is `0`. A grid point that rounds back
   onto an excluded end (one step of `1e-15` above an exclusive `1e12`) is replaced by the first grid point at or past
-  the next double (`1000000000000.0001`), and a range with no double inside at that grid has no value there; a range
-  whose nearest end is beyond decimal's range and which does not admit zero has none either. The written number reads
-  back as the same double. Counts are
-  whole numbers; a proportion's denominator is never zero.
+  the next double (`1000000000000.0001`). Beyond decimal's range every finite double is a whole number on every grid:
+  the nearest end itself, or the next double inward for an exclusive end, is taken only if both bounds admit it.
+  A range with no finite double inside at that grid has no value there. The written number reads back as the same
+  double. Counts are whole numbers; a proportion's denominator is never zero.
 * **Dates and times** (`ExampleTemporals`): `SdtFormatOptions.Clock` in UTC, written to the components the pattern
   allows (required and optional ones; forbidden ones and everything finer left out; no fractional seconds), with `Z`
   where a zone is mandatory or a date time has a time, and moved into the range when the clock lies outside it, an

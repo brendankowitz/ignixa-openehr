@@ -162,6 +162,37 @@ public class TemplateExampleValueTests
         TemplateValid(result, item);
     }
 
+    [Theory]
+    [InlineData("1.0E28", true, "2.0E28", 1e28)]
+    [InlineData("7.922816251426433E28", false, "7.922816251426434E28", 7.922816251426434e28)]
+    [InlineData("7.922816251426434E28", false, "8.0E28", 7.922816251426436e28)]
+    [InlineData("1.0E30", true, "2.0E30", 1e30)]
+    [InlineData("-2.0E30", true, "-1.0E30", -1e30)]
+    public void GivenAMagnitudeNearOrBeyondTheDecimalLimit_WhenGenerated_ThenTheNearestAdmittedDoubleIsTaken(
+        string lower, bool lowerIncluded, string upper, double expected)
+    {
+        string item = Item("at0001", Quantity(Row("mm", Range("magnitude", lower, lowerIncluded, upper, true), Range("precision", "0", true, "15", true))));
+
+        SdtReadResult result = Generate(item);
+
+        DvQuantity quantity = QuantityOf(result);
+        (quantity.Magnitude, quantity.Precision).ShouldBe((expected, (int?)0));
+        TemplateValid(result, item);
+    }
+
+    [Fact]
+    public void GivenAdjacentExcludedDoublesBeyondDecimal_WhenGenerated_ThenTheNextQuantityRowIsTaken()
+    {
+        string empty = Row("kg", Range("magnitude", "1.0E30", false, "1.0000000000000002E30", false));
+        string item = Item("at0001", Quantity(empty, Row("g", Range("magnitude", "1.0E30", false, "2.0E30", true))));
+
+        SdtReadResult result = Generate(item);
+
+        DvQuantity quantity = QuantityOf(result);
+        (quantity.Magnitude, quantity.Units).ShouldBe((1.0000000000000002e30, "g"));
+        TemplateValid(result, item);
+    }
+
     [Fact]
     public void GivenALargeExclusiveLowerEndAtTheFinestPrecision_WhenGenerated_ThenTheMagnitudeIsTheNextDoubleNotTheEndItRoundsBackOnto()
     {

@@ -18,12 +18,19 @@ internal sealed record ExampleBounds(ExampleEnd? Lower, ExampleEnd? Upper)
     /// <summary>Gets the range with no bounds.</summary>
     public static ExampleBounds Unbounded { get; } = new(null, null);
 
+    /// <summary>Gets the end nearest zero and direction into the range when zero is not admitted.</summary>
+    public (ExampleEnd? End, bool Upward) SearchStart => Lower is { Sign: >= 0 } ? (Lower, true) : (Upper, false);
+
     /// <summary>
     /// Returns whether <paramref name="value"/> lies within the range: against a real end, the double stored for it, so a
     /// value inside the range may still round onto an excluded end, or past an end with more than fifteen digits.
     /// </summary>
     public bool Contains(decimal value) =>
         (Lower is null || Lower.Admits(value, lower: true)) && (Upper is null || Upper.Admits(value, lower: false));
+
+    /// <summary>Whether a stored real is finite and within both ends.</summary>
+    public bool ContainsReal(double value) =>
+        double.IsFinite(value) && (Lower is null || Lower.AdmitsReal(value, lower: true)) && (Upper is null || Upper.AdmitsReal(value, lower: false));
 
     /// <summary>The double nearest <paramref name="value"/>, the one an RM real stores and its JSON reads back.</summary>
     public static double Stored(decimal value) =>
@@ -39,11 +46,7 @@ internal sealed record ExampleBounds(ExampleEnd? Lower, ExampleEnd? Upper)
 
     /// <summary>The shortest decimal form that reads back as <paramref name="value"/>, or <see langword="null"/> when it has none.</summary>
     public static decimal? Exact(double value) =>
-        double.IsFinite(value)
-            && decimal.TryParse(value.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out decimal exact)
-            && Stored(exact) == value
-                ? exact
-                : null;
+        ExampleEnd.AnchorOf(value) is { } exact && Stored(exact) == value ? exact : null;
 
     /// <summary>The bounds of an integer interval.</summary>
     public static ExampleBounds Of(Interval<int>? range) =>
