@@ -18,8 +18,10 @@ namespace Ignixa.OpenEhr.Application.Tests.Sdt.Acceptance;
 /// <remarks>
 /// The five <c>sdt-*</c> rules are the Sdt README's documented divergences, restated from the Sdt oracle tests
 /// (<c>test/Ignixa.OpenEhr.Sdt.Tests/Oracle/composition-differences.json</c> and <c>CompositionOraclePredicates.cs</c>),
-/// which this project cannot reference, with the same scopes and pinned counts: committing through the server must add no
-/// difference to what the format read gives. One narrowing is forced by the Application boundary: a create reports its
+/// which this project cannot reference, with the same scopes: committing through the server must add no difference to
+/// what the format read gives. The pinned counts are not the Core ones: they cover the server-admitted subset of the
+/// oracle cases, so they differ from the Core Sdt oracle counts (<c>sdt-rm-version</c> is 98 and 10 for stacks A and C
+/// here, against 103 and 24 in Core). One narrowing is forced by the Application boundary: a create reports its
 /// warnings counted by code, without paths, so where the source predicate requires a warning at the differing node
 /// (<c>defaulted-time</c>, <c>assumed-terminology</c>) this one requires that code among the create's warnings.
 /// <c>server-uid</c> is the server's: the root uid is the version uid the create assigned, where EHRbase's capture holds
