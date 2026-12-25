@@ -186,6 +186,20 @@ public class TemplateExampleLimitTests
     }
 
     [Fact]
+    public void GivenAnAssumedQuantityComparedWithLongUnitsOfItsLength_WhenItsWorkNeedIsMeasured_ThenEveryCharacterComparedIsCharged()
+    {
+        // The assumed units are no row's, so they are compared with every row's units, each as long and differing only at
+        // its end: the work grows with the characters compared, not only with the rows.
+        const int Length = 64 * 1024;
+        int few = Need(UnlistedQuantityUnits(8, Length), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+        WebTemplate many = UnlistedQuantityUnits(16, Length);
+        int need = Need(many, nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+
+        (need - few).ShouldBeGreaterThanOrEqualTo(8 * (Length / 1024));
+        ExampleHarness.Generate(many, With(nameof(SdtFormatOptions.MaxWorkUnits), need - 1)).Refusal().Code.ShouldBe("work-limit");
+    }
+
+    [Fact]
     public void GivenOneLargeValue_WhenGeneratedUnderASmallEncodedCap_ThenItIsRefusedBeforeTheEncodedBufferGrowsToTheValue()
     {
         SdtFormatOptions small = With(nameof(SdtFormatOptions.MaxOutputBytes), 4_096);
@@ -355,6 +369,15 @@ public class TemplateExampleLimitTests
         string pattern = first + new string('x', length - first.Length);
         string value = ExampleOpt.Value(rmType, "value", primitive, $"""<item xsi:type="{item}"><pattern>{pattern}</pattern></item>""");
         return ExampleOpt.Template(Entry(Item("at0001", value), Term("at0000", "Entry") + Term("at0001", "Temporal")));
+    }
+
+    /// <summary>An entry whose quantity has <paramref name="count"/> unit rows of <paramref name="length"/>-character units that differ only in their last eight, and an assumed value in units of the same length that no row has.</summary>
+    private static WebTemplate UnlistedQuantityUnits(int count, int length)
+    {
+        string stem = new('u', length - 8);
+        string[] rows = [.. Enumerable.Range(0, count).Select(index => Row(stem + index.ToString("D8", System.Globalization.CultureInfo.InvariantCulture), Range("magnitude", "0.0", true, "10.0", true)))];
+        string quantity = QuantityWithDefault($"<magnitude>1.0</magnitude><units>{stem}99999999</units>", rows);
+        return ExampleOpt.Template(Entry(Item("at0001", quantity), Term("at0000", "Entry") + Term("at0001", "Quantity")), new WebTemplateOptions { MaxTextCharacters = 10_000_000 });
     }
 
     /// <summary>An entry whose local coded text lists <paramref name="count"/> labelled codes of <paramref name="length"/> characters that differ only in their last eight; its default is the last.</summary>

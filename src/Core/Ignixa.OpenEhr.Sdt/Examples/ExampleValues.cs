@@ -241,10 +241,13 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
     }
 
-    /// <summary>The assumed quantity's magnitude and written precision when it is legal for <paramref name="row"/>, else <see langword="null"/>.</summary>
-    private static (double Magnitude, int? Places)? Assumed(QuantityValue assumed, CQuantityItem row)
+    /// <summary>
+    /// The assumed quantity's magnitude and written precision when it is legal for <paramref name="row"/>, else
+    /// <see langword="null"/>; the units are compared by the characters they read (<see cref="ExampleMatch"/>).
+    /// </summary>
+    private (double Magnitude, int? Places)? Assumed(QuantityValue assumed, CQuantityItem row)
     {
-        if (assumed.Units != row.Units || ExampleBounds.Exact(assumed.Magnitude) is not { } magnitude
+        if (!ExampleMatch.Equal(ledger, assumed.Units, row.Units) || ExampleBounds.Exact(assumed.Magnitude) is not { } magnitude
             || ExampleBounds.Of(row.Magnitude) is not { } bounds || !bounds.Contains(magnitude))
         {
             return null;
