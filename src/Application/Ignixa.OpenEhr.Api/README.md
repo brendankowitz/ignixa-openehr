@@ -520,8 +520,8 @@ deletion. A non-modifiable EHR returns 409 `The EHR is not modifiable, so its di
 The transport byte limit (`Api:MaxJsonBodyBytes` or the server's lower limit) applies before parsing JSON or XML, including
 streamed bodies (413). Separately, Application enforces `OpenEhr:Application:DirectoryGuardrails` (default `MaxDepth=32`,
 `MaxItemsPerFolder=1000`, `MaxFolders=1000`) and the FOLDER rules (400). A storage provider without the required
-directory capability returns 501 `This server's storage does not support the EHR directory.` The in-memory provider
-supports DIRECTORY; SQL Server needs the atomic directory-link storage support before it can serve these routes.
+directory capability returns 501 `This server's storage does not support the EHR directory.` The in-memory and
+SQL Server providers support DIRECTORY (SQL Server from schema migration `0007`).
 A CONTRIBUTION can also create, update or delete the directory (a `VERSION<FOLDER>`, at most one per contribution)
 with the same rules, guardrails and texts as the directory routes, and CONTRIBUTION reads render its FOLDER versions,
 deletions included.

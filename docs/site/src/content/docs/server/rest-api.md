@@ -45,7 +45,7 @@ This is the v0.1 CORE endpoint set from ADR 2612, decision 5. Paths are relative
 | COMPOSITION | `GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}`, `.../revision_history`, `.../version[?version_at_time=]`, `.../version/{version_uid}` | Implemented |
 | CONTRIBUTION | `POST /ehr/{ehr_id}/contribution` | Implemented |
 | CONTRIBUTION | `GET /ehr/{ehr_id}/contribution/{contribution_uid}` | Implemented |
-| DIRECTORY | `POST`, `PUT`, `DELETE /ehr/{ehr_id}/directory`; `GET /ehr/{ehr_id}/directory` (latest or `version_at_time`) or `GET /ehr/{ehr_id}/directory/{version_uid}`; either GET accepts `path` | In-memory only for now; 501 without directory storage. SQL Server directory support is planned. Repeating DELETE with the current deletion version returns 400. |
+| DIRECTORY | `POST`, `PUT`, `DELETE /ehr/{ehr_id}/directory`; `GET /ehr/{ehr_id}/directory` (latest or `version_at_time`) or `GET /ehr/{ehr_id}/directory/{version_uid}`; either GET accepts `path` | Implemented (SQL Server from schema version 7); 501 without directory storage. Repeating DELETE with the current deletion version returns 400. |
 | Query | `GET /query/aql` and `POST /query/aql` (ad-hoc AQL) | Implemented; off by default (see [AQL queries](#aql-queries)) |
 | Query | `GET /query/{name}[/{version}]` and `POST /query/{name}[/{version}]` (stored AQL) | Implemented; off by default (see [AQL queries](#aql-queries)) |
 

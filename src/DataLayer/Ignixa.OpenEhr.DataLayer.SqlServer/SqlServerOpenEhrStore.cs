@@ -38,6 +38,7 @@ public sealed partial class SqlServerOpenEhrStore :
     IEhrStore,
     ISubjectLinkStore,
     IVersionedObjectStore,
+    IFolderStore,
     IContributionStore,
     ITemplateStore,
     ITemplateSummaryStore,
