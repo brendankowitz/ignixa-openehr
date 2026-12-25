@@ -5,6 +5,7 @@
 
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Sdt.Examples;
+using Ignixa.OpenEhr.Templates;
 using static Ignixa.OpenEhr.Sdt.Tests.Compositions.CompositionHarness;
 using static Ignixa.OpenEhr.Sdt.Tests.Examples.ExampleOpt;
 using static Ignixa.OpenEhr.Sdt.Tests.OptXml;
@@ -143,6 +144,28 @@ public class TemplateExampleStructureTests
             Term("at0000", "Evaluation") + Term("at0001", "Tree") + Term("at0002", "Detail") + Term("at0004", "Unknowable")));
 
         ExampleHarness.Generate(ExampleOpt.Template(evaluation)).Refusal().Code.ShouldBe("missing-evidence");
+    }
+
+    [Fact]
+    public void GivenARequiredProtocolThatReferencesTheDataTreeOfTwoRequiredElements_WhenGenerated_ThenTheCollapsedReferenceHoldsBothAndIsTemplateValid()
+    {
+        // The protocol is an internal reference to the data tree: one collapsed object whose two required elements are
+        // reached through the reference, each with the reference as its use site and the data tree as its effective object.
+        string evaluation = Required(Root(
+            "EVALUATION",
+            "openEHR-EHR-EVALUATION.sdt_example.v1",
+            Single("data", Complex("ITEM_TREE", "at0001", Multiple("items", Item("at0002", Complex("DV_TEXT", string.Empty, lower: 1)) + Item("at0003", Complex("DV_COUNT", string.Empty, lower: 1))), lower: 1), 1, 1)
+            + Single("protocol", Reference("ITEM_TREE", "at0001", "/data[at0001]", lower: 1, upper: 1), 1, 1),
+            Term("at0000", "Evaluation") + Term("at0001", "Tree") + Term("at0002", "Detail") + Term("at0003", "Count")));
+        WebTemplate template = ExampleOpt.Template(evaluation);
+
+        Rm.Composition example = ExampleHarness.Generate(template).Example();
+
+        var entry = (Evaluation)example.Content!.ShouldHaveSingleItem();
+        ((ItemTree)entry.Data!).Items!.Cast<Element>().Select(element => element.Name!.Value).ShouldBe(["Detail", "Count"]);
+        ((ItemTree)entry.Protocol.ShouldNotBeNull()).Items!.Cast<Element>().Select(element => element.Name!.Value).ShouldBe(["Detail", "Count"]);
+        RmValidator.Validate(example).ShouldBeEmpty();
+        TemplateValidator.Validate(example, template.Source!).Select(issue => $"{issue.Path}: {issue.Code}").ShouldBeEmpty();
     }
 
     [Fact]

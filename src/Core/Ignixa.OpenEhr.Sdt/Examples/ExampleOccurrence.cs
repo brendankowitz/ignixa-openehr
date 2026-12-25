@@ -53,7 +53,7 @@ internal sealed class ExampleOccurrence
         _forced = new bool[_children.Count];
         _excluded = new bool[_children.Count];
         _dispositions = new ExampleDisposition[_children.Count];
-        _root = new Level(node.RmType, site);
+        _root = new Level(node, node.RmType, site);
         _levels.Add(_root);
         for (int index = 0; index < _children.Count; index++)
         {
@@ -358,8 +358,13 @@ internal sealed class ExampleOccurrence
     }
 
     /// <summary>An RM object an occurrence's children pass through: the occurrence itself or a collapsed level.</summary>
-    private sealed class Level(string rmType, CObject? site)
+    /// <param name="identity">What the level is one per: its node for the occurrence, else its route identity (see <see cref="Slot.Sublevel"/>).</param>
+    /// <param name="rmType">The RM type of the object.</param>
+    /// <param name="site">The object's own constraint, after internal references are resolved.</param>
+    private sealed class Level(object identity, string rmType, CObject? site)
     {
+        public object Identity { get; } = identity;
+
         public string RmType { get; } = rmType;
 
         public CObject? Site { get; } = site;
@@ -395,13 +400,18 @@ internal sealed class ExampleOccurrence
 
         public List<object> Members { get; } = [];
 
-        /// <summary>The collapsed level a route step reaches through this attribute, one per constraint object.</summary>
+        /// <summary>
+        /// The collapsed level a route step reaches through this attribute, one per route identity: the step's use site
+        /// (an internal reference itself, not its target, so that every child reached through one reference shares one
+        /// object), else its attribute constraint, else the step; the identity staging gives the level's object.
+        /// </summary>
         public Level Sublevel(WebTemplateRouteStep step, List<Level> levels)
         {
-            Level? level = Members.OfType<Level>().FirstOrDefault(candidate => ReferenceEquals(candidate.Site, step.UseSite ?? step.Effective));
+            object identity = (object?)step.UseSite ?? (object?)step.Constraint ?? step;
+            Level? level = Members.OfType<Level>().FirstOrDefault(candidate => ReferenceEquals(candidate.Identity, identity));
             if (level is null)
             {
-                level = new Level(step.RmType ?? string.Empty, step.Effective ?? step.UseSite);
+                level = new Level(identity, step.RmType ?? string.Empty, step.Effective ?? step.UseSite);
                 Members.Add(level);
                 levels.Add(level);
             }
