@@ -7,6 +7,8 @@ using Autofac;
 using Autofac.Extensions.DependencyInjection;
 using Ignixa.OpenEhr.Api;
 using Ignixa.OpenEhr.Api.Configuration;
+using Ignixa.OpenEhr.Api.Errors;
+using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.FhirSync;
 using Ignixa.OpenEhr.Web;
 using Ignixa.OpenEhr.Web.Composition;
@@ -68,6 +70,35 @@ app.Services.GetRequiredService<IStartupValidator>().Validate();
 
 StartupLog.LogAuthenticationPosture(app.Logger, app.Services.GetRequiredService<IOptions<OpenEhrAuthenticationOptions>>().Value);
 StartupLog.LogStoragePosture(app.Logger, app.Services.GetRequiredService<IOptions<OpenEhrStorageOptions>>().Value);
+
+if (app.Services.GetService<OpenEhrServerModule.SqlAuthorityService>() is { } sqlAuthority)
+{
+    app.Use(async (context, next) =>
+    {
+        if (context.Request.Path.Equals("/health/live", StringComparison.OrdinalIgnoreCase))
+        {
+            await next(context);
+            return;
+        }
+
+        if (sqlAuthority.TryAdmit())
+        {
+            try
+            {
+                await next(context);
+            }
+            finally
+            {
+                sqlAuthority.EndRequest();
+            }
+
+            return;
+        }
+
+        await OpenEhrProblemResults.ToResult(
+            new OpenEhrProblem.ServiceUnavailable("SQL storage is not ready."), OpenEhrProblemContext.None).ExecuteAsync(context);
+    });
+}
 
 app.UseOpenEhrApi();
 app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = check => check.Tags.Contains("live") }).AllowAnonymous();

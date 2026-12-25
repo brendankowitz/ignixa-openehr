@@ -4,11 +4,14 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Collections.Concurrent;
+using System.Net;
+using System.Text.Json;
 using Autofac;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Web.Composition;
 using Medino;
 using Microsoft.Extensions.DependencyInjection;
@@ -27,6 +30,45 @@ namespace Ignixa.OpenEhr.Web.Tests;
 public sealed class FhirConnectBootstrapStartupTests : IDisposable
 {
     private readonly BootstrapFolder _folder = new();
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenInjectedTemplateLifecycleContention_WhenReloaded_ThenItReturnsTheStandardRetryableProblem(bool cleanupFails)
+    {
+        const int tenant = 3;
+        var store = Substitute.For<ITemplateStore, ITemplateLifecycle>();
+        var lifecycle = (ITemplateLifecycle)store;
+        lifecycle.ProvisionAsync(Arg.Any<TenantId>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<TemplateRecord>>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new TemplateLifecycleContentionException());
+        lifecycle.ProtectAsync(Arg.Any<TenantId>(), Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, TemplateRevision>>(), Arg.Any<CancellationToken>())
+            .Returns(args => cleanupFails && args.Arg<string>().StartsWith(BootstrapFhirConnectHandler.PendingOwnerPrefix, StringComparison.Ordinal)
+                ? Task.FromException<TemplateProtectionResult>(new ObjectDisposedException("private cleanup payload"))
+                : Task.FromResult(TemplateProtectionResult.Protected));
+        await using WebFactory factory = _folder.Configure(new WebFactory(), withBootstrapPath: true, tenant)
+            .WithSetting("OpenEhr:Authentication:Mode", "LocalDemo")
+            .WithContainer(builder => builder.RegisterInstance(store).As<ITemplateStore>());
+        using HttpClient client = factory.CreateClient();
+        _folder.CopyBloodPressure(tenant);
+
+        using HttpResponseMessage response = await client.PostAsync("/tenant/3/admin/fhir-connect/$reload", null);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+        response.Headers.RetryAfter?.Delta.ShouldBe(TimeSpan.FromSeconds(1));
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        body.RootElement.GetProperty("code").GetInt32().ShouldBe(503);
+        body.RootElement.GetProperty("message").GetString().ShouldBe("The server cannot reload FHIR Connect now; retry later.");
+        body.RootElement.GetProperty("errors").GetArrayLength().ShouldBe(0);
+        factory.Services.GetRequiredService<FhirConnectEngineRegistry>().TryGet(new TenantId(tenant), out _).ShouldBeFalse();
+        if (cleanupFails)
+        {
+            factory.Logs.Entries.ShouldContain(entry => entry.Level == LogLevel.Warning
+                && entry.Message == "FHIR Connect bootstrap could not release its pending template protection."
+                && entry.Exception == null);
+            factory.Logs.Entries.SelectMany(entry => entry.Texts).ShouldNotContain(text =>
+                text.Contains("private cleanup payload", StringComparison.Ordinal));
+        }
+    }
 
     [Fact]
     public async Task GivenTwoTenantsWithBootstrapFolders_WhenHostStarts_ThenEachHasItsEngineAndTemplates()
@@ -133,10 +175,9 @@ public sealed class FhirConnectBootstrapStartupTests : IDisposable
         }
     }
 
-    // The bootstrap provisions templates into the store, so on SQL Server it must run after the schema deployment; the
-    // host runs the lifecycle services' StartingAsync one after another in this order.
+    // Schema deployment still runs in StartingAsync. Successful deployment alone does not grant SQL readiness.
     [Fact]
-    public async Task GivenApplySchemaOnStartup_WhenHostStarts_ThenTheSchemaIsDeployedBeforeTheFhirConnectBootstrap()
+    public async Task GivenApplySchemaOnStartupAndOfflineSql_WhenHostStarts_ThenDeploymentDoesNotGrantReadiness()
     {
         await using WebFactory factory = new WebFactory()
             .WithSetting("OpenEhr:Storage:Provider", "SqlServer")
@@ -145,19 +186,19 @@ public sealed class FhirConnectBootstrapStartupTests : IDisposable
             .WithContainer(builder => Autofac.RegistrationExtensions.RegisterInstance<SchemaDeployment>(builder, (_, _) => Task.CompletedTask));
         using HttpClient client = factory.CreateClient();
 
-        string[] services = [.. factory.Services.GetServices<IHostedService>().Select(service => service.GetType().Name)];
+        using HttpResponseMessage liveness = await client.GetAsync("/health/live");
+        using HttpResponseMessage readiness = await client.GetAsync("/health/ready");
 
-        services.ShouldContain("FhirConnectBootstrapService");
-        Array.IndexOf(services, nameof(SqlServerSchemaDeploymentService))
-            .ShouldBeLessThan(Array.IndexOf(services, "FhirConnectBootstrapService"));
+        liveness.StatusCode.ShouldBe(HttpStatusCode.OK);
+        readiness.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
     }
 
-    // The bootstrap provisions templates into the store, so on SQL Server it must start only once the schema deployment
-    // has finished, even when the configuration asks the host to start its services concurrently.
+    // The opt-in deployment is still awaited even when configuration requests concurrent startup. The
+    // offline SQL host cannot proceed to bootstrap without authority after deployment succeeds.
     [Theory]
     [InlineData("true")]
     [InlineData(null)]
-    public async Task GivenASlowSchemaDeployment_WhenHostStarts_ThenTheBootstrapStartsOnlyAfterItFinished(string? concurrently)
+    public async Task GivenASlowSchemaDeploymentAndOfflineSql_WhenHostStarts_ThenItWaitsForDeploymentButDoesNotBootstrap(string? concurrently)
     {
         bool deployed = false;
         ConcurrentQueue<bool> deployedWhenBootstrapped = new();
@@ -190,7 +231,10 @@ public sealed class FhirConnectBootstrapStartupTests : IDisposable
         {
             using HttpClient client = factory.CreateClient();
 
-            deployedWhenBootstrapped.ShouldBe([true]);
+            Volatile.Read(ref deployed).ShouldBeTrue();
+            deployedWhenBootstrapped.ShouldBeEmpty();
+            using HttpResponseMessage readiness = await client.GetAsync("/health/ready");
+            readiness.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
             factory.Services.GetRequiredService<IOptions<HostOptions>>().Value.ServicesStartConcurrently.ShouldBeFalse();
         }
     }

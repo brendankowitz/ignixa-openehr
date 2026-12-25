@@ -178,6 +178,7 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesSubjectLinkIdentity
             versions.Select(v => new ContributionVersionRef(ObjectVersionId.Parse(v.Uid), v.Kind)).ToArray(),
             contribution.TimeCommitted));
 
+        ThrowIfTemplatesNotCovered(contribution, versions);
         return await RunInWriteTransactionAsync(
             tenantId,
             async (transaction, ct) =>
@@ -217,7 +218,13 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesSubjectLinkIdentity
                     }
                 }
 
+                if (await CheckTemplateRevisionsAsync(transaction, tenantId, contribution, ct) is { } templateChanged)
+                {
+                    return templateChanged;
+                }
+
                 await WriteContributionAsync(transaction, tenantId, contribution, auditJson, versions, ct);
+                await WriteTemplateReferencesAsync(transaction, tenantId, contribution, versions, ct);
                 if (ingestion is not null)
                 {
                     await WriteIngestionAsync(transaction, tenantId, ingestion, receipt, contribution.Uid, ct);

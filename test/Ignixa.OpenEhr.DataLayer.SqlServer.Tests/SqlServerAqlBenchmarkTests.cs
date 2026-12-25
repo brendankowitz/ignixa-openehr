@@ -161,6 +161,8 @@ public sealed class SqlServerAqlBenchmarkTests(SqlServerTestDatabases databases,
     /// </summary>
     internal static async Task MeasureCommitsAsync(AqlBenchmarkDataset dataset, AqlBenchmarkReport report, CancellationToken cancellationToken, int samples = CommitSamples)
     {
+        // Population measurements use schema 5; both commit series use the current schema.
+        await SchemaDeployer.DeployAsync(dataset.Database, cancellationToken);
         (AqlBenchmarkSeries production, double[] writes) = await RunCommitsAsync(dataset, report, samples, false, cancellationToken);
         (AqlBenchmarkSeries control, double[] baseline) = await RunCommitsAsync(dataset, report, samples, true, cancellationToken);
         if (production.IsComplete && control.IsComplete)

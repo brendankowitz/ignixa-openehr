@@ -3,8 +3,11 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Diagnostics.CodeAnalysis;
 using Autofac;
+using Ignixa.OpenEhr.Api.Configuration;
 using Ignixa.OpenEhr.Api.Errors;
+using Ignixa.OpenEhr.Api.Tenancy;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.EhrDirectory;
 using Ignixa.OpenEhr.Application.FhirIntegration;
@@ -13,7 +16,9 @@ using Ignixa.OpenEhr.Application.Queries;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.DataLayer.SqlServer;
+using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
 
 namespace Ignixa.OpenEhr.Web.Composition;
@@ -24,7 +29,7 @@ namespace Ignixa.OpenEhr.Web.Composition;
 /// place a storage provider is selected and registered. Pair it with
 /// <see cref="OpenEhrServerServiceCollectionExtensions.AddOpenEhrServer"/>.
 /// </summary>
-internal sealed class OpenEhrServerModule(IConfiguration configuration) : Module
+internal sealed partial class OpenEhrServerModule(IConfiguration configuration) : Module
 {
     /// <inheritdoc />
     /// <exception cref="Microsoft.Extensions.Options.OptionsValidationException">The storage settings are not valid.</exception>
@@ -68,15 +73,12 @@ internal sealed class OpenEhrServerModule(IConfiguration configuration) : Module
         else
         {
             builder.RegisterModule<InMemoryDataLayerModule>();
+
+            builder.RegisterType<FhirConnectBootstrapService>().As<IHostedService>().SingleInstance();
+
+            // After bootstrap; its loops wait for ApplicationStarted anyway.
+            builder.RegisterType<FhirSyncHostedService>().As<IHostedService>().SingleInstance();
         }
-
-        // After the schema deployment: the bootstrap provisions templates into the store. The host runs the lifecycle
-        // services' StartingAsync in registration order, one after another, because AddOpenEhrServer forces
-        // HostOptions.ServicesStartConcurrently to false; registration order alone is not a dependency.
-        builder.RegisterType<FhirConnectBootstrapService>().As<IHostedService>().SingleInstance();
-
-        // After the bootstrap; its loops wait for ApplicationStarted anyway, so the first run finds every engine installed.
-        builder.RegisterType<FhirSyncHostedService>().As<IHostedService>().SingleInstance();
     }
 
     // One store instance serves every storage port it implements, as the in-memory module does. The settings instance is
@@ -84,7 +86,19 @@ internal sealed class OpenEhrServerModule(IConfiguration configuration) : Module
     private static void RegisterSqlServer(ContainerBuilder builder, OpenEhrSqlServerStorageOptions sqlServer)
     {
         builder.RegisterInstance(sqlServer);
-        builder.Register(_ => new SqlServerOpenEhrStore(sqlServer.ConnectionStringFor))
+        builder.Register(context => new SqlTemplateAuthority(
+                sqlServer.ConnectionString,
+                BootstrapFhirConnectHandler.PendingOwnerPrefix,
+                BootstrapFhirConnectHandler.ProtectionOwner,
+                context.Resolve<IHostApplicationLifetime>().ApplicationStopping,
+                sqlServer.Lease))
+            .SingleInstance();
+        builder.Register(context =>
+            {
+                var logger = context.Resolve<ILogger<SqlAuthorityService>>();
+                return new SqlServerOpenEhrStore(context.Resolve<SqlTemplateAuthority>(), () => PendingReleaseFailed(logger));
+            })
+            .AsSelf()
             .AsImplementedInterfaces()
             .SingleInstance();
         builder.Register(_ => new SqlServerAqlExecutor(sqlServer.ConnectionStringFor, sqlServer.Aql))
@@ -98,5 +112,343 @@ internal sealed class OpenEhrServerModule(IConfiguration configuration) : Module
         }
 
         builder.RegisterType<SqlServerRcsiDiagnosticService>().As<IHostedService>().SingleInstance();
+        builder.RegisterType<FhirConnectBootstrapService>().AsSelf().SingleInstance();
+        builder.RegisterType<FhirSyncHostedService>().AsSelf().SingleInstance();
+        builder.RegisterType<SqlAuthorityService>().AsSelf().As<IHostedService>().SingleInstance();
+    }
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "SQL pending template release failed; protection will be retained until cleanup succeeds.")]
+    private static partial void PendingReleaseFailed(ILogger logger);
+
+    // SQL-only lifecycle: optional schema deployment remains opt-in deploy-or-fail in StartingAsync. Only the
+    // coordinator starts automatically; bootstrap and sync run behind it and are not ordinary hosted SQL services.
+    internal sealed partial class SqlAuthorityService(
+        SqlTemplateAuthority authority,
+        SqlServerOpenEhrStore store,
+        IOptions<OpenEhrTenancyOptions> tenancy,
+        ITenantRegistry tenants,
+        FhirIntegrationSettings integration,
+        FhirConnectBootstrapService bootstrap,
+        FhirSyncHostedService sync,
+        IHostApplicationLifetime lifetime,
+        ILogger<SqlAuthorityService> logger) : BackgroundService
+    {
+        private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
+        private static readonly TimeSpan AttemptDeadline = TimeSpan.FromSeconds(5);
+        private readonly Lock _admissionGate = new();
+        private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private bool _ready;
+        private bool _closing;
+        private int _admitted;
+        private int _lossShutdownStarted;
+
+        internal bool TryAdmit()
+        {
+            lock (_admissionGate)
+            {
+                if (!_ready || _closing || !authority.IsHeld)
+                {
+                    return false;
+                }
+
+                _admitted++;
+                return true;
+            }
+        }
+
+        internal void EndRequest()
+        {
+            lock (_admissionGate)
+            {
+                _admitted--;
+                if (_closing && _admitted == 0)
+                {
+                    _drained.TrySetResult();
+                }
+            }
+        }
+
+        public override async Task StopAsync(CancellationToken cancellationToken)
+        {
+            CloseAdmission();
+            await base.StopAsync(cancellationToken);
+            if (ExecuteTask is not { IsCompletedSuccessfully: true } || cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            try
+            {
+                await _drained.Task.WaitAsync(cancellationToken);
+                // IsHeld includes ApplicationStopping; the release verifies the underlying lease instead.
+                await authority.TryReleaseDrainedAsync(cancellationToken);
+            }
+            catch (Exception exception) when (exception is SqlException or InvalidOperationException or OperationCanceledException or TimeoutException)
+            {
+                ReportSafely(ReleaseUnconfirmed);
+            }
+        }
+
+        [SuppressMessage("Reliability", "CA2025:Ensure tasks using IDisposable instances complete before the instances are disposed",
+            Justification = "The finally joins both cancellation observers with Task.WhenAll before disposing their shared source.")]
+        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        {
+            var running = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, lifetime.ApplicationStopping);
+            CancellationToken cancellationToken = running.Token;
+            Task monitor = Task.CompletedTask;
+            Task expiry = Task.CompletedTask;
+            Task stopOnLoss = Task.CompletedTask;
+            bool syncStarted = false;
+            try
+            {
+                var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                using CancellationTokenRegistration onStarted = lifetime.ApplicationStarted.Register(() => started.TrySetResult());
+                await started.Task.WaitAsync(cancellationToken);
+
+                await AcquireAsync(cancellationToken);
+                stopOnLoss = StopOnLossAsync(running);
+                monitor = MonitorAsync(running);
+                expiry = WatchExpiryAsync(cancellationToken);
+                var served = tenancy.Value.Tenants
+                    .Where(tenant => tenants.IsKnown(tenant.TenantId))
+                    .Select(tenant => new TenantId(tenant.TenantId))
+                    .ToDictionary(tenant => tenant, tenant => integration.TryGetTenant(tenant, out _));
+                await ReconcileAsync(served, cancellationToken);
+
+                // There is no authority gate around user/bootstrap callbacks.
+                await bootstrap.StartingAsync(cancellationToken);
+                await authority.CheckAsync(cancellationToken);
+                if (authority.IsHeld)
+                {
+                    lock (_admissionGate)
+                    {
+                        _ready = !_closing;
+                    }
+
+                    await sync.StartWithAuthorityAsync(authority, cancellationToken);
+                    syncStarted = true;
+                }
+
+                // The observer stops this incarnation; monitoring never goes back to acquisition.
+                await await Task.WhenAny(monitor, stopOnLoss);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // Normal host shutdown, including shutdown requested by the loss observer.
+            }
+            catch (Exception)
+            {
+                StopWithDiagnostic(InitializationFailed);
+            }
+            finally
+            {
+                CloseAdmission();
+                try
+                {
+                    await Task.WhenAll(running.CancelAsync(), monitor, expiry, stopOnLoss);
+                    if (syncStarted)
+                    {
+                        await sync.StopAsync(CancellationToken.None);
+                    }
+                }
+                finally
+                {
+                    // The loss observer can request local cancellation, so join it before disposing the source.
+                    running.Dispose();
+                }
+                // The container disposes the physical session after hosted services, including HTTP, have stopped.
+            }
+        }
+
+        private void CloseAdmission()
+        {
+            lock (_admissionGate)
+            {
+                _closing = true;
+                _ready = false;
+                if (_admitted == 0)
+                {
+                    _drained.TrySetResult();
+                }
+            }
+        }
+
+        private async Task AcquireAsync(CancellationToken cancellationToken)
+        {
+            bool? contention = null;
+            while (true)
+            {
+                using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                attempt.CancelAfter(AttemptDeadline);
+                bool blocked;
+                try
+                {
+                    if (await authority.TryAcquireAsync(attempt.Token))
+                    {
+                        return;
+                    }
+
+                    blocked = true;
+                }
+                catch (Exception exception) when (IsAttemptFailure(exception, cancellationToken))
+                {
+                    blocked = false;
+                }
+
+                if (contention != blocked)
+                {
+                    if (blocked)
+                    {
+                        AuthorityHeld(logger);
+                    }
+                    else
+                    {
+                        AuthorityUnavailable(logger);
+                    }
+
+                    contention = blocked;
+                }
+
+                await Task.Delay(PollInterval, cancellationToken);
+            }
+        }
+
+        private async Task ReconcileAsync(IReadOnlyDictionary<TenantId, bool> served, CancellationToken cancellationToken)
+        {
+            bool reported = false;
+            while (true)
+            {
+                try
+                {
+                    await store.ReconcileTemplateProtectionAsync(served, cancellationToken);
+                    return;
+                }
+                catch (Exception exception) when (IsReconciliationContention(exception)
+                    && authority.IsHeld && !cancellationToken.IsCancellationRequested)
+                {
+                    // Yield the owning session to renewal while an existing tenant writer finishes.
+                    if (!reported)
+                    {
+                        ReconciliationUnavailable(logger);
+                        reported = true;
+                    }
+
+                    await Task.Delay(PollInterval, cancellationToken);
+                }
+            }
+        }
+
+        private async Task MonitorAsync(CancellationTokenSource running)
+        {
+            CancellationToken cancellationToken = running.Token;
+            try
+            {
+                using var timer = new PeriodicTimer(authority.RenewalInterval);
+                while (await timer.WaitForNextTickAsync(cancellationToken))
+                {
+                    await authority.RenewAsync(cancellationToken);
+                    if (authority.IsHeld)
+                    {
+                        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                        attempt.CancelAfter(authority.RenewalInterval);
+                        await store.RetryPendingTemplateReleaseAsync(attempt.Token);
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+            }
+            catch (Exception)
+            {
+                await StopForLossAsync(running);
+            }
+        }
+
+        private async Task WatchExpiryAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                await authority.WatchExpiryAsync(cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+            }
+        }
+
+        private async Task StopOnLossAsync(CancellationTokenSource running)
+        {
+            CancellationToken cancellationToken = running.Token;
+            try
+            {
+                await authority.Lost.WaitAsync(cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            await StopForLossAsync(running);
+        }
+
+        private async Task StopForLossAsync(CancellationTokenSource running)
+        {
+            if (Interlocked.Exchange(ref _lossShutdownStarted, 1) != 0)
+            {
+                return;
+            }
+
+            CloseAdmission();
+            // Cancel SQL sync through its local linked token even if a host-stopping callback blocks.
+            Task canceled = running.CancelAsync();
+            // A synchronous sink may block indefinitely. Don't await it during loss handling or shutdown.
+            _ = Task.Run(() => ReportSafely(AuthorityLost));
+            lifetime.StopApplication();
+            await canceled;
+        }
+
+        private void StopWithDiagnostic(Action<ILogger> report)
+        {
+            ReportSafely(report);
+            lifetime.StopApplication();
+        }
+
+        private void ReportSafely(Action<ILogger> report)
+        {
+            try
+            {
+                report(logger);
+            }
+            catch (Exception)
+            {
+                // A failed log sink must not stop the fail-closed notification.
+            }
+        }
+
+        private static bool IsAttemptFailure(Exception exception, CancellationToken cancellationToken) =>
+            !cancellationToken.IsCancellationRequested
+            && exception is SqlException or InvalidOperationException or OperationCanceledException or TimeoutException;
+
+        private static bool IsReconciliationContention(Exception exception) =>
+            exception is OperationCanceledException or TimeoutException or SqlException { Number: -2 or 1205 or 1222 };
+
+        [LoggerMessage(Level = LogLevel.Warning, Message = "SQL template authority held by another instance.")]
+        private static partial void AuthorityHeld(ILogger logger);
+
+        [LoggerMessage(Level = LogLevel.Warning, Message = "SQL template authority is unavailable; acquisition will retry.")]
+        private static partial void AuthorityUnavailable(ILogger logger);
+
+        [LoggerMessage(Level = LogLevel.Warning, Message = "SQL template protection reconciliation is unavailable; it will retry.")]
+        private static partial void ReconciliationUnavailable(ILogger logger);
+
+        [LoggerMessage(Level = LogLevel.Error, Message = "SQL template authority was lost; admission is closed and the host is stopping.")]
+        private static partial void AuthorityLost(ILogger logger);
+
+        [LoggerMessage(Level = LogLevel.Error, Message = "SQL template authority initialization failed; the host is stopping.")]
+        private static partial void InitializationFailed(ILogger logger);
+
+        [LoggerMessage(Level = LogLevel.Warning, Message = "SQL template authority release was not confirmed after drain.")]
+        private static partial void ReleaseUnconfirmed(ILogger logger);
     }
 }

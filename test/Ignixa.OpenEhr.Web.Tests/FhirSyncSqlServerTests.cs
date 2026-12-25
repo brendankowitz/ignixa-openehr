@@ -36,6 +36,27 @@ public sealed class FhirSyncSqlServerTests : IAsyncLifetime, IDisposable
         await using WebFactory factory = await SqlServerHostAsync(syncEnabled: false);
         using HttpClient client = factory.CreateClient();
 
+        using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+        {
+            try
+            {
+                while (true)
+                {
+                    using HttpResponseMessage readiness = await client.GetAsync("/health/ready", deadline.Token);
+                    if (readiness.StatusCode == HttpStatusCode.OK)
+                    {
+                        break;
+                    }
+
+                    await Task.Delay(TimeSpan.FromMilliseconds(100), deadline.Token);
+                }
+            }
+            catch (OperationCanceledException exception) when (deadline.IsCancellationRequested)
+            {
+                throw new TimeoutException("The SQL host did not return 200 from /health/ready within 30 seconds.", exception);
+            }
+        }
+
         using HttpResponseMessage response = await client.GetAsync($"/tenant/{Tenant}/admin/fhir-sync/failed-receipts");
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);

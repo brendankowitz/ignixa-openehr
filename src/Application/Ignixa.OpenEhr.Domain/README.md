@@ -39,7 +39,7 @@ interrupted), since nothing else does.
 
 Contract suites: `TemplateLifecycleContractTests` (the port, protection included) and
 `TemplateRevisionPreconditionContractTests` (the precondition, which a subscribing store's unit of work declares with
-`IEnforcesTemplateRevisions`); the in-memory store subscribes to both, the SQL Server store to neither yet.
+`IEnforcesTemplateRevisions`); both the in-memory and SQL Server stores subscribe to both suites.
 
 ## C-DOMAIN@3 (EHR directory)
 

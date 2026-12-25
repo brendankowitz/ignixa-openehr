@@ -1006,9 +1006,12 @@ this section is how the Api serves it (`FhirConnectEndpoints`, `FhirConnectAdmin
   [Authentication](#authentication-and-tenant-authorization)) rebuilds the tenant's engine from its bootstrap folder
   and provisions new templates. It takes no body (a body is 415 `This resource accepts no request body.`) and answers
   200 `{"engineRegistered":true,"templatesProvisioned":0,"templatesUnchanged":1,"mappingDocumentsLoaded":3,"mappableTemplates":1,"warnings":0}`
-  (`FhirConnectBootstrapView`, counts only). A problem keeps the engine in place: 400 with the bootstrap's fixed sentences
+  (`FhirConnectBootstrapView`, counts only). Validation and configuration problems keep the engine in place: 400 with the bootstrap's fixed sentences
   in `errors[]` (files named relative to the tenant's folder, never the bootstrap path), or 501 for a tenant the FHIR
-  integration does not configure. Startup sends the same command for every configured tenant (see
+  integration does not configure. Hosted SQL tenant-lock contention answers 503 with `Retry-After: 1` and
+  `The server cannot reload FHIR Connect now; retry later.` If contention occurs after publication, the new engine
+  (or its confirmed removal) remains in effect with the wider protection retained; retry reload to settle protection.
+  Startup sends the same command for every configured tenant (see
   [Configuration](#configuration)).
 
 ## FHIR sync job

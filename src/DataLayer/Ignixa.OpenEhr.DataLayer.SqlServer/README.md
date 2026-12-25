@@ -214,6 +214,67 @@ Migration `0005` adds the numeric path facts (`dbo.NumericPath`, `dbo.NumericFac
 - **Padded template IDs (F75).** The OPT parser rejects a `template_id` with leading or trailing whitespace. An OPT persisted by an earlier parser with a padded ID will fail to reload from SQL after a cache miss or restart. If a populated store predates this parser change, re-upload affected templates with trimmed IDs. The SQL store does not rewrite persisted OPT XML or rename existing template keys.
 - **Node index format changes.** An index-only migration does not rebuild node rows. A migration that changes how rows are derived must rebuild them from the canonical JSON of every data-bearing composition version, including historical versions, using the same derivation as new writes. EHR status versions and tombstones do not have node rows. Quiesce store writers during such a migration: the schema deployment lock coordinates deployers, not store writers. Advance the migration ledger only after the rebuild succeeds: run the rebuild and the ledger insert in one transaction, so a failure leaves the previous node rows and the previous ledger, never a partial rebuild. The rebuild uses the write-side derivation, which rejects an unsafe `archetype_node_id` (see below), so a historical version stored with one makes the rebuild fail; an operator must remediate such versions before running it. Migration `0003` is index-only: it adds `IX_Node_Parent` on `dbo.Node (TenantId, EhrId, ObjectUid, TrunkVersion, ParentOrdinal)` for the AQL compiler's parent-to-child step and leaves every existing node row, and migrations `0001` and `0002`, unchanged. `CREATE INDEX` is not `ONLINE` here: while it builds it holds a shared lock on `dbo.Node` that blocks writers, and it takes a schema-modification lock to finish that waits behind, and then blocks, concurrent statements on the table, so deploy it in a quiet window. The other columns the compiler compares are `max` types, which cannot be index keys, so no further index is possible without a column or format change.
 
+## Schema-first upgrade and rollback
+
+Migration `0006` (`DomainPorts`) follows `0005` (`NumericPathFacts`) and adds stored queries, item tags, template lifecycle state, and the authority lease. Stop all pre-`0006` writers before deploying the schema, and do not let an older binary write to the upgraded database: it would commit compositions without recording their template references. Deploy the schema before the new binary serves traffic:
+
+- **Auto deployment off (`ApplySchemaOnStartup: false`, the default).** The server never changes the schema. Deploy out of band first, for example from a release step that calls `SchemaDeployer.DeployAsync` with a principal allowed DDL. SQL API traffic is not admitted until authority, protection reconciliation, and FHIR Connect bootstrap succeed. With `ApplySchemaOnStartup: true`, an attempted deployment still succeeds or fails host startup before authority is attempted.
+- **Auto deployment on.** The first new binary to start applies the pending migrations before serving requests.
+- **Older binaries.** An older binary with `ApplySchemaOnStartup: true` refuses to start against a database at a newer schema version, so stop or upgrade such instances before the schema is deployed.
+- **No downgrade.** `SchemaDeployer` never downgrades a database. To return to an older binary, restore the pre-upgrade database before restarting it.
+- **Least-privilege runtime principal.** Stored queries need `SELECT` and `INSERT` on `dbo.StoredQuery`; the store never updates or deletes a row. For an object-level role: `GRANT SELECT, INSERT ON OBJECT::dbo.StoredQuery TO [runtime_role];`, replacing `[runtime_role]` with the application's database user or role.
+- **Item tags.** The same migration adds `dbo.ItemTag`; deploy it before enabling the new binary. The runtime role needs `GRANT SELECT, INSERT, DELETE ON OBJECT::dbo.ItemTag TO [runtime_role];` in addition to the existing EHR and version read permissions.
+- **Template lifecycle and commits.** In addition to existing template permissions, the runtime role needs `GRANT UPDATE, DELETE ON OBJECT::dbo.Template TO [runtime_role];` for lifecycle changes and `GRANT SELECT, INSERT ON OBJECT::dbo.CompositionTemplateReference TO [runtime_role];` for reference checks and composition commits.
+
+SQL Server now enforces the documented `ReplaceUnreferenced` default: a re-upload with changed text replaces the stored template only if it is unreferenced and unprotected.
+
+## Hosted template protection authority
+
+Run only one active SQL host per database. After optional schema deployment and host start, the SQL host tries to
+take the exclusive, session-owned `Ignixa.OpenEhr.TemplateAuthority` application lock under the database's `public`
+principal with zero acquisition wait on a dedicated nonpooled connection with reconnect disabled. The session claims
+the single row in `dbo.TemplateAuthorityLease`, creating a new owner and incrementing its generation. SQL Server UTC
+sets the expiry to `now + L` and persists the takeover deadline as `expiry + L + W`. A standby cannot shorten the
+holder's deadline with its own settings. The row can be cleared immediately only on orderly shutdown, after admission
+has closed and admitted requests and sync have drained, and only on the same verified, still-valid lease. Otherwise a
+standby waits out the durable deadline even when SQL Server has already released the session lock.
+
+An offline database or an unavailable lease leaves the host live but not ready; acquisition retries with bounded
+attempts. Liveness stays available while readiness and API requests receive a fixed `503` with `Retry-After`.
+
+Before SQL bootstrap or sync can run, the holding session reconciles the configured, served tenants: it removes
+abandoned owners with the exact pending prefix, and the exact stable `fhir-connect` owner only where integration
+is not configured. All hosted protection, provisioning, and release operations use that same verified session,
+taking its async gate before acquiring the ordinary transaction-owned tenant lock with zero wait.
+Reconciliation also uses zero tenant-lock wait: it yields on contention rather than postponing
+renewal and retries classified transient failures only while the same lease remains valid; it never admits traffic
+in between. For reload, only tenant lock return codes `-1` and `-3` signal typed contention, which the Application
+maps to 503 with `Retry-After: 1`. Before publication the prior engine stays; after publication a blocked narrowing
+leaves the new engine (or its confirmed removal) in effect with wider protection retained until a reload settles it.
+An ended reload's pending-owner release instead uses the deferred cleanup described below. Each authority-bound
+transaction checks the durable owner, generation, and server expiry inside the
+transaction. The runtime principal needs `SELECT`, `INSERT` and `DELETE` on `dbo.TemplateProtection` and `SELECT`
+and `UPDATE` on `dbo.TemplateAuthorityLease` in addition to the template store's existing permissions.
+
+Under `OpenEhr:Storage:SqlServer:Lease`, `LifetimeSeconds` (`L`, default 30), `RenewalIntervalSeconds` (`R`, default 5),
+and `SafetyMarginSeconds` (default 5) are positive whole seconds. `L` is 4–300 seconds, `R < L / 3`, and the margin
+is at least `R` and leaves more than two renewal intervals before the cutoff. `W` is the SQL connection string's
+positive `Command Timeout` (30 seconds by default); `0` (unbounded) is not accepted. Each command on the dedicated
+authority connection is capped at `min(W, L - margin - R - 1)` seconds (individual commands may use a lower timeout).
+Ordinary writers still use `W`, and the takeover deadline calculation uses the original `W`. The holder renews every `R` on
+the verified session. The local cutoff is `L - margin` from the process's **monotonic renewal-start** timestamp,
+published only after confirmed renewal; it does not depend on comparing the host's wall clock to SQL Server's.
+Failed or ambiguous renewal or reaching the local cutoff closes admission and signals application stopping, including
+sync cancellation. A host that has held authority never reconnects or reacquires. An ended reload's failed release is
+reported and keeps protection until its exact release succeeds or a replacement host reconciles it. Live processing
+does not sweep the pending namespace.
+
+This is not a global writer fence. `W` bounds an individual SQL command, not the end-to-end duration of an ordinary
+transaction or a sync turn. A long process pause, a discontinuity in SQL Server UTC, code that ignores cancellation,
+or multi-command work already admitted can exceed the quiet period. This contract assumes one consistent database and
+trusted runtime principals and operators who do not mutate the lease outside this mechanism. Do not mix it with older
+writers that do not honor the lease. A writer-generation fence for all write paths is deferred (M1-F43, M3–M4).
+
 ## Write-side node safety
 
 The node index is derived from each composition version's canonical JSON at write time.
