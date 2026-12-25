@@ -774,7 +774,8 @@ per object when first examined, while levels, attributes and group totals are ke
 Finding a default in a code or text list (a coded text's, an ordinal's or a code phrase's code, the root language and
 territory, a text), or the row of an assumed quantity's units, charges each entry it visits, and each comparison of two
 strings of equal length one unit per started KiB, before it is made (strings of different lengths differ without being
-read). A duration range's lower bound is charged the same way before it is scanned for a digit above zero. The encoded values are written (a
+read). A duration range's lower bound is charged the same way before it is scanned for a digit above zero, and each
+lookup of a code's label by the composition's language one unit per started KiB of the language. The encoded values are written (a
 string in 256-character segments) into a buffer whose hard allocation bound is the encoded cap plus 8 KiB: a request
 for room past it is refused `output-limit` before anything is allocated. Separately, the JSON writer's largest single
 request is 4,608 bytes (a 256-character segment, up to 6 escaped characters each for a `\uXXXX` escape, 3 bytes

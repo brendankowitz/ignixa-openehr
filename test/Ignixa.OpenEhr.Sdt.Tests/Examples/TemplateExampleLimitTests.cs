@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections.Immutable;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Sdt.Examples;
 using static Ignixa.OpenEhr.Sdt.Tests.Compositions.CompositionHarness;
@@ -184,6 +185,23 @@ public class TemplateExampleLimitTests
     }
 
     [Fact]
+    public void GivenALongCompositionLanguage_WhenEachRepeatOfACodedValueLooksUpItsLabel_ThenEveryLookupIsChargedByTheLanguagesLength()
+    {
+        // Each repeat looks its code's label up by the composition's language, a key hashed and compared by its length.
+        const int Length = 64 * 1024;
+        string language = new('e', Length);
+        ImmutableArray<SdtTerminologyRow> rows = [.. ExampleHarness.Rows, new("composition category", language, "433", "event")];
+        int shortEight = Need(LabelledRepeats("en", 8), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+        int shortSixteen = Need(LabelledRepeats("en", 16), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+        int longEight = Need(LabelledRepeats(language, 8), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits, rows);
+        WebTemplate many = LabelledRepeats(language, 16);
+        int longSixteen = Need(many, nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits, rows);
+
+        ((longSixteen - longEight) - (shortSixteen - shortEight)).ShouldBeGreaterThanOrEqualTo(8 * ((Length / 1024) - 1));
+        ExampleHarness.Generate(many, With(nameof(SdtFormatOptions.MaxWorkUnits), longSixteen - 1, rows)).Refusal().Code.ShouldBe("work-limit");
+    }
+
+    [Fact]
     public void GivenATextDefaultComparedWithLongListedTextsOfItsLength_WhenItsWorkNeedIsMeasured_ThenEveryCharacterComparedIsCharged()
     {
         // The default is listed nowhere, so it is compared with every listed text, each as long as it is and differing
@@ -267,15 +285,15 @@ public class TemplateExampleLimitTests
     }
 
     /// <summary>The least value of <paramref name="limit"/> that generates the example (the generation is deterministic and monotone in its limits).</summary>
-    private static int Need(WebTemplate template, string limit, int cap)
+    private static int Need(WebTemplate template, string limit, int cap, ImmutableArray<SdtTerminologyRow>? rows = null)
     {
         int low = 1;
         int high = cap;
-        ExampleHarness.Generate(template, With(limit, high)).IsSuccess.ShouldBeTrue($"{limit} at its cap");
+        ExampleHarness.Generate(template, With(limit, high, rows)).IsSuccess.ShouldBeTrue($"{limit} at its cap");
         while (low < high)
         {
             int middle = low + ((high - low) / 2);
-            if (ExampleHarness.Generate(template, With(limit, middle)).IsSuccess)
+            if (ExampleHarness.Generate(template, With(limit, middle, rows)).IsSuccess)
             {
                 high = middle;
             }
@@ -309,7 +327,7 @@ public class TemplateExampleLimitTests
         return low;
     }
 
-    private static SdtFormatOptions With(string limit, int value) => ExampleHarness.Options(options: limit switch
+    private static SdtFormatOptions With(string limit, int value, ImmutableArray<SdtTerminologyRow>? rows = null) => ExampleHarness.Options(rows, limit switch
     {
         nameof(SdtFormatOptions.MaxDepth) => new SdtFormatOptions { MaxDepth = value },
         nameof(SdtFormatOptions.MaxNodes) => new SdtFormatOptions { MaxNodes = value },
@@ -380,6 +398,15 @@ public class TemplateExampleLimitTests
             + $"<terminology_id><value>local</value></terminology_id>{list}</children>";
         string coded = Complex("DV_CODED_TEXT", string.Empty, Single("defining_code", phrase, 1, 1), lower: 1);
         return ExampleOpt.Template(Entry(Item("at0001", coded), terms.ToString()), new WebTemplateOptions { MaxNodes = 1_000_000 });
+    }
+
+    /// <summary>A template in <paramref name="language"/> whose entry requires <paramref name="repeats"/> repeats of a local coded text with one labelled code.</summary>
+    private static WebTemplate LabelledRepeats(string language, int repeats)
+    {
+        string item = Item("at0001", CodedTextWithDefault("at0010", "at0010"), lower: repeats, upper: null);
+        string opt = Composition(Entry(item, Term("at0000", "Entry") + Term("at0001", "Coded") + Term("at0010", "Ten")))
+            .Replace("<code_string>en</code_string></language>", $"<code_string>{language}</code_string></language>", StringComparison.Ordinal);
+        return WebTemplateGenerator.Generate(OptFixtures.Parse(opt), new WebTemplateOptions { MaxTextCharacters = 10_000_000 });
     }
 
     /// <summary>An entry whose duration's range has the inclusive lower bound zero written with <paramref name="length"/> characters.</summary>

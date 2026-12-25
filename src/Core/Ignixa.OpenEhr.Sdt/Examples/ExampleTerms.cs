@@ -22,6 +22,9 @@ internal sealed class ExampleTerms(SdtLedger ledger, string language, string def
 
     private readonly SdtTerminologyIndex _rows = new(ledger);
 
+    // Whether the composition is in the template's default language, compared once, charged by the characters it reads.
+    private readonly bool _inDefaultLanguage = ExampleMatch.Equal(ledger, language, defaultLanguage);
+
     /// <summary>The openEHR group of a coded RM attribute whose codes the caller's rows may supply, or <see langword="null"/>.</summary>
     public static string? GroupOf(string ownerRmType, string attribute) => (ownerRmType, attribute) switch
     {
@@ -127,8 +130,12 @@ internal sealed class ExampleTerms(SdtLedger ledger, string language, string def
         ?? (terminology == SdtTerms.OpenEhr && group is not null ? _rows.ByCode(group, language, item.Value)?.Display : null)
         ?? (terminology == SdtTerms.OpenEhr && group == SdtContextTerms.SettingGroup && item.Value == SdtContextTerms.OtherCare.Code ? SdtContextTerms.OtherCare.Display : null);
 
-    private string? Label(WebTemplateInputValue item) =>
-        item.LocalizedLabels.TryGetValue(language, out string? localized) ? localized : language == defaultLanguage ? item.Label : null;
+    private string? Label(WebTemplateInputValue item)
+    {
+        // The labels are keyed by language, so a lookup hashes the composition's language: charged by its length first.
+        ledger.ChargeWork(SdtLedger.ScanUnits(language.Length));
+        return item.LocalizedLabels.TryGetValue(language, out string? localized) ? localized : _inDefaultLanguage ? item.Label : null;
+    }
 
     /// <summary>The row of <paramref name="group"/> in the composition's language with the ordinally first code that identifies one row.</summary>
     private ExampleCoded? FirstRow(string group)
