@@ -5,6 +5,7 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
+using YamlDotNet.RepresentationModel;
 
 namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
 
@@ -16,6 +17,8 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
 [SuppressMessage("Security", "CA5394:Do not use insecure randomness", Justification = "Seeded Random makes fuzz inputs reproducible; nothing is security-sensitive.")]
 internal static class FhirPathCorpus
 {
+    private static readonly string[] Roots = ["vendor/fhirconnect-mapping-lib", "vendor/openfhir-fixtures"];
+
     // Names, punctuation, literals and whole steps, including every approved narrowing and the spellings the
     // published grammar widens, so mutations land on both sides of each boundary.
     private static readonly string[] Fragments =
@@ -30,6 +33,29 @@ internal static class FhirPathCorpus
         "where(and='x')", "where(b='\\uD800')", "where(b='\\uD83D\\uDE00')", "where(b='x' and c='y')", "ofType(X)", "ofType(FHIR.X)", "ofType(as)",
         "ofType(FHIR.true)", "ofType(X.Y)", "ofType(`X`)", "as(Y)", "as(in)", "`b`", "$resource", "$fhirRoot", "$this", "%resource",
     ];
+
+    /// <summary>Every distinct YAML scalar, keys included, in the vendored mapping files as they are on disk now, in ordinal order.</summary>
+    public static IReadOnlyList<string> Scalars()
+    {
+        var scalars = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var file in Roots
+                     .SelectMany(root => Directory.EnumerateFiles(RepoRoot.Combine(root), "*.*", SearchOption.AllDirectories))
+                     .Where(file => file.EndsWith(".yml", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase)))
+        {
+            var stream = new YamlStream();
+            using (var reader = File.OpenText(file))
+            {
+                stream.Load(reader);
+            }
+
+            foreach (var document in stream.Documents)
+            {
+                Collect(document.RootNode, scalars);
+            }
+        }
+
+        return [.. scalars];
+    }
 
     /// <summary>The whole-path parse of every scalar, and the <c>ParseChunks</c> parse the mapping engine would make of it.</summary>
     public static IEnumerable<(string Text, int? Start)> Inputs(IEnumerable<string> scalars)
@@ -118,5 +144,30 @@ internal static class FhirPathCorpus
         }
 
         return builder.ToString();
+    }
+
+    private static void Collect(YamlNode node, SortedSet<string> scalars)
+    {
+        switch (node)
+        {
+            case YamlScalarNode { Value: { } value }:
+                scalars.Add(value);
+                break;
+            case YamlSequenceNode sequence:
+                foreach (var child in sequence.Children)
+                {
+                    Collect(child, scalars);
+                }
+
+                break;
+            case YamlMappingNode mapping:
+                foreach (var (key, value) in mapping.Children)
+                {
+                    Collect(key, scalars);
+                    Collect(value, scalars);
+                }
+
+                break;
+        }
     }
 }

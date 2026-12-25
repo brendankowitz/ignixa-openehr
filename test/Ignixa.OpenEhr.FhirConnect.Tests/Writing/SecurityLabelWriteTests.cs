@@ -124,13 +124,13 @@ public class SecurityLabelWriteTests
     [InlineData("", "#bad.meta.tag", true, FhirConnectIssueCodes.FhirPath)]
     [InlineData("", "`meta`.tag", true, FhirConnectIssueCodes.FhirPath)]
     [InlineData("", "(meta).tag", true, FhirConnectIssueCodes.FhirPath)]
-    [InlineData("", "$resource.metadata.tag", false, FhirConnectIssueCodes.FhirPath)]
-    [InlineData("", "where(meta='x')", false, FhirConnectIssueCodes.FhirPath)]
+    [InlineData("", "$resource.metadata.tag", true, FhirConnectIssueCodes.FhirPath)]
+    [InlineData("", "where(meta='x')", true, FhirConnectIssueCodes.FhirPath)]
     [InlineData("", "code.unknown", false, FhirConnectIssueCodes.FhirSchema)]
     [InlineData("", "code.where(text='anything.meta')[0]", false, FhirConnectIssueCodes.FhirPath)]
     [InlineData("code", "meta.unknown", false, FhirConnectIssueCodes.FhirSchema)]
     [InlineData("code", "$resource./* before */\"meta\".tag", true, FhirConnectIssueCodes.FhirPath)]
-    public void GivenARefusedTarget_WhenResolving_ThenOnlyPossibleResourceMetaWithholdsTheOwner(
+    public void GivenARefusedTarget_WhenResolving_ThenOnlyAProvenOrdinaryTargetKeepsTheOwner(
         string parent, string path, bool withheld, string refusal)
     {
         var writer = _session.Create("Observation");
@@ -154,25 +154,25 @@ public class SecurityLabelWriteTests
     [InlineData("$resource./* before */meta.tag", true, 0)]
     [InlineData("$ resource.meta.tag", true, 0)]
     [InlineData("$/* gap */fhirRoot.meta.tag", true, 0)]
-    [InlineData("$ /* gap */ resourceful.meta.tag", false, 0)]
-    [InlineData("$ /* gap */ (resource).meta.tag", false, 0)]
+    [InlineData("$ /* gap */ resourceful.meta.tag", true, 0)]
+    [InlineData("$ /* gap */ (resource).meta.tag", true, 0)]
     [InlineData("/* $ resource.meta.tag */code.unknown", false, 0)]
-    [InlineData("'$ /* gap */ resource.meta.tag'.code", false, 0)]
+    [InlineData("'$ /* gap */ resource.meta.tag'.code", true, 0)]
     [InlineData("%resource./* before */meta.tag", true, 0)]
     [InlineData("/* before */ $fhirRoot.\"meta\".tag#bad", true, 0)]
     [InlineData("#bad./* before */\"meta\".tag", true, 0)]
     [InlineData("/* mention .meta */code.unknown", false, 0)]
     [InlineData("// mention .meta\ncode.unknown", false, 0)]
     [InlineData("/* before */code.meta.unknown", false, 0)]
-    [InlineData("where(code.meta='x')", false, 0)]
-    [InlineData("meta /* gap */ (code.meta = 'x').code", false, 4)]
-    [InlineData("where(code.where(text='x').meta='y')", false, 16)]
+    [InlineData("where(code.meta='x')", true, 0)]
+    [InlineData("meta /* gap */ (code.meta = 'x').code", true, 4)]
+    [InlineData("where(code.where(text='x').meta='y')", true, 16)]
     [InlineData("where(code.meta='x').meta.tag", true, 0)]
-    [InlineData("where(code.meta='x'", false, 19)]
-    [InlineData("'.meta'.code", false, 0)]
+    [InlineData("where(code.meta='x'", true, 19)]
+    [InlineData("'.meta'.code", true, 0)]
     [InlineData("\"code.meta\".unknown", false, 0)]
-    [InlineData("$resource./* mention .meta */code.unknown", false, 0)]
-    public void GivenRefusedSyntax_WhenResolving_ThenOnlyResourceNavigationCanWithhold(
+    [InlineData("$resource./* mention .meta */code.unknown", true, 0)]
+    public void GivenRefusedSyntax_WhenResolving_ThenOnlyAProvenOrdinaryTargetKeepsTheOwner(
         string path, bool withheld, int position)
     {
         var writer = _session.Create("Observation");

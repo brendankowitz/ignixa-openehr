@@ -95,13 +95,16 @@ existence are not checked. With JWT bearer authentication, a request without a v
 
 ## Admin endpoints
 
-The admin endpoints, the FHIR Connect reload (`POST /tenant/{tenantId}/admin/fhir-connect/$reload`) and the FHIR sync
-failed-receipts listing (`GET /tenant/{tenantId}/admin/fhir-sync/failed-receipts`), also require
+The tenant admin endpoints for FHIR Connect reload, FHIR sync failed receipts, template replacement and deletion,
+and [physical delete](/ignixa-openehr/server/rest-api/#physical-delete-tenant-admin) also require
 the `OpenEhrAdmin` policy: the caller passes the tenant check above for the route's tenant and holds `AdminRole` among
 the values of its `AdminRoleClaim` claims. The claim may repeat, each value may hold several roles separated by spaces,
 and roles are compared as exact strings. Without the role the caller gets 403
 `You are not authorized to access this resource.`, after the 401 and tenant-claim checks. In `LocalDemo` the role is not
 required, and the policy grants it only in the Development environment.
+
+Physical delete additionally requires a nonblank `oid` or `sub` claim to attribute the action. The name-only
+`LocalDemo` identity cannot perform it.
 
 ## Committers are client-asserted
 

@@ -37,8 +37,9 @@ else
 
 ## AST
 
-Every node is a sealed class deriving from `AqlNode`, with a 1-based `Position`. Constructors enforce invariants, so
-every instance is valid. Clause and expression nodes render canonical AQL from `ToString()`.
+Concrete nodes derive from `AqlNode`, with a 1-based `Position`. Constructors enforce invariants. Clause and expression
+nodes render canonical AQL from `ToString()`. The table lists common nodes; see the [reference](/ignixa-openehr/reference/aql/)
+for the full model.
 
 | Clause | Nodes |
 | --- | --- |
@@ -73,17 +74,16 @@ AqlQuery scoped = query.From.RmType == "EHR"
 
 | Clause | Supported |
 | --- | --- |
-| SELECT | `DISTINCT`; identified paths with `AS alias`; `COUNT(*)`, `COUNT([DISTINCT] path)`, `MIN(path)`, `MAX(path)` |
-| FROM | One root class with an optional variable; `EHR` with only an `ehr_id/value` predicate; other classes with an archetype id or `$p`; `CONTAINS` with `AND`, `OR` and parentheses |
-| WHERE | `AND`, `OR`, `NOT`, parentheses, `EXISTS`; `= != < <= > >=`; `LIKE`; `MATCHES {...}` |
+| SELECT | `DISTINCT`, `TOP`; identified paths with optional aliases, literals, built-in function calls, and `COUNT`, `MIN`, `MAX`, `SUM`, `AVG` |
+| FROM | One root class; class predicates; `CONTAINS` with `AND`, `OR` and parentheses; `VERSION` and `VERSIONED_OBJECT`, including version selectors on `VERSION` |
+| WHERE | `AND`, `OR`, `NOT`, parentheses, `EXISTS`; comparisons including supported function calls; `LIKE`; `MATCHES` with lists, a URI, or `TERMINOLOGY(...)` |
 | Path predicates | Node ids, archetype ids and `$p`, optionally with a name; `and path op value` comparisons |
-| Literals | Strings, integers (`long`), decimals (`decimal`, held exactly), booleans; dates and times as classified strings |
+| Literals | Strings, integers (`long`), decimals (`decimal`, held exactly), booleans and `NULL`; dates and times as classified strings |
 | ORDER BY | `path [ASC\|ASCENDING\|DESC\|DESCENDING]` |
 | LIMIT | `n [OFFSET m]` |
 
-Rejected as `Unsupported`, naming the construct: `TOP`, functions other than `COUNT`/`MIN`/`MAX` (including
-`TERMINOLOGY()`), non-path columns, `VERSION` containment, `NOT CONTAINS`, multiple FROM roots, `OR` in predicates, the
-`NULL` literal, URIs in `MATCHES`, and real literals a `decimal` cannot hold exactly. Scientific literals such as
+The parser rejects constructs such as `NOT CONTAINS`, multiple FROM roots, `OR` in path predicates, and real literals
+a `decimal` cannot hold exactly. Scientific literals such as
 `1e3` and `.5e-2` parse as reals only when exactly representable. `LIMIT` and `OFFSET` require integer syntax,
 with minima of 1 and 0 respectively ([AQL 1.1 §3.13.6.1](https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html#_limit_syntax)).
 The [reference page](/ignixa-openehr/reference/aql/) has the complete list and the precedence rules.
@@ -110,8 +110,11 @@ configured storage provider:
 | SQL Server | `SqlServerAqlExecutor` | Compiles the AST to SQL over the node index and runs it. |
 | In-memory | `InMemoryAqlExecutor` | Executes nothing: every query is `NotSupported` with scope `Store`, which the server answers with 501. |
 
-`SqlServerAqlExecutor` queries only the tenant's queryable EHRs and the latest live version of each composition. It
-executes less than the parser accepts. Among the constructs it refuses as `NotSupported` (answered 400 by the server):
+`SqlServerAqlExecutor` queries only the tenant's currently queryable EHRs. Ordinary composition containment selects
+latest live versions; version containment supports historical queries. SQL Server also supports selected `EHR_STATUS`
+paths, exact `SUM` and `AVG` within its numeric limits, and scalar string, numeric, and temporal functions.
+It executes less than the parser accepts: for example, remote terminology expansion is not supported. Other constructs
+it refuses as `NotSupported` (answered 400 by the server) include
 projections of a whole LOCATABLE or container, unknown attributes, traversal of a multivalued attribute without a
 predicate, independent repeated projection branches, and ordering of partial dates, times and durations. Text
 comparisons and ordering are ordinal; `DV_DATE_TIME` values with an offset order chronologically. Numbers compare as
@@ -119,6 +122,24 @@ exact decimals within fixed bounds. Before compiling, it checks static shape bud
 paths, predicate terms); after, it caps the rows and bytes returned and never truncates a result. The limits and their
 defaults are on the [REST API](/ignixa-openehr/server/rest-api/#aql-limits) page; the full semantics are in the
 [SQL Server data layer reference](/ignixa-openehr/reference/sqlserver/).
+
+## Register and run a stored query
+
+Use a fresh SQL Server-backed development deployment from [Getting Started](/ignixa-openehr/getting-started/) with
+schema `0006` and `OpenEhr:Api:Aql:Enabled=true`. That deployment uses `LocalDemo`; for a JWT deployment, include the
+tenant's bearer token on both calls. Adjust `BASE` if you changed the port or tenant.
+
+```bash
+BASE=http://localhost:18080/tenant/1/openehr/v1
+curl -fsS -i -X PUT "$BASE/definition/query/org.example::composition_count/1.0.0" \
+  -H 'Content-Type: text/plain' \
+  --data-binary 'SELECT COUNT(*) AS composition_count FROM EHR e CONTAINS COMPOSITION c'
+curl -fsS "$BASE/query/org.example::composition_count/1.0.0"
+```
+
+The PUT returns `200` with a `Location` for the saved definition. The GET returns a JSON result set with a
+`composition_count` column and one row (`[[0]]` if the tenant has no live compositions in queryable EHRs). Registering
+the same exact name and version again returns `409`; use a new version to register a changed query.
 
 ## Provenance
 

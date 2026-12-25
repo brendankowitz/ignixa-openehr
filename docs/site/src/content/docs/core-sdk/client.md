@@ -105,8 +105,8 @@ OpenEhrResponse<OpenEhrResultSet> rows = await client.ExecuteStoredQueryAsync(
   Parameters and `EhrId` are validated like those of `OpenEhrAqlQuery`.
 
 On the Ignixa server, storing and reading definitions needs a store with stored-query support, and executing one also
-needs AQL enabled with an executor. No shipped storage provider has both today, so stored execution does not work on the
-shipped server yet; see [Known limitations](/ignixa-openehr/server/rest-api/#known-limitations).
+needs AQL enabled with an executor. SQL Server with schema `0006` supports both; `InMemory` supports definitions but
+does not execute AQL. See the [stored-query walkthrough](/ignixa-openehr/core-sdk/aql/#register-and-run-a-stored-query).
 
 ## Unsupported AQL features
 

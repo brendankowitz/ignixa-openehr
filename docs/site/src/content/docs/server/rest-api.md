@@ -391,7 +391,8 @@ The [Api reference](/ignixa-openehr/reference/api/#sql-workload-isolation) has a
   `MaxResultBytes`. Keep `MaxResultBytes` modest and bound connections at the server or a reverse proxy.
 - The query `200` carries no `ETag`: results are not cached or addressable.
 - Stored query definitions are available under `/definition/query`. Stored execution routes under `/query` are mapped
-  when AQL is enabled, but no shipped storage provider supports both stored definitions and AQL execution.
+  when AQL is enabled. SQL Server with schema `0006` supports both stored definitions and AQL execution; `InMemory`
+  supports definitions but does not execute AQL.
 
 ## Content negotiation
 
