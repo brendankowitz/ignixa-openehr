@@ -600,6 +600,17 @@ public class TemplateExampleValueTests
         Generate(Item("at0001", PatternText(pattern))).Refusal().Code.ShouldBe("unsatisfiable-constraint");
 
     [Theory]
+    [InlineData("Ex)(ample text")]
+    [InlineData("a)|(Example text")]
+    public void GivenATextPatternThatCompilesOnlyInsideTheWholeStringWrapper_WhenGenerated_ThenUnsatisfiableConstraintAsTheValidatorRejectsEveryText(string pattern)
+    {
+        // Wrapped as \A(?:...)\z the pattern compiles and matches the synthetic text, but the template validator compiles it
+        // on its own first, finds it invalid and rejects every text: no text the example could write is valid.
+        Generate(Item("at0001", PatternText(pattern))).Refusal().Code.ShouldBe("unsatisfiable-constraint");
+        Generate(Item("at0001", CodedText("SNOMED-CT", "271649006") + PatternText(pattern))).Refusal().Code.ShouldBe("unsatisfiable-constraint");
+    }
+
+    [Theory]
     [InlineData("<list>Alpha</list><list>Beta</list><assumed_value>Gamma</assumed_value>", "Alpha")]
     [InlineData("<pattern>[A-Z][a-z]+( [a-z]+)*</pattern><assumed_value>lower</assumed_value>", "Example text")]
     [InlineData("<pattern>[A-Z][a-z]+</pattern><list>example</list><list>Gamma</list>", "Gamma")]

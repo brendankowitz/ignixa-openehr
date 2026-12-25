@@ -127,13 +127,20 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         return !closed && Matches(pattern, synthetic) ? synthetic : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
     }
 
-    /// <summary>Whether the template's whole-string pattern admits <paramref name="text"/>, matched as the template validator matches it.</summary>
+    /// <summary>
+    /// Whether the template's whole-string pattern admits <paramref name="text"/>, decided exactly as the template
+    /// validator decides it (<c>ConstraintValue.TryCompilePattern</c>, private to the Templates package, so mirrored here):
+    /// the pattern must compile on its own and then wrapped as a whole-string non-backtracking match. A pattern that
+    /// compiles only inside the wrapper (<c>a)(b</c>) admits no text, since the validator rejects every text against it.
+    /// Both compilations and the match are charged before they run.
+    /// </summary>
     private bool Admits(string pattern, string text)
     {
-        ledger.ChargeWork(1 + SdtLedger.ScanUnits(pattern.Length) + SdtLedger.ScanUnits(text.Length));
+        ledger.ChargeWork(1 + (2 * SdtLedger.ScanUnits(pattern.Length)) + SdtLedger.ScanUnits(text.Length));
         try
         {
-            return new Regex(@"\A(?:" + pattern + @")\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking).IsMatch(text);
+            _ = new Regex(pattern, RegexOptions.CultureInvariant, Regex.InfiniteMatchTimeout);
+            return new Regex(@"\A(?:" + pattern + @")\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout).IsMatch(text);
         }
         catch (ArgumentException)
         {
