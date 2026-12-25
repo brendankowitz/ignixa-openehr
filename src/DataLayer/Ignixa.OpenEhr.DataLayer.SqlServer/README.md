@@ -238,17 +238,24 @@ attempts. Liveness stays available while readiness and API requests receive a fi
 
 Before SQL bootstrap or sync can run, the holding session reconciles the configured, served tenants: it removes
 abandoned owners with the exact pending prefix, and the exact stable `fhir-connect` owner only where integration
-is not configured. Protection and provisioning use that same verified session, taking its async gate before the
-ordinary transaction-owned tenant lock. Reconciliation yields on tenant lock contention rather than postponing
+is not configured. All hosted protection, provisioning, and release operations use that same verified session,
+taking its async gate before acquiring the ordinary transaction-owned tenant lock with zero wait.
+Reconciliation also uses zero tenant-lock wait: it yields on contention rather than postponing
 renewal and retries classified transient failures only while the same lease remains valid; it never admits traffic
-in between. Each authority-bound transaction checks the durable owner, generation, and server expiry inside the
+in between. For reload, only tenant lock return codes `-1` and `-3` signal typed contention, which the Application
+maps to 503 with `Retry-After: 1`. Before publication the prior engine stays; after publication a blocked narrowing
+leaves the new engine (or its confirmed removal) in effect with wider protection retained until a reload settles it.
+An ended reload's pending-owner release instead uses the deferred cleanup described below. Each authority-bound
+transaction checks the durable owner, generation, and server expiry inside the
 transaction. The runtime principal needs `SELECT`, `INSERT` and `DELETE` on `dbo.TemplateProtection` and `SELECT`
 and `UPDATE` on `dbo.TemplateAuthorityLease` in addition to the template store's existing permissions.
 
 Under `OpenEhr:Storage:SqlServer:Lease`, `LifetimeSeconds` (`L`, default 30), `RenewalIntervalSeconds` (`R`, default 5),
 and `SafetyMarginSeconds` (default 5) are positive whole seconds. `L` is 4–300 seconds, `R < L / 3`, and the margin
 is at least `R` and leaves more than two renewal intervals before the cutoff. `W` is the SQL connection string's
-positive `Command Timeout` (30 seconds by default); `0` (unbounded) is not accepted. The holder renews every `R` on
+positive `Command Timeout` (30 seconds by default); `0` (unbounded) is not accepted. Each command on the dedicated
+authority connection is capped at `min(W, L - margin - R - 1)` seconds (individual commands may use a lower timeout).
+Ordinary writers still use `W`, and the takeover deadline calculation uses the original `W`. The holder renews every `R` on
 the verified session. The local cutoff is `L - margin` from the process's **monotonic renewal-start** timestamp,
 published only after confirmed renewal; it does not depend on comparing the host's wall clock to SQL Server's.
 Failed or ambiguous renewal or reaching the local cutoff closes admission and signals application stopping, including
