@@ -5,6 +5,7 @@
 
 using System.Collections.Immutable;
 using System.Globalization;
+using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Sdt.Ast;
 using Ignixa.OpenEhr.Sdt.Formats.Fields;
 using Ignixa.OpenEhr.Sdt.Formats.Values;
@@ -116,9 +117,10 @@ internal sealed class ExampleBuilder
         }
 
         bool isRoot = ReferenceEquals(node, _template.Tree);
-        var occurrence = new ExampleOccurrence(_ledger, node, site, isRoot ? RootMinimum : null);
+        RmTypeInfo? type = ExampleRules.Type(_ledger, node.RmType);
+        var occurrence = new ExampleOccurrence(_ledger, node, type, site, isRoot ? RootMinimum : null);
         int mark = _fields.Count;
-        if (ExampleRules.Conforms(node.RmType, "OBSERVATION") || ExampleRules.Conforms(node.RmType, "ACTION"))
+        if (ExampleRules.Conforms(type, "OBSERVATION") || ExampleRules.Conforms(type, "ACTION"))
         {
             _timeOwners.Add(mark);
         }
@@ -144,7 +146,7 @@ internal sealed class ExampleBuilder
         }
         else if (_fields.Count == mark && path is not null)
         {
-            Name(node, path);
+            Name(node, type, path);
         }
     }
 
@@ -152,9 +154,9 @@ internal sealed class ExampleBuilder
     /// Keeps an occurrence that requires none of its children: an empty locatable has no field to be read from, so it is
     /// given its own derived name explicitly (the name its node already implies, never another).
     /// </summary>
-    private void Name(WebTemplateNode node, ExamplePath path)
+    private void Name(WebTemplateNode node, RmTypeInfo? type, ExamplePath path)
     {
-        if (!ExampleRules.Conforms(node.RmType, "LOCATABLE"))
+        if (!ExampleRules.Conforms(type, "LOCATABLE"))
         {
             return;
         }
@@ -245,7 +247,7 @@ internal sealed class ExampleBuilder
         {
             Choice(child, path);
         }
-        else if (ExampleRules.IsStructural(child))
+        else if (ExampleRules.IsStructural(_ledger, child))
         {
             Occurrence(child, path, child.Route[Formats.Binding.SdtRmPath.ObjectStep(child)].Effective);
         }

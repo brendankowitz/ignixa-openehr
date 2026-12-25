@@ -43,9 +43,10 @@ internal sealed class ExampleOccurrence
 
     /// <param name="ledger">The call's budget.</param>
     /// <param name="node">The structural node of the occurrence.</param>
+    /// <param name="type">The node's resolved RM type (<see cref="ExampleRules.Type"/>), or <see langword="null"/> when unregistered.</param>
     /// <param name="site">The node's own constraint object, after references are resolved, or <see langword="null"/> for a synthetic node.</param>
     /// <param name="minimum">The least count of a child beyond its template minimum (the event context of an event composition), or <see langword="null"/>.</param>
-    public ExampleOccurrence(SdtLedger ledger, WebTemplateNode node, CObject? site, Func<WebTemplateNode, long>? minimum = null)
+    public ExampleOccurrence(SdtLedger ledger, WebTemplateNode node, RmTypeInfo? type, CObject? site, Func<WebTemplateNode, long>? minimum = null)
     {
         // The plan's arrays are as wide as the node: they are charged before they are allocated.
         ledger.ChargeWork(1 + (long)node.Children.Count);
@@ -56,12 +57,12 @@ internal sealed class ExampleOccurrence
         _forced = new bool[_children.Count];
         _excluded = new bool[_children.Count];
         _dispositions = new ExampleDisposition[_children.Count];
-        _root = new Level(node, node.RmType, site);
+        _root = new Level(node, type, site);
         _levels.Add(_root);
         for (int index = 0; index < _children.Count; index++)
         {
             WebTemplateNode child = _children[index];
-            ExampleDisposition disposition = ExampleRules.Disposition(node, child);
+            ExampleDisposition disposition = ExampleRules.Disposition(ledger, node, child);
             _dispositions[index] = disposition;
             if (disposition == ExampleDisposition.Skip)
             {
@@ -73,7 +74,7 @@ internal sealed class ExampleOccurrence
             for (int step = 0; step < objectStep; step++)
             {
                 ledger.ChargeWork(1);
-                level = level.Slot(child.Route[step]).Sublevel(child.Route[step], _levels);
+                level = level.Slot(child.Route[step]).Sublevel(child.Route[step], _levels, ledger);
             }
 
             ledger.ChargeWork(1);
@@ -207,7 +208,7 @@ internal sealed class ExampleOccurrence
     private long Need(Level level, Slot slot)
     {
         _ledger.ChargeWork(1);
-        RmAttributeInfo? attribute = RmTypeRegistry.TryGet(level.RmType, out RmTypeInfo? type) ? type.FindAttribute(slot.Name) : null;
+        RmAttributeInfo? attribute = level.Type?.FindAttribute(slot.Name);
         bool required = ExampleRules.Lower(slot.Constraint?.Existence) >= 1 || attribute?.IsMandatory == true;
         bool container = attribute?.IsContainer ?? slot.Constraint?.IsMultiple ?? false;
         if (!container)
@@ -330,7 +331,7 @@ internal sealed class ExampleOccurrence
             return true;
         }
 
-        if (!RmTypeRegistry.TryGet(level.RmType, out RmTypeInfo? type))
+        if (level.Type is not { } type)
         {
             return false;
         }
@@ -338,7 +339,7 @@ internal sealed class ExampleOccurrence
         foreach (RmAttributeInfo attribute in type.Attributes)
         {
             _ledger.ChargeWork(1);
-            if (attribute.IsMandatory && !ExampleRules.ReaderSupplies(level.RmType, attribute.Name) && !level.HasSlot(attribute.Name))
+            if (attribute.IsMandatory && !ExampleRules.ReaderSupplies(type, attribute.Name) && !level.HasSlot(attribute.Name))
             {
                 return true;
             }
@@ -396,16 +397,16 @@ internal sealed class ExampleOccurrence
 
     /// <summary>An RM object an occurrence's children pass through: the occurrence itself or a collapsed level.</summary>
     /// <param name="identity">What the level is one per: its node for the occurrence, else its route identity (see <see cref="Slot.Sublevel"/>).</param>
-    /// <param name="rmType">The RM type of the object.</param>
+    /// <param name="type">The object's resolved RM type, or <see langword="null"/> when unregistered; resolved once, when the level is created.</param>
     /// <param name="site">The object's own constraint, after internal references are resolved.</param>
-    private sealed class Level(object identity, string rmType, CObject? site)
+    private sealed class Level(object identity, RmTypeInfo? type, CObject? site)
     {
         // The attributes of this level by name, so that finding one is not a scan.
         private readonly Dictionary<string, Slot> _slots = new(StringComparer.Ordinal);
 
         public object Identity { get; } = identity;
 
-        public string RmType { get; } = rmType;
+        public RmTypeInfo? Type { get; } = type;
 
         public CObject? Site { get; } = site;
 
@@ -453,12 +454,12 @@ internal sealed class ExampleOccurrence
         /// (an internal reference itself, not its target, so that every child reached through one reference shares one
         /// object), else its attribute constraint, else the step; the identity staging gives the level's object.
         /// </summary>
-        public Level Sublevel(WebTemplateRouteStep step, List<Level> levels)
+        public Level Sublevel(WebTemplateRouteStep step, List<Level> levels, SdtLedger ledger)
         {
             object identity = (object?)step.UseSite ?? (object?)step.Constraint ?? step;
             if (!_levels.TryGetValue(identity, out Level? level))
             {
-                level = new Level(identity, step.RmType ?? string.Empty, step.Effective ?? step.UseSite);
+                level = new Level(identity, ExampleRules.Type(ledger, step.RmType ?? string.Empty), step.Effective ?? step.UseSite);
                 _levels.Add(identity, level);
                 Members.Add(level);
                 levels.Add(level);

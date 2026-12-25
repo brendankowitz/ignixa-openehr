@@ -218,6 +218,22 @@ public class TemplateExampleLimitTests
     }
 
     [Fact]
+    public void GivenAStructureWhoseTypeNameIsPaddedWithWhitespace_WhenEachRepeatResolvesIt_ThenEveryResolutionIsChargedByTheNamesLength()
+    {
+        // The registry ignores whitespace in a type name, so a padded CLUSTER is a cluster: resolving it scans and hashes
+        // the whole name, at every rule that asks what the cluster is.
+        const int Length = 64 * 1024;
+        int shortEight = Need(PaddedClusters(0, 8), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+        int shortSixteen = Need(PaddedClusters(0, 16), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+        int longEight = Need(PaddedClusters(Length, 8), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+        WebTemplate many = PaddedClusters(Length, 16);
+        int longSixteen = Need(many, nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+
+        ((longSixteen - longEight) - (shortSixteen - shortEight)).ShouldBeGreaterThanOrEqualTo(8 * (Length / 1024));
+        ExampleHarness.Generate(many, With(nameof(SdtFormatOptions.MaxWorkUnits), longSixteen - 1)).Refusal().Code.ShouldBe("work-limit");
+    }
+
+    [Fact]
     public void GivenALongAssumedDateTime_WhenItsWorkNeedIsMeasured_ThenCheckingItAgainstItsConstraintIsChargedByItsLength()
     {
         // The validator's check reads the whole assumed value (any number of fractional digits) and charges by its length.
@@ -443,6 +459,16 @@ public class TemplateExampleLimitTests
         string values = Complex(rmType, string.Empty, lower: 0) + Complex("DV_TEXT", string.Empty, lower: 0);
         string element = Complex("ELEMENT", "at0001", Single("value", values, 1, 1), lower: repeats, upper: null);
         return ExampleOpt.Template(Entry(element, Term("at0000", "Entry") + Term("at0001", "Either")), new WebTemplateOptions { MaxTextCharacters = 10_000_000 });
+    }
+
+    /// <summary>
+    /// An entry whose tree requires <paramref name="repeats"/> clusters, each holding a required text element; the
+    /// cluster's RM type is <c>CLUSTER</c> with <paramref name="padding"/> spaces inside the name, which the registry ignores.
+    /// </summary>
+    private static WebTemplate PaddedClusters(int padding, int repeats)
+    {
+        string cluster = Complex("CLU" + new string(' ', padding) + "STER", "at0001", Multiple("items", Item("at0002", Complex("DV_TEXT", string.Empty, lower: 1)), 1, null), lower: repeats, upper: null);
+        return ExampleOpt.Template(Entry(cluster, Term("at0000", "Entry") + Term("at0001", "Cluster") + Term("at0002", "Text")), new WebTemplateOptions { MaxTextCharacters = 100_000_000 });
     }
 
     /// <summary>A template in <paramref name="language"/> whose entry requires <paramref name="repeats"/> repeats of a local coded text with one labelled code.</summary>
