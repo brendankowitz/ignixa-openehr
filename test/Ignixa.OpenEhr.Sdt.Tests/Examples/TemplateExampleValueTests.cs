@@ -462,6 +462,34 @@ public class TemplateExampleValueTests
     public void GivenATextPatternTheSyntheticTextDoesNotMatch_WhenGenerated_ThenUnsatisfiableConstraint(string pattern) =>
         Generate(Item("at0001", PatternText(pattern))).Refusal().Code.ShouldBe("unsatisfiable-constraint");
 
+    [Theory]
+    [InlineData("<list>Alpha</list><list>Beta</list><assumed_value>Gamma</assumed_value>", "Alpha")]
+    [InlineData("<pattern>[A-Z][a-z]+( [a-z]+)*</pattern><assumed_value>lower</assumed_value>", "Example text")]
+    [InlineData("<pattern>[A-Z][a-z]+</pattern><list>example</list><list>Gamma</list>", "Gamma")]
+    [InlineData("<pattern>[A-Z][a-z]+</pattern><list>example</list><list>Gamma</list><assumed_value>example</assumed_value>", "Gamma")]
+    [InlineData("<list>Alpha</list><list>Beta</list><assumed_value>Beta</assumed_value>", "Beta")]
+    [InlineData("<list>Alpha</list><list_open>true</list_open><assumed_value>Gamma</assumed_value>", "Gamma")]
+    public void GivenATextWhoseDefaultOrFirstListedValueIsIllegal_WhenGenerated_ThenItsFirstAdmissibleTextIsTaken(string text, string expected)
+    {
+        string item = Item("at0001", ExampleOpt.Value("DV_TEXT", "value", "STRING", $"""<item xsi:type="C_STRING">{text}</item>"""));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe($$"""{"_type":"DV_TEXT","value":"{{expected}}"}""");
+        TemplateValid(result, item);
+    }
+
+    [Theory]
+    [InlineData("<pattern>[0-9]+</pattern><list>Alpha</list>")]
+    [InlineData("<pattern>[0-9]+</pattern><assumed_value>Alpha</assumed_value>")]
+    [InlineData("<pattern>[0-9]+</pattern><list>Alpha</list><assumed_value>Example text</assumed_value>")]
+    public void GivenATextWhoseDefaultListAndPatternAdmitNoKnownText_WhenGenerated_ThenUnsatisfiableConstraint(string text)
+    {
+        SdtReadResult result = Generate(Item("at0001", ExampleOpt.Value("DV_TEXT", "value", "STRING", $"""<item xsi:type="C_STRING">{text}</item>""")));
+
+        result.Refusal().ShouldBe(new SdtIssue("/", "unsatisfiable-constraint", "The template constraint cannot be satisfied.", SdtIssueSeverity.Error));
+    }
+
     /// <summary>A proportion with one constrained real term and a fixed type.</summary>
     private static string Proportion(string term, string range, int type) =>
         Complex(

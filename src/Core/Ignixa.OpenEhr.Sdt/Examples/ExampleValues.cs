@@ -92,26 +92,37 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
 
     private SdtValueToken Text(WebTemplateNode node, string? suffix) => String(Text(node, suffix, SyntheticText));
 
-    /// <summary>A text input's default, else its first listed value, else <paramref name="synthetic"/> when its pattern admits it.</summary>
-    private string Text(WebTemplateNode node, string? suffix, string synthetic)
+    /// <summary>The text a node's text input admits (see <see cref="SelectText{T}"/>); <paramref name="synthetic"/> when it has no input.</summary>
+    private string Text(WebTemplateNode node, string? suffix, string synthetic) =>
+        Input(node, suffix) is { } input
+            ? SelectText(input.DefaultValue is { Kind: WebTemplateScalarKind.Text } preset ? preset.TextValue : null, input.List, item => item.Value, input.ListOpen, input.Validation?.Pattern, synthetic)
+            : synthetic;
+
+    /// <summary>
+    /// The one text selector of ordinary text and of a merged coded text's <c>|other</c>: <paramref name="preset"/> when it
+    /// is legal (the list is empty or open, or lists it, and the pattern admits it), else the first listed value the
+    /// pattern admits, else <paramref name="synthetic"/> where neither a closed list nor the pattern forbids it; otherwise
+    /// <c>unsatisfiable-constraint</c>. Each listed value is charged before it is compared.
+    /// </summary>
+    private string SelectText<T>(string? preset, IReadOnlyList<T> list, Func<T, string> valueOf, bool open, string? pattern, string synthetic)
     {
-        WebTemplateInput? input = Input(node, suffix);
-        if (input?.DefaultValue is { Kind: WebTemplateScalarKind.Text } preset)
+        bool closed = list.Count > 0 && !open;
+        if (preset is not null && (!closed || Listed(list, valueOf, preset)) && Matches(pattern, preset))
         {
-            return preset.TextValue;
+            return preset;
         }
 
-        if (input?.List is [var first, ..])
+        foreach (T item in list)
         {
-            return first.Value;
+            ledger.ChargeWork(1);
+            string value = valueOf(item);
+            if (Matches(pattern, value))
+            {
+                return value;
+            }
         }
 
-        if (input?.Validation?.Pattern is { } pattern && !Admits(pattern, synthetic))
-        {
-            throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
-        }
-
-        return synthetic;
+        return !closed && Matches(pattern, synthetic) ? synthetic : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
     }
 
     /// <summary>Whether the template's whole-string pattern admits <paramref name="text"/>, matched as the template validator matches it.</summary>
@@ -156,41 +167,19 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
 
     /// <summary>
     /// The free text of a merged coded text (<c>|other</c>), which its <c>other</c> input does not constrain, so the text
-    /// branch's own constraint decides: its default when legal, else its first listed value the pattern admits, else the
-    /// synthetic text where neither a closed list nor the pattern forbids it; otherwise <c>unsatisfiable-constraint</c>.
+    /// branch's own constraint decides, through the same selector as ordinary text (<see cref="SelectText{T}"/>).
     /// </summary>
-    private string OtherText(WebTemplateNode node)
+    private string OtherText(WebTemplateNode node) =>
+        Primitive(node.ValueBranches.FirstOrDefault(branch => branch.RmType == "DV_TEXT")?.Effective) is CString text
+            ? SelectText(text.AssumedValue, text.List, item => item, text.ListOpen is true, text.Pattern, SyntheticText)
+            : SyntheticText;
+
+    private bool Listed<T>(IReadOnlyList<T> list, Func<T, string> valueOf, string value)
     {
-        if (Primitive(node.ValueBranches.FirstOrDefault(branch => branch.RmType == "DV_TEXT")?.Effective) is not CString text)
-        {
-            return SyntheticText;
-        }
-
-        if (text.AssumedValue is { } preset && (Listed(text, preset) || text.List.Count == 0 || text.ListOpen is true) && Matches(text, preset))
-        {
-            return preset;
-        }
-
-        foreach (string listed in text.List)
+        foreach (T item in list)
         {
             ledger.ChargeWork(1);
-            if (Matches(text, listed))
-            {
-                return listed;
-            }
-        }
-
-        return (text.List.Count == 0 || text.ListOpen is true) && Matches(text, SyntheticText)
-            ? SyntheticText
-            : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
-    }
-
-    private bool Listed(CString text, string value)
-    {
-        foreach (string listed in text.List)
-        {
-            ledger.ChargeWork(1);
-            if (listed == value)
+            if (valueOf(item) == value)
             {
                 return true;
             }
@@ -199,7 +188,7 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         return false;
     }
 
-    private bool Matches(CString text, string value) => text.Pattern is not { } pattern || Admits(pattern, value);
+    private bool Matches(string? pattern, string value) => pattern is null || Admits(pattern, value);
 
     /// <summary>A code phrase from its listed codes; an unlisted code phrase has no evidence.</summary>
     private IReadOnlyList<ExampleLeaf> CodePhrase(WebTemplateNode node)

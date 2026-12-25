@@ -753,11 +753,12 @@ work and text before the value is built:
   as the template validator does not compare it). A step out of the representable range (a time past its day, a date
   before year 1 or after 9999) is `unsatisfiable-constraint`. Durations are zero of the finest allowed
   component, or the inclusive lower end of a range above zero.
-* **Text**: the first listed value, else the fixed synthetic text `Example text` (an identifier's `example-identifier`)
-  only where the constraint's pattern, matched as the template validator matches it, admits it; otherwise
-  `unsatisfiable-constraint`. The `|other` text of a merged coded text, whose input carries no constraint, is decided
-  by the text branch's OPT constraint the same way: its legal default, else its first listed value the pattern admits,
-  else the synthetic text where neither a closed list nor the pattern forbids it. URIs, media types and formalisms are fixed synthetic values (`https://example.org/example`,
+* **Text**: one selector for ordinary text and for the `|other` text of a merged coded text: the legal default (listed,
+  or the list is empty or open, and admitted by the pattern, matched as the template validator matches it), else the
+  first listed value the pattern admits, else the fixed synthetic text `Example text` (an identifier's
+  `example-identifier`) where neither a closed list nor the pattern forbids it; otherwise `unsatisfiable-constraint`.
+  Ordinary text is constrained by its input (its list, `list_open`, pattern and default, a template default included);
+  `|other`, whose input carries no constraint, by the text branch's OPT constraint. URIs, media types and formalisms are fixed synthetic values (`https://example.org/example`,
   `text/plain`), and a required party other than the composer is named `Example party`.
 * Types a read takes only as a fragment (`DV_STATE`, `DV_SCALE`, ...) are `unsupported-branch`.
 
