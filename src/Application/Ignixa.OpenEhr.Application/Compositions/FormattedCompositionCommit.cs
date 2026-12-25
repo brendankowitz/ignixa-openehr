@@ -76,12 +76,15 @@ internal sealed class FormattedCompositionCommit(
         string systemId = _systemIds.GetSystemId(tenantId);
         SdtFormatOptions codecOptions = _sdtOptions.Create(_timeProvider.GetUtcNow(), payloadCount: 1);
         OpenEhrResult<ParsedSdtBody> parsed = ParsedSdtBody.Parse(body);
-        if (!parsed.IsSuccess)
+
+        // Owned before the check, so a canceled request still disposes it; then neither the body's refusal nor its
+        // commit is answered to a canceled request.
+        using ParsedSdtBody? input = parsed.IsSuccess ? parsed.Value : null;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (input is null)
         {
             return parsed.Problem;
         }
-
-        using ParsedSdtBody input = parsed.Value;
 
         // The current attempt's work, replaced by each attempt: a retry discards the plans, the web template, the
         // rendered document and the warnings of the attempt the store refused.

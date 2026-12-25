@@ -429,6 +429,20 @@ public sealed class CreateFormattedCompositionHandlerTests
         _fixture.App.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
+    [Fact]
+    public async Task GivenTheRequestCanceledAsTheCommandsClockIsReadAndAMalformedBody_WhenCreated_ThenCanceledRatherThanTheBodysRefusal()
+    {
+        // The clock is read once, just before the body is parsed: the parse's refusal is not answered to a canceled request.
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        using var cancellation = new CancellationTokenSource();
+        var canceling = new CancelingTimeProvider(cancellation, _fixture.App.Time.GetUtcNow());
+
+        await Should.ThrowAsync<OperationCanceledException>(() => _fixture.CreateHandler(time: canceling).HandleAsync(
+            Command(ehr, RawFlatBody("{\"ctx/language\":"), new CompositionOutput.None()), cancellation.Token));
+
+        canceling.Reads.ShouldBe(1);
+    }
+
     private static void ShouldNotEcho(string text, params string[] submitted)
     {
         foreach (string value in submitted)
@@ -473,6 +487,19 @@ public sealed class CreateFormattedCompositionHandlerTests
         public DateTimeOffset First { get; } = first;
 
         public override DateTimeOffset GetUtcNow() => First + (step * _reads++);
+    }
+
+    /// <summary>A clock that cancels the request when it is read, as a client abandoning the request at that moment could.</summary>
+    private sealed class CancelingTimeProvider(CancellationTokenSource cancellation, DateTimeOffset now) : TimeProvider
+    {
+        public int Reads { get; private set; }
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            Reads++;
+            cancellation.Cancel();
+            return now;
+        }
     }
 
     /// <summary>

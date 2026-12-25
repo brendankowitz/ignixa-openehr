@@ -291,6 +291,21 @@ public class TemplateExampleStructureTests
         Should.Throw<OperationCanceledException>(() => TemplateExampleGenerator.Generate(Template(OptFixtures.VitalSigns), ExampleHarness.Options(), cancellation.Token));
     }
 
+    [Fact]
+    public void GivenTheRequestCanceledAsTheClockIsReadAndARefusalBeforeTheNextOccurrence_WhenGenerated_ThenOperationCanceledExceptionRatherThanTheRefusal()
+    {
+        // The clock is read once, before the plan; the unlisted category is refused without rows before the first
+        // occurrence observes the token: a refusal is not answered to a canceled request.
+        WebTemplate template = ExampleOpt.Template(Entry(Item("at0001", Complex("DV_TEXT", string.Empty, lower: 1)), Terms));
+        using var cancellation = new CancellationTokenSource();
+        var clock = new CancelingClock(cancellation, ExampleHarness.Now);
+        ExampleHarness.Generate(template, ExampleHarness.Options(rows: [])).Refusal().Code.ShouldBe("unresolved-term");
+
+        Should.Throw<OperationCanceledException>(() => TemplateExampleGenerator.Generate(template, ExampleHarness.Options(rows: []) with { Clock = clock }, cancellation.Token));
+
+        clock.Reads.ShouldBe(1);
+    }
+
     private static Rm.Composition Generate(string items, int lower = 0) =>
         ExampleHarness.Generate(ExampleOpt.Template(Entry(items, Terms, lower))).Example();
 
@@ -303,4 +318,17 @@ public class TemplateExampleStructureTests
             DvCount count => count.Magnitude.ToString(System.Globalization.CultureInfo.InvariantCulture),
             _ => "?",
         })];
+
+    /// <summary>A clock that cancels the request when it is read, as a client abandoning the request at that moment could.</summary>
+    private sealed class CancelingClock(CancellationTokenSource cancellation, DateTimeOffset now) : TimeProvider
+    {
+        public int Reads { get; private set; }
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            Reads++;
+            cancellation.Cancel();
+            return now;
+        }
+    }
 }

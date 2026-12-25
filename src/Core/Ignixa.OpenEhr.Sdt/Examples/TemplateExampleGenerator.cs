@@ -61,7 +61,7 @@ public static class TemplateExampleGenerator
     /// The limits (capped as above), the clock read once for every time, and the terminology rows a coded value of an
     /// openEHR group (category, setting, ISM state) takes its code or display from where the template has none.
     /// </param>
-    /// <param name="cancellationToken">Observed between occurrences and pipeline stages.</param>
+    /// <param name="cancellationToken">Observed between occurrences and pipeline stages, and before the example or a refusal is returned.</param>
     /// <returns>The example and its warnings, or one refusal.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
@@ -71,6 +71,7 @@ public static class TemplateExampleGenerator
         ArgumentNullException.ThrowIfNull(options);
         cancellationToken.ThrowIfCancellationRequested();
         var ledger = new SdtLedger(Capped(options));
+        SdtReadResult result;
         try
         {
             // The reader's root rule: a template without its source, or one whose root is the context prefix, has no example.
@@ -89,7 +90,7 @@ public static class TemplateExampleGenerator
             }
             IReadOnlyList<ExampleField> fields = new ExampleBuilder(webTemplate, ledger, cancellationToken).Build();
             cancellationToken.ThrowIfCancellationRequested();
-            return Read(webTemplate, fields, ledger, cancellationToken);
+            result = Read(webTemplate, fields, ledger, cancellationToken);
         }
         catch (SdtRefusalException refusal)
         {
@@ -97,8 +98,12 @@ public static class TemplateExampleGenerator
             // and it is always at the root, since a reading path (an RM path, or a key built from the template's ids)
             // can quote the template.
             SdtIssue issue = refusal.Issue;
-            return new SdtReadResult(new SdtIssue(SdtIssueCodes.RootPath, issue.Code, issue.Message, issue.Severity, issue.Kind));
+            result = new SdtReadResult(new SdtIssue(SdtIssueCodes.RootPath, issue.Code, issue.Message, issue.Severity, issue.Kind));
         }
+
+        // Whichever stage decided last, the example or a refusal, a canceled request is not answered.
+        cancellationToken.ThrowIfCancellationRequested();
+        return result;
     }
 
     /// <summary>The caller's options with each example cap applied.</summary>
@@ -115,6 +120,7 @@ public static class TemplateExampleGenerator
     private static SdtReadResult Read(WebTemplate template, IReadOnlyList<ExampleField> fields, SdtLedger ledger, CancellationToken cancellationToken)
     {
         using JsonDocument values = Encode(fields, ledger);
+        cancellationToken.ThrowIfCancellationRequested();
         var driver = new SdtStagingDriver(new SdtContext(template, SdtShape.Flat, ledger));
         int ordinal = 0;
         foreach (JsonElement value in values.RootElement.EnumerateArray())

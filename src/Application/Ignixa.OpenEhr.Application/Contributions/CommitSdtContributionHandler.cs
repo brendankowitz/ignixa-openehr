@@ -212,12 +212,18 @@ public sealed class CommitSdtContributionHandler(
             }
 
             OpenEhrResult<ParsedSdtBody> body = ParsedSdtBody.Parse(data);
+            if (body.IsSuccess)
+            {
+                // Owned before the check, so the caller disposes it however the command ends.
+                parsed[i] = body.Value;
+            }
+
+            // Neither the body's refusal nor the next body's parse is answered to a canceled request.
+            cancellationToken.ThrowIfCancellationRequested();
             if (!body.IsSuccess)
             {
                 return Labelled(i, body.Problem);
             }
-
-            parsed[i] = body.Value;
         }
 
         return null;
