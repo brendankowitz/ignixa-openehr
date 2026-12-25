@@ -965,8 +965,9 @@ AQL execution unmaps all `/query` routes but leaves `/definition/query` availabl
 
 The [Application stored-query contract](../Ignixa.OpenEhr.Application/README.md#stored-queries) owns tenant isolation,
 name and version resolution, and capability refusals (501). End-to-end stored execution needs both the stored-query
-port and a working AQL executor in the same deployment. At this revision, in-memory storage supports definitions
-but does not execute AQL; SQL Server executes supported AQL but does not implement the stored-query port.
+port and a working AQL executor in the same deployment, with `Api:Aql:Enabled` set to `true`. In-memory storage
+supports definitions but does not execute AQL. SQL Server supports stored queries, item tags, and template lifecycle,
+and executes supported AQL when enabled.
 
 ## FHIR Connect
 
