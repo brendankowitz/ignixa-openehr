@@ -186,7 +186,7 @@ public sealed partial class SqlServerOpenEhrStore
         int status = (int)(await command.ExecuteScalarAsync(cancellationToken))!;
         if (status is -1 or -3)
         {
-            throw new TimeoutException("SQL template lifecycle could not acquire the tenant write lock.");
+            throw new TemplateLifecycleContentionException();
         }
 
         if (status < 0)

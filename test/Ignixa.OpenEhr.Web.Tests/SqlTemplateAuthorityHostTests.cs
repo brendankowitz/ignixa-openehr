@@ -135,6 +135,49 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
     }
 
     [SqlServerFact]
+    public async Task GivenHostedSqlLifecycleIsBusy_WhenReloaded_ThenItReturnsRetryable503AndKeepsTheEngine()
+    {
+        await CreateDatabaseAsync();
+        _folder.CopyBloodPressure(Tenant);
+        await using WebFactory factory = Host(applySchema: true);
+        using HttpClient client = factory.CreateClient();
+        await WaitForReadyAsync(client);
+        var registry = factory.Services.GetRequiredService<FhirConnectEngineRegistry>();
+        var tenant = new TenantId(Tenant);
+        registry.TryGet(tenant, out var original).ShouldBeTrue();
+        string path = $"/tenant/{Tenant}/admin/fhir-connect/$reload";
+
+        using var deadline = new CancellationTokenSource(Deadline);
+        await using var connection = new SqlConnection(DatabaseConnection);
+        await connection.OpenAsync(deadline.Token);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(deadline.Token);
+        await using var command = new SqlCommand(
+            """
+            DECLARE @status int;
+            EXEC @status = sys.sp_getapplock @Resource = @resource, @LockMode = 'Exclusive',
+                @LockOwner = 'Transaction', @LockTimeout = 0;
+            SELECT @status;
+            """, connection, transaction);
+        command.Parameters.Add(new SqlParameter("@resource", SqlDbType.NVarChar, 255) { Value = $"Ignixa.OpenEhr.Tenant.{tenant}" });
+        ((int)(await command.ExecuteScalarAsync(deadline.Token))!).ShouldBeGreaterThanOrEqualTo(0);
+
+        using HttpResponseMessage busy = await client.PostAsync(path, null, deadline.Token);
+
+        busy.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+        busy.Headers.RetryAfter?.Delta.ShouldBe(TimeSpan.FromSeconds(1));
+        using var body = JsonDocument.Parse(await busy.Content.ReadAsStringAsync(deadline.Token));
+        body.RootElement.GetProperty("code").GetInt32().ShouldBe(503);
+        body.RootElement.GetProperty("message").GetString().ShouldBe("The server cannot reload FHIR Connect now; retry later.");
+        body.RootElement.GetProperty("errors").GetArrayLength().ShouldBe(0);
+        registry.TryGet(tenant, out var retained).ShouldBeTrue();
+        retained.ShouldBeSameAs(original);
+
+        await transaction.RollbackAsync(deadline.Token);
+        using HttpResponseMessage retried = await client.PostAsync(path, null, deadline.Token);
+        retried.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [SqlServerFact]
     public async Task GivenPendingCleanupFails_WhenReloadPublishes_ThenItReturnsSuccessAndRetriesOnlyThatOwner()
     {
         await CreateDatabaseAsync();

@@ -932,9 +932,11 @@ its engine, then narrows the protection to its own templates, releasing those it
 protection succeeded the installation and narrowing finish even if the request is canceled, and the wait for its turn
 is not canceled either, so cancellation does not prevent a confirmed absence from removing the engine (only a newer
 reload that has already published supersedes it, and then its result stays); a narrowing that fails
-leaves more protected than needed and surfaces as an exception, the new engine staying installed. A confirmed absence (no
-`BootstrapPath` or no tenant folder) removes the engine first, then releases its protection; a failed reload changes
-neither. A template store without `ITemplateLifecycle` cannot change templates, so nothing is protected there.
+leaves more protected than needed, with the new engine still installed. Hosted SQL tenant-lock contention returns
+`ServiceUnavailable` rather than an exception; other timeouts do not get this mapping. A confirmed absence (no
+`BootstrapPath` or no tenant folder) removes the engine first, then releases its protection; contention on that
+release can likewise leave the old protection in place after removal. Retry reload to settle protection. A template
+store without `ITemplateLifecycle` cannot change templates, so nothing is protected there.
 
 Trust model: `BootstrapPath` and everything under it is operator-owned configuration, like the configuration file that
 names it, and must be writable only by the operator. Bootstrap refuses a `BootstrapPath` that is itself a link and any
@@ -955,6 +957,7 @@ Bootstrap results name files only by their path relative to the tenant's folder 
 | Engine installed | (none: `FhirConnectBootstrapView`: `EngineRegistered`, `TemplatesProvisioned`, `TemplatesUnchanged`, `MappingDocumentsLoaded`, `MappableTemplates`, `Warnings`, all counts) | 200 | |
 | No `BootstrapPath`, or no `{tenantId}` folder (confirmed absent: nothing at that path, and the bootstrap path confirmed again to be a folder and not a link, and the tenant folder still not found; a bootstrap path removed or replaced since its first check is `Invalid` with the `BootstrapPath` rows below, a tenant folder that appears by then is `Invalid` with the "changed during the reload" row, and one that cannot be inspected then with the "cannot be inspected" row, keeping the engine in place) | (none: `EngineRegistered` false; this reload installed no engine and removed the tenant's, then released its templates' protection, unless a newer concurrent reload has already installed one, which then stays) | 200 | |
 | Tenant not configured | `NotSupported` | 501 | `FHIR Connect is not configured for this tenant.` |
+| Hosted SQL tenant write lock is contended | `ServiceUnavailable` | 503, `Retry-After: 1` | `The server cannot reload FHIR Connect now; retry later.` Before publication the previous engine stays; after publication the new engine (or confirmed absence) stays with the wider protection. |
 | `BootstrapPath` does not exist | `Invalid` | 400 | `The FHIR integration bootstrap path does not exist.` |
 | `BootstrapPath` is a link | `Invalid` | 400 | `The FHIR integration bootstrap path is a link, which bootstrap does not follow.` |
 | The bootstrap path, tenant folder or a subfolder cannot be inspected (including a tenant folder whose existence cannot be told: access denied or an I/O error, so the engine in place is kept rather than removed) | `Invalid` | 400 | `The FHIR integration bootstrap folders cannot be read.` |

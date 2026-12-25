@@ -58,7 +58,7 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
         await using var transaction = (SqlTransaction)await blocker.BeginTransactionAsync();
         await SqlTenantWriteLock.AcquireAsync(transaction, Tenant, default);
         using var refusalDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-        var refusal = await Should.ThrowAsync<TimeoutException>(() => provision
+        var refusal = await Should.ThrowAsync<TemplateLifecycleContentionException>(() => provision
             ? store.ProvisionAsync(Tenant, "owner", [Template], refusalDeadline.Token)
             : (Task)store.ProtectAsync(Tenant, "owner", new Dictionary<string, TemplateRevision>(), refusalDeadline.Token));
         refusal.Message.ShouldBe("SQL template lifecycle could not acquire the tenant write lock.");

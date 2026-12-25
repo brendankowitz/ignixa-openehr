@@ -148,6 +148,32 @@ public sealed class BootstrapTemplateProtectionTests : IDisposable
     }
 
     [Fact]
+    public async Task GivenContentionWhileNarrowingAfterInstall_WhenReloaded_ThenItReportsUnavailableAndKeepsBothTemplatesProtected()
+    {
+        _harness.CopyBloodPressure(Tenant);
+        _harness.Write(Tenant, "templates/" + CopyOptFile, CopyOptText);
+        (await _harness.BootstrapAsync(Tenant)).IsSuccess.ShouldBeTrue();
+        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? old).ShouldBeTrue();
+        File.Delete(Path.Combine(_harness.TenantFolder(Tenant), "templates", CopyOptFile));
+        var store = new HookedLifecycleStore(_harness.Store, static () => Task.CompletedTask,
+            (owner, templates) => owner == BootstrapFhirConnectHandler.ProtectionOwner && templates.Count == 1
+                ? new TemplateLifecycleContentionException()
+                : null);
+
+        OpenEhrResult<FhirConnectBootstrapView> result = await BootstrapOverAsync(store);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.ServiceUnavailable>();
+        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? engine).ShouldBeTrue();
+        engine.ShouldNotBeSameAs(old);
+        engine.TemplateIds.ShouldBe([BloodPressureTemplateId]);
+        (await UploadAsync(Other(CopyOptText))).Problem.ShouldBe(new OpenEhrProblem.AlreadyExists(UploadInUse));
+        (await UploadAsync(Other(BloodPressureOptText))).Problem.ShouldBe(new OpenEhrProblem.AlreadyExists(UploadInUse));
+
+        (await _harness.BootstrapAsync(Tenant)).Value.EngineRegistered.ShouldBeTrue();
+        (await UploadAsync(Other(CopyOptText))).IsSuccess.ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task GivenABootstrappedTenantWhoseFolderWasRemoved_WhenReloaded_ThenItsTemplatesCanBeReplacedAndDeleted()
     {
         _harness.CopyBloodPressure(Tenant);
@@ -319,7 +345,11 @@ public sealed class BootstrapTemplateProtectionTests : IDisposable
     }
 
     /// <summary>The in-memory store's template store and lifecycle, running a step after each protection it applies.</summary>
-    private sealed class HookedLifecycleStore(InMemoryOpenEhrStore inner, Func<Task> afterProtect) : ITemplateStore, ITemplateLifecycle
+    private sealed class HookedLifecycleStore(
+        InMemoryOpenEhrStore inner,
+        Func<Task> afterProtect,
+        Func<string, IReadOnlyDictionary<string, TemplateRevision>, Exception?>? protectionFailure = null)
+        : ITemplateStore, ITemplateLifecycle
     {
         public Task<bool> AddAsync(TenantId tenantId, TemplateRecord templateRecord, CancellationToken cancellationToken) =>
             inner.AddAsync(tenantId, templateRecord, cancellationToken);
@@ -343,6 +373,11 @@ public sealed class BootstrapTemplateProtectionTests : IDisposable
         public async Task<TemplateProtectionResult> ProtectAsync(
             TenantId tenantId, string owner, IReadOnlyDictionary<string, TemplateRevision> templates, CancellationToken cancellationToken)
         {
+            if (protectionFailure?.Invoke(owner, templates) is { } failure)
+            {
+                throw failure;
+            }
+
             TemplateProtectionResult result = await inner.ProtectAsync(tenantId, owner, templates, cancellationToken);
             await afterProtect();
             return result;

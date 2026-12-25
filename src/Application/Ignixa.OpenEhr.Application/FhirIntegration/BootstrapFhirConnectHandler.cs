@@ -93,14 +93,16 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// confirmed absence from removing the engine (only a newer bootstrap that has already published supersedes it, and its
 /// result then stays). A narrowing that fails leaves more protected than needed, never less, and throws, the engine
 /// staying installed; the next reload narrows again. A confirmed absence (no engine) is published before the protection
-/// is released, and a failed bootstrap changes neither. To change a bootstrapped template, the operator removes its OPT
+/// is released. Hosted SQL tenant-lock contention is <see cref="OpenEhrProblem.ServiceUnavailable"/>; if publication
+/// already happened, the new engine or confirmed absence stays in effect with the wider protection. To change a
+/// bootstrapped template, the operator removes its OPT
 /// file (and the mappings that use it) and reloads, which releases it, then replaces it, then restores the files with the
 /// new text and reloads; a template a stored composition uses stays refused, so a new template id is the way to change it.
 /// A template store that does not implement <see cref="ITemplateLifecycle"/> cannot replace or delete templates, so
 /// bootstrap then protects nothing.
 /// </para>
 /// <para>
-/// Any failure is <see cref="OpenEhrProblem.Invalid"/>, listing every failure found by the step that failed (at most
+/// Validation failures are <see cref="OpenEhrProblem.Invalid"/>, listing every failure found by the step that failed (at most
 /// <see cref="MaxMappingFailures"/> mapping failures), and installs nothing, so the engine in place is kept. Each failure
 /// is a fixed sentence naming a file relative to the tenant folder and, for an OPT that does not parse or a rejected
 /// mapping file, the line and position: never a parser's or loader's message, which can quote the file, never an absolute
@@ -132,6 +134,7 @@ public sealed class BootstrapFhirConnectHandler
     private const string NoBootstrapPath = "The FHIR integration bootstrap path does not exist.";
     private const string BootstrapPathIsLink = "The FHIR integration bootstrap path is a link, which bootstrap does not follow.";
     private const string TreeChanged = "The FHIR integration bootstrap folders changed during the reload; retry it.";
+    private const string TemplateStoreBusy = "The server cannot reload FHIR Connect now; retry later.";
 
     // A store answered a template the installed engine depends on, and so protects, as changed: a broken store contract.
     private const string ProtectionBroken =
@@ -206,6 +209,18 @@ public sealed class BootstrapFhirConnectHandler
     public async Task<OpenEhrResult<FhirConnectBootstrapView>> HandleAsync(BootstrapFhirConnectCommand request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        try
+        {
+            return await BootstrapAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (TemplateLifecycleContentionException)
+        {
+            return new OpenEhrProblem.ServiceUnavailable(TemplateStoreBusy);
+        }
+    }
+
+    private async Task<OpenEhrResult<FhirConnectBootstrapView>> BootstrapAsync(BootstrapFhirConnectCommand request, CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         TenantId tenantId = request.TenantId;
         if (!_settings.TryGetTenant(tenantId, out _))
