@@ -24,7 +24,7 @@ The store checks optional subject and source-association expectations under the 
 
 ## AQL execution
 
-`SqlServerAqlExecutor` implements the Domain `IAqlExecutor` port. It queries only the given tenant's currently queryable EHRs. Ordinary composition containment reads latest live compositions; `VERSION` and `VERSIONED_OBJECT` support historical access, with `ALL_VERSIONS` selecting across revisions. Named containment binds node occurrences; anonymous containment and `OR` qualify the parent without adding rows. Variables declared inside an `OR` cannot be used outside it. A directory's content is not queryable (`FOLDER` is refused), but `VERSION` and `VERSIONED_OBJECT` without a contained class also return the directory's version metadata, as they do for EHR_STATUS.
+`SqlServerAqlExecutor` implements the Domain `IAqlExecutor` port. It queries only the given tenant's currently queryable EHRs. Ordinary composition containment reads latest live compositions; `VERSION` and `VERSIONED_OBJECT` support historical access, with `ALL_VERSIONS` selecting across revisions. Named containment binds node occurrences; anonymous containment and `OR` qualify the parent without adding rows. Variables declared inside an `OR` cannot be used outside it. Without a contained class, both cover every stored kind, directories included: `VERSION` returns and counts one row per version its selector matches, a directory's deletion among them, while `VERSIONED_OBJECT` returns and counts one row per object, so a directory is one row however many versions it has, even after a logical delete. `FOLDER` as a class and a directory's content are refused.
 
 Current `EHR_STATUS` scalar paths work through `e/ehr_status`, `EHR CONTAINS EHR_STATUS`, or `FROM EHR_STATUS`. `VERSION CONTAINS EHR_STATUS` reads the selected version's own status, but still requires the EHR's current status to be queryable. Supported status paths are `uid/value`, `name/value`, `archetype_node_id`, `is_modifiable`, `is_queryable`, and `subject/external_ref/{namespace,type,id/value,id/scheme}`. Whole status, `other_details`, and class predicates on `EHR_STATUS` are not supported.
 
@@ -228,7 +228,17 @@ Migration `0006` (`DomainPorts`) follows `0005` (`NumericPathFacts`) and adds st
 
 SQL Server now enforces the documented `ReplaceUnreferenced` default: a re-upload with changed text replaces the stored template only if it is unreferenced and unprotected.
 
-Migration `0007` (`Directory`) adds the EHR directory: `dbo.VersionedObject` accepts the FOLDER kind, and the unique filtered index `UX_VersionedObject_Directory` allows one FOLDER object per tenant and EHR. That row is the EHR's link to its directory; a logical delete keeps it. The migration changes no existing row and needs no new grants. The same order applies: deploy the schema before the new binary, because on a version 6 database a directory creation fails on the old kind constraint. Checking the constraint and building the index block writes to `dbo.VersionedObject`, so deploy it in a quiet window. Physical delete is not supported by the SQL Server store.
+Migration `0007` (`Directory`) adds the EHR directory: `dbo.VersionedObject` accepts the FOLDER kind, and the unique filtered index `UX_VersionedObject_Directory` allows one FOLDER object per tenant and EHR. That row is the EHR's link to its directory; a logical delete keeps it. The migration changes no existing row and needs no new grants. The same order applies: deploy the schema before the new binary, because on a version 6 database a directory creation fails on the old kind constraint. Stop the service, or deploy in a maintenance window: the migration takes a schema-modification (Sch-M) lock on `dbo.VersionedObject`. It first waits for the statements and open write transactions already using the table, and statements that arrive meanwhile queue behind it. It then blocks every read and write that touches the table, including reads under `READ_COMMITTED_SNAPSHOT`, until the deployment transaction commits or rolls back. Physical delete is not supported by the SQL Server store.
+
+Observed composition commit cost around `0007`, from the existing commit harness (Release): 5 warmups and 100 timed production commits per revision, on a database seeded with 10 compositions, in a SQL Server 2022 16.0.4335.5 container on a shared host with 16 logical CPUs.
+
+| Production commits | Schema 6 (`0f4724b4`) | Schema 7 (`d703da9e`) |
+| --- | --- | --- |
+| Median | 55.166 ms | 47.447 ms |
+| p95 | 305.505 ms | 317.228 ms |
+| Mean log bytes written | 47,349.8 | 46,858.2 |
+
+Both runs completed, but both missed the harness's 200 ms p95 target. The tail is noisy: p95 for the control series, which writes no numeric facts, was 159.014 ms and 61.340 ms. A build on the same host also overlapped part of the schema 6 run only. These samples do not isolate the cost of the index and show neither a regression nor an improvement.
 
 ## Hosted template protection authority
 

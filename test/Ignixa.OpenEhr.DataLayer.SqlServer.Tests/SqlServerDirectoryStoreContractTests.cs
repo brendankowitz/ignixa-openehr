@@ -157,32 +157,96 @@ public sealed class SqlServerDirectoryStoreContractTests(SqlServerContractDataba
         (await folders.GetDirectoryUidAsync(Tenant, ehr.EhrId, CancellationToken.None)).ShouldBe(folderUid);
     }
 
+    // VERSION and VERSIONED_OBJECT cover every stored kind, so a directory adds its rows to those queries and to no others.
     [SqlServerFact]
-    public async Task GivenAnEhrWithADirectory_WhenQueryingWithAql_ThenNoFolderContentIsReachable()
+    public async Task GivenADirectoryCreatedUpdatedAndDeleted_WhenQueryingWithAql_ThenOnlyItsEhrsGenericVersionQueriesGainItsMetadata()
     {
         await using var databases = new SqlServerTestDatabases();
         (string connectionString, OpenEhrStoreSet stores, _) = await CreatePrivateStoresAsync(databases);
+        var executor = new SqlServerAqlExecutor(_ => connectionString);
         EhrIds ehr = await CreateEhrAsync(stores, Tenant);
-        var compositionUid = Guid.NewGuid();
-        await CommitAsync(stores, Tenant, TestWrites.Contribution(
-            ehr.EhrId,
-            TestRm.At(1),
-            [
-                TestWrites.CreateFolderVersion(Guid.NewGuid(), TestRm.At(1)),
-                TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(1)),
-            ]));
+        EhrIds sibling = await CreateEhrAsync(stores, Tenant);
+        await CreateEhrAsync(stores, OtherTenant, ehrId: ehr.EhrId);
+        var folderUid = Guid.NewGuid();
+        var deletedComposition = Guid.NewGuid();
+        await CommitAsync(stores, Tenant, TestWrites.CreateComposition(ehr.EhrId, Guid.NewGuid(), TestRm.At(1)));
+        await CommitAsync(stores, Tenant, TestWrites.CreateComposition(ehr.EhrId, deletedComposition, TestRm.At(1)));
+        await CommitAsync(stores, Tenant, TestWrites.DeleteComposition(ehr.EhrId, deletedComposition, 2, TestRm.At(2)));
 
-        foreach (string containment in (string[])["COMPOSITION c", "VERSION v[ALL_VERSIONS] CONTAINS COMPOSITION c"])
+        const string Metadata =
+            "SELECT e/ehr_id/value, v/uid/value, v/lifecycle_state/defining_code/code_string, v/commit_audit/change_type/defining_code/code_string";
+        const string Latest = " FROM EHR e CONTAINS VERSION v";
+        const string All = " FROM EHR e CONTAINS VERSION v[ALL_VERSIONS]";
+        const string Objects = " FROM EHR e CONTAINS VERSIONED_OBJECT o";
+        const string ObjectUids = "SELECT e/ehr_id/value, o/uid/value" + Objects;
+        string[] typed =
+        [
+            "SELECT c/uid/value FROM EHR e CONTAINS COMPOSITION c",
+            "SELECT v/uid/value, c/uid/value" + All + " CONTAINS COMPOSITION c",
+            "SELECT COUNT(*) FROM EHR e CONTAINS COMPOSITION c",
+            "SELECT s/uid/value FROM EHR e CONTAINS EHR_STATUS s",
+            "SELECT v/uid/value, s/uid/value" + All + " CONTAINS EHR_STATUS s",
+            "SELECT COUNT(*) FROM EHR e CONTAINS EHR_STATUS s",
+        ];
+        IReadOnlyList<string> latestBefore = await RowsAsync(Tenant, Metadata + Latest);
+        IReadOnlyList<string> allBefore = await RowsAsync(Tenant, Metadata + All);
+        IReadOnlyList<string> objectsBefore = await RowsAsync(Tenant, ObjectUids);
+        IReadOnlyList<string> typedBefore = await RowsAsync(Tenant, typed);
+        IReadOnlyList<string> otherTenantBefore = await RowsAsync(OtherTenant, [Metadata + All, ObjectUids, .. typed]);
+        latestBefore.ShouldContain(Row(deletedComposition, 2, OpenEhrTerms.LifecycleDeleted, OpenEhrTerms.Deleted));
+
+        string created = Row(folderUid, 1, OpenEhrTerms.Complete, OpenEhrTerms.Creation);
+        await CommitAsync(stores, Tenant, TestWrites.CreateFolder(ehr.EhrId, folderUid, TestRm.At(3)));
+        await ShouldHaveGainedAsync(latest: created, all: [created]);
+
+        string updated = Row(folderUid, 2, OpenEhrTerms.Complete, OpenEhrTerms.Modification);
+        await CommitAsync(stores, Tenant, TestWrites.UpdateFolder(ehr.EhrId, folderUid, 2, TestRm.At(4), "changed"));
+        await ShouldHaveGainedAsync(latest: updated, all: [created, updated]);
+
+        // The same row a deleted composition has: a deletion is a version, and the object stays.
+        string deleted = Row(folderUid, 3, OpenEhrTerms.LifecycleDeleted, OpenEhrTerms.Deleted);
+        await CommitAsync(stores, Tenant, TestWrites.DeleteFolder(ehr.EhrId, folderUid, 3, TestRm.At(5)));
+        await ShouldHaveGainedAsync(latest: deleted, all: [created, updated, deleted]);
+
+        async Task ShouldHaveGainedAsync(string latest, string[] all)
         {
-            AqlTestData.RowsOf(await AqlTestData.QueryAsync(connectionString, $"SELECT c/uid/value FROM EHR e CONTAINS {containment}"))
-                .ShouldBe([[VersionText(compositionUid, 1)]]);
+            (await RowsAsync(Tenant, Metadata + Latest)).ShouldBe([.. latestBefore, latest], ignoreOrder: true);
+            (await RowsAsync(Tenant, Metadata + All)).ShouldBe([.. allBefore, .. all], ignoreOrder: true);
+            (await RowsAsync(Tenant, ObjectUids)).ShouldBe([.. objectsBefore, $"{ehr.EhrId}|{folderUid}"], ignoreOrder: true);
+            (await RowsAsync(Tenant, "SELECT COUNT(*)" + Latest, "SELECT COUNT(*)" + All, "SELECT COUNT(*)" + Objects))
+                .ShouldBe([$"{latestBefore.Count + 1}", $"{allBefore.Count + all.Length}", $"{objectsBefore.Count + 1}"]);
+
+            (await RowsAsync(Tenant, typed)).ShouldBe(typedBefore, ignoreOrder: true);
+            (await RowsAsync(OtherTenant, [Metadata + All, ObjectUids, .. typed])).ShouldBe(otherTenantBefore, ignoreOrder: true);
+            (await RowsAsync(Tenant, $"SELECT o/uid/value FROM EHR e[ehr_id/value='{ehr.EhrId}'] CONTAINS VERSIONED_OBJECT o"))
+                .ShouldContain($"{folderUid}");
+            (await RowsAsync(Tenant, $"SELECT o/uid/value FROM EHR e[ehr_id/value='{sibling.EhrId}'] CONTAINS VERSIONED_OBJECT o"))
+                .ShouldBe([$"{sibling.StatusUid}"]);
+
+            await ShouldBeRefusedAsync("SELECT f/name/value FROM EHR e CONTAINS FOLDER f", "FOLDER");
+            await ShouldBeRefusedAsync("SELECT f/name/value FROM EHR e CONTAINS VERSION v CONTAINS FOLDER f", "FOLDER");
+            await ShouldBeRefusedAsync("SELECT v/data/name/value FROM EHR e CONTAINS VERSION v", "data");
         }
 
-        foreach (string containment in (string[])["FOLDER f", "VERSION v CONTAINS FOLDER f"])
+        async Task ShouldBeRefusedAsync(string aql, string reason) =>
+            (await QueryAsync(Tenant, aql)).ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain(reason);
+
+        async Task<IReadOnlyList<string>> RowsAsync(TenantId tenant, params string[] queries)
         {
-            (await AqlTestData.QueryAsync(connectionString, $"SELECT f/name/value FROM EHR e CONTAINS {containment}"))
-                .ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("FOLDER");
+            List<string> rows = [];
+            foreach (string aql in queries)
+            {
+                rows.AddRange(AqlTestData.RowsOf(await QueryAsync(tenant, aql)).Select(row => string.Join('|', row)));
+            }
+
+            return rows;
         }
+
+        Task<AqlExecutionResult> QueryAsync(TenantId tenant, string aql) =>
+            executor.ExecuteAsync(tenant, AqlTestData.Parse(aql), new Dictionary<string, object?>(), null, null, CancellationToken.None);
+
+        string Row(Guid objectUid, int trunk, string lifecycle, string changeType) =>
+            $"{ehr.EhrId}|{VersionText(objectUid, trunk)}|{lifecycle}|{changeType}";
     }
 
     // The store checks for a directory before it writes one; this is the database's own guard against a writer that does not.
