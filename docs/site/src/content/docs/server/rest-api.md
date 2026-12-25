@@ -59,7 +59,8 @@ Deferred beyond v0.1: FLAT and STRUCTURED formats, web templates and the demogra
 
 The [`Ignixa.OpenEhr.Client`](/ignixa-openehr/core-sdk/client/) library implements the client side of the openEHR REST
 endpoints above: system options, templates (and the tenant-admin template replace and delete), EHR, EHR_STATUS,
-compositions, contributions, item tags, ad-hoc AQL and stored queries. It sends and reads canonical JSON, or canonical
+compositions, the EHR directory, contributions, item tags, ad-hoc AQL and stored queries, and the tenant-admin physical
+delete of an EHR or a composition. It sends and reads canonical JSON, or canonical
 XML on request.
 
 The FHIR Connect operations and the FHIR sync job's admin route are not part of the openEHR REST API and are mapped
@@ -107,13 +108,39 @@ type (415), is answered instead, equally for every tenant id.
   "vendor": "Ignixa",
   "restapi_specs_version": "1.1.0",
   "conformance_profile": "CORE",
-  "endpoints": ["/definition", "/ehr"]
+  "endpoints": [
+    "/definition",
+    "/ehr",
+    "/admin",
+    "/definition/template/adl1.4",
+    "/definition/template/adl1.4/{template_id}",
+    "/definition/query/{pattern?}",
+    "/definition/query/{name}/{version?}",
+    "/definition/query/{name}/{version}",
+    "/ehr/{ehr_id}/directory",
+    "/ehr/{ehr_id}/directory/{version_uid}",
+    "/ehr/{ehr_id}/tags",
+    "/ehr/{ehr_id}/composition/{uid_based_id}/tags",
+    "/ehr/{ehr_id}/composition/{uid_based_id}/tags/{key}",
+    "/ehr/{ehr_id}/ehr_status/{uid_based_id}/tags",
+    "/ehr/{ehr_id}/ehr_status/{uid_based_id}/tags/{key}",
+    "/tenant/{tenantId}/admin/definition/template/adl1.4/{template_id}",
+    "/tenant/{tenantId}/admin/ehr/{ehr_id}",
+    "/tenant/{tenantId}/admin/ehr/{ehr_id}/composition/{uid}",
+    "/tenant/{tenantId}/admin/fhir-connect/$reload",
+    "/tenant/{tenantId}/admin/fhir-sync/failed-receipts"
+  ],
+  "media_types": ["application/json", "application/xml"]
 }
 ```
 
 `solution_version` is the Api assembly's informational version without build metadata. `conformance_profile` names the
 profile the server targets; it is not a test result (see [Conformance](/ignixa-openehr/conformance/)). `endpoints` lists
-only the route groups that are mapped: `/definition` and `/ehr`, plus `/query` when `OpenEhr:Api:Aql:Enabled` is `true`.
+the route groups and selected mapped route templates. The `/admin` group is served only at the tenant-qualified paths
+shown. Stored query definition routes are always listed; `/query` and its execution routes are listed only when
+`OpenEhr:Api:Aql:Enabled` is `true`. A `?` inside a route placeholder marks an optional segment. The statement describes route mappings,
+not tenant authorization or backend capabilities. `media_types` is an additive Ignixa extension, not an ITS-REST
+field. It lists the canonical formats available on applicable routes; the OPTIONS response itself is JSON only.
 
 ## Templates
 

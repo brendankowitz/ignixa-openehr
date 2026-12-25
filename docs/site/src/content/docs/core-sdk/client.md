@@ -4,8 +4,9 @@ description: A typed openEHR REST API 1.1 client over HttpClient.
 ---
 
 `Ignixa.OpenEhr.Client` is a typed client for the openEHR REST API 1.1 over `HttpClient`. It covers system options,
-ADL 1.4 templates (and tenant-admin template replace and delete), EHR, EHR_STATUS, compositions, contributions, item
-tags, ad-hoc AQL and stored queries. It exchanges RM types from `Ignixa.OpenEhr.Rm` as canonical JSON, or canonical XML
+ADL 1.4 templates (and tenant-admin template replace and delete), EHR, EHR_STATUS, compositions, the EHR directory,
+contributions, item tags, ad-hoc AQL and stored queries, and the tenant-admin physical delete of an EHR or a
+composition. It exchanges RM types from `Ignixa.OpenEhr.Rm` as canonical JSON, or canonical XML
 on request, through `Ignixa.OpenEhr.Serialization`, uses no reflection and has no other
 package dependencies. The repository's end-to-end tests (`test/Ignixa.OpenEhr.E2ETests`) drive the compose stack
 through it; see [Getting Started](/ignixa-openehr/getting-started/).
@@ -47,11 +48,13 @@ need a store that supports them (see [Stored queries](#stored-queries)). See [RE
 | EHR | `CreateEhrAsync`, `CreateEhrWithIdAsync`, `GetEhrAsync`, `GetEhrBySubjectAsync` |
 | EHR_STATUS | `GetEhrStatusAsync`, `GetEhrStatusByVersionAsync`, `UpdateEhrStatusAsync`, `GetVersionedEhrStatusAsync`, `GetEhrStatusRevisionHistoryAsync`, `GetEhrStatusVersionAsync`, `GetEhrStatusVersionByIdAsync` |
 | Compositions | `CreateCompositionAsync`, `GetCompositionAsync`, `UpdateCompositionAsync`, `DeleteCompositionAsync`, `GetVersionedCompositionAsync`, `GetCompositionRevisionHistoryAsync`, `GetCompositionVersionAsync`, `GetCompositionVersionByIdAsync` |
+| Directory | `CreateDirectoryAsync`, `UpdateDirectoryAsync`, `DeleteDirectoryAsync`, `GetDirectoryAsync`, `GetDirectoryByVersionAsync` |
 | Contributions | `CreateContributionAsync`, `GetContributionAsync` |
 | AQL | `ExecuteAqlAsync` (POST), `ExecuteAqlWithGetAsync` (GET) |
 | Stored queries | `StoreQueryAsync`, `ListStoredQueriesAsync`, `GetStoredQueryAsync`, `ExecuteStoredQueryAsync` (POST), `ExecuteStoredQueryWithGetAsync` (GET) |
 | Item tags | `ListEhrTagsAsync`, and for a composition or an EHR_STATUS `Get...TagsAsync`, `Set...TagsAsync`, `Delete...TagsAsync` |
 | Template administration | `ReplaceTemplateAsync`, `DeleteTemplateAsync` |
+| Physical delete (admin) | `PurgeEhrAsync`, `PurgeCompositionAsync` |
 
 Every method takes a `CancellationToken`. Each call sends exactly one request, with no retries; put resilience in the
 `HttpClient` pipeline.
@@ -77,9 +80,10 @@ the other format is still read, and `OpenEhrResponse.MediaType` reports what was
 - A contribution's commit body stays JSON in either format.
 - Writes with `OpenEhrReturn.Identifier` or `Minimal` keep `Accept: application/json`, because an identifier answer is
   JSON.
-- XML 1.0 cannot hold every string JSON can. With `Xml`, an RM object that has a control character other than tab, line
-  feed or carriage return, U+FFFE, U+FFFF or an unpaired surrogate makes the write throw `OpenEhrXmlException` before
-  anything is sent.
+- XML 1.0 cannot hold every string JSON can. Both formats refuse an unpaired surrogate before anything is sent
+  (`OpenEhrJsonException` with `Json`, `OpenEhrXmlException` with `Xml`). Only `Xml` also refuses a control character
+  other than tab, line feed or carriage return, or U+FFFE or U+FFFF: the write throws `OpenEhrXmlException`, where JSON
+  sends it escaped.
 
 ## Stored queries
 
@@ -135,6 +139,56 @@ A versioned object uid and a version uid address separate tag lists. A server wi
 exceptions. Both answer the template's `OpenEhrTemplateMetadata`. Replacing or deleting a template that stored
 compositions use is a 409; an identical replace is a no-op.
 
+## Directory
+
+An EHR has one versioned directory, a FOLDER tree. `CreateDirectoryAsync` creates it (a second create is a 409, even
+after a deletion), `UpdateDirectoryAsync` commits a new version with `If-Match`, and `DeleteDirectoryAsync` records a
+deletion version. Passing the deletion version's uid (its `ETag`) to `UpdateDirectoryAsync` restores the directory.
+`GetDirectoryAsync(ehrId, path?, versionAtTime?)` reads the latest version, or the one current at a time, and its
+`Value` is null on the 204 the server answers when the selected version is a deletion. `GetDirectoryByVersionAsync`
+reads one exact version; a deleted one is a 404. FOLDERs travel as canonical JSON or, with `Format = Xml`, canonical XML.
+
+```csharp
+OpenEhrWriteResponse<Folder> created = await client.CreateDirectoryAsync(ehrId, root);
+OpenEhrResponse<Folder?> sub = await client.GetDirectoryAsync(ehrId, path: "Encounters/2024");
+OpenEhrWriteResponse<Folder> updated = await client.UpdateDirectoryAsync(ehrId, created.ETag!, root);
+```
+
+The `path` is sent verbatim as one escaped `path` query value and the server owns its grammar and limits; a null or empty
+path selects the root. A stale `If-Match` is a 412 whose `OpenEhrApiException.ETag` is the latest version.
+
+### Directory by contribution
+
+A contribution can also create, update or delete the directory, alone or with compositions. A version whose data is a
+FOLDER creates it (change type 249, no preceding version) or updates it (250, 251 or 252, with the directory's latest
+version uid as the preceding version; after a deletion this restores it). A delete (523) may carry the FOLDER or no data:
+`OpenEhrUpdateVersion.Delete(precedingVersionUid, lifecycleState, commitAudit)` builds one without data, and the
+preceding version's stored kind then decides whether the directory or a composition is deleted. A contribution may hold
+at most one FOLDER version: a second is an `ArgumentException` for `versions`, thrown by the `OpenEhrNewContribution`
+constructor before anything is sent, with the server's own text. A delete without data that turns out to target the
+directory can only be recognized by the server, which still answers 400 for a second directory change. The server
+answers 501 when its storage has no directory support, and 409 when a FOLDER creation meets an EHR that already has a
+directory, even a deleted one. The commit body stays JSON.
+
+The change type and lifecycle state codes of a delete without data sit in RM objects the caller still owns, so they are
+checked again when the contribution is written: a code changed after `Delete` is an `ArgumentException` (parameter
+`contribution`) before anything is sent. `OpenEhrNewContribution.Versions` is a read-only snapshot of the versions
+checked by the constructor.
+
+## Physical delete (admin)
+
+`PurgeEhrAsync(ehrId, reason?)` and `PurgeCompositionAsync(ehrId, versionedObjectUid, reason?)` call the Ignixa
+tenant-admin routes `DELETE {root}/tenant/{tenantId}/admin/ehr/{ehr_id}` and `.../composition/{uid}`, which remove the
+data and its version history for good. The `OpenEhrPurgeReason` is `GdprErasure` (the default) or
+`AdministrativeCorrection`, and is always sent. They need an address from `OpenEhrServiceAddress.ForTenant` and an
+administrator of the tenant whose token carries an `oid` or `sub`; 403 covers a caller without either. `ehrId` must be the
+EHR's UUID in its canonical hyphenated form, and a composition uid must be one too, not a version uid; anything else is
+an `ArgumentException` before anything is sent. This also keeps `all` out: the server's bulk route
+`DELETE .../admin/ehr/all` is not reachable through the client. The only success is 204; 404, 409 (a pending ingestion
+receipt or a purge over the synchronous limit) and 501 (no purge key, or a store that cannot physically delete) are
+`Rejected` exceptions. A purge is irreversible, but a repeat of a completed one is also 204, so after a transport failure
+it is safe to call again. There is no bulk method.
+
 ## Addressing
 
 | Factory | Base address |
@@ -154,8 +208,8 @@ are the caller's and are not inspected.
 
 ## Writes, `Prefer` and versions
 
-- Each write except `DeleteCompositionAsync` takes an `OpenEhrReturn`: `Minimal` (the default,
-  `Prefer: return=minimal`), `Representation` or `Identifier`. `DeleteCompositionAsync` takes no preference and sends no
+- Each write except `DeleteCompositionAsync` and `DeleteDirectoryAsync` takes an `OpenEhrReturn`: `Minimal` (the default,
+  `Prefer: return=minimal`), `Representation` or `Identifier`. The two deletes take no preference and send no
   `Prefer` header, because the response to a delete has no body.
 - `ETag` is unwrapped (no `W/` prefix or quotes). For versioned resources it is the version uid to pass as
   `precedingVersionUid` on the next update, which is sent as `If-Match`.

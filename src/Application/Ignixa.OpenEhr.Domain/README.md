@@ -44,7 +44,8 @@ Contract suites: `TemplateLifecycleContractTests` (the port, protection included
 ## C-DOMAIN@3 (EHR directory)
 
 Additive: a store that implements none of it is never given a FOLDER version nor asked for one (the application answers
-every directory request 501 first), so it keeps its behaviour.
+every directory request, and every contribution with a FOLDER version, 501 first; a contribution's delete without data
+reads its preceding version first, and answers 501 if that is a directory), so it keeps its behaviour.
 
 | Member | Contract |
 | --- | --- |
@@ -57,7 +58,8 @@ every directory request 501 first), so it keeps its behaviour.
 A physical delete of the EHR (`IPhysicalDelete`, below) removes the directory's versions and the EHR's link in the same
 lock or transaction; a physical delete of the directory alone is not offered. Item tags (`ItemTagTarget`) name compositions and EHR_STATUSes only, so no store is asked to tag a FOLDER.
 Contract suite: `DirectoryStoreContractTests` (the link, restore after delete, versioned reads, tenant isolation, the
-modifiability lock, and the races of two creates, two updates, an update and a delete, two deletes, two restores, and a
+modifiability lock, a FOLDER create beside a version the store refuses, in either order, which leaves nothing of the
+contribution, and the races of two creates, two updates, an update and a delete, two deletes, two restores, and a
 write and an EHR_STATUS lock); the in-memory store subscribes, the SQL Server store not yet (its obligations are in the
 Application README, "EHR directory").
 

@@ -357,26 +357,59 @@ version, the path.
 be an `Ignixa.OpenEhr.Domain.IFolderStore`; a write needs the `IOpenEhrUnitOfWork` to be one too (only such a unit of work
 keeps the link). A store implements it once it subscribes to the DataLayer test support's opt-in
 `DirectoryStoreContractTests`; the in-memory store does, the SQL Server store does not yet. The committer never hands a
-FOLDER version to a unit of work that is not an `IFolderStore` (a programmer error that throws, the handlers having
-answered 501 first). The generic versioned-object reads (`GetVersionedObjectQuery`, `GetVersionQuery`,
+FOLDER version to a unit of work that is not an `IFolderStore` (a programmer error that throws, the directory and
+contribution handlers having answered 501 first). The generic versioned-object reads (`GetVersionedObjectQuery`, `GetVersionQuery`,
 `GetRevisionHistoryQuery`) and the composition and EHR_STATUS reads scope by kind, so a directory's uid is `NotFound`
 through them; the item tag requests tag compositions and EHR_STATUSes only (any other kind is a programmer error that
 throws); AQL does not reach FOLDERs.
 
-**Contributions (known gap).** A contribution (`POST /ehr/{ehr_id}/contribution`, CNF NE-023) carrying a VERSION<FOLDER> is
-refused as before, whatever its change type (a delete carrying a FOLDER too, rather than its content being ignored),
-`Invalid` (400) `versions[i]: data must be a COMPOSITION or an EHR_STATUS.`, and a delete or
-COMPOSITION version whose `preceding_version_uid` names the directory is `Invalid` (400) `The version's content and its
-preceding version are of different kinds (composition, directory).`; nothing is committed either way. Directory writes
-happen only through the requests above. The contribution path for VERSION<FOLDER> ships later, together with the Api's
-contribution rendering of FOLDER: today the Api types a contribution's versions COMPOSITION or EHR_STATUS only
-(`Endpoints/OpenEhrRmResources.cs`, the `version.Kind` switch, which throws for any other kind), so before the directory
-routes ship, `GET /ehr/{ehr_id}/contribution/{uid}` of a directory write's contribution needs a `FOLDER` case there.
+**Contributions (`CommitContributionCommand`, CNF NE-023).** A contribution (`POST /ehr/{ehr_id}/contribution`) carries
+VERSION&lt;FOLDER&gt; and writes the directory exactly as the requests above do, through the same planners
+(`VersionPlan.NewFolder`'s rules: the same `DirectoryGuardrailOptions` bounds, RM validation, directory rules and fixed
+texts, prefixed `versions[i]: `) and the same store link. FOLDER has no template, so a FOLDER version has no template check
+and states no revision precondition. FOLDER versions may be mixed with COMPOSITION and EHR_STATUS versions; FOLDER items
+are OBJECT_REFs and are not resolved, so they may name compositions the same contribution creates. Ingestion and the new-EHR
+paths stay composition-only (FHIR never writes a FOLDER).
 
-**CNF fixture defect.** `vendor/openehr-cnf-compositions/contributions/valid/minimal/folder.contribution.modification.json`
+| Change type | Version | Outcome |
+| --- | --- | --- |
+| 249 creation | FOLDER data, no `preceding_version_uid` | Creates the EHR's directory (version 1, server uid) and sets the link atomically with the commit, as `POST /ehr/{ehr_id}/directory` does. |
+| 250, 251, 252 | FOLDER data, `preceding_version_uid` the directory's latest | The next version; after a logical delete it restores the same directory, as `PUT` does. The FOLDER's `uid`, if any, must name the directory. |
+| 523 deleted | no data, `preceding_version_uid` the directory's latest | A logical delete (`FolderDelete` semantics): the link is kept. A delete's kind comes from the **stored** kind of its preceding version, read by the committer: a delete whose preceding version is the directory's FOLDER deletes the directory, and one whose preceding version is a COMPOSITION deletes that composition, as before. |
+| 523 deleted | FOLDER data | The same delete of the directory; the content is not kept, but it names the kind, so a preceding version of a composition is the kind mismatch below rather than a delete of that composition. |
+
+| Refusal | Problem | HTTP | Text |
+| --- | --- | --- | --- |
+| A second FOLDER version (any change types; listed once with the planning errors) | `Invalid` | 400 | `versions: a contribution can change the EHR's directory only once.` |
+| A FOLDER update or delete whose preceding version is a composition or the EHR_STATUS | `Invalid` | 400 | `The version's content and its preceding version are of different kinds (directory, composition).` (or `EHR_STATUS`) |
+| A COMPOSITION update, or a delete carrying a COMPOSITION, whose preceding version is the directory | `Invalid` | 400 | `The version's content and its preceding version are of different kinds (composition, directory).` |
+| A delete without data of the EHR_STATUS (still refused) | `Invalid` | 400 | `The version's content and its preceding version are of different kinds (composition, EHR_STATUS).` |
+| A FOLDER breaks a bound, an RM rule or a directory rule | `Unprocessable` | 400 on this route | the **Content** texts, prefixed `versions[i]: ` |
+| A FOLDER version, and the storage has no directory capability (the versioned object store or the unit of work is not an `IFolderStore`) | `NotSupported` | 501 | `This server's storage does not support the EHR directory.`, after planning found no error and before the template check, so before anything is read (the contribution uid lookup included); a contribution without FOLDER is unaffected |
+| A delete without data whose stored preceding version is a directory, on such a storage | `NotSupported` | 501 | the same text; only the read shows its kind; judged by the same capability, so a storage the handler refuses is refused here too |
+| A delete without data found to be a second FOLDER version once its kind is read | `Invalid` | 400 | the one-directory text above |
+| A FOLDER create in an EHR that already has a directory (also a deleted one) | `AlreadyExists` | 409 | `The EHR already has a directory.` (the store's `DirectoryAlreadyExists`, checked before the object-uid reuse) |
+| The directory is already deleted (delete) | `Invalid` | 400 | `The directory is already deleted.` |
+
+A content of any other RM type is `Invalid` `versions[i]: data must be a COMPOSITION, an EHR_STATUS or a FOLDER.`. A FOLDER
+version needs no SQL obligation beyond the `IFolderStore` ones below: the store sees the same `VersionWrite`s, at most one
+FOLDER per contribution (`ContributionWrite` guards it as a programmer error, the store keeps its own one-directory check),
+whichever route wrote them. A physical delete of the EHR removes a directory written by contributions like any other (the
+closure is unchanged; FOLDER versions are never ingestion sources, so they add no digest, `SourcePurged` or pending receipt).
+
+**CNF fixture exception M1-F32.** `vendor/openehr-cnf-compositions/contributions/valid/minimal/folder.contribution.modification.json`
 (the NE-023 modification) has `versions[0].commit_audit.change_type.defining_code.code_string` = `"249"` (creation, line 32)
-under the value `"modification"`, although the fixture is a modification (expected `"251"`). It is a named fixture
-exception, not worked around (the contribution path refuses VERSION<FOLDER> today in any case).
+under the value `"modification"` (expected `"251"`); that is the defect. The file alone has an empty
+`preceding_version_uid.value` (`""`), but the CNF flow commits it through the keyword
+`commit CONTRIBUTION - with preceding_version_uid (JSON)`, which injects the creation's real version uid, so the answer
+is the same either way. The change type's code
+decides the operation, so by the spec's rules it is a creation; the Api reads a present `preceding_version_uid` (empty
+or not) as a preceding version, so the creation names one and planning refuses it, `Invalid` (400)
+`versions[0]: A creation (change_type 249) has no preceding_version_uid.`, before the store could answer the directory the
+CNF flow's creation already made (409). It is not worked around. NE-023 therefore resolves to: the creation
+(`folder.contribution.creation.json`) passes; the modification is M1-F32 (`CnfDirectoryContributionTests`, with the file
+as it is and with the creation's version uid injected). The
+conformance report's NE-023 entry and the named exception still describe the old 400 and need updating by their owner.
 
 **For a SQL store (`IFolderStore`).** The kind is persisted as `VersionedObjectKind.Folder` (3). Obligations before the SQL
 Server store may implement the capability:
@@ -403,7 +436,12 @@ Server store may implement the capability:
   logical delete leaves it; a physical delete of the EHR ("Admin: physical delete") must remove the EHR's row with the
   directory's versions and contributions in the same transaction;
 - subscribe to `DirectoryStoreContractTests` (and the port guard), whose races (two creates, two updates, update and
-  delete, two deletes, two restores, a write and an EHR_STATUS lock) pin that the per-tenant lock serialises them.
+  delete, two deletes, two restores, a write and an EHR_STATUS lock) pin that the per-tenant lock serialises them, and
+  whose mixed-contribution cases pin that a FOLDER create beside a version the store refuses (a stale update or delete, a
+  kind mismatch, a taken uid, or `DirectoryAlreadyExists` itself), in either order, leaves the EHR's link unchanged
+  (absent if it had none, the existing directory's if it had one) and stores none of the attempted FOLDER object or
+  version, the sibling versions or the contribution (the checks precede the first write, and any throw rolls the
+  transaction back).
 
 <a id="admin-physical-delete"></a>
 

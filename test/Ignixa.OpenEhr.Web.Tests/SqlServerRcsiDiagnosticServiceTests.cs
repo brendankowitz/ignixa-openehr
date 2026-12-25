@@ -72,7 +72,10 @@ public sealed class SqlServerRcsiDiagnosticServiceTests
         using HttpResponseMessage response = await client.GetAsync("/health/live");
 
         response.IsSuccessStatusCode.ShouldBeTrue();
-        factory.Logs.Entries.Where(entry => entry.Category == Category).ShouldHaveSingleItem().Level.ShouldBe(LogLevel.Debug);
+        RecordedLogEntry failure = factory.Logs.Entries.Where(entry => entry.Category == Category).ShouldHaveSingleItem();
+        failure.Level.ShouldBe(LogLevel.Warning);
+        failure.Message.ShouldBe("The SQL Server RCSI diagnostic failed.");
+        failure.Exception.ShouldBeNull();
         factory.Logs.Entries.SelectMany(entry => entry.Texts).ShouldNotContain(text =>
             text.Contains("Zq7Secret", StringComparison.Ordinal) || text.Contains(SqlFailures.Server, StringComparison.Ordinal));
     }

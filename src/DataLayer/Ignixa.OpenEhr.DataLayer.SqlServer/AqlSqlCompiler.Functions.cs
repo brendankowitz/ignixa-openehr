@@ -7,7 +7,6 @@ using System.Data;
 using System.Data.SqlTypes;
 using System.Globalization;
 using Ignixa.OpenEhr.Aql.Ast;
-using Microsoft.Data.SqlClient;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 
@@ -65,7 +64,7 @@ internal sealed partial class AqlSqlCompiler
     private sealed record Typed(string Sql, FunctionType Type);
 
     /// <summary>Joins the chains of the paths inside a selected call, so WHERE leaves reuse the projected occurrence.</summary>
-    private void JoinCallPaths(AqlFunctionCall call)
+    private void JoinCallPaths(ref LoweringState state, AqlFunctionCall call)
     {
         foreach (AqlOperand argument in call.Arguments)
         {
@@ -73,10 +72,10 @@ internal sealed partial class AqlSqlCompiler
             switch (argument)
             {
                 case AqlIdentifiedPath path:
-                    Projected(path);
+                    Projected(ref state, path);
                     break;
                 case AqlFunctionCall nested:
-                    JoinCallPaths(nested);
+                    JoinCallPaths(ref state, nested);
                     break;
             }
         }
@@ -86,21 +85,21 @@ internal sealed partial class AqlSqlCompiler
     /// A selected call as one value per row: an <c>OUTER APPLY</c> that yields exactly one row, so it never adds or
     /// removes rows, with the result as text (<c>v</c>) and its JSON type code (<c>t</c>) like a selected path.
     /// </summary>
-    private ValueRef FunctionColumn(AqlFunctionCall call)
+    private ValueRef FunctionColumn(ref LoweringState state, AqlFunctionCall call)
     {
-        Typed typed = Call(call);
-        string inner = NewAlias("y");
+        Typed typed = Call(ref state, call);
+        string inner = NewAlias(ref state, "y");
         string text = typed.Type switch
         {
             FunctionType.Text => $"{inner}.e",
             FunctionType.Number => $"CONVERT(nvarchar(48), {inner}.e)",
             _ => $"CASE {inner}.e WHEN 1 THEN N'true' WHEN 0 THEN N'false' END",
         };
-        string alias = NewAlias("f");
+        string alias = NewAlias(ref state, "f");
         string code = ((int)typed.Type).ToString(CultureInfo.InvariantCulture);
-        _joins.Add(
-            $"OUTER APPLY (SELECT {text} AS v, CASE WHEN {inner}.e IS NULL THEN NULL ELSE {code} END AS t, {NoOwnerType} AS r "
-            + $"FROM (SELECT {typed.Sql} AS e) AS {inner}) AS {alias}");
+        string join = $"OUTER APPLY (SELECT {text} AS v, CASE WHEN {inner}.e IS NULL THEN NULL ELSE {code} END AS t, {NoOwnerType} AS r "
+            + $"FROM (SELECT {typed.Sql} AS e) AS {inner}) AS {alias}";
+        state = state with { Joins = state.Joins.Add(join) };
         return new ValueRef($"{alias}.v", $"{alias}.t", $"{alias}.r", ValueShape.Scalar, null);
     }
 
@@ -108,7 +107,7 @@ internal sealed partial class AqlSqlCompiler
     /// A WHERE comparison with a call on at least one side, as "both sides are present, of the call's type, and
     /// compare". A path compared with a temporal call is the path's own comparison with the clock's literal.
     /// </summary>
-    private string FunctionComparison(AqlFunctionComparison comparison)
+    private string FunctionComparison(ref LoweringState state, AqlFunctionComparison comparison)
     {
         // Put a call on the left; a path, when there is one, is then on the right.
         (AqlOperand left, AqlComparisonOperator op, AqlOperand right) = comparison.Left is AqlFunctionCall
@@ -119,7 +118,7 @@ internal sealed partial class AqlSqlCompiler
         if (call.Arguments.IsEmpty && right is AqlIdentifiedPath path)
         {
             var literal = new AqlStringLiteral(Clock(call.Function), call.Position);
-            return Comparison(path, Mirror(op), AqlScalar.FromLiteral(literal));
+            return Comparison(ref state, path, Mirror(op), AqlScalar.FromLiteral(literal));
         }
 
         if (IsInstantClock(call) || right is AqlFunctionCall other && IsInstantClock(other))
@@ -129,20 +128,15 @@ internal sealed partial class AqlSqlCompiler
                 + "as text, date-times do not order chronologically.");
         }
 
-        Typed l = Call(call);
-        Typed r = right switch
-        {
-            AqlFunctionCall rightCall => Call(rightCall),
-            AqlIdentifiedPath rightPath => new Typed(As(Projected(rightPath), l.Type), l.Type),
-            _ => Value(right, AqlFunctionCall.NameOf(call.Function) + " comparison"),
-        };
+        Typed l = Call(ref state, call);
+        Typed r = FunctionOperand(ref state, right, l.Type, AqlFunctionCall.NameOf(call.Function) + " comparison");
         if (r.Type != l.Type)
         {
             throw new AqlNotSupportedException(
                 $"{comparison} compares {Describe(l.Type)} with {Describe(r.Type)}; both sides of a function comparison must have the same type.");
         }
 
-        string a = NewAlias("q");
+        string a = NewAlias(ref state, "q");
         string lv = a + ".l";
         string rv = a + ".r";
         string test = l.Type switch
@@ -201,50 +195,52 @@ internal sealed partial class AqlSqlCompiler
     };
 
     /// <summary>Lowers one call; each function has its own explicit arm, so no function is emitted as another.</summary>
-    private Typed Call(AqlFunctionCall call)
+    private Typed Call(ref LoweringState state, AqlFunctionCall call)
     {
         _cancellationToken.ThrowIfCancellationRequested();
-        string Text(int index) => Argument(call, index, FunctionType.Text);
-        string Number(int index) => Argument(call, index, FunctionType.Number);
-        IReadOnlyList<string> Texts() => [.. Enumerable.Range(0, call.Arguments.Length).Select(Text)];
-
         return call.Function switch
         {
-            AqlFunction.Length => new(Length(Text(0)), FunctionType.Number),
-            AqlFunction.Contains => new(Let([Text(0), Text(1)], x => ContainsBody(x[0], x[1])), FunctionType.Boolean),
-            AqlFunction.Position => new(Let([Text(0), Text(1)], x => PositionBody(x[0], x[1])), FunctionType.Number),
-            AqlFunction.Substring => new(Substring(call.Arguments.Length == 3 ? [Text(0), Number(1), Number(2)] : [Text(0), Number(1)]), FunctionType.Text),
-            AqlFunction.Concat => new(Concat(Texts(), separator: false), FunctionType.Text),
-            AqlFunction.ConcatWs => new(Concat(Texts(), separator: true), FunctionType.Text),
-            AqlFunction.Abs => new($"ABS({Number(0)})", FunctionType.Number),
-            AqlFunction.Mod => new(Let([Number(0), Number(1)], x =>
+            AqlFunction.Length => new(Length(Argument(ref state, call, 0, FunctionType.Text)), FunctionType.Number),
+            AqlFunction.Contains => new(Let(ref state, Arguments(ref state, call, FunctionType.Text), x => ContainsBody(x[0], x[1])), FunctionType.Boolean),
+            AqlFunction.Position => new(Position(ref state, Arguments(ref state, call, FunctionType.Text)), FunctionType.Number),
+            AqlFunction.Substring => new(Substring(ref state, Arguments(ref state, call, FunctionType.Text, FunctionType.Number)), FunctionType.Text),
+            AqlFunction.Concat => new(Concat(ref state, Arguments(ref state, call, FunctionType.Text), separator: false), FunctionType.Text),
+            AqlFunction.ConcatWs => new(Concat(ref state, Arguments(ref state, call, FunctionType.Text), separator: true), FunctionType.Text),
+            AqlFunction.Abs => new($"ABS({Argument(ref state, call, 0, FunctionType.Number)})", FunctionType.Number),
+            AqlFunction.Mod => new(Let(ref state, Arguments(ref state, call, FunctionType.Number), x =>
                 $"CASE WHEN {x[0]} IS NULL OR {x[1]} IS NULL THEN NULL "
                 + $"WHEN {x[1]} = 0 THEN CONVERT({NumberText}, {AqlUnsupportedValue.Raise(AqlUnsupportedValue.DivisionByZero, x[0])}) "
                 + $"ELSE CONVERT({NumberText}, {x[0]} % {x[1]}) END"), FunctionType.Number),
-            AqlFunction.Ceil => new(Let([Number(0)], x =>
+            AqlFunction.Ceil => new(Let(ref state, [Argument(ref state, call, 0, FunctionType.Number)], x =>
                 $"CASE WHEN {x[0]} > {MaxIntegral} THEN {OutOfRange(x[0])} ELSE CONVERT({NumberText}, CEILING({x[0]})) END"), FunctionType.Number),
-            AqlFunction.Floor => new(Let([Number(0)], x =>
+            AqlFunction.Floor => new(Let(ref state, [Argument(ref state, call, 0, FunctionType.Number)], x =>
                 $"CASE WHEN {x[0]} < -{MaxIntegral} THEN {OutOfRange(x[0])} ELSE CONVERT({NumberText}, FLOOR({x[0]})) END"), FunctionType.Number),
-            AqlFunction.Round => new(Round(Number(0), RoundDigits(call)), FunctionType.Number),
+            AqlFunction.Round => new(Round(ref state, Argument(ref state, call, 0, FunctionType.Number), RoundDigits(call)), FunctionType.Number),
             AqlFunction.CurrentDate or AqlFunction.CurrentTime or AqlFunction.CurrentDateTime or AqlFunction.Now or AqlFunction.CurrentTimezone =>
-                new(this.Text(Clock(call.Function)), FunctionType.Text),
+                new(Text(ref state, Clock(call.Function)), FunctionType.Text),
             _ => throw new AqlNotSupportedException($"The function {AqlFunctionCall.NameOf(call.Function)} is not supported."),
         };
+    }
+
+    private string[] Arguments(ref LoweringState state, AqlFunctionCall call, FunctionType first, FunctionType? remaining = null)
+    {
+        var values = new string[call.Arguments.Length];
+        for (int i = 0; i < values.Length; i++)
+        {
+            values[i] = Argument(ref state, call, i, i == 0 ? first : remaining ?? first);
+        }
+
+        return values;
     }
 
     /// <summary>
     /// One argument, refused unless it has <paramref name="expected"/>: a path is read as that type (NULL when the
     /// stored value is missing or of another type), and a literal, parameter or nested call must already have it.
     /// </summary>
-    private string Argument(AqlFunctionCall call, int index, FunctionType expected)
+    private string Argument(ref LoweringState state, AqlFunctionCall call, int index, FunctionType expected)
     {
         AqlOperand argument = call.Arguments[index];
-        Typed typed = argument switch
-        {
-            AqlIdentifiedPath path => new(As(Projected(path), expected), expected),
-            AqlFunctionCall nested => Call(nested),
-            _ => Value(argument, AqlFunctionCall.NameOf(call.Function)),
-        };
+        Typed typed = FunctionOperand(ref state, argument, expected, AqlFunctionCall.NameOf(call.Function));
         if (typed.Type != expected)
         {
             throw new AqlNotSupportedException(
@@ -254,34 +250,65 @@ internal sealed partial class AqlSqlCompiler
         return typed.Sql;
     }
 
-    /// <summary>A literal or parameter as a bound value of its own type; NULL and date-time parameters have no function type.</summary>
-    private Typed Value(AqlOperand operand, string where)
+    private Typed FunctionOperand(ref LoweringState state, AqlOperand operand, FunctionType expected, string where)
     {
-        if (operand is AqlNullLiteral)
+        Lowered<Typed> lowered = operand.Accept(_functionOperands, new FunctionContext(state, expected, where));
+        state = lowered.State;
+        return lowered.Result;
+    }
+
+    private readonly record struct FunctionContext(LoweringState State, FunctionType Expected, string Where);
+
+    private sealed class FunctionOperandVisitor(AqlSqlCompiler compiler) : SqlVisitor<FunctionContext, Typed>
+    {
+        public override Lowered<Typed> VisitIdentifiedPath(AqlIdentifiedPath node, FunctionContext context)
         {
-            throw new AqlNotSupportedException($"NULL is not a {where} argument: a function of NULL has no value to return.");
+            LoweringState state = context.State;
+            ValueRef path = compiler.Projected(ref state, node);
+            return new(new Typed(As(path, context.Expected), context.Expected), state);
         }
 
-        if (operand is AqlStringLiteral text)
+        public override Lowered<Typed> VisitFunctionCall(AqlFunctionCall node, FunctionContext context)
         {
-            // A string literal is text as written, even when it looks like a date.
-            return new(Text(text.Value), FunctionType.Text);
+            LoweringState state = context.State;
+            return new(compiler.Call(ref state, node), state);
         }
 
-        AqlScalar scalar = operand switch
+        public override Lowered<Typed> VisitNullLiteral(AqlNullLiteral node, FunctionContext context) =>
+            throw new AqlNotSupportedException($"NULL is not a {context.Where} argument: a function of NULL has no value to return.");
+
+        // A string literal is text as written, even when it looks like a date.
+        public override Lowered<Typed> VisitStringLiteral(AqlStringLiteral node, FunctionContext context)
         {
-            AqlLiteral literal => AqlScalar.FromLiteral(literal),
-            AqlParameter parameter => AqlScalar.FromParameter(parameter.Name, _arguments),
-            _ => throw new AqlNotSupportedException($"The operand {operand} is not supported."),
-        };
-        return scalar switch
+            LoweringState state = context.State;
+            return new(new Typed(Text(ref state, node.Value), FunctionType.Text), state);
+        }
+
+        public override Lowered<Typed> VisitParameter(AqlParameter node, FunctionContext context) =>
+            BindValue(node, AqlScalar.FromParameter(node.Name, compiler._arguments), context);
+
+        public override Lowered<Typed> VisitIntegerLiteral(AqlIntegerLiteral node, FunctionContext context) =>
+            BindValue(node, AqlScalar.FromLiteral(node), context);
+
+        public override Lowered<Typed> VisitRealLiteral(AqlRealLiteral node, FunctionContext context) =>
+            BindValue(node, AqlScalar.FromLiteral(node), context);
+
+        public override Lowered<Typed> VisitBooleanLiteral(AqlBooleanLiteral node, FunctionContext context) =>
+            BindValue(node, AqlScalar.FromLiteral(node), context);
+
+        private static Lowered<Typed> BindValue(AqlOperand operand, AqlScalar scalar, FunctionContext context)
         {
-            AqlScalar.TextValue value => new(Text(value.Value), FunctionType.Text),
-            AqlScalar.NumberValue number => new(Decimal(number.Value), FunctionType.Number),
-            AqlScalar.BooleanValue boolean => new(Bit(boolean.Value), FunctionType.Boolean),
-            _ => throw new AqlNotSupportedException(
-                $"{operand} is a date-time; {where} takes text or numbers. Compare a date-time path with it directly instead."),
-        };
+            LoweringState state = context.State;
+            Typed result = scalar switch
+            {
+                AqlScalar.TextValue value => new(Text(ref state, value.Value), FunctionType.Text),
+                AqlScalar.NumberValue number => new(Decimal(ref state, number.Value), FunctionType.Number),
+                AqlScalar.BooleanValue boolean => new(Bit(ref state, boolean.Value), FunctionType.Boolean),
+                _ => throw new AqlNotSupportedException(
+                    $"{operand} is a date-time; {context.Where} takes text or numbers. Compare a date-time path with it directly instead."),
+            };
+            return new(result, state);
+        }
     }
 
     /// <summary>A stored scalar read as <paramref name="type"/>: NULL when it is missing or has another JSON type.</summary>
@@ -303,9 +330,11 @@ internal sealed partial class AqlSqlCompiler
     /// Evaluates <paramref name="arguments"/> once and gives <paramref name="body"/> a column for each, so a body that
     /// reads an argument several times does not copy its SQL.
     /// </summary>
-    private string Let(IReadOnlyList<string> arguments, Func<IReadOnlyList<string>, string> body)
+    private static string Let(ref LoweringState state, IReadOnlyList<string> arguments, Func<IReadOnlyList<string>, string> body) =>
+        RenderLet(NewAlias(ref state, "q"), arguments, body);
+
+    private static string RenderLet(string alias, IReadOnlyList<string> arguments, Func<IReadOnlyList<string>, string> body)
     {
-        string alias = NewAlias("q");
         string[] columns = [.. arguments.Select((_, i) => $"{alias}.x{i.ToString(CultureInfo.InvariantCulture)}")];
         string bindings = string.Join(", ", arguments.Select((sql, i) => $"{sql} AS x{i.ToString(CultureInfo.InvariantCulture)}"));
         return $"(SELECT {body(columns)} FROM (SELECT {bindings}) AS {alias})";
@@ -323,9 +352,15 @@ internal sealed partial class AqlSqlCompiler
         + $"WHEN CHARINDEX({needle} COLLATE {Bin2}, {text} COLLATE {Bin2}) > 0 THEN 1 ELSE 0 END";
 
     // CHARINDEX finds the code unit; the position is the code point count of the prefix before it, plus one.
-    private string PositionBody(string needle, string text)
+    private static string Position(ref LoweringState state, IReadOnlyList<string> arguments)
     {
-        string p = NewAlias("p");
+        string alias = NewAlias(ref state, "q");
+        string p = NewAlias(ref state, "p");
+        return RenderLet(alias, arguments, x => PositionBody(p, x[0], x[1]));
+    }
+
+    private static string PositionBody(string p, string needle, string text)
+    {
         return $"CASE WHEN {needle} IS NULL OR {text} IS NULL THEN NULL WHEN DATALENGTH({needle}) = 0 THEN CONVERT({NumberText}, 1) "
             + $"WHEN {SearchTooLong(needle)} THEN CONVERT({NumberText}, {AqlUnsupportedValue.Raise(AqlUnsupportedValue.SearchLength, needle)}) "
             + $"ELSE (SELECT CONVERT({NumberText}, CASE WHEN {p}.i = 0 THEN 0 ELSE LEN((LEFT({text} COLLATE {Bin2}, {p}.i - 1) + N'.') COLLATE {CodePoints}) END) "
@@ -337,7 +372,14 @@ internal sealed partial class AqlSqlCompiler
     /// the length but take nothing: the SQL standard's substring over integers of any size. A fractional bound or a
     /// negative length has no meaning and raises.
     /// </summary>
-    private string Substring(IReadOnlyList<string> arguments) => Let(arguments, x =>
+    private static string Substring(ref LoweringState state, IReadOnlyList<string> arguments)
+    {
+        string alias = NewAlias(ref state, "q");
+        string? m = arguments.Count == 3 ? NewAlias(ref state, "m") : null;
+        return RenderLet(alias, arguments, x => SubstringBody(x, m));
+    }
+
+    private static string SubstringBody(IReadOnlyList<string> x, string? m)
     {
         bool bounded = x.Count == 3;
         string nulls = $"{x[0]} IS NULL OR {x[1]} IS NULL" + (bounded ? $" OR {x[2]} IS NULL" : string.Empty);
@@ -347,7 +389,6 @@ internal sealed partial class AqlSqlCompiler
         if (bounded)
         {
             // In decimal(38,0), so start + length cannot overflow; both are clamped to SQL's int bounds only when used.
-            string m = NewAlias("m");
             taken = $"(SELECT CASE WHEN {m}.e <= {m}.s THEN N'' ELSE SUBSTRING({text}, "
                 + $"CONVERT(int, CASE WHEN {m}.s > {PastLongestText} THEN {PastLongestText} ELSE {m}.s END), "
                 + $"CONVERT(int, CASE WHEN {m}.e - {m}.s > {MaxSubstringLength} THEN {MaxSubstringLength} ELSE {m}.e - {m}.s END)) END "
@@ -360,20 +401,20 @@ internal sealed partial class AqlSqlCompiler
         }
 
         return $"CASE WHEN {nulls} THEN NULL WHEN {invalid} THEN {AqlUnsupportedValue.Raise(AqlUnsupportedValue.SubstringArgument, x[0])} ELSE {taken} END";
-    });
+    }
 
     /// <summary>
     /// CONCAT joins its arguments; CONCAT_WS joins the second and later with the first between them. Either is NULL
     /// when any argument is, as SQL's <c>||</c> is: AQL does not say to skip absent values, so none is dropped silently.
     /// </summary>
-    private string Concat(IReadOnlyList<string> arguments, bool separator)
+    private static string Concat(ref LoweringState state, IReadOnlyList<string> arguments, bool separator)
     {
         if (!separator && arguments.Count == 1)
         {
             return arguments[0];
         }
 
-        return Let(arguments, x =>
+        return Let(ref state, arguments, x =>
         {
             string Part(string column) => $"CONVERT(nvarchar(max), {column}) COLLATE {Bin2}";
             IEnumerable<string> parts = separator
@@ -413,7 +454,7 @@ internal sealed partial class AqlSqlCompiler
     /// domain is unchanged and with -21 or fewer it is 0; otherwise a value whose rounding reaches 1e20, which
     /// <c>decimal(38,18)</c> cannot hold, raises rather than overflowing.
     /// </summary>
-    private string Round(string number, decimal digits)
+    private static string Round(ref LoweringState state, string number, decimal digits)
     {
         if (digits >= 18)
         {
@@ -426,14 +467,9 @@ internal sealed partial class AqlSqlCompiler
         }
 
         int places = (int)digits;
-        string threshold = AddParameter(n => new SqlParameter(n, SqlDbType.Decimal)
-        {
-            Precision = 38,
-            Scale = 18,
-            SqlValue = SqlDecimal.ConvertToPrecScale(RoundingLimit(places), 38, 18),
-        });
-        string scale = AddParameter(n => SqlParameters.Int(n, places));
-        return Let([number], x =>
+        string threshold = AddParameter(ref state, SqlDbType.Decimal, SqlDecimal.ConvertToPrecScale(RoundingLimit(places), 38, 18));
+        string scale = AddParameter(ref state, SqlDbType.Int, places);
+        return Let(ref state, [number], x =>
             $"CASE WHEN ABS({x[0]}) >= {threshold} THEN {OutOfRange(x[0])} ELSE ROUND({x[0]}, {scale}) END");
     }
 

@@ -54,6 +54,6 @@ internal sealed partial class SqlServerRcsiDiagnosticService(
     [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "population AQL index disabled: RCSI off")]
     private static partial void RcsiOff(ILogger logger);
 
-    [LoggerMessage(EventId = 2, Level = LogLevel.Debug, Message = "The SQL Server RCSI diagnostic failed.")]
+    [LoggerMessage(EventId = 2, Level = LogLevel.Warning, Message = "The SQL Server RCSI diagnostic failed.")]
     private static partial void DiagnosticFailed(ILogger logger);
 }

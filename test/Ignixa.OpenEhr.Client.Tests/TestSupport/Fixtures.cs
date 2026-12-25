@@ -60,6 +60,25 @@ internal static class Fixtures
     public static string EhrXml(string namespaceUri) =>
         $"""<?xml version="1.0" encoding="utf-8"?><ehr xmlns="{namespaceUri}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="EHR"><system_id><value>openEHRSys.example.com</value></system_id><ehr_id><value>7d44b88c-4199-4bad-97dc-d78268e01398</value></ehr_id><time_created><value>2024-01-15T10:30:00Z</value></time_created></ehr>""";
 
+    public const string DirectoryVersionUid = "5a1ef2b4-0d5c-4b8e-9a54-3d6f0b7a9c21::openEHRSys.example.com::1";
+
+    public const string DirectoryVersionUidEscaped = "5a1ef2b4-0d5c-4b8e-9a54-3d6f0b7a9c21%3A%3AopenEHRSys.example.com%3A%3A1";
+
+    public const string NextDirectoryVersionUid = "5a1ef2b4-0d5c-4b8e-9a54-3d6f0b7a9c21::openEHRSys.example.com::2";
+
+    public const string FolderJson =
+        """{"_type":"FOLDER","name":{"_type":"DV_TEXT","value":"root"},"archetype_node_id":"at0000"}""";
+
+    /// <summary><see cref="Folder"/> as canonical XML in <paramref name="namespaceUri"/>, written by hand from the ITS-XML rules.</summary>
+    public static string FolderXml(string namespaceUri) =>
+        $"""<?xml version="1.0" encoding="utf-8"?><folder xmlns="{namespaceUri}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="FOLDER" archetype_node_id="at0000"><name><value>root</value></name></folder>""";
+
+    public static Folder Folder() => new()
+    {
+        Name = new DvText { Value = "root" },
+        ArchetypeNodeId = "at0000",
+    };
+
     public static EhrStatus EhrStatus() => new()
     {
         Name = new DvText { Value = "EHR Status" },
