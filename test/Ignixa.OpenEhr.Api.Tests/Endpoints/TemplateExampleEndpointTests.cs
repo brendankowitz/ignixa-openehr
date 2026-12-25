@@ -66,6 +66,18 @@ public sealed class TemplateExampleEndpointTests
         response.Headers.Vary.ShouldContain("Accept");
     }
 
+    [Fact]
+    public async Task GivenUnacceptableMediaAndRepeatedSelectors_WhenRead_Then406Precedes400()
+    {
+        await using OpenEhrFactory factory = FactoryWithCategory();
+        using HttpClient client = factory.CreateClient();
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            HttpMethod.Get, ExamplePath() + "?type=input&type=input", null, Header("Accept", "text/plain"));
+
+        response.StatusCode.ShouldBe(HttpStatusCode.NotAcceptable);
+        response.Headers.CacheControl.ShouldNotBeNull().NoStore.ShouldBeTrue();
+    }
+
     [Theory]
     [InlineData("application/xml")]
     [InlineData("application/openehr.wt.flat+json")]

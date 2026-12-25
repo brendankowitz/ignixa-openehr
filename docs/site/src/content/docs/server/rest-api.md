@@ -169,7 +169,7 @@ Templates are provisioned per tenant as OPT 1.4 XML and parsed with
   character, or one that is `.` or `..`.
 - **List** answers a JSON array of `{template_id, concept, archetype_id, created_timestamp}` in template id order.
 - **Get** answers the OPT as `application/xml` by default, or a Web Template as `application/openehr.wt+json` by `Accept`.
-- **Example** generates a sample composition without storing it. It supports only `type=input` and `detail_level=required`, both defaulted when omitted. Unsupported or repeated selectors return 400. Generation also returns 400 if a required term has no display in the template or the configured terminology rows. Canonical JSON is the default; `Accept` can select XML, FLAT or STRUCTURED. The route sets `Cache-Control: no-store` on all responses.
+- **Example** generates a sample composition without storing it. It supports only `type=input` and `detail_level=required`, both defaulted when omitted. Unsupported or repeated selectors return 400, unless the `Accept` header is unacceptable, in which case negotiation returns 406 first. Generation also returns 400 if a required term has no display in the template or the configured terminology rows. Canonical JSON is the default; `Accept` can select XML, FLAT or STRUCTURED. The route sets `Cache-Control: no-store` on all responses.
 
 ## EHR API
 

@@ -620,6 +620,8 @@ representation"; the EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION pages at spec
 - **CONTRIBUTION.** With simplified input, the JSON envelope is unchanged and each `versions[i].data` is a simplified
   COMPOSITION in the indicated format; deletions omit `data`. POST representations and GET return only version
   references. A simplified `Accept` selects canonical JSON for those responses.
+- **Example negotiation.** The example route negotiates `Accept` before validating `type` and `detail_level`: if both
+  the media type and a selector would be refused, the response is 406 rather than 400.
 - **Template selection.** Simplified COMPOSITION and CONTRIBUTION writes require exactly one nonblank
   `openehr-template-id` value (or the deprecated `openEHR-TEMPLATE_ID` alias). Repeated values, both names, or a
   comma in either value return the same 400. HTTP intermediaries can coalesce repeated values with commas, so a
