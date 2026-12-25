@@ -66,7 +66,43 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         WHERE object_id = OBJECT_ID(N'dbo.ObjectVersion') AND name IN (N'IX_ObjectVersion_LatestLive', N'IX_ObjectVersion_NumericFactsIncomplete');
         """;
 
-    private static readonly string[] LatestLedger = ["1:BaselineStorage", "2:Node", "3:NodeQueryIndexes", "4:IngestionReceiptQuery", "5:NumericPathFacts", "6:DomainPorts"];
+    private const string LedgerTimesSql =
+        "SELECT CONCAT(Version, N':', Name, N'@', CONVERT(nvarchar(33), AppliedAtUtc, 126)) FROM dbo.SchemaVersion ORDER BY Version;";
+
+    private const string VersionSixRowsSql =
+        """
+        SELECT CONCAT(N'Ehr', (SELECT * FROM dbo.Ehr ORDER BY TenantId, EhrId FOR JSON PATH))
+        UNION ALL SELECT CONCAT(N'VersionedObject', (SELECT * FROM dbo.VersionedObject ORDER BY TenantId, ObjectUid FOR JSON PATH))
+        UNION ALL SELECT CONCAT(N'Contribution', (SELECT * FROM dbo.Contribution ORDER BY TenantId, ContributionUid FOR JSON PATH))
+        UNION ALL SELECT CONCAT(N'ObjectVersion', (SELECT * FROM dbo.ObjectVersion ORDER BY TenantId, ObjectUid, TrunkVersion FOR JSON PATH))
+        UNION ALL SELECT CONCAT(N'Node', (SELECT * FROM dbo.Node ORDER BY TenantId, ObjectUid, TrunkVersion, Ordinal FOR JSON PATH));
+        """;
+
+    // What migration 7 changes: the kind check (with its trust) and the unique directory index.
+    private const string DirectorySchemaSql =
+        """
+        SELECT CONCAT(cc.name, N'|', cc.definition, N'|', CONVERT(int, cc.is_not_trusted), N'|', CONVERT(int, cc.is_disabled))
+        FROM sys.check_constraints AS cc
+        WHERE cc.parent_object_id = OBJECT_ID(N'dbo.VersionedObject') AND cc.name = N'CK_VersionedObject_Kind'
+        UNION ALL
+        SELECT CONCAT(i.name, N'|', CONVERT(int, i.is_unique), N'|',
+            (SELECT STRING_AGG(COL_NAME(ic.object_id, ic.column_id), N',') WITHIN GROUP (ORDER BY ic.key_ordinal)
+             FROM sys.index_columns AS ic
+             WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.key_ordinal > 0),
+            N'|', i.filter_definition)
+        FROM sys.indexes AS i
+        WHERE i.object_id = OBJECT_ID(N'dbo.VersionedObject') AND i.name = N'UX_VersionedObject_Directory';
+        """;
+
+    private static readonly string[] VersionSixDirectorySchema = ["CK_VersionedObject_Kind|([Kind]=(2) OR [Kind]=(1))|0|0"];
+
+    private static readonly string[] LatestDirectorySchema =
+    [
+        "CK_VersionedObject_Kind|([Kind]=(3) OR [Kind]=(2) OR [Kind]=(1))|0|0",
+        "UX_VersionedObject_Directory|1|TenantId,EhrId|([Kind]=(3))",
+    ];
+
+    private static readonly string[] LatestLedger = ["1:BaselineStorage", "2:Node", "3:NodeQueryIndexes", "4:IngestionReceiptQuery", "5:NumericPathFacts", "6:DomainPorts", "7:Directory"];
 
     // EHR ids in SQL Server's uniqueidentifier order, which compares the last group first.
     private static readonly Guid FirstEhr = new("00000000-0000-0000-0000-000000000001");
@@ -645,8 +681,74 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(
             () => SchemaDeployer.DeployAsync(database, 1, CancellationToken.None));
 
-        ex.Message.ShouldContain("version 6");
+        ex.Message.ShouldContain("version 7");
         (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
+    }
+
+    [SqlServerFact]
+    public async Task GivenVersionSixDatabaseWithData_WhenDeployingLatestTwice_ThenOnlyDirectorySupportIsAddedAndTheReplayChangesNothing()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, 6, CancellationToken.None);
+        var store = new SqlServerOpenEhrStore(_ => database);
+        var tenant = new TenantId(1);
+        var ehrId = Guid.NewGuid();
+        await AqlTestData.NewEhrAsync(store, tenant, ehrId);
+        await AqlTestData.CommitAsync(store, tenant, ehrId, Guid.NewGuid(), Vitals(72.5));
+        await AqlTestData.NewEhrWithAsync(store, new TenantId(2), Vitals(5));
+        IReadOnlyList<string> rows = await TestSql.StringsAsync(database, VersionSixRowsSql);
+        IReadOnlyList<string> ledgerBefore = await TestSql.StringsAsync(database, LedgerTimesSql);
+        ledgerBefore.Count.ShouldBe(6);
+        (await TestSql.StringsAsync(database, DirectorySchemaSql)).ShouldBe(VersionSixDirectorySchema);
+
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
+        IReadOnlyList<string> ledgerAfter = await TestSql.StringsAsync(database, LedgerTimesSql);
+        ledgerAfter.Take(6).ShouldBe(ledgerBefore);
+        (await TestSql.StringsAsync(database, VersionSixRowsSql)).ShouldBe(rows);
+        (await TestSql.StringsAsync(database, DirectorySchemaSql)).ShouldBe(LatestDirectorySchema);
+        var folderUid = Guid.NewGuid();
+        (await store.CommitAsync(tenant, TestWrites.CreateFolder(ehrId, folderUid, TestRm.At(5)), null, CancellationToken.None))
+            .ShouldBeOfType<CommitResult.Committed>();
+        rows = await TestSql.StringsAsync(database, VersionSixRowsSql);
+
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+
+        (await TestSql.StringsAsync(database, LedgerTimesSql)).ShouldBe(ledgerAfter);
+        (await TestSql.StringsAsync(database, VersionSixRowsSql)).ShouldBe(rows);
+        (await TestSql.StringsAsync(database, DirectorySchemaSql)).ShouldBe(LatestDirectorySchema);
+    }
+
+    // The migration's last statement fails on an index name that is taken, after it has replaced the kind check.
+    [SqlServerFact]
+    public async Task GivenVersionSixDatabaseWithADirectoryIndexNameTaken_WhenDeployingLatest_ThenItStaysAtVersionSixUntilTheNameIsFree()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, 6, CancellationToken.None);
+        var ehrId = Guid.NewGuid();
+        await StorageRows.InsertFirstVersionAsync(database, 1, ehrId, Guid.NewGuid());
+        await TestSql.ExecuteAsync(database, "CREATE INDEX UX_VersionedObject_Directory ON dbo.VersionedObject (TenantId, TimeCreated);");
+        IReadOnlyList<string> ledger = await TestSql.StringsAsync(database, LedgerTimesSql);
+        IReadOnlyList<string> rows = await TestSql.StringsAsync(database, VersionSixRowsSql);
+        IReadOnlyList<string> schema = await TestSql.StringsAsync(database, DirectorySchemaSql);
+
+        SqlException failure = await Should.ThrowAsync<SqlException>(() => SchemaDeployer.DeployAsync(database, CancellationToken.None));
+
+        failure.Number.ShouldBe(1913);
+        (await TestSql.StringsAsync(database, LedgerTimesSql)).ShouldBe(ledger);
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger[..6]);
+        (await TestSql.StringsAsync(database, VersionSixRowsSql)).ShouldBe(rows);
+        (await TestSql.StringsAsync(database, DirectorySchemaSql)).ShouldBe(schema);
+        SqlException refused = await Should.ThrowAsync<SqlException>(
+            () => StoreSeedRows.InsertVersionedObjectAsync(database, 1, ehrId, Guid.NewGuid(), 3, TestRm.At(1)));
+        refused.Number.ShouldBe(547);
+
+        await TestSql.ExecuteAsync(database, "DROP INDEX UX_VersionedObject_Directory ON dbo.VersionedObject;");
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
+        (await TestSql.StringsAsync(database, DirectorySchemaSql)).ShouldBe(LatestDirectorySchema);
     }
 
     private static Composition Vitals(double systolic, string name = "Vitals") =>
@@ -660,12 +762,15 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         + $"or inconsistent node tree, {incomplete} left incomplete. First refused object UIDs: {string.Join(", ", refused)}. "
         + "See 'Upgrading to schema version 5' in the SQL Server data layer README.";
 
-    // Undoes migrations 6 and 5 in place, so the store-written rows become a version 4 database.
+    // Undoes migrations 7, 6 and 5 in place, so the store-written rows become a version 4 database.
     private static async Task RevertToVersionFourAsync(string database)
     {
         await TestSql.ExecuteAsync(
             database,
             """
+            DROP INDEX UX_VersionedObject_Directory ON dbo.VersionedObject;
+            ALTER TABLE dbo.VersionedObject DROP CONSTRAINT CK_VersionedObject_Kind;
+            ALTER TABLE dbo.VersionedObject ADD CONSTRAINT CK_VersionedObject_Kind CHECK (Kind IN (1, 2));
             DROP TABLE dbo.TemplateAuthorityLease;
             DROP TABLE dbo.TemplateProtection;
             DROP TABLE dbo.CompositionTemplateReference;
@@ -678,7 +783,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
             DROP INDEX IX_ObjectVersion_LatestLive ON dbo.ObjectVersion;
             ALTER TABLE dbo.ObjectVersion DROP CONSTRAINT DF_ObjectVersion_NumericFactsComplete;
             ALTER TABLE dbo.ObjectVersion DROP COLUMN NumericFactsComplete;
-            DELETE FROM dbo.SchemaVersion WHERE Version IN (5, 6);
+            DELETE FROM dbo.SchemaVersion WHERE Version IN (5, 6, 7);
             """);
         (await TestSql.ScalarAsync<int>(database, "SELECT MAX(Version) FROM dbo.SchemaVersion;")).ShouldBe(4);
     }

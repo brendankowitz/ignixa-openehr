@@ -400,6 +400,19 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesSubjectLinkIdentity
     {
         if (version.Operation == VersionOperation.Create)
         {
+            // Before the uid check, so that creating the directory again with its own uid is also DirectoryAlreadyExists.
+            // The tenant lock is held, so no other commit can add a directory between this check and the write.
+            if (version.Kind == VersionedObjectKind.Folder
+                && await ExistsAsync(
+                    transaction,
+                    tenantId,
+                    SelectDirectoryUidSql,
+                    cancellationToken,
+                    SqlParameters.UniqueIdentifier("@ehrId", contribution.EhrId)))
+            {
+                return new CommitResult.DirectoryAlreadyExists(contribution.EhrId);
+            }
+
             // Object uids are unique across the tenant's EHRs.
             return await ExistsAsync(
                 transaction,

@@ -20,11 +20,11 @@ uniquely named test databases. Stop the container after the run with
 
 ## Commit preconditions
 
-The store checks optional subject and source-association expectations under the tenant write lock, before applying any changes. For an existing EHR, the latest stored EHR_STATUS determines the subject; for a new EHR, the initial status does. A committed receipt takes precedence over an association conflict, so replaying a receipt remains idempotent.
+The store checks optional subject and source-association expectations under the tenant write lock, before applying any changes. For an existing EHR, the latest stored EHR_STATUS determines the subject; for a new EHR, the initial status does. A committed receipt takes precedence over an association conflict, so replaying a receipt remains idempotent. A FOLDER creation is refused under the same lock when the EHR already has a directory, including one that was logically deleted.
 
 ## AQL execution
 
-`SqlServerAqlExecutor` implements the Domain `IAqlExecutor` port. It queries only the given tenant's currently queryable EHRs. Ordinary composition containment reads latest live compositions; `VERSION` and `VERSIONED_OBJECT` support historical access, with `ALL_VERSIONS` selecting across revisions. Named containment binds node occurrences; anonymous containment and `OR` qualify the parent without adding rows. Variables declared inside an `OR` cannot be used outside it.
+`SqlServerAqlExecutor` implements the Domain `IAqlExecutor` port. It queries only the given tenant's currently queryable EHRs. Ordinary composition containment reads latest live compositions; `VERSION` and `VERSIONED_OBJECT` support historical access, with `ALL_VERSIONS` selecting across revisions. Named containment binds node occurrences; anonymous containment and `OR` qualify the parent without adding rows. Variables declared inside an `OR` cannot be used outside it. A directory's content is not queryable (`FOLDER` is refused), but `VERSION` and `VERSIONED_OBJECT` without a contained class also return the directory's version metadata, as they do for EHR_STATUS.
 
 Current `EHR_STATUS` scalar paths work through `e/ehr_status`, `EHR CONTAINS EHR_STATUS`, or `FROM EHR_STATUS`. `VERSION CONTAINS EHR_STATUS` reads the selected version's own status, but still requires the EHR's current status to be queryable. Supported status paths are `uid/value`, `name/value`, `archetype_node_id`, `is_modifiable`, `is_queryable`, and `subject/external_ref/{namespace,type,id/value,id/scheme}`. Whole status, `other_details`, and class predicates on `EHR_STATUS` are not supported.
 
@@ -227,6 +227,8 @@ Migration `0006` (`DomainPorts`) follows `0005` (`NumericPathFacts`) and adds st
 - **Template lifecycle and commits.** In addition to existing template permissions, the runtime role needs `GRANT UPDATE, DELETE ON OBJECT::dbo.Template TO [runtime_role];` for lifecycle changes and `GRANT SELECT, INSERT ON OBJECT::dbo.CompositionTemplateReference TO [runtime_role];` for reference checks and composition commits.
 
 SQL Server now enforces the documented `ReplaceUnreferenced` default: a re-upload with changed text replaces the stored template only if it is unreferenced and unprotected.
+
+Migration `0007` (`Directory`) adds the EHR directory: `dbo.VersionedObject` accepts the FOLDER kind, and the unique filtered index `UX_VersionedObject_Directory` allows one FOLDER object per tenant and EHR. That row is the EHR's link to its directory; a logical delete keeps it. The migration changes no existing row and needs no new grants. The same order applies: deploy the schema before the new binary, because on a version 6 database a directory creation fails on the old kind constraint. Checking the constraint and building the index block writes to `dbo.VersionedObject`, so deploy it in a quiet window. Physical delete is not supported by the SQL Server store.
 
 ## Hosted template protection authority
 

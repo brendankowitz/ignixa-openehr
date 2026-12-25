@@ -10,14 +10,14 @@ public sealed class SchemaDeployerArgumentTests
     private const string UnusedConnection = "Server=unused.invalid;Database=unused;Integrated Security=True;Encrypt=False;";
 
     [Fact]
-    public void GivenEmbeddedMigrations_WhenReadingLatestVersion_ThenItIsTheDomainPortsMigration()
+    public void GivenEmbeddedMigrations_WhenReadingLatestVersion_ThenItIsTheDirectoryMigration()
     {
-        SchemaDeployer.LatestVersion.ShouldBe(6);
+        SchemaDeployer.LatestVersion.ShouldBe(7);
     }
 
     [Theory]
     [InlineData(0)]
-    [InlineData(7)]
+    [InlineData(8)]
     public async Task GivenTargetOutsideTheEmbeddedMigrations_WhenDeploying_ThenItThrowsBeforeConnecting(int targetVersion)
     {
         ArgumentOutOfRangeException ex = await Should.ThrowAsync<ArgumentOutOfRangeException>(

@@ -356,12 +356,12 @@ version, the path.
 **Capability.** The handlers find it by type checks on the injected instances: a read needs the `IVersionedObjectStore` to
 be an `Ignixa.OpenEhr.Domain.IFolderStore`; a write needs the `IOpenEhrUnitOfWork` to be one too (only such a unit of work
 keeps the link). A store implements it once it subscribes to the DataLayer test support's opt-in
-`DirectoryStoreContractTests`; the in-memory store does, the SQL Server store does not yet. The committer never hands a
+`DirectoryStoreContractTests`; the in-memory and SQL Server stores do. The committer never hands a
 FOLDER version to a unit of work that is not an `IFolderStore` (a programmer error that throws, the directory and
 contribution handlers having answered 501 first). The generic versioned-object reads (`GetVersionedObjectQuery`, `GetVersionQuery`,
 `GetRevisionHistoryQuery`) and the composition and EHR_STATUS reads scope by kind, so a directory's uid is `NotFound`
 through them; the item tag requests tag compositions and EHR_STATUSes only (any other kind is a programmer error that
-throws); AQL does not reach FOLDERs.
+throws); AQL does not reach a FOLDER's content.
 
 **Contributions (`CommitContributionCommand`, CNF NE-023).** A contribution (`POST /ehr/{ehr_id}/contribution`) carries
 VERSION&lt;FOLDER&gt; and writes the directory exactly as the requests above do, through the same planners
@@ -411,37 +411,22 @@ CNF flow's creation already made (409). It is not worked around. NE-023 therefor
 as it is and with the creation's version uid injected). The
 conformance report's NE-023 entry and the named exception still describe the old 400 and need updating by their owner.
 
-**For a SQL store (`IFolderStore`).** The kind is persisted as `VersionedObjectKind.Folder` (3). Obligations before the SQL
-Server store may implement the capability:
+**SQL Server store (`IFolderStore`).** Schema migration `0007` (`Directory`) admits the kind `VersionedObjectKind.Folder`
+(3). A FOLDER's versions are stored like any other object's; it gets no node rows. How the store meets the contract:
 
-- the read switch, `SqlServerOpenEhrStore.VersionedObjects.cs:162-168` (`ReadData`, `kind switch`, which throws for an
-  unknown kind), needs a `Folder` case deserialising `OpenEhrJson.Deserialize<Folder>`;
-- the commit captures each version's snapshot through the same switch, `SqlServerOpenEhrStore.Commit.cs:703`
-  (`ReadData(write.Kind, dataJson)`), so a FOLDER write throws there until the switch has the case; FOLDERs get no node
-  rows (`SqlServerOpenEhrStore.Commit.cs:542` indexes COMPOSITIONs only), and `RequiresModifiableEhr`
-  (`SqlServerOpenEhrStore.Commit.cs:318`) already covers FOLDER versions;
-- the kind constraint `CK_VersionedObject_Kind CHECK (Kind IN (1, 2))`,
-  `Migrations/0001_BaselineStorage.sql:44` (and the comment above it), must admit 3 in a new migration;
-- the link: a table keyed by (TenantId, EhrId) holding the directory's object uid, inserted in the same transaction as
-  the FOLDER create. The SQL store serialises every write of a tenant, not of an EHR: `RunInWriteTransactionAsync` takes
-  a transaction-owned exclusive `sp_getapplock` on a per-tenant resource before any check
-  (`SqlServerOpenEhrStore.cs:80-100`, the lock at `:102-123`). Under that lock, for a FOLDER create, the store reads the
-  link first and returns the typed `CommitResult.DirectoryAlreadyExists` when the EHR has one: in `CheckVersionAsync`'s
-  create branch before the object-uid check (`VersionedObjectExistsSql`, `SqlServerOpenEhrStore.Commit.cs:397-404`), so
-  a create reusing the directory's uid answers it too, and so before the first write (`WriteContributionAsync`,
-  `SqlServerOpenEhrStore.Commit.cs:220`, runs only after every check has passed, `:193-197`). A unique key on
-  (TenantId, EhrId) is a backstop only, not an alternative to the check: the store maps no SQL exception to a typed
-  result, so a key violation throws and rolls the whole contribution back (`SqlServerOpenEhrStore.Commit.cs:15-19`)
-  instead of answering `DirectoryAlreadyExists`. `GetDirectoryUidAsync` reads the link; a
-  logical delete leaves it; a physical delete of the EHR ("Admin: physical delete") must remove the EHR's row with the
-  directory's versions and contributions in the same transaction;
-- subscribe to `DirectoryStoreContractTests` (and the port guard), whose races (two creates, two updates, update and
-  delete, two deletes, two restores, a write and an EHR_STATUS lock) pin that the per-tenant lock serialises them, and
-  whose mixed-contribution cases pin that a FOLDER create beside a version the store refuses (a stale update or delete, a
-  kind mismatch, a taken uid, or `DirectoryAlreadyExists` itself), in either order, leaves the EHR's link unchanged
-  (absent if it had none, the existing directory's if it had one) and stores none of the attempted FOLDER object or
-  version, the sibling versions or the contribution (the checks precede the first write, and any throw rolls the
-  transaction back).
+- **The link** is the FOLDER's own `dbo.VersionedObject` row, not a separate table, so it is written with the FOLDER, rolls
+  back with it and stays after a logical delete. `GetDirectoryUidAsync` reads it by tenant and EHR.
+- **The check.** Every write of a tenant runs under one transaction-owned exclusive lock. Under it, a FOLDER creation reads
+  the link before the object-uid check and before the first write, and returns the typed
+  `CommitResult.DirectoryAlreadyExists` when the EHR has one, so a creation reusing the directory's uid answers it too.
+- **The unique index** on (TenantId, EhrId) for FOLDER objects is a backstop only: the store maps no SQL exception to a
+  typed result, so a key violation throws and rolls the whole contribution back.
+- **The tests.** The store subscribes to `DirectoryStoreContractTests`, whose races pin that the lock serialises directory
+  writes and whose mixed-contribution cases pin that a refused contribution leaves the link unchanged and stores nothing.
+  SQL-only tests pin the same for a database failure after the FOLDER was written.
+
+The SQL Server store does not implement physical delete ("Admin: physical delete"). When it does, deleting an EHR must
+remove the directory's object row with its versions and contributions in the same transaction.
 
 <a id="admin-physical-delete"></a>
 
