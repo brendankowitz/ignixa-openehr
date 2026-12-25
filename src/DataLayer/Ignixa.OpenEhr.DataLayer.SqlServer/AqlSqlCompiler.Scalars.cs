@@ -66,7 +66,7 @@ internal sealed partial class AqlSqlCompiler
     /// A seconds field of exactly 60 in an extended canonical date-time (<c>yyyy-MM-ddTHH:mm:60</c>), followed by a
     /// fraction or an offset. The rest of the lexeme is validated by converting it with the seconds at 59.
     /// </summary>
-    private const string LeapSecondShape = "N'[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:60[.Z+-]%'";
+    private const string LeapSecondShape = "N'[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:60[-+.Z]%'";
 
     /// <summary>The first second whose successor overflows <c>datetimeoffset</c>: as a UTC instant and as a local time.</summary>
     private const string LeapSecondUtcLimit = "CONVERT(datetimeoffset(7), N'9999-12-31T23:59:59Z', 127)";
@@ -77,7 +77,7 @@ internal sealed partial class AqlSqlCompiler
     /// A date and an hour and minute with no seconds, followed by an offset (<c>yyyy-MM-ddTHH:mm</c> then <c>Z</c>,
     /// <c>+</c> or <c>-</c>): the one incomplete offset-bearing date-time that stays unmatched rather than refused.
     /// </summary>
-    private const string MissingSecondsShape = "N'[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9][Z+-]%'";
+    private const string MissingSecondsShape = "N'[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9][-+Z]%'";
 
     /// <summary>
     /// The instant of a stored offset-bearing date-time. NULL when it has no offset, or has one but no seconds (an
@@ -91,7 +91,8 @@ internal sealed partial class AqlSqlCompiler
         + $"CONVERT(datetimeoffset(7), {AqlUnsupportedValue.Raise(AqlUnsupportedValue.InstantPrecision, v)}) "
         + $"WHEN {v} COLLATE {Bin2} LIKE {LeapSecondShape} THEN {LeapSecondInstant(v)} "
         + $"ELSE COALESCE(TRY_CONVERT(datetimeoffset(7), {v}, 127), "
-        + $"CASE WHEN {v} COLLATE {Bin2} LIKE {MissingSecondsShape} THEN NULL ELSE {InvalidInstant(v)} END) END END)";
+        + $"CASE WHEN LEN({v}) IN (17, 22) AND {v} COLLATE {Bin2} LIKE {MissingSecondsShape} "
+        + $"THEN NULL ELSE {InvalidInstant(v)} END) END END)";
 
     private static string InvalidInstant(string v) =>
         $"CONVERT(datetimeoffset(7), {AqlUnsupportedValue.Raise(AqlUnsupportedValue.InstantInvalid, v)})";

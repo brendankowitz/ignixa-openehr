@@ -281,46 +281,41 @@ public sealed class SqlServerAqlExecutorTemporalOrderingTests(SqlServerTestDatab
         refusal.Reason.ShouldContain("fractional-second precision");
     }
 
-    [SqlServerFact]
-    public async Task GivenOffsetBearingDateTimesThatAreNotValidInstants_WhenUsingChronologicalOperations_ThenEachIsRefusedWithoutLeakingTheValue()
+    [SqlServerTheory]
+    [InlineData("2026-02-30T10:00:59Z")]
+    [InlineData("2026-01-01T10:00:61Z")]
+    [InlineData("2026-01-01T10:60:00Z")]
+    [InlineData("2026-01-01T25:00:00+01:00")]
+    [InlineData("2026-01-01T10:00:00.25-15:00")]
+    [InlineData("2026-02-30T10:00:60Z")]
+    [InlineData("2026-01-01T10:60:60Z")]
+    [InlineData("9999-12-31T23:59:60-02:00")]
+    [InlineData("0001-01-01T00:00:60+02:00")]
+    [InlineData("9999-12-31T23:59:59-02:00")]
+    [InlineData("2026-01-01T10:00:60.5xZ")]
+    [InlineData("2026-01-01 10:00:60Z")]
+    [InlineData("2026-01-01T10:00:600Z")]
+    [InlineData("20260101T100060Z")]
+    public async Task GivenAnUnconvertibleOffsetBearingDateTime_WhenUsingChronologicalOperations_ThenItIsRefusedWithoutLeakingTheValue(string invalid)
     {
-        foreach (string invalid in new[]
+        string database = await SeedTimesAsync("2026-01-01T10:00:00Z", invalid);
+        RowsOf(await QueryAsync(database, "SELECT " + EventTime + FromBp))
+            .Select(row => row[0]).ShouldBe(["2026-01-01T10:00:00Z", invalid], ignoreOrder: true);
+
+        foreach (string aql in new[]
         {
-            "2026-02-30T10:00:59Z",
-            "2026-01-01T10:00:61Z",
-            "2026-01-01T10:60:00Z",
-            "2026-01-01T25:00:00+01:00",
-            "2026-01-01T10:00:00.25-15:00",
-            "2026-02-30T10:00:60Z",
-            "2026-01-01T10:60:60Z",
-            "9999-12-31T23:59:60-02:00",
-            "0001-01-01T00:00:60+02:00",
-            "9999-12-31T23:59:59-02:00",
-            "2026-01-01T10:00:60.5xZ",
-            "2026-01-01 10:00:60Z",
-            "2026-01-01T10:00:600Z",
-            "20260101T100060Z",
+            "SELECT " + EventTime + FromBp + " WHERE " + EventTime + " >= '2026-01-01T00:00:00Z'",
+            "SELECT " + EventTime + FromBp + " WHERE " + EventTime + " < '2030-01-01T00:00:00Z'",
+            "SELECT " + EventTime + FromBp + " WHERE " + EventTime + " = '2026-01-01T10:00:00Z'",
+            "SELECT " + EventTime + FromBp + " ORDER BY " + EventTime,
+            "SELECT DISTINCT " + EventTime + FromBp + " ORDER BY " + EventTime,
+            "SELECT MIN(" + EventTime + ")" + FromBp,
+            "SELECT MAX(" + EventTime + ")" + FromBp,
         })
         {
-            string database = await SeedTimesAsync("2026-01-01T10:00:00Z", invalid);
-            RowsOf(await QueryAsync(database, "SELECT " + EventTime + FromBp))
-                .Select(row => row[0]).ShouldBe(["2026-01-01T10:00:00Z", invalid], ignoreOrder: true);
-
-            foreach (string aql in new[]
-            {
-                "SELECT " + EventTime + FromBp + " WHERE " + EventTime + " >= '2026-01-01T00:00:00Z'",
-                "SELECT " + EventTime + FromBp + " WHERE " + EventTime + " < '2030-01-01T00:00:00Z'",
-                "SELECT " + EventTime + FromBp + " WHERE " + EventTime + " = '2026-01-01T10:00:00Z'",
-                "SELECT " + EventTime + FromBp + " ORDER BY " + EventTime,
-                "SELECT DISTINCT " + EventTime + FromBp + " ORDER BY " + EventTime,
-                "SELECT MIN(" + EventTime + ")" + FromBp,
-                "SELECT MAX(" + EventTime + ")" + FromBp,
-            })
-            {
-                var refusal = (await QueryAsync(database, aql)).ShouldBeOfType<AqlExecutionResult.NotSupported>(invalid + ": " + aql);
-                refusal.Reason.ShouldContain("not a valid instant");
-                refusal.Reason.ShouldNotContain(invalid);
-            }
+            var refusal = (await QueryAsync(database, aql)).ShouldBeOfType<AqlExecutionResult.NotSupported>(aql);
+            refusal.Reason.ShouldContain("not a valid instant");
+            refusal.Reason.ShouldNotContain(invalid);
         }
     }
 
@@ -333,6 +328,7 @@ public sealed class SqlServerAqlExecutorTemporalOrderingTests(SqlServerTestDatab
             "2026-01-01T10:00:60.5",
             "2026-01-01T10:00:60.5-0200",
             "2026-01-01T10:00Z",
+            "2026-01-01T10:00+02:00",
         })
         {
             string database = await SeedTimesAsync("2026-01-01T10:00:00Z", notAnInstant);

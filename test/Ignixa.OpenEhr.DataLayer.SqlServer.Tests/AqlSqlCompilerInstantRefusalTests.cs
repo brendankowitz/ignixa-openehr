@@ -29,7 +29,7 @@ public sealed class AqlSqlCompilerInstantRefusalTests
         sql.ShouldContain("AQL_UNSUPPORTED:instant_range:");
         // The ordinary conversion and the leap-second basis refuse instead of yielding NULL; only a missing seconds field stays NULL.
         CountOf(sql, "AQL_UNSUPPORTED:instant_invalid:").ShouldBeGreaterThanOrEqualTo(2);
-        sql.ShouldContain("T[0-9][0-9]:[0-9][0-9][Z+-]%' THEN NULL ELSE CONVERT(datetimeoffset(7), CONVERT(nvarchar(max), CONVERT(int, N'AQL_UNSUPPORTED:instant_invalid:'");
+        sql.ShouldContain("T[0-9][0-9]:[0-9][0-9][-+Z]%' THEN NULL ELSE CONVERT(datetimeoffset(7), CONVERT(nvarchar(max), CONVERT(int, N'AQL_UNSUPPORTED:instant_invalid:'");
         sql.ShouldContain("TRY_CONVERT(datetimeoffset(7), STUFF(");
         sql.ShouldContain(" IS NULL THEN CONVERT(datetimeoffset(7), CONVERT(nvarchar(max), CONVERT(int, N'AQL_UNSUPPORTED:instant_invalid:'");
     }
