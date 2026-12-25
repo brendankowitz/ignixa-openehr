@@ -31,6 +31,12 @@ internal static class AqlUnsupportedValue
     /// <summary>A stored offset-bearing date-time with more than seven fractional-second digits.</summary>
     public const string InstantPrecision = "instant_precision";
 
+    /// <summary>A stored offset-bearing date-time whose seconds are 60 and whose next second is outside SQL's date-time range.</summary>
+    public const string InstantRange = "instant_range";
+
+    /// <summary>A stored offset-bearing date-time that the executor cannot convert exactly to an instant.</summary>
+    public const string InstantInvalid = "instant_invalid";
+
     /// <summary>A stored DV_DATE, DV_TIME or DV_DURATION.</summary>
     public const string Partial = "partial";
 
@@ -79,6 +85,10 @@ internal static class AqlUnsupportedValue
                 + "such as Z or +01:00. A stored value without one has no chronological order the executor can apply exactly.",
             InstantPrecision => "A stored DV_DATE_TIME exceeds SQL's fractional-second precision. Chronological comparisons, "
                 + "ORDER BY and MIN/MAX support at most seven fractional-second digits.",
+            InstantRange => "A stored DV_DATE_TIME with a leap second (seconds 60) names a next second beyond SQL's date-time range, "
+                + "so it cannot be compared chronologically, ordered or aggregated exactly.",
+            InstantInvalid => "A stored DV_DATE_TIME with an offset cannot be converted exactly by the SQL executor, "
+                + "so it cannot be compared chronologically, ordered or aggregated exactly.",
             Partial => "ORDER BY and MIN/MAX over DV_DATE, DV_TIME and DV_DURATION values are not supported: "
                 + "a partial or relative value has no chronological order the executor can apply exactly.",
             DivisionByZero => "MOD by zero has no result.",
