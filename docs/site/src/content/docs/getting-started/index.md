@@ -18,6 +18,10 @@ sync job, polling the FHIR server.
   [credentials](/ignixa-openehr/reference/deploy/#credentials), the
   [switch to `JwtBearer` authentication](/ignixa-openehr/reference/deploy/#authentication-and-going-to-production) for
   production, and [troubleshooting](/ignixa-openehr/reference/deploy/#troubleshooting).
+- **[SQL Server operations](/ignixa-openehr/server/sql-server-operations/)** covers schema upgrades, runtime grants,
+  readiness, and rollback for durable deployments.
+- **[Register and run a stored query](/ignixa-openehr/core-sdk/aql/#register-and-run-a-stored-query)** shows how to
+  save and execute a versioned AQL query on the stack.
 
 :::caution
 The stack runs with `LocalDemo` authentication, so there is no token, its FHIR server runs with its authorization off,

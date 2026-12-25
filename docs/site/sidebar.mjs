@@ -7,6 +7,7 @@ export const sidebar = [
     items: [
       { slug: 'server/overview' },
       { slug: 'server/configuration' },
+      { slug: 'server/sql-server-operations' },
       { slug: 'server/rest-api' },
       { slug: 'server/tenancy' },
       { slug: 'server/authentication' },

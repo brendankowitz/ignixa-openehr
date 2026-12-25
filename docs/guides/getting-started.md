@@ -264,6 +264,10 @@ The answer is a RESULT_SET (abridged; if you did the update in step 6 the row sh
 Columns without an `AS` alias are named `#0`, `#1` and so on. Paging (`offset`, `fetch`), the `openehr-ehr-id` header
 and the limits are in the [Api README](../../src/Application/Ignixa.OpenEhr.Api/README.md#aql).
 
+To save an AQL query for reuse, see [Register and run a stored query](https://brendankowitz.github.io/ignixa-openehr/core-sdk/aql/#register-and-run-a-stored-query).
+For an existing database, see [SQL Server operations](https://brendankowitz.github.io/ignixa-openehr/server/sql-server-operations/)
+before upgrading the host.
+
 ## 8. The same with the .NET client
 
 [`Ignixa.OpenEhr.Client`](../../src/Core/Ignixa.OpenEhr.Client/README.md) is a typed `HttpClient` wrapper for these

@@ -8,8 +8,8 @@ the openEHR REST API 1.1.0 (CORE profile), and converts between FHIR R4 resource
 Connect mappings. The design is [ADR 2612](/ignixa-openehr/adr/adr-2612-ignixa-openehr-architecture/).
 
 :::caution[v0.1 in development]
-Implemented: the v0.1 openEHR REST endpoints (templates, EHR, EHR_STATUS, COMPOSITION, CONTRIBUTION and, opt-in, ad-hoc
-AQL), RM and template validation on every composition create and update, two storage providers, SQL Server and
+Implemented: the [openEHR REST endpoints](/ignixa-openehr/server/rest-api/), RM and template validation on every
+composition create and update, two storage providers, SQL Server and
 in-memory, the FHIR Connect operations (`$toopenehr`, `$commit`, `$tofhir`) with a per-tenant bootstrap and reload, and
 the hosted sync job from a tenant's FHIR source into openEHR, with its failed-receipts listing.
 A docker compose reference deployment, with an Ignixa FHIR server that tenant 1 syncs from, is in `deploy/`; see
@@ -44,7 +44,16 @@ case-insensitively; anything else fails startup.
 | Provider | Store | AQL | Use |
 | --- | --- | --- | --- |
 | `InMemory` (default) | `InMemoryOpenEhrStore`: not durable; everything is lost when the process stops. The host logs a warning at startup. | Executes none: a query that parses and passes the `ehr_id` checks is 501. | Development and tests. |
-| `SqlServer` | `SqlServerOpenEhrStore`, one instance for every Domain storage port. | `SqlServerAqlExecutor`. | Everything else. |
+| `SqlServer` | Durable `SqlServerOpenEhrStore`. | `SqlServerAqlExecutor`. | Durable deployments; see [SQL Server operations](/ignixa-openehr/server/sql-server-operations/). |
+
+| Capability | `InMemory` | `SqlServer` (schema `0006`) |
+| --- | --- | --- |
+| Stored query definitions | Yes | Yes |
+| AQL execution (ad hoc and stored; opt-in) | No | Yes, for [supported queries](/ignixa-openehr/core-sdk/aql/#execution) |
+| Item tags | Yes | Yes |
+| Template lifecycle (replace or delete if unreferenced and unprotected) | Yes | Yes |
+| DIRECTORY | Yes | Not yet |
+| Physical delete | Yes, with [tenant admin and purge-key setup](/ignixa-openehr/server/rest-api/#physical-delete-tenant-admin) | Not yet |
 
 With `SqlServer`:
 
@@ -109,7 +118,7 @@ See [REST API](/ignixa-openehr/server/rest-api/) for the endpoints and
 | Endpoint | Checks | Behaviour |
 | --- | --- | --- |
 | `/health/live` | Checks tagged `live`: one `self` check that is always healthy. | Returns `Healthy` while the process serves requests. |
-| `/health/ready` | Checks tagged `ready`. | No check is tagged `ready`, so it returns `Healthy`; it does not check the database. |
+| `/health/ready` | SQL traffic admission, when using `SqlServer`. | On SQL Server, returns 503 with `Retry-After` until the host is ready to admit API traffic. See [SQL Server operations](/ignixa-openehr/server/sql-server-operations/#readiness-and-standby). |
 
 Both are anonymous and outside the openEHR route groups, so they are not tenant-scoped.
 
