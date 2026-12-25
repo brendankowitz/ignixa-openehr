@@ -458,6 +458,19 @@ public class TemplateExampleValueTests
         TemplateValid(result, item);
     }
 
+    [Theory]
+    [InlineData("false", "true", "true", false)]
+    [InlineData("true", "false", "false", true)]
+    public void GivenABooleanDefaultItsConstraintForbids_WhenGenerated_ThenTheOnlyValidValueIsTakenInstead(string trueValid, string falseValid, string assumed, bool expected)
+    {
+        string item = Item("at0001", ExampleOpt.Value("DV_BOOLEAN", "value", "BOOLEAN", $"""<item xsi:type="C_BOOLEAN"><true_valid>{trueValid}</true_valid><false_valid>{falseValid}</false_valid><assumed_value>{assumed}</assumed_value></item>"""));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe($$"""{"_type":"DV_BOOLEAN","value":{{(expected ? "true" : "false")}}}""");
+        TemplateValid(result, item);
+    }
+
     [Fact]
     public void GivenAnExternalCodeListWithoutLabels_WhenGenerated_ThenUnresolvedTermRatherThanAGuessedDisplay()
     {

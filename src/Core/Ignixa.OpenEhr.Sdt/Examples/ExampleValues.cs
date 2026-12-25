@@ -332,13 +332,17 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         ];
     }
 
-    /// <summary>A boolean's default, else its only valid value, else <see langword="true"/>.</summary>
+    /// <summary>
+    /// A boolean's default when its constraint admits it (the web template lists a boolean's only valid value), else its
+    /// only valid value, else <see langword="true"/>.
+    /// </summary>
     private static bool Boolean(WebTemplateNode node)
     {
         WebTemplateInput? input = Input(node, null);
-        return input?.DefaultValue is { Kind: WebTemplateScalarKind.Boolean } preset
+        bool? only = input?.List is [var valid] ? valid.Value == "true" : null;
+        return input?.DefaultValue is { Kind: WebTemplateScalarKind.Boolean } preset && (only is null || only == preset.BooleanValue)
             ? preset.BooleanValue
-            : input?.List is [var only] ? only.Value == "true" : true;
+            : only ?? true;
     }
 
     /// <summary>
