@@ -360,11 +360,11 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
             throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
         }
 
-        ExampleBounds positive = bounds.Lower is { } lower && lower > 0m ? bounds : bounds with { Lower = 0m, LowerIncluded = false };
+        ExampleBounds positive = bounds.Lower is { Sign: > 0 } ? bounds : bounds with { Lower = ExampleEnd.ExcludedZero };
         decimal? chosen = whole ? ExampleNumbers.NearestWhole(positive) : ExampleNumbers.Nearest(positive);
-        if (chosen is null && (bounds.Upper is not { } upper || upper < 0m || (upper == 0m && !bounds.UpperIncluded)))
+        if (chosen is null && (bounds.Upper is not { } upper || upper.Sign < 0 || (upper.Sign == 0 && !upper.Included)))
         {
-            ExampleBounds negative = bounds with { Upper = 0m, UpperIncluded = false };
+            ExampleBounds negative = bounds with { Upper = ExampleEnd.ExcludedZero };
             chosen = whole ? ExampleNumbers.NearestWhole(negative) : ExampleNumbers.Nearest(negative);
         }
 

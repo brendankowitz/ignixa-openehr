@@ -212,6 +212,46 @@ public class TemplateExampleValueTests
         TemplateValid(result, item);
     }
 
+    [Theory]
+    [InlineData("-1.0E-30", "1.0")]
+    [InlineData("-1.0E300", "1.0E300")]
+    public void GivenAMagnitudeRangeAdmittingZeroWithAnEndThatHasNoDecimalForm_WhenGenerated_ThenTheMagnitudeIsZero(string lower, string upper)
+    {
+        // -1e-30 is finer than decimal's 28 places and 1e300 beyond its range: neither end is a decimal, yet zero is inside.
+        string item = Item("at0001", Quantity(Row("mm", Range("magnitude", lower, true, upper, true))));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":0,"units":"mm"}""");
+        TemplateValid(result, item);
+    }
+
+    [Theory]
+    [InlineData("-1.0E-30", "1.0")]
+    [InlineData("-1.0E300", "1.0E300")]
+    public void GivenARatioNumeratorRangeAdmittingZeroWithAnEndThatHasNoDecimalForm_WhenGenerated_ThenTheNumeratorIsZero(string lower, string upper)
+    {
+        string item = Item("at0001", Ratio(Range("range", lower, true, upper, true)));
+
+        SdtReadResult result = Generate(item);
+
+        DvProportion proportion = (DvProportion)((Element)((ItemTree)((AdminEntry)result.Example().Content![0]).Data!).Items![0]).Value!;
+        (proportion.Numerator, proportion.Type).ShouldBe((0d, 0));
+        TemplateValid(result, item);
+    }
+
+    [Fact]
+    public void GivenAnExclusiveLowerEndFinerThanADecimal_WhenGenerated_ThenTheMagnitudeIsTheFirstGridPointAboveIt()
+    {
+        // 1e-30 has no decimal form: the search starts from the nearest decimal (0) and keeps only a double above the end.
+        string item = Item("at0001", Quantity(Row("mm", Range("magnitude", "1.0E-30", false, "1.0", true), Range("precision", "2", true, "2", true))));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":0.01,"precision":2,"units":"mm"}""");
+        TemplateValid(result, item);
+    }
+
     [Fact]
     public void GivenAnAssumedQuantityOffTheRowsPrecisionGrid_WhenGenerated_ThenTheRowsOwnValueIsTakenInstead()
     {
@@ -367,6 +407,15 @@ public class TemplateExampleValueTests
     [InlineData("(unclosed")]
     public void GivenATextPatternTheSyntheticTextDoesNotMatch_WhenGenerated_ThenUnsatisfiableConstraint(string pattern) =>
         Generate(Item("at0001", PatternText(pattern))).Refusal().Code.ShouldBe("unsatisfiable-constraint");
+
+    /// <summary>A ratio (proportion type 0) whose real numerator lies in <paramref name="range"/>; its denominator is unconstrained.</summary>
+    private static string Ratio(string range) =>
+        Complex(
+            "DV_PROPORTION",
+            string.Empty,
+            Single("numerator", Primitive("REAL", $"""<item xsi:type="C_REAL">{range}</item>"""), 1, 1)
+            + Single("type", Primitive("INTEGER", """<item xsi:type="C_INTEGER"><list>0</list></item>"""), 1, 1),
+            lower: 1);
 
     private static SdtReadResult Generate(string item, string? terms = null) =>
         ExampleHarness.Generate(ExampleOpt.Template(Entry(item, terms ?? Terms)));

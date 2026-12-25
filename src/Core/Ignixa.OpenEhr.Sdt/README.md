@@ -736,11 +736,14 @@ work and text before the value is built:
 * **Numbers** (`ExampleNumbers`): the representable value nearest to zero inside the range, computed in decimal on the
   grid of the precision, or of 6 decimal places when there is none (so `[0.5..2]` is `0.5`, not `1`); grid points are
   found by directed rounding at the grid's places, never by scaling a bound, so a large bound cannot overflow. An
-  exclusive end that falls on the grid steps one grid unit inward (`(0.1..10]` at precision 2 is `0.11`). A real is then
-  checked as the double the RM stores, against bounds kept as the shortest decimals that read back as their doubles: a
-  grid point that rounds back onto an excluded end (one step of `1e-15` above an exclusive `1e12`) is replaced by the
-  first grid point at or past the next double (`1000000000000.0001`), and a range with no double inside at that grid
-  has no value there; the written number reads back as the same double. Counts are
+  exclusive end that falls on the grid steps one grid unit inward (`(0.1..10]` at precision 2 is `0.11`). Decimal only
+  finds candidates: membership is decided against a real end's own double, comparing the double the RM stores for a
+  candidate, so an end with no decimal form (finer than decimal's 28 places, such as `-1e-30`, or beyond its range,
+  such as `1e300`) still bounds a range, and `[-1e-30..1]` or `[-1e300..1e300]` is `0`. A grid point that rounds back
+  onto an excluded end (one step of `1e-15` above an exclusive `1e12`) is replaced by the first grid point at or past
+  the next double (`1000000000000.0001`), and a range with no double inside at that grid has no value there; a range
+  whose nearest end is beyond decimal's range and which does not admit zero has none either. The written number reads
+  back as the same double. Counts are
   whole numbers; a proportion's denominator is never zero.
 * **Dates and times** (`ExampleTemporals`): `SdtFormatOptions.Clock` in UTC, written to the components the pattern
   allows (required and optional ones; forbidden ones and everything finer left out; no fractional seconds), with `Z`
