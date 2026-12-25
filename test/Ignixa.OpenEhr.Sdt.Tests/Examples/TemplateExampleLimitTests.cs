@@ -173,6 +173,19 @@ public class TemplateExampleLimitTests
     }
 
     [Fact]
+    public void GivenACodedDefaultComparedWithLongListedCodesOfItsLength_WhenItsWorkNeedIsMeasured_ThenEveryCharacterComparedIsCharged()
+    {
+        // The default is the last of codes of one length that differ only at their end: finding it compares every code.
+        const int Length = 64 * 1024;
+        int few = Need(LongCodesDefaultLast(8, Length), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+        WebTemplate many = LongCodesDefaultLast(16, Length);
+        int need = Need(many, nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+
+        (need - few).ShouldBeGreaterThanOrEqualTo(8 * (Length / 1024));
+        ExampleHarness.Generate(many, With(nameof(SdtFormatOptions.MaxWorkUnits), need - 1)).Refusal().Code.ShouldBe("work-limit");
+    }
+
+    [Fact]
     public void GivenOneLargeValue_WhenGeneratedUnderASmallEncodedCap_ThenItIsRefusedBeforeTheEncodedBufferGrowsToTheValue()
     {
         SdtFormatOptions small = With(nameof(SdtFormatOptions.MaxOutputBytes), 4_096);
@@ -342,6 +355,15 @@ public class TemplateExampleLimitTests
         string pattern = first + new string('x', length - first.Length);
         string value = ExampleOpt.Value(rmType, "value", primitive, $"""<item xsi:type="{item}"><pattern>{pattern}</pattern></item>""");
         return ExampleOpt.Template(Entry(Item("at0001", value), Term("at0000", "Entry") + Term("at0001", "Temporal")));
+    }
+
+    /// <summary>An entry whose local coded text lists <paramref name="count"/> labelled codes of <paramref name="length"/> characters that differ only in their last eight; its default is the last.</summary>
+    private static WebTemplate LongCodesDefaultLast(int count, int length)
+    {
+        string stem = "at" + new string('0', length - 10);
+        string[] codes = [.. Enumerable.Range(0, count).Select(index => stem + index.ToString("D8", System.Globalization.CultureInfo.InvariantCulture))];
+        string terms = Term("at0000", "Entry") + Term("at0001", "Coded") + string.Concat(codes.Select((code, index) => Term(code, "C" + index.ToString(System.Globalization.CultureInfo.InvariantCulture))));
+        return ExampleOpt.Template(Entry(Item("at0001", CodedTextWithDefault(codes[^1], codes)), terms), new WebTemplateOptions { MaxTextCharacters = 10_000_000 });
     }
 
     /// <summary>

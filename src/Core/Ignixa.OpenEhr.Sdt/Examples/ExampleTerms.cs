@@ -104,13 +104,16 @@ internal sealed class ExampleTerms(SdtLedger ledger, string language, string def
         }
     }
 
-    /// <summary>The item of <paramref name="input"/>'s list whose value is <paramref name="value"/>, each comparison charged before it is made.</summary>
+    /// <summary>
+    /// The item of <paramref name="input"/>'s list whose value is <paramref name="value"/>: each entry charged before it is
+    /// visited, and its comparison by the characters it reads (<see cref="ExampleMatch"/>).
+    /// </summary>
     public static WebTemplateInputValue? Listed(SdtLedger ledger, WebTemplateInput input, string value)
     {
         foreach (WebTemplateInputValue item in input.List)
         {
             ledger.ChargeWork(1);
-            if (item.Value == value)
+            if (ExampleMatch.Equal(ledger, item.Value, value))
             {
                 return item;
             }

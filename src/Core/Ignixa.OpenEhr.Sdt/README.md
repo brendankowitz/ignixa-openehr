@@ -771,9 +771,9 @@ without allocating per repeat. An occurrence's plan is charged by its number of 
 allocated, and again by its width before each replan (after a filler is excluded) clears them and its children are
 rescanned; finding a group's next feasible name charges each name it passes, and a level's archetype slots are charged
 per object when first examined, while levels, attributes and group totals are kept so that no other plan step scans.
-Finding a default in a code list charges each entry it compares; finding a default in a text list also charges each
-comparison of two texts of equal length one unit per started KiB, before it is made (texts of different lengths differ
-without being read). The encoded values are written (a
+Finding a default in a code or text list (a coded text's, an ordinal's or a code phrase's code, the root language and
+territory, a text) charges each entry it visits, and each comparison of two strings of equal length one unit per
+started KiB, before it is made (strings of different lengths differ without being read). The encoded values are written (a
 string in 256-character segments) into a buffer whose hard allocation bound is the encoded cap plus 8 KiB: a request
 for room past it is refused `output-limit` before anything is allocated. Separately, the JSON writer's largest single
 request is 4,608 bytes (a 256-character segment, up to 6 escaped characters each for a `\uXXXX` escape, 3 bytes
