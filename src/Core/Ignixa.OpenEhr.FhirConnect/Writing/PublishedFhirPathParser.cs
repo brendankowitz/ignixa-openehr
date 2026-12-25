@@ -60,10 +60,13 @@ internal sealed class PublishedFhirPathParser
 
     private const string FhirNamespace = "FHIR.";
 
-    // Both 0.6.108 factories build a tokenizer; the parser holds configuration and builds a new AST per invocation.
+    // Every 0.6.108 factory call builds a tokenizer; the parser holds configuration and builds a new AST per invocation.
     // Keep these synchronous engines thread-local without retaining any adapter invocation's source or cursor.
     [ThreadStatic]
     private static Func<string, Result<TokenList<FhirPathTokenKind>>>? _publishedTokenizer;
+
+    [ThreadStatic]
+    private static Func<string, Result<TokenList<FhirPathTokenKind>>>? _significantTokenizer;
 
     [ThreadStatic]
     private static IgnixaFhirPathParser? _publishedParser;
@@ -120,23 +123,32 @@ internal sealed class PublishedFhirPathParser
         return steps;
     }
 
-    // On a syntax refusal the significant tokens, not the partial writer AST, decide whether Meta was addressed.
-    // In particular, trivia can separate a function's name from '(' without making that name a resource member.
-    public static (IReadOnlyList<PathStep> Steps, string? Error, bool RefusedMeta) ParseForResolve(string text, bool atResourceRoot) =>
+    /// <summary>
+    /// Parses <paramref name="text"/> as the writer resolves it: over the significant tokens, because the tokenizer that
+    /// keeps trivia needs a delimiter between adjacent comments. The steps completed before a refusal are returned too.
+    /// </summary>
+    public static (IReadOnlyList<PathStep> Steps, string? Error) ParseForResolve(string text) =>
         CultureNeutral.Run(() =>
         {
-            if (text.Length == 0)
-            {
-                return ([], null, false);
-            }
-
-            var tokens = RefusedResourceNavigation.Tokenize(text, out var marker, out var groups);
             List<PathStep> steps = [];
-            var error = marker == '\0'
-                ? new PublishedFhirPathParser(text, Lex(text, 0, tokens, restoreSpaces: true)).ParseSteps(steps, chunks: null)
-                : "unsupported construct at position 0";
-            return (steps, error, error is not null && RefusedResourceNavigation.MayNameMeta(tokens, marker, groups, atResourceRoot));
+            var error = text.Length == 0 ? null
+                : new PublishedFhirPathParser(text, Lex(text, 0, TokenizePrefix(text, SignificantTokenizer()), restoreSpaces: true)).ParseSteps(steps, chunks: null);
+            return (steps, error);
         });
+
+    /// <summary>Returns the published tokenizer without trivia, reused on the calling thread.</summary>
+    internal static Func<string, Result<TokenList<FhirPathTokenKind>>> SignificantTokenizer() =>
+        _significantTokenizer ??= FhirPathTokenizer.Create().TryTokenize;
+
+    /// <summary>
+    /// Returns the published syntax tree of a whole text, or null when the published parser refuses it. The parser is
+    /// recursive, so the caller bounds the text's nesting first and runs it under <see cref="CultureNeutral"/>.
+    /// </summary>
+    internal static Expression? TryParseExpression(string text)
+    {
+        var parser = _publishedParser ??= new IgnixaFhirPathParser(preserveTrivia: false);
+        return parser.TryParse(text, out var tree, out _) ? tree : null;
+    }
 
     // Include trivia so spaces are tokens the dialect can position.
     private static Func<string, Result<TokenList<FhirPathTokenKind>>> PublishedTokenizer() =>
@@ -156,7 +168,7 @@ internal sealed class PublishedFhirPathParser
         });
 
     // At most one recovery pass, up to the offset that the published tokenizer first refused.
-    internal static TokenList<FhirPathTokenKind> TokenizePrefix(string source, Func<string, Result<TokenList<FhirPathTokenKind>>> tokenize)
+    private static TokenList<FhirPathTokenKind> TokenizePrefix(string source, Func<string, Result<TokenList<FhirPathTokenKind>>> tokenize)
     {
         var result = tokenize(source);
         if (!result.HasValue)
@@ -731,11 +743,7 @@ internal sealed class PublishedFhirPathParser
         return PathStep.Where(names, _text[(start + from)..(start + digits.RawPosition + digits.Length)]);
     }
 
-    private Expression? ReadStep(int start, int end)
-    {
-        var parser = _publishedParser ??= new IgnixaFhirPathParser(preserveTrivia: false);
-        return parser.TryParse(_text[start..end], out var tree, out _) ? tree : null;
-    }
+    private Expression? ReadStep(int start, int end) => TryParseExpression(_text[start..end]);
 
     private static UnreachableException Mismatch(int start) =>
         new($"the published FHIRPath parser does not read the matched step at position {start} as its shape");

@@ -42,7 +42,9 @@ public class FhirTargetWriterRedactionTests
         patient.SetPrimitive(_session.Resolve(patient, patient.Root, "active"), Secret + "-I").ShouldBeFalse();
         patient.Resolve(patient.Root, "communication.where(preferred='SECRET-K')", false, WriterSession.Origin).ShouldBeNull();
 
-        _session.Issues.Count.ShouldBe(12);
+        // The path that does not parse also withholds its owner, with an issue of its own.
+        _session.Issues.Count.ShouldBe(13);
+        _session.Issues.Count(issue => issue.Code == FhirConnectIssueCodes.ResourceWithheld).ShouldBe(1);
         _session.Issues.ShouldAllBe(issue => !issue.Message.Contains(Secret, StringComparison.Ordinal) && !issue.Message.Contains(SecretNumber, StringComparison.Ordinal));
     }
 }
