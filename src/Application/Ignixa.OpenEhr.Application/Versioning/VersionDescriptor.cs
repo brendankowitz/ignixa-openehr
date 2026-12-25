@@ -44,7 +44,16 @@ internal sealed class VersionDescriptor
     public static VersionDescriptor ForContributionVersion(ObjectVersionId? precedingVersionUid, AuditInput audit)
     {
         ArgumentNullException.ThrowIfNull(audit);
-        OpenEhrResult<VersionOperation> operation = CommitAudits.OperationOf(audit.ChangeType);
+        return ForContributionVersion(precedingVersionUid, audit, CommitAudits.OperationOf(audit.ChangeType));
+    }
+
+    /// <summary>
+    /// Captures a contribution version whose <paramref name="operation"/> <see cref="CommitAudits.OperationOf"/> has already
+    /// decided from its change type: a command admits its versions by their operations before it pays for their audits.
+    /// </summary>
+    public static VersionDescriptor ForContributionVersion(ObjectVersionId? precedingVersionUid, AuditInput audit, OpenEhrResult<VersionOperation> operation)
+    {
+        ArgumentNullException.ThrowIfNull(audit);
         return new(precedingVersionUid, operation, operation.IsSuccess ? CommitAudits.ForVersion(operation.Value, audit) : null);
     }
 }

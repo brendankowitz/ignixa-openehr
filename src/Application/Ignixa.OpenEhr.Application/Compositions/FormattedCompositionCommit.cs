@@ -51,12 +51,15 @@ internal sealed class FormattedCompositionCommit(
 
     /// <summary>
     /// Commits the composition <paramref name="body"/> decodes, planned by <paramref name="plan"/> (a create when
-    /// <paramref name="create"/>, otherwise an update of a composition) from the composition's bounded canonical JSON, to
+    /// <paramref name="create"/>, otherwise an update of a composition) from the composition's bounded canonical JSON and
+    /// the version <paramref name="precedingVersionUid"/> and <paramref name="audit"/> describe, to
     /// the EHR <paramref name="ehrId"/>, answering with the committed version in <paramref name="output"/>. A composition
     /// whose canonical JSON passes the payload's <see cref="SdtFormatOptions.MaxOutputBytes"/> is refused with
     /// <see cref="CanonicalSnapshot.TooLarge"/>. A create's root uid is the server's to assign, so the decoded one is dropped
     /// before the canonical JSON is taken: it neither counts towards the ceiling nor is part of the meaning a retry compares.
     /// Nested uids are content and stay; an update keeps its root uid for planning to check against the object it names.
+    /// The audit is resolved (copied and validated) only once the body is parsed, and before the first await, so every
+    /// attempt plans with the audit as the request gave it; its errors are the planning's.
     /// </summary>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public async Task<OpenEhrResult<FormattedCompositionView>> CommitAsync(
@@ -65,12 +68,15 @@ internal sealed class FormattedCompositionCommit(
         SdtBody body,
         CompositionOutput output,
         bool create,
-        Func<CanonicalSnapshot, OpenEhrResult<VersionPlan>> plan,
+        ObjectVersionId? precedingVersionUid,
+        AuditInput audit,
+        Func<CanonicalSnapshot, VersionDescriptor, OpenEhrResult<VersionPlan>> plan,
         CancellationToken cancellationToken)
     {
         TenantId.ThrowIfDefault(tenantId);
         ArgumentNullException.ThrowIfNull(body);
         ArgumentNullException.ThrowIfNull(output);
+        ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(plan);
         cancellationToken.ThrowIfCancellationRequested();
         string systemId = _systemIds.GetSystemId(tenantId);
@@ -86,6 +92,7 @@ internal sealed class FormattedCompositionCommit(
             return parsed.Problem;
         }
 
+        VersionDescriptor version = VersionDescriptor.For(create ? VersionOperation.Create : VersionOperation.Update, precedingVersionUid, audit);
         // The current attempt's work, replaced by each attempt: a retry discards the plans, the web template, the
         // rendered document and the warnings of the attempt the store refused.
         SdtAttempt? attempt = null;
@@ -118,7 +125,7 @@ internal sealed class FormattedCompositionCommit(
                     return changed;
                 }
 
-                OpenEhrResult<VersionPlan> planned = plan(decoded.Value.Content);
+                OpenEhrResult<VersionPlan> planned = plan(decoded.Value.Content, version);
                 if (!planned.IsSuccess)
                 {
                     return planned.Problem;

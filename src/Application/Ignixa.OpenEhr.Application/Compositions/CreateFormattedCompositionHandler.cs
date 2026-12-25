@@ -43,16 +43,15 @@ public sealed class CreateFormattedCompositionHandler(
     public Task<OpenEhrResult<FormattedCompositionView>> HandleAsync(CreateFormattedCompositionCommand request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-
-        // Captured before the first await: every attempt plans with the audit as the request gave it.
-        VersionDescriptor version = VersionDescriptor.For(VersionOperation.Create, null, request.Audit);
         return _commit.CommitAsync(
             request.TenantId,
             request.EhrId,
             request.Body,
             request.Output,
             create: true,
-            content => VersionPlan.NewComposition(content, version),
+            precedingVersionUid: null,
+            request.Audit,
+            VersionPlan.NewComposition,
             cancellationToken);
     }
 }

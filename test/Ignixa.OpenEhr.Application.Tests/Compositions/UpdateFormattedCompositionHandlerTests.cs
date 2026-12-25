@@ -103,6 +103,24 @@ public sealed class UpdateFormattedCompositionHandlerTests
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(["COMPOSITION.uid does not name the versioned object being updated."]);
     }
 
+    [Fact]
+    public async Task GivenABodyOverTheByteLimitAndACostlyAudit_WhenUpdated_ThenMalformedBodyWithoutResolvingTheAudit()
+    {
+        (EhrView ehr, VersionView first) = await CreateFirstAsync();
+        var oversized = new SdtBody(SdtTemplateId, SdtShape.Flat, new byte[ParsedSdtBody.MaxBytes + 1]);
+        UpdateFormattedCompositionHandler handler = _fixture.UpdateHandler();
+        var plain = new UpdateFormattedCompositionCommand(
+            Tenant, ehr.EhrId, Guid.Parse(first.Uid.ObjectIdPart), first.Uid, oversized, AuditInput.Empty, new CompositionOutput.None());
+        UpdateFormattedCompositionCommand costly = plain with { Audit = CostlyAudit(1024 * 1024) };
+        _ = await handler.HandleAsync(plain, CancellationToken.None);
+
+        (_, long plainBytes) = await AllocatedAsync(() => handler.HandleAsync(plain, CancellationToken.None));
+        (OpenEhrResult<FormattedCompositionView> result, long costlyBytes) = await AllocatedAsync(() => handler.HandleAsync(costly, CancellationToken.None));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe([SdtRefusals.MalformedBody]);
+        (costlyBytes - plainBytes).ShouldBeLessThan(64 * 1024);
+    }
+
     private async Task<(EhrView Ehr, VersionView First)> CreateFirstAsync()
     {
         EhrView ehr = await _fixture.ProvisionAsync(OptXml);

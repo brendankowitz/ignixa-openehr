@@ -39,16 +39,15 @@ public sealed class UpdateFormattedCompositionHandler(
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.PrecedingVersionUid);
-
-        // Captured before the first await: every attempt plans with the preceding version and the audit as the request gave them.
-        VersionDescriptor version = VersionDescriptor.For(VersionOperation.Update, request.PrecedingVersionUid, request.Audit);
         return _commit.CommitAsync(
             request.TenantId,
             request.EhrId,
             request.Body,
             request.Output,
             create: false,
-            content => VersionPlan.CompositionUpdate(request.VersionedObjectUid, version, content),
+            request.PrecedingVersionUid,
+            request.Audit,
+            (content, version) => VersionPlan.CompositionUpdate(request.VersionedObjectUid, version, content),
             cancellationToken);
     }
 }

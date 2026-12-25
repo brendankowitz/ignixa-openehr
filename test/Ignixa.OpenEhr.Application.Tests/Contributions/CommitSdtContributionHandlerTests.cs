@@ -480,6 +480,35 @@ public sealed class CommitSdtContributionHandlerTests
     }
 
     [Fact]
+    public async Task GivenBodiesOverTheAggregateLimitWithCostlyAudits_WhenCommitted_ThenTooMuchDataWithoutResolvingAnyAudit()
+    {
+        // Resolving an audit copies its description through canonical JSON: two 1 Mi-character descriptions would cost
+        // several MiB. The cheap refusal is answered first, so the costly audits allocate no more than empty ones.
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        int half = (int)(ParsedSdtBody.MaxBytes / 2);
+        SdtBody[] bodies = [Spaces(half), Spaces(half + 1)];
+        AuditInput costly = Costly(1024 * 1024);
+
+        (OpenEhrResult<SdtContributionView> result, long extra) = await ExtraAllocationOfAuditsAsync(ehr, bodies, costly);
+
+        ShouldBeInvalid(result, CommitSdtContributionHandler.TooMuchData);
+        extra.ShouldBeLessThan(64 * 1024);
+    }
+
+    [Fact]
+    public async Task GivenMorePayloadsThanTheLimitWithCostlyAudits_WhenCommitted_ThenTooManyPayloadsWithoutResolvingAnyAudit()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        SdtBody one = Spaces(1);
+        SdtBody[] bodies = [.. Enumerable.Repeat(one, SdtFormatOptionsFactory.MaxPayloads + 1)];
+
+        (OpenEhrResult<SdtContributionView> result, long extra) = await ExtraAllocationOfAuditsAsync(ehr, bodies, Costly(64));
+
+        ShouldBeInvalid(result, CommitSdtContributionHandler.TooManyPayloads);
+        extra.ShouldBeLessThan(64 * 1024);
+    }
+
+    [Fact]
     public async Task GivenTheRequestCanceledWhileTheFirstPayloadIsDecoded_WhenCommitted_ThenCanceledWithTheNextPayloadNeverReadAndNothingCommitted()
     {
         EhrView ehr = await _fixture.ProvisionAsync(OptXml);
@@ -610,6 +639,24 @@ public sealed class CommitSdtContributionHandlerTests
     private static SdtContributionVersion Create(SdtBody body) => new(body, null, ApplicationHarness.ChangeType(Creation));
 
     private static SdtBody Spaces(int length) => new(SdtTemplateId, SdtShape.Flat, Encoding.UTF8.GetBytes(new string(' ', length)));
+
+    // A creation's audit whose resolution copies a committer and a description of length characters through canonical JSON.
+    private static AuditInput Costly(int length) => CostlyAudit(length) with { ChangeType = ApplicationHarness.ChangeType(Creation).ChangeType };
+
+    // The answer to creations of bodies with the costly audit, and the bytes its handling allocates on this thread beyond the
+    // same creations with only a change type.
+    private async Task<(OpenEhrResult<SdtContributionView> Result, long Extra)> ExtraAllocationOfAuditsAsync(EhrView ehr, SdtBody[] bodies, AuditInput costly)
+    {
+        CommitSdtContributionHandler handler = Handler();
+        AuditInput plain = ApplicationHarness.ChangeType(Creation);
+        CommitSdtContributionCommand withPlain = Command(ehr, SdtShape.Flat, [.. bodies.Select(body => new SdtContributionVersion(body, null, plain))]);
+        CommitSdtContributionCommand withCostly = Command(ehr, SdtShape.Flat, [.. bodies.Select(body => new SdtContributionVersion(body, null, costly))]);
+        _ = await handler.HandleAsync(withPlain, CancellationToken.None);
+
+        (_, long plainBytes) = await AllocatedAsync(() => handler.HandleAsync(withPlain, CancellationToken.None));
+        (OpenEhrResult<SdtContributionView> result, long costlyBytes) = await AllocatedAsync(() => handler.HandleAsync(withCostly, CancellationToken.None));
+        return (result, costlyBytes - plainBytes);
+    }
 
     private static CommitSdtContributionCommand Command(EhrView ehr, SdtShape shape, params SdtContributionVersion[] versions) =>
         new(Tenant, ehr.EhrId, SdtTemplateId, shape, versions, AuditInput.Empty);

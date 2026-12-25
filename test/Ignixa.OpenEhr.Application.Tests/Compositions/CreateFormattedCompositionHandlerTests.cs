@@ -209,6 +209,25 @@ public sealed class CreateFormattedCompositionHandlerTests
     }
 
     [Fact]
+    public async Task GivenABodyOverTheByteLimitAndACostlyAudit_WhenCreated_ThenMalformedBodyWithoutResolvingTheAudit()
+    {
+        // Resolving the audit copies its 1 Mi-character description through canonical JSON, several MiB; the body's size is
+        // refused first, so the costly audit allocates no more than an empty one.
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        var oversized = new SdtBody(SdtTemplateId, SdtShape.Flat, new byte[ParsedSdtBody.MaxBytes + 1]);
+        CreateFormattedCompositionHandler handler = _fixture.CreateHandler();
+        CreateFormattedCompositionCommand plain = Command(ehr, oversized, new CompositionOutput.None());
+        CreateFormattedCompositionCommand costly = plain with { Audit = CostlyAudit(1024 * 1024) };
+        _ = await handler.HandleAsync(plain, CancellationToken.None);
+
+        (_, long plainBytes) = await AllocatedAsync(() => handler.HandleAsync(plain, CancellationToken.None));
+        (OpenEhrResult<FormattedCompositionView> result, long costlyBytes) = await AllocatedAsync(() => handler.HandleAsync(costly, CancellationToken.None));
+
+        result.Problem.ShouldBe(new OpenEhrProblem.Invalid([SdtRefusals.MalformedBody]), new InvalidComparer());
+        (costlyBytes - plainBytes).ShouldBeLessThan(64 * 1024);
+    }
+
+    [Fact]
     public async Task GivenABodyNestedDeeperThanTheLimit_WhenCreated_ThenInvalidBeforeAnyTemplateIsRead()
     {
         EhrView ehr = await _fixture.ProvisionAsync(OptXml);
