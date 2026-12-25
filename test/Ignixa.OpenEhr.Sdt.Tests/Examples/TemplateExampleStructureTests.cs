@@ -114,6 +114,38 @@ public class TemplateExampleStructureTests
     }
 
     [Fact]
+    public void GivenAnOptionalHiddenLevelWhoseRequiredDescendantHasNoExample_WhenGenerated_ThenTheLevelIsOmitted()
+    {
+        // The protocol tree collapses into the entry and is optional; its element is required only within it, and its
+        // unitless quantity has no example. Its minimum does not make the optional tree occur.
+        string evaluation = Required(Root(
+            "EVALUATION",
+            "openEHR-EHR-EVALUATION.sdt_example.v1",
+            Single("data", Complex("ITEM_TREE", "at0001", Multiple("items", Item("at0002", Complex("DV_TEXT", string.Empty, lower: 1))), lower: 1), 1, 1)
+            + Single("protocol", Complex("ITEM_TREE", "at0003", Multiple("items", Item("at0004", UnitlessQuantity())), lower: 0), 0, 1),
+            Term("at0000", "Evaluation") + Term("at0001", "Tree") + Term("at0002", "Detail") + Term("at0003", "Protocol") + Term("at0004", "Unknowable")));
+
+        Rm.Composition example = ExampleHarness.Generate(ExampleOpt.Template(evaluation)).Example();
+
+        var entry = (Evaluation)example.Content!.ShouldHaveSingleItem();
+        entry.Protocol.ShouldBeNull();
+        ((ItemTree)entry.Data!).Items!.Cast<Element>().Select(element => element.Name!.Value).ShouldBe(["Detail"]);
+    }
+
+    [Fact]
+    public void GivenARequiredHiddenLevelWhoseRequiredDescendantHasNoExample_WhenGenerated_ThenItsRefusalIsTheExamples()
+    {
+        // The same element in the required data tree: the tree must occur, so its element's minimum applies.
+        string evaluation = Required(Root(
+            "EVALUATION",
+            "openEHR-EHR-EVALUATION.sdt_example.v1",
+            Single("data", Complex("ITEM_TREE", "at0001", Multiple("items", Item("at0002", Complex("DV_TEXT", string.Empty, lower: 1), lower: 0) + Item("at0004", UnitlessQuantity())), lower: 1), 1, 1),
+            Term("at0000", "Evaluation") + Term("at0001", "Tree") + Term("at0002", "Detail") + Term("at0004", "Unknowable")));
+
+        ExampleHarness.Generate(ExampleOpt.Template(evaluation)).Refusal().Code.ShouldBe("missing-evidence");
+    }
+
+    [Fact]
     public void GivenAnArchetypeSlotThatMustOccur_WhenGenerated_ThenUnsupportedBranchAndNoFillerIsInvented()
     {
         string slot = Required(Slot("CLUSTER", "at0003"));
@@ -137,6 +169,79 @@ public class TemplateExampleStructureTests
         Canonical(((Rm.Action)example.Content![0]).IsmTransition!.CurrentState!).ShouldBe(
             """{"_type":"DV_CODED_TEXT","defining_code":{"_type":"CODE_PHRASE","code_string":"245","terminology_id":{"_type":"TERMINOLOGY_ID","value":"openehr"}},"value":"active"}""");
         Canonical(((Rm.Action)example.Content![0]).Time!).ShouldBe("""{"_type":"DV_DATE_TIME","value":"2026-12-19T02:43:17.5230000Z"}""");
+    }
+
+    [Fact]
+    public void GivenARefusalOfTheReadingPipelineBelowAnArchetypeRoot_WhenGenerated_ThenItIsAtTheRootAndQuotesNoTemplateText()
+    {
+        // The entry root has no term, so no planning step fails: reading derives its name and refuses there, at a path that
+        // would name the archetype and its node ids.
+        string entry = Required(Root(
+            "ADMIN_ENTRY",
+            "openEHR-EHR-ADMIN_ENTRY.sentinel_zq9.v1",
+            Single("data", Complex("ITEM_TREE", "at0900", Multiple("items", Item("at0042", Complex("DV_TEXT", string.Empty, lower: 1))), lower: 1), 1, 1),
+            Term("at0900", "SENTINEL-TREE-Q9") + Term("at0042", "SENTINEL-TEXT-Q9")));
+
+        SdtIssue refusal = ExampleHarness.Generate(ExampleOpt.Template(entry)).Refusal();
+
+        refusal.Path.ShouldBe("/");
+        string reported = refusal.ToString();
+        foreach (string sentinel in new[] { "sentinel_zq9", "at0042", "at0900", "at0000", "SENTINEL" })
+        {
+            reported.ShouldNotContain(sentinel, Case.Insensitive);
+        }
+    }
+
+    [Fact]
+    public void GivenARequiredObservationWhoseEventHasAMinimumOffset_WhenGenerated_ThenTheOriginIsTheClockAndTheEventTimeIsTheOriginPlusTheOffset()
+    {
+        string observation = Required(Root(
+            "OBSERVATION",
+            "openEHR-EHR-OBSERVATION.sdt_example.v1",
+            Single("data", Complex("HISTORY", "at0001", Multiple("events", Complex(
+                "POINT_EVENT",
+                "at0002",
+                Context.ContextTemplates.Offset("PT1H30M") + Single("data", Complex("ITEM_TREE", "at0003", Multiple("items", Element("at0004")), lower: 1), 1, 1),
+                lower: 0,
+                upper: null)), lower: 1), 1, 1),
+            Term("at0000", "Obs") + Term("at0001", "History") + Term("at0002", "Event") + Term("at0003", "Tree") + Term("at0004", "Value")));
+
+        Rm.Composition example = ExampleHarness.Generate(ExampleOpt.Template(observation)).Example();
+
+        History<ItemStructure> history = ((Observation)example.Content!.ShouldHaveSingleItem()).Data!;
+        Event<ItemStructure> point = history.Events!.ShouldHaveSingleItem();
+        history.Origin!.Value.ShouldBe("2026-12-19T02:43:17.5230000Z");
+        point.Time!.Value.ShouldBe("2026-12-19T04:13:17.5230000Z");
+        (DateTimeOffset.Parse(point.Time.Value!, System.Globalization.CultureInfo.InvariantCulture) - DateTimeOffset.Parse(history.Origin.Value!, System.Globalization.CultureInfo.InvariantCulture))
+            .ShouldBe(TimeSpan.FromMinutes(90));
+    }
+
+    [Fact]
+    public void GivenARequiredHistoryWhoseOptionalSummaryPrecedesItsRequiredEvents_WhenGenerated_ThenTheEventMakesItPresentAndTheSummaryIsOmitted()
+    {
+        // The history collapses into the observation, which the RM requires; its summary tree also collapses, is optional
+        // and listed first, and requires an element with no example. The events attribute is required, so an event alone
+        // makes the history present: the summary is not entered for it.
+        string events = Multiple("events", Complex(
+            "POINT_EVENT",
+            "at0002",
+            Single("data", Complex("ITEM_TREE", "at0003", Multiple("items", Item("at0004", Complex("DV_TEXT", string.Empty, lower: 1))), lower: 1), 1, 1),
+            lower: 0,
+            upper: null), lower: 1).Replace(Interval("existence", 0, 1), Interval("existence", 1, 1), StringComparison.Ordinal);
+        string summary = Single("summary", Complex("ITEM_TREE", "at0005", Multiple("items", Item("at0006", UnitlessQuantity())), lower: 0), 0, 1);
+        string observation = Required(Root(
+            "OBSERVATION",
+            "openEHR-EHR-OBSERVATION.sdt_example.v1",
+            Single("data", Complex("HISTORY", "at0001", summary + events, lower: 1), 1, 1),
+            Term("at0000", "Obs") + Term("at0001", "History") + Term("at0002", "Event") + Term("at0003", "Tree") + Term("at0004", "Detail")
+            + Term("at0005", "Summary") + Term("at0006", "Unknowable")));
+
+        Rm.Composition example = ExampleHarness.Generate(ExampleOpt.Template(observation)).Example();
+
+        History<ItemStructure> history = ((Observation)example.Content!.ShouldHaveSingleItem()).Data!;
+        history.Summary.ShouldBeNull();
+        Event<ItemStructure> point = history.Events!.ShouldHaveSingleItem();
+        ((ItemTree)point.Data!).Items!.Cast<Element>().Select(element => element.Name!.Value).ShouldBe(["Detail"]);
     }
 
     [Fact]

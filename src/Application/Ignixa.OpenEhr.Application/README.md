@@ -435,7 +435,12 @@ Server store may implement the capability:
   logical delete leaves it; a physical delete of the EHR ("Admin: physical delete") must remove the EHR's row with the
   directory's versions and contributions in the same transaction;
 - subscribe to `DirectoryStoreContractTests` (and the port guard), whose races (two creates, two updates, update and
-  delete, two deletes, two restores, a write and an EHR_STATUS lock) pin that the per-tenant lock serialises them.
+  delete, two deletes, two restores, a write and an EHR_STATUS lock) pin that the per-tenant lock serialises them, and
+  whose mixed-contribution cases pin that a FOLDER create beside a version the store refuses (a stale update or delete, a
+  kind mismatch, a taken uid, or `DirectoryAlreadyExists` itself), in either order, leaves the EHR's link unchanged
+  (absent if it had none, the existing directory's if it had one) and stores none of the attempted FOLDER object or
+  version, the sibling versions or the contribution (the checks precede the first write, and any throw rolls the
+  transaction back).
 
 <a id="admin-physical-delete"></a>
 
@@ -846,7 +851,7 @@ between its provisioning and its release. Compare with that constant, not a copy
 The FLAT and STRUCTURED simplified data formats (`Ignixa.OpenEhr.Sdt`, C-SDT@1) are registered by
 `OpenEhrApplicationModule`: `FlatFormat` as `IFlatFormat` and `StructuredFormat` as `IStructuredFormat` (stateless,
 single instances), `SdtSettings` (below) and the `SdtFormatOptionsFactory` over it, each a single instance unless the
-host registered its own. The Application serves the web template, the simplified-format composition writes and read,
+host registered its own. The Application serves the web template, the template example, the simplified-format composition writes and read,
 and the simplified-format contribution (the [requests and outcomes](#simplified-formats-requests) below); the Api maps
 them to HTTP by the [wire rules](#simplified-formats-wire-rules), and its routes for them are still pending.
 
@@ -906,29 +911,34 @@ authenticated `TenantId` (never tenant 0). The shared types:
   `CanonicalXml(OpenEhrXmlNamespace)`, `Flat` or `Structured`; its `MediaType` is the `Content-Type` to answer with.
 - `CompositionDocument(MediaType, Content)`: a representation as complete UTF-8 bytes, ready to send.
 - `SdtWarningCount(Code, Count)`: warnings counted by code, never their text or paths, none with a zero count, and empty
-  when there were none. The reads' are in the order of `SdtWarningCount.Codes` (`context-overridden`, `context-unused`,
-  `assumed-reference`, `assumed-terminology`, `defaulted-time`) and then `other` for a code the server does not know: at
-  most six counts. A web template's are in the order of `SdtWarningCount.WebTemplateCodes` (`unaddressable-children`,
-  `unapplied-template-constraint`, `no-template-language`, `missing-term`, `duplicate-term-binding`,
-  `unrecognised-code-reference`, `unrepresented-constraint`, `diagnostic-limit`) and then `other` (any other template
-  parser warning): at most nine counts. `diagnostic-limit=1` says the generator stopped recording warnings (it records
-  1,024 and then this one), so the other counts are of the warnings it recorded.
+  when there were none. Every response counts with one allowlist, in one order, `SdtWarningCount.Codes`: the read codes
+  (`context-overridden`, `context-unused`, `assumed-reference`, `assumed-terminology`, `defaulted-time`), then the web
+  template codes (`unaddressable-children`, `unapplied-template-constraint`, `no-template-language`, `missing-term`,
+  `duplicate-term-binding`, `unrecognised-code-reference`, `unrepresented-constraint`, `diagnostic-limit`), then `other`
+  for any code the server does not know (any other template parser warning included). A code warned more than once, by
+  the reads, the web template or both, is one count, their sum, so there are at most 14 counts. `diagnostic-limit=1`
+  from a web template says the generator stopped recording warnings (it records 1,024 and then this one), so its other
+  counts are of the warnings it recorded. A write's or a contribution's warnings are its reads' and those of the pinned
+  web template they were read with, counted once per command: a contribution's payloads share one web template, which is
+  not counted per payload, and a retry reports the successful attempt's web template, never the sum of the attempts'.
 
 | Request (fields) | Success view | HTTP, as the Api maps it |
 | --- | --- | --- |
 | `GetWebTemplateQuery(TenantId, TemplateId)` | `WebTemplateDocument(MediaType, Content, ImmutableArray<SdtWarningCount> Warnings)`: the web template of the tenant's current revision of the template (exact, ordinal id), `application/openehr.wt+json`, generated per request (nothing is kept between requests), with the generation's warnings | 200 with the bytes and `OpenEhr-Sdt-Warnings` from `Warnings`. `NotFound` 404 `The tenant has no template with this template id.`; `Unprocessable` 422 `The template cannot be expressed as a web template.` |
-| `CreateFormattedCompositionCommand(TenantId, EhrId, SdtBody Body, AuditInput Audit, CompositionOutput Output)` | `FormattedCompositionView(VersionView Version, CompositionDocument? Document, ImmutableArray<SdtWarningCount> Warnings)`; `Document` is null exactly for `Output` `None` | 201 with `Location` (the new version), the version uid as weak `ETag` and `Last-Modified`, from `Version`, as the canonical create. `Prefer: return=minimal` (the default) and `return=identifier` send `Output` `None`, identifier answering `{"uid": …}` JSON; `return=representation` answers `Document` with its `MediaType`. `OpenEhr-Sdt-Warnings` from `Warnings`, on every success, minimal included. |
-| `UpdateFormattedCompositionCommand(TenantId, EhrId, Guid VersionedObjectUid, ObjectVersionId PrecedingVersionUid, SdtBody Body, AuditInput Audit, CompositionOutput Output)` | `FormattedCompositionView` | As the canonical update, with `PrecedingVersionUid` the `If-Match` value: 204 minimal, 200 identifier or representation, the same headers and `OpenEhr-Sdt-Warnings`; a stale `If-Match` is 412 with the latest version as the weak `ETag`. |
-| `GetSdtCompositionQuery(TenantId, EhrId, string UidBasedId, DateTimeOffset? VersionAtTime, CompositionOutput Output)`; `Output` is never `None` | `SdtCompositionView(VersionView Version, CompositionDocument? Document)`; `Document` is null exactly for a deleted version (`Version.IsDeleted`) | 200 with `Document` (`Content-Type` its `MediaType`) and the version's weak `ETag` and `Last-Modified`, as the canonical read; a deleted version is 204 with no body. No warnings header: a write reports none. |
-| `CommitSdtContributionCommand(TenantId, EhrId, string TemplateId, SdtShape Shape, IReadOnlyList<SdtContributionVersion> Versions, AuditInput Audit, Guid? ContributionUid)`, each version `SdtContributionVersion(SdtBody? Data, ObjectVersionId? PrecedingVersionUid, AuditInput Audit)` | `SdtContributionView(ContributionView Contribution, ImmutableArray<SdtWarningCount> Warnings)` | 201 with `Location` (the contribution) and the contribution uid as weak `ETag`, as the canonical contribution, and `Prefer` as there: minimal, `{"uid": …}`, or the CONTRIBUTION, whose versions are OBJECT_REFs without data, in canonical JSON or XML. `OpenEhr-Sdt-Warnings` from `Warnings`, its counts summed over the payloads. The contribution is read back with the existing `GetContributionQuery`, unchanged. **Contribution `Accept` exception, POST and GET alike:** a contribution POST answering a representation and a contribution GET (`GetContributionQuery`, `ContributionView`) under a simplified-format `Accept` (`application/openehr.wt.flat+json` or `application/openehr.wt.structured+json`) answer the canonical JSON CONTRIBUTION with `Content-Type: application/json`, not 406: the CONTRIBUTION holds only OBJECT_REFs and no composition data, so no codec runs and there is nothing to write in a simplified format. |
-| `GET /definition/template/adl1.4/{template_id}/example` | Coming: not in the Application yet | Coming |
+| `CreateFormattedCompositionCommand(TenantId, EhrId, SdtBody Body, AuditInput Audit, CompositionOutput Output)` | `FormattedCompositionView(VersionView Version, CompositionDocument? Document, ImmutableArray<SdtWarningCount> Warnings)`; `Document` is null exactly for `Output` `None` | 201 with `Location` (the new version), the version uid as weak `ETag` and `Last-Modified`, from `Version`, as the canonical create. `Prefer: return=minimal` (the default) and `return=identifier` send `Output` `None`, identifier answering `{"uid": …}` JSON; `return=representation` answers `Document` with its `MediaType`. `OpenEhr-Sdt-Warnings` from `Warnings` (the read's and the pinned web template's, once per command), on every success, minimal included. |
+| `UpdateFormattedCompositionCommand(TenantId, EhrId, Guid VersionedObjectUid, ObjectVersionId PrecedingVersionUid, SdtBody Body, AuditInput Audit, CompositionOutput Output)` | `FormattedCompositionView` | As the canonical update, with `PrecedingVersionUid` the `If-Match` value: 204 minimal, 200 identifier or representation, the same headers and `OpenEhr-Sdt-Warnings` (the read's and the pinned web template's, once per command); a stale `If-Match` is 412 with the latest version as the weak `ETag`. |
+| `GetSdtCompositionQuery(TenantId, EhrId, string UidBasedId, DateTimeOffset? VersionAtTime, CompositionOutput Output)`; `Output` is never `None` | `SdtCompositionView(VersionView Version, CompositionDocument? Document, ImmutableArray<SdtWarningCount> Warnings)`; `Document` is null exactly for a deleted version (`Version.IsDeleted`); `Warnings` are the generator warnings of the web template a FLAT or STRUCTURED document is written with (writing reports none of its own), empty for a deleted version and for canonical JSON and XML, which use no web template | 200 with `Document` (`Content-Type` its `MediaType`) and the version's weak `ETag` and `Last-Modified`, as the canonical read, and `OpenEhr-Sdt-Warnings` from `Warnings`; a deleted version is 204 with no body and no warnings header, and a canonical JSON or XML answer has no warnings header. |
+| `CommitSdtContributionCommand(TenantId, EhrId, string TemplateId, SdtShape Shape, IReadOnlyList<SdtContributionVersion> Versions, AuditInput Audit, Guid? ContributionUid)`, each version `SdtContributionVersion(SdtBody? Data, ObjectVersionId? PrecedingVersionUid, AuditInput Audit)` | `SdtContributionView(ContributionView Contribution, ImmutableArray<SdtWarningCount> Warnings)` | 201 with `Location` (the contribution) and the contribution uid as weak `ETag`, as the canonical contribution, and `Prefer` as there: minimal, `{"uid": …}`, or the CONTRIBUTION, whose versions are OBJECT_REFs without data, in canonical JSON or XML. `OpenEhr-Sdt-Warnings` from `Warnings`: the reads' counts summed over the payloads, and the pinned web template's counted once per command, not per payload. The contribution is read back with the existing `GetContributionQuery`, unchanged. **Contribution `Accept` exception, POST and GET alike:** a contribution POST answering a representation and a contribution GET (`GetContributionQuery`, `ContributionView`) under a simplified-format `Accept` (`application/openehr.wt.flat+json` or `application/openehr.wt.structured+json`) answer the canonical JSON CONTRIBUTION with `Content-Type: application/json`, not 406: the CONTRIBUTION holds only OBJECT_REFs and no composition data, so no codec runs and there is nothing to write in a simplified format. |
+| `GetTemplateExampleQuery(TenantId, TemplateId, string? Type, string? DetailLevel, CompositionOutput Output)`; `Type` and `DetailLevel` are the `type` and `detail_level` query parameters as sent (null when absent), `Output` is never `None` | `TemplateExampleDocument(CompositionDocument Document, ImmutableArray<SdtWarningCount> Warnings)`: the required input example of the tenant's current revision of the template (exact, ordinal id), generated per request with the operator's terminology rows and one read of the injected `TimeProvider`, without a uid, in `Output`; nothing is stored | 200 with `Document` (`Content-Type` its `MediaType`), `Cache-Control: no-store` and `OpenEhr-Sdt-Warnings` from `Warnings`. `Invalid` 400 (see Conditions); `NotFound` 404 `The tenant has no template with this template id.`; `NotAcceptable` 406. Every response of the route, problems included, carries `Cache-Control: no-store`. |
 
-`OpenEhr-Sdt-Warnings` (proposed): the `Warnings` as comma-separated `code=count` pairs in their order, for example
+`OpenEhr-Sdt-Warnings` is a **non-standard extension header**: ITS-REST 1.1.0 does not define it and it is not part of
+the conformance statement. It carries the `Warnings` as comma-separated `code=count` pairs in their order, for example
 `OpenEhr-Sdt-Warnings: context-unused=2, defaulted-time=1`, omitted when `Warnings` is empty. Its pairs are bounded
-whatever the request: at most six pairs of allowlisted codes for the reads, nine for a web template. A count is bounded
-by what it sums: one read's warnings are at most its issue limit (`SdtFormatOptions.MaxIssues`) and a web template's at
-most the generator's 1,025, but a contribution's counts are summed over its payloads, so one can reach the sum of the
-payloads' warning counts, up to the issue limit times the number of payloads. The Api sends each count as it is and must
+whatever the request: at most 14 pairs, one per code of the shared allowlist and `other`, in its order. A count is
+bounded by what it sums: one read's warnings are at most its issue limit (`SdtFormatOptions.MaxIssues`) and a web
+template's at most the generator's 1,025, counted once per command; but a contribution's read counts are summed over its
+payloads, so one can reach the sum of the payloads' warning counts, up to the issue limit times the number of payloads,
+plus the web template's. The Api sends each count as it is and must
 not clamp it at one payload's limit. The RM JSON is never changed to carry warnings.
 
 **Composition writes.** The body is parsed once (at most 64 MiB, depth 128). Each attempt decodes it with the web
@@ -967,13 +977,15 @@ after a template change decodes every original payload again, and one that now d
 | Condition | `OpenEhrProblem` | HTTP |
 | --- | --- | --- |
 | A body that is not one well-formed JSON value in valid UTF-8 within 64 MiB and depth 128; key syntax, shape, a duplicate field, an unknown root, key, context field or suffix; a contribution version's data of another template or shape, a deletion with data, a creation or update without data, more than 64 MiB of data in all; every request error of the canonical writes | `Invalid` | 400 |
+| `GetTemplateExampleQuery`: a `type` or `detail_level` ITS-REST 1.1.0 defines other than `input` and `required` (`Only the example of type input at detail level required is supported.`), or one it does not define, compared ordinally (`The example type must be input or output, and the detail level required, medium or complete.`), both before any template is read; a template with no web template, or whose example cannot be constructed (`The template's example cannot be constructed: {reason}. ({code})`, the reason and code only for an allowlisted code); an example with any RM, template or template gate finding, the gate's taken on a disposable create plan with the version uid a commit would assign (`The template's example does not validate against the template.`, no finding reported) | `Invalid` | 400 |
+| `GetTemplateExampleQuery`: a template id the tenant has no template with (another tenant's included) | `NotFound` | 404 |
 | The EHR, or the composition or version, is not found | `EhrNotFound`, `NotFound` | 404 |
 | An unknown template id (writes); a template with no web template (writes); a body that decodes to a composition of another template; every other read refusal; a decoded composition whose canonical JSON passes the payload's output ceiling; RM and template findings | `Unprocessable` | 422; 400 for `CommitSdtContributionCommand` (`UnprocessableAsBadRequest`) |
 | A contribution uid already used (a replay); the template changed during the commit and a payload now decodes to another composition (changed meaning); the template changed again on the retry | `AlreadyExists` | 409 |
 | A preceding version that is not the latest | `VersionConflict` | 412 with the latest version as the weak `ETag` on the update (`If-Match`); 409 on the contribution |
 | A contribution deletion whose preceding version is not the latest | `NotLatest` | 409 |
 | The EHR is not modifiable | `NotModifiable` | 409 |
-| The requested format cannot write the composition, or canonical XML cannot carry it; on the read, the version's template is not available as a web template | `NotAcceptable` | 406 |
+| The requested format cannot write the composition or the example, or canonical XML cannot carry it; on the read, the version's template is not available as a web template | `NotAcceptable` | 406 |
 | Transport only, decided by the Api before any request is sent | none | 415 for an unsupported `Content-Type`; 413 for a body over the Api's limit; 406 when no representation the request accepts exists |
 
 Each error is a fixed sentence, a read's refusal followed by its allowlisted code in parentheses (`{sentence} ({code})`),
@@ -1003,7 +1015,16 @@ template id or a codec's text. The Api answers `NotAcceptable` with its fixed ne
   shape of the request's `Content-Type`, kept as an owned `SdtBody` rather than deserialized as a `Locatable`.
   `ContributionRequest`'s metadata, duplicate and count checks (`MaxContributionVersions`) apply as for the canonical
   contribution. There is no contribution PUT.
-- **`/example`.** Coming: the template example route is not in this slice.
+- **`/example`.** `GET /definition/template/adl1.4/{template_id}/example` sends `GetTemplateExampleQuery` with the
+  authenticated tenant, the path's template id and the `type` and `detail_level` query parameters exactly as sent (null
+  when absent; no other query parameter is read, and there is no `format` parameter). Only `type=input` at
+  `detail_level=required`, the defaults, is generated: any other value or combination is 400 (the error ITS-REST 1.1.0
+  permits), never a fallback to another level. `Accept` selects the representation as for a composition read
+  (`application/json`, the default, `application/xml`, `application/openehr.wt.flat+json`,
+  `application/openehr.wt.structured+json`; 406 when none is acceptable; `Vary: Accept`). The example is generated on
+  every request, has no uid and is not stored, so every response of the route carries `Cache-Control: no-store`. An
+  event composition's category, and an unlisted setting or ISM state, need the operator's terminology rows: without
+  them the example is 400 (`unresolved-term`).
 - **Operator terminology.** Interoperable reads of text-only context terms depend on the operator's rows (see the
   [terminology note](#simplified-formats) above); without them a text-only participation mode is refused with
   `unresolved-term`.

@@ -13,12 +13,18 @@ namespace Ignixa.OpenEhr.Sdt.Examples;
 /// The example dates, times and date times: the frozen clock in UTC, written to the components the template's pattern
 /// allows (required and optional components are written, forbidden ones and everything finer are left out, fractional
 /// seconds never), with <c>Z</c> where a zone is mandatory or a date time has a time, and moved into the template's range
-/// when the clock lies outside it (an exclusive end moves one unit of the finest written component inward). A pattern or
-/// range this cannot read, or a range no written value meets, refuses <c>unsatisfiable-constraint</c>; an assumed value is
-/// taken as the template's legal default.
+/// when the clock lies outside it (an exclusive end moves one unit of the finest written component inward). A time and
+/// its range bounds are compared as times of day on one fixed date, the bounds normalized to UTC; a bound whose
+/// normalization crosses midnight is not compared (the template validator does not compare it either). A pattern or
+/// range this cannot read, a range no written value meets, or a step out of the representable range (a time past the
+/// day, a date before year 1 or after 9999) refuses <c>unsatisfiable-constraint</c>; an assumed value is taken as the
+/// template's legal default.
 /// </summary>
 internal static class ExampleTemporals
 {
+    // The date every time of day is placed on, candidate and bounds alike, so that only their times are compared.
+    private static readonly DateTime TimeBasis = new(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
     private const int Year = 0;
     private const int Month = 1;
     private const int Day = 2;
@@ -48,25 +54,25 @@ internal static class ExampleTemporals
             return text;
         }
 
-        DateTime? lower = Bound(range.Lower, rmType, now);
-        DateTime? upper = Bound(range.Upper, rmType, now);
+        DateTime? lower = Bound(range.Lower, rmType);
+        DateTime? upper = Bound(range.Upper, rmType);
         if ((range.Lower is not null && lower is null) || (range.Upper is not null && upper is null))
         {
             throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
         }
 
-        DateTime candidate = Truncate(now, written);
-        if (!Within(candidate, lower, range.LowerIncluded, upper, range.UpperIncluded))
+        DateTime? candidate = Truncate(now, written);
+        if (!Within(candidate.Value, lower, range.LowerIncluded, upper, range.UpperIncluded))
         {
-            candidate = lower is { } start && candidate < start ? Truncate(start, written) : Truncate(upper ?? candidate, written);
-            if (!Within(candidate, lower, range.LowerIncluded, upper, range.UpperIncluded))
+            candidate = lower is { } start && candidate < start ? Truncate(start, written) : Truncate(upper ?? candidate.Value, written);
+            if (!Within(candidate.Value, lower, range.LowerIncluded, upper, range.UpperIncluded))
             {
-                candidate = lower is { } from && candidate <= from ? Step(candidate, written, 1) : Step(candidate, written, -1);
+                candidate = lower is { } from && candidate <= from ? Step(candidate.Value, written, 1) : Step(candidate.Value, written, -1);
             }
         }
 
-        return Within(candidate, lower, range.LowerIncluded, upper, range.UpperIncluded)
-            ? Format(candidate, written, zoned)
+        return candidate is { } chosen && Within(chosen, lower, range.LowerIncluded, upper, range.UpperIncluded)
+            ? Format(chosen, written, zoned)
             : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
     }
 
@@ -246,8 +252,9 @@ internal static class ExampleTemporals
         }
     }
 
+    /// <summary>The value cut to its written components; a time (no date written) is placed on <see cref="TimeBasis"/>.</summary>
     private static DateTime Truncate(DateTime value, bool[] written) => new(
-        written[Year] ? value.Year : 1,
+        written[Year] ? value.Year : TimeBasis.Year,
         written[Month] ? value.Month : 1,
         written[Day] ? value.Day : 1,
         written[Hour] ? value.Hour : 0,
@@ -255,44 +262,59 @@ internal static class ExampleTemporals
         written[Second] ? value.Second : 0,
         DateTimeKind.Utc);
 
-    private static DateTime Step(DateTime value, bool[] written, int direction)
+    /// <summary>One unit of the finest written component away; <see langword="null"/> when that leaves the representable range (a time its day).</summary>
+    private static DateTime? Step(DateTime value, bool[] written, int direction)
     {
         int finest = Array.LastIndexOf(written, true);
-        return finest switch
+        DateTime stepped;
+        try
         {
-            Year => value.AddYears(direction),
-            Month => value.AddMonths(direction),
-            Day => value.AddDays(direction),
-            Hour => value.AddHours(direction),
-            Minute => value.AddMinutes(direction),
-            _ => value.AddSeconds(direction),
-        };
+            stepped = finest switch
+            {
+                Year => value.AddYears(direction),
+                Month => value.AddMonths(direction),
+                Day => value.AddDays(direction),
+                Hour => value.AddHours(direction),
+                Minute => value.AddMinutes(direction),
+                _ => value.AddSeconds(direction),
+            };
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return null;
+        }
+
+        return written[Year] || stepped.Date == TimeBasis ? stepped : null;
     }
 
     private static bool Within(DateTime value, DateTime? lower, bool lowerIncluded, DateTime? upper, bool upperIncluded) =>
         (lower is not { } start || value > start || (value == start && lowerIncluded))
         && (upper is not { } end || value < end || (value == end && upperIncluded));
 
-    /// <summary>Reads a range bound as a UTC instant (a time on the clock's date); <see langword="null"/> when it is not ISO 8601 text of the type.</summary>
-    private static DateTime? Bound(string? text, string rmType, DateTime now)
+    /// <summary>
+    /// Reads a range bound as a UTC instant, a time as a time of day on <see cref="TimeBasis"/>; <see langword="null"/>
+    /// when it is not ISO 8601 text of the type, or is a time whose normalization to UTC leaves its day.
+    /// </summary>
+    private static DateTime? Bound(string? text, string rmType)
     {
         if (text is null)
         {
             return null;
         }
 
-        string[] formats = rmType switch
+        string[] dateTimes = ["yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", "yyyy-MM-dd'T'HH:mm:ssK", "yyyy-MM-dd'T'HH:mmK", "yyyy-MM-dd'T'HHK", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd'T'HH"];
+        (string lexical, string[] formats) = rmType switch
         {
-            "DV_DATE" => ["yyyy-MM-dd", "yyyy-MM", "yyyy"],
-            "DV_TIME" => ["HH:mm:ss.FFFFFFFK", "HH:mm:ssK", "HH:mmK", "HHK", "HH:mm:ss.FFFFFFF", "HH:mm:ss", "HH:mm", "HH"],
-            _ => ["yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", "yyyy-MM-dd'T'HH:mm:ssK", "yyyy-MM-dd'T'HH:mmK", "yyyy-MM-dd'T'HHK", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd'T'HH", "yyyy-MM-dd", "yyyy-MM", "yyyy"],
+            "DV_DATE" => (text, ["yyyy-MM-dd", "yyyy-MM", "yyyy"]),
+            "DV_TIME" => (TimeBasis.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "T" + text, dateTimes),
+            _ => (text, [.. dateTimes, "yyyy-MM-dd", "yyyy-MM", "yyyy"]),
         };
-        if (!DateTimeOffset.TryParseExact(text, formats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset parsed))
+        if (!DateTimeOffset.TryParseExact(lexical, formats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset parsed))
         {
             return null;
         }
 
         DateTime instant = parsed.UtcDateTime;
-        return rmType == "DV_TIME" ? now.Date + instant.TimeOfDay : instant;
+        return rmType == "DV_TIME" && instant.Date != TimeBasis ? null : instant;
     }
 }

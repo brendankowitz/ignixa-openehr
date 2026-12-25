@@ -23,9 +23,10 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// <remarks>
 /// <para>
 /// The example is answered only if a client could commit it unchanged: the unstamped example must have no
-/// <see cref="RmValidator"/> or <see cref="TemplateValidator"/> finding (under the template gate's validation policy and
-/// per-command work bound), and a disposable create plan of it, with the version uid a commit would assign, must pass
-/// the <see cref="TemplateGate"/> against the same pinned template. Nothing else is consulted and nothing is written: no
+/// <see cref="RmValidator"/> or <see cref="TemplateValidator"/> finding (under the template gate's validation policy,
+/// resolved once), and a disposable create plan of it, with the version uid a commit would assign, must pass the
+/// <see cref="TemplateGate"/> against the same pinned template; both checks spend one per-command work budget, as one
+/// command's validation does. Nothing else is consulted and nothing is written: no
 /// EHR is looked up, no audit is made, no contribution is committed. Only the original, unstamped example is rendered
 /// (with <see cref="CompositionRenderer"/>, the renderer of the formatted composition handlers).
 /// </para>
@@ -35,7 +36,9 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// <see cref="OpenEhrProblem.NotFound"/>, whose message does not repeat the id; a template that has no web template or
 /// whose example the generator refuses is Invalid with a fixed sentence and, for an allowlisted code, the code; an example
 /// with any validation or gate finding is Invalid with one fixed sentence that reports none of them; a representation the
-/// format cannot write is <see cref="OpenEhrProblem.NotAcceptable"/>. Cancellation and a stored template that no longer
+/// format cannot write, or one larger than the example cap (<see cref="TemplateExampleGenerator.MaxEncodedBytes"/>, or the
+/// lesser <see cref="SdtFormatOptions.MaxOutputBytes"/>; canonical JSON and XML measured as serialized), is
+/// <see cref="OpenEhrProblem.NotAcceptable"/>. Cancellation and a stored template that no longer
 /// parses propagate as they do for every catalog lookup.
 /// </para>
 /// </remarks>
@@ -92,7 +95,7 @@ public sealed class GetTemplateExampleHandler(
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     private readonly TemplateCatalog _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
-    private readonly ITenantCodeMembershipRegistry _codeMemberships = codeMemberships ?? throw new ArgumentNullException(nameof(codeMemberships));
+
     private readonly OpenEhrApplicationOptions _options = options ?? throw new ArgumentNullException(nameof(options));
     private readonly ISystemIdProvider _systemIds = systemIds ?? throw new ArgumentNullException(nameof(systemIds));
     private readonly TimeProvider _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
@@ -100,6 +103,13 @@ public sealed class GetTemplateExampleHandler(
     private readonly IStructuredFormat _structured = structured ?? throw new ArgumentNullException(nameof(structured));
     private readonly SdtFormatOptionsFactory _sdtOptions = sdtOptions ?? throw new ArgumentNullException(nameof(sdtOptions));
     private readonly TemplateGate _gate = new(catalog, codeMemberships, options);
+
+    /// <summary>
+    /// Gets the most bytes an answered example may have in any representation, before the lesser
+    /// <see cref="SdtFormatOptions.MaxOutputBytes"/> applies: <see cref="TemplateExampleGenerator.MaxEncodedBytes"/>, and a
+    /// test seam for a small bound.
+    /// </summary>
+    internal int MaxExampleBytes { get; init; } = TemplateExampleGenerator.MaxEncodedBytes;
 
     /// <exception cref="ArgumentOutOfRangeException">The request's output is <see cref="CompositionOutput.None"/>.</exception>
     public async Task<OpenEhrResult<TemplateExampleDocument>> HandleAsync(GetTemplateExampleQuery request, CancellationToken cancellationToken)
@@ -156,11 +166,14 @@ public sealed class GetTemplateExampleHandler(
             return new OpenEhrProblem.Invalid([NotValid]);
         }
 
-        SdtFormatOptions renderOptions = codecOptions with { MaxOutputBytes = Math.Min(codecOptions.MaxOutputBytes, TemplateExampleGenerator.MaxEncodedBytes) };
-        CompositionDocument? document = CompositionRenderer.Render(example, webTemplate, request.Output, _flat, _structured, renderOptions, cancellationToken);
+        // Every representation is bounded by the example cap, or the lesser MaxOutputBytes: FLAT and STRUCTURED as the
+        // codec writes them, canonical JSON and XML as serialized. Larger is a representation this server does not answer.
+        SdtFormatOptions renderOptions = codecOptions with { MaxOutputBytes = Math.Min(codecOptions.MaxOutputBytes, MaxExampleBytes) };
+        CompositionDocument? document = CompositionRenderer.Render(
+            example, webTemplate, request.Output, _flat, _structured, renderOptions, maxCanonicalBytes: renderOptions.MaxOutputBytes, cancellationToken);
         return document is null
             ? new OpenEhrProblem.NotAcceptable(NotRepresentable)
-            : new TemplateExampleDocument(document, SdtWarningCount.Of(generated.Issues));
+            : new TemplateExampleDocument(document, SdtWarningCount.Of(generated.Issues, []));
     }
 
     /// <summary>The refusal of the requested type and detail level, or null for input at required (the defaults).</summary>
@@ -191,19 +204,10 @@ public sealed class GetTemplateExampleHandler(
             return false;
         }
 
-        // The gate's policy (value-set references fail closed without the tenant's membership source) and its per-command
-        // work bound; TemplateGate takes no budget of its caller's, so the gate below spends its own.
-        TemplateValidationOptions validation = new()
-        {
-            MaxWorkUnits = _options.TemplateValidationMaxWorkUnitsPerComposition,
-            ValueSetMembershipPolicy = ValueSetMembershipPolicy.RequireProvider,
-        };
-        if (_codeMemberships.TryGet(pins.TenantId, out ICodeReferenceMembership? membership))
-        {
-            validation = validation with { CodeReferenceMembership = membership };
-        }
-
-        var budget = new TemplateValidationWorkBudget(_options.TemplateValidationMaxWorkUnitsPerCommand);
+        // One command: the gate's policy (value-set references fail closed without the tenant's membership source),
+        // resolved once, and one per-command work budget, which both checks spend.
+        TemplateValidationOptions validation = _gate.ValidationFor(pins.TenantId);
+        TemplateValidationWorkBudget budget = _gate.NewCommandBudget();
         if (TemplateValidator.Validate(budget, example, template.Template, validation, cancellationToken).Count > 0)
         {
             return false;
@@ -215,7 +219,7 @@ public sealed class GetTemplateExampleHandler(
             return false;
         }
 
-        TemplateCheck check = await _gate.CheckAsync(pins, systemId, [plan.Value], label: null, cancellationToken);
+        TemplateCheck check = await _gate.CheckAsync(pins, systemId, [plan.Value], label: null, validation, budget, cancellationToken);
         return check.Findings.Count == 0;
     }
 }

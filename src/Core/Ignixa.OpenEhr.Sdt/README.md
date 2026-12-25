@@ -676,15 +676,23 @@ its planned fields and its per-occurrence plans.
 Each structural occurrence is planned from the web template routes (`UseSite`/`Effective`, collapsed levels included),
 the source OPT and the RM metadata, not from the visible `min` alone (`ExampleOccurrence`):
 
-* A child occurs its own minimum times, as dense repeats (`:0`, `:1`, ...) in template order. The nodes one object
-  generates under several listed names share that object's occurrences: the minimum goes to the first name.
-* Then, from the occurrence down through every collapsed level that holds something, each attribute the OPT
-  (existence, cardinality) or the RM (mandatory, its own cardinality) requires gets members until it has enough: the
-  first member in template order with room is repeated up to its maximum, then the next; a required collapsed level
-  (an observation's history, its lone event, an item structure) is filled with its first feasible descendant. A required
-  level is never left empty, since an empty level has no field to be read from.
+* Presence comes first. The occurrence is present; a collapsed level (an observation's history, its lone event, an
+  item structure) is present only when its attribute requires a member (OPT existence or cardinality, RM mandatory).
+  A child's own minimum applies within a present level and never makes an optional level occur: an optional protocol
+  whose element is required within it is left out.
+* Within a present level, a child occurs its own minimum times, as dense repeats (`:0`, `:1`, ...) in template order.
+  The nodes one object generates under several listed names share that object's occurrences: the minimum goes to the
+  first name.
+* Then, from the occurrence down through every present level, each attribute the OPT (existence, cardinality) or the
+  RM (mandatory, its own cardinality) requires gets members until it has enough: the first member in template order
+  with room is repeated up to its maximum, then the next; a required collapsed level is made present with its own
+  minima, else with a member of its first attribute it requires (an optional descendant listed before that attribute,
+  such as a history's summary before its required events, is never entered for it), else, when it requires nothing,
+  its first feasible descendant. A required level is never left empty, since an empty level has no field
+  to be read from.
 * An element takes its first value choice that has an example; a merged coded text takes its first listed code, else
-  free text through `|other`. A child chosen only to meet a requirement that turns out to have no example is excluded
+  free text through `|other` that meets the text branch's own OPT constraint (see Text). A child chosen only to meet a
+  requirement that turns out to have no example is excluded
   and the occurrence is planned again with the next candidate; a child that occurs for its own minimum has no
   alternative, so its refusal is the example's.
 * Optional and prohibited branches are left out. Minima whose sum exceeds the attribute's cardinality, or a requirement
@@ -696,8 +704,8 @@ the source OPT and the RM metadata, not from the visible `min` alone (`ExampleOc
 * The context (`ctx/`) gives the root language (the template's default language, or the first the composition's
   `language` lists), the territory (`US`, or the first listed), a synthetic composer (`Example composer`) and, only
   when an event context, observation or action takes a time, the one frozen instant. Reading then supplies, as for any
-  read, the entries' language, `UTF-8` encoding and `PARTY_SELF` subject, the event context's start time and its
-  default setting, history origins and event times (origin plus the template's minimum offset), action times and an
+  read, the entries' language, `UTF-8` encoding and `PARTY_SELF` subject, the event context's start time (its setting
+  is chosen as below), history origins and event times (origin plus the template's minimum offset), action times and an
   activity's action archetype id. An event composition (`433`) gets its event context.
 
 ### Values
@@ -712,20 +720,44 @@ work and text before the value is built:
   openEHR group the template leaves unlisted (category, setting, ISM current state) takes the caller's rows of that
   group and language in ordinal code order. Code, display and terminology always come from one source; a code without a
   display is `unresolved-term`, and a coded text that lists nothing (an unlisted value set) is `missing-evidence`.
+* **Setting**: a listed setting is a coded value as above. An unlisted one is chosen the same way, from the caller's
+  `setting` rows in the composition's language, ordinally first code, and given to reading as `ctx/setting`, which
+  resolves it through the same rows. The built-in pair `238` / `other care` (Simplified Formats 6.16) is used only when
+  the caller has no `setting` row in that language, or as the display of a listed `238` that has no label or row.
 * **Ordinals**: the first row with a label, its code, label and ordinal together.
-* **Quantities**: the first unit row whose magnitude range holds a value on its precision's grid: the value nearest to
-  zero, written with the row's units, precision and units system. A quantity without unit rows is `missing-evidence`.
-* **Numbers** (`ExampleNumbers`): the representable value nearest to zero inside the range, computed in decimal; an
-  exclusive end that falls on the grid steps one grid unit inward (`(0.1..10]` at precision 2 is `0.11`). Counts are
-  whole numbers; a proportion's denominator is never zero.
+* **Quantities**: the template's assumed quantity when it is legal for a row (its units, a magnitude in the row's
+  range, and a precision the row admits on whose grid the magnitude lies); else the first unit row with a
+  representable value, its magnitude and precision solved together: every precision the row admits from 0 to 15
+  decimal places (exclusive ends kept), then `-1` (unlimited), is tried, and the value nearest to zero wins at the
+  fewest places that reach it (`[0.11..0.12]` with precision `0..2` is `0.11` at precision 2). It is written with the
+  row's units, that precision (only where the row constrains it) and units system. A quantity without unit rows is
+  `missing-evidence`; rows none of whose admitted precisions has a grid point whose double is in range are
+  `unsatisfiable-constraint`.
+* **Numbers** (`ExampleNumbers`): the representable value nearest to zero inside the range, computed in decimal on the
+  grid of the precision, or of 6 decimal places when there is none (so `[0.5..2]` is `0.5`, not `1`); grid points are
+  found by directed rounding at the grid's places, never by scaling a bound, so a large bound cannot overflow. An
+  exclusive end that falls on the grid steps one grid unit inward (`(0.1..10]` at precision 2 is `0.11`). Decimal only
+  finds candidates: membership is decided against a real end's own double, comparing the double the RM stores for a
+  candidate, so an end with no decimal form (finer than decimal's 28 places, such as `-1e-30`, or beyond its range,
+  such as `1e300`) still bounds a range, and `[-1e-30..1]` or `[-1e300..1e300]` is `0`. A grid point that rounds back
+  onto an excluded end (one step of `1e-15` above an exclusive `1e12`) is replaced by the first grid point at or past
+  the next double (`1000000000000.0001`). Beyond decimal's range every finite double is a whole number on every grid:
+  the nearest end itself, or the next double inward for an exclusive end, is taken only if both bounds admit it.
+  A range with no finite double inside at that grid has no value there. The written number reads back as the same
+  double. Counts are whole numbers; a proportion's denominator is never zero.
 * **Dates and times** (`ExampleTemporals`): `SdtFormatOptions.Clock` in UTC, written to the components the pattern
   allows (required and optional ones; forbidden ones and everything finer left out; no fractional seconds), with `Z`
   where a zone is mandatory or a date time has a time, and moved into the range when the clock lies outside it, an
-  exclusive end stepping one unit of the finest written component inward. Durations are zero of the finest allowed
+  exclusive end stepping one unit of the finest written component inward. A time and its bounds are compared as times
+  of day on one fixed date (bounds normalized to UTC; a bound whose normalization crosses midnight is not compared,
+  as the template validator does not compare it). A step out of the representable range (a time past its day, a date
+  before year 1 or after 9999) is `unsatisfiable-constraint`. Durations are zero of the finest allowed
   component, or the inclusive lower end of a range above zero.
 * **Text**: the first listed value, else the fixed synthetic text `Example text` (an identifier's `example-identifier`)
   only where the constraint's pattern, matched as the template validator matches it, admits it; otherwise
-  `unsatisfiable-constraint`. URIs, media types and formalisms are fixed synthetic values (`https://example.org/example`,
+  `unsatisfiable-constraint`. The `|other` text of a merged coded text, whose input carries no constraint, is decided
+  by the text branch's OPT constraint the same way: its legal default, else its first listed value the pattern admits,
+  else the synthetic text where neither a closed list nor the pattern forbids it. URIs, media types and formalisms are fixed synthetic values (`https://example.org/example`,
   `text/plain`), and a required party other than the composer is named `Example party`.
 * Types a read takes only as a fragment (`DV_STATE`, `DV_SCALE`, ...) are `unsupported-branch`.
 
@@ -734,8 +766,15 @@ work and text before the value is built:
 Each limit is the lesser of the example cap and the caller's `SdtFormatOptions`, for the whole call (planning,
 staging, context and materialization share one ledger). Repeats are charged before they are expanded, alternatives
 before they are scanned and values before they are built, so a minimum of a million repeats is refused at the node cap
-without allocating per repeat. The template parser reads at most 64 nested constraint objects, so the depth cap admits
-the deepest template it reads.
+without allocating per repeat. An occurrence's plan is charged by its number of children before its arrays are
+allocated, and finding a default in a code list charges each entry it compares. The encoded values are written (a
+string in 256-character segments) into a buffer whose hard allocation bound is the encoded cap plus 8 KiB: a request
+for room past it is refused `output-limit` before anything is allocated. Separately, the JSON writer's largest single
+request is 4,608 bytes (a 256-character segment, up to 6 escaped characters each for a `\uXXXX` escape, 3 bytes
+reserved for each), so every request is granted while the bytes written are at or below the cap. The cap itself is
+exact, checked after each segment, escaped text included, so one large value is refused before the buffer grows to its
+size. The template parser reads at most 64 nested constraint objects, so the depth cap admits the deepest template it
+reads.
 
 | Cap (`TemplateExampleGenerator`) | Value | Code |
 |---|---|---|
@@ -746,9 +785,13 @@ the deepest template it reads.
 | `MaxEncodedBytes` | 10 MiB of encoded field values (`MaxOutputBytes`); also the bound a host renders the example within | `output-limit` |
 
 `Examples/TemplateExampleLimitTests` pins each limit at its measured need and one below, the caps against higher caller
-limits, and the allocation of minima of one and two million repeats.
+limits, the allocation of minima of one and two million repeats, of 4,000 and 8,000 children under a small work cap,
+and of one 200,000- and 400,000-character value under a 4 KiB encoded cap (each also at its need and one below), and
+values of escaped characters (`é` and `<`, six bytes each, and a tab, two) at exactly their encoded need and one below.
 
-Refusals are at `/` with a fixed message and never quote the template (an aqlPath would quote its node ids):
+Refusals are at `/` with a fixed message and never quote the template (an aqlPath would quote its node ids). This
+holds for a refusal of the reading pipeline the planned fields go through too: its own path (an RM path, or a key built
+from the web template's ids, which come from the template's terms) is not reported.
 
 | Code | When |
 |---|---|
@@ -776,7 +819,15 @@ canonical composition from its FLAT and STRUCTURED writes and through canonical 
 | `removed_optional_elements/minimal_action_removed_language.opt` | `missing-required` | It declares no language and its terms carry none, so no composition name can be derived. |
 | `validation/cardinality_of_section.opt` | `unsatisfiable-constraint` | The content admits one member, but its sections require at least 1, 1, 3 and 3. |
 | `validation/clinical_content_validation.opt` | `unsupported-template` | A constraint outside any attribute, which the validator reports against every composition. |
-| `openfhir/KDS_Laborbericht.opt` | `missing-evidence` | A required coded text names a FHIR value set and lists no code. |
+| `openfhir/KDS_Laborbericht.opt` | `unsatisfiable-constraint` | The observation's mandatory history has one event, which requires a coded text naming a FHIR value set with no listed code; without that event the history has no member. (Its optional `other_context` is left out.) |
+
+The two remaining authored templates are invalid and have no web template, so their example is refused at that stage,
+before generation (`WebTemplateGenerationException`); both are pinned too:
+
+| Template | Web template code | Why |
+|---|---|---|
+| `TestData/unresolved_reference.opt` | `unresolved-reference` | An internal reference names a path no object of the template has. |
+| `TestData/cyclic_reference.opt` | `depth-limit` | An internal reference reaches its own ancestor, so its expansion never ends before the depth limit. |
 
 ## Divergences
 

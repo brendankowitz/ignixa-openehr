@@ -3,7 +3,6 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Buffers;
 using System.Collections.Immutable;
 using System.Text.Json;
 using Ignixa.OpenEhr.Rm;
@@ -11,6 +10,7 @@ using Ignixa.OpenEhr.Sdt.Formats.Binding;
 using Ignixa.OpenEhr.Sdt.Formats.Construction;
 using Ignixa.OpenEhr.Sdt.Formats.Context;
 using Ignixa.OpenEhr.Sdt.Formats.Fields;
+using Ignixa.OpenEhr.Sdt.Formats.Values;
 
 namespace Ignixa.OpenEhr.Sdt.Examples;
 
@@ -93,9 +93,11 @@ public static class TemplateExampleGenerator
         }
         catch (SdtRefusalException refusal)
         {
-            // The refusal is about the template, not a field anyone supplied: no field ordinal or key span is reported.
+            // The refusal is about the template, not a field anyone supplied: no field ordinal or key span is reported,
+            // and it is always at the root, since a reading path (an RM path, or a key built from the template's ids)
+            // can quote the template.
             SdtIssue issue = refusal.Issue;
-            return new SdtReadResult(new SdtIssue(issue.Path, issue.Code, issue.Message, issue.Severity, issue.Kind));
+            return new SdtReadResult(new SdtIssue(SdtIssueCodes.RootPath, issue.Code, issue.Message, issue.Severity, issue.Kind));
         }
     }
 
@@ -131,19 +133,29 @@ public static class TemplateExampleGenerator
 
     /// <summary>
     /// Writes every value into one JSON array, refusing <c>output-limit</c> as soon as the encoded bytes pass
-    /// <see cref="SdtFormatOptions.MaxOutputBytes"/> (each value is charged as text before it is written).
+    /// <see cref="SdtFormatOptions.MaxOutputBytes"/> (each value is charged as text before it is written). A string is
+    /// written in segments, each checked as it is written, into a buffer that never grows past the cap and 8 KiB, so
+    /// one large value is refused before the buffer grows to its size.
     /// </summary>
     private static JsonDocument Encode(IReadOnlyList<ExampleField> fields, SdtLedger ledger)
     {
-        var buffer = new ArrayBufferWriter<byte>();
         int limit = ledger.Options.MaxOutputBytes;
+        var buffer = new ExampleBuffer(limit);
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartArray();
             foreach (ExampleField field in fields)
             {
                 ledger.ChargeWork(1);
-                field.Value.WriteTo(writer, SdtIssueCodes.RootPath);
+                if (field.Value is { Kind: SdtValueTokenKind.String, Text: { } text })
+                {
+                    WriteSegmented(writer, text, limit);
+                }
+                else
+                {
+                    field.Value.WriteTo(writer, SdtIssueCodes.RootPath);
+                }
+
                 writer.Flush();
                 CheckOutput(writer.BytesCommitted, limit);
             }
@@ -154,6 +166,26 @@ public static class TemplateExampleGenerator
         }
 
         return JsonDocument.Parse(buffer.WrittenMemory);
+    }
+
+    /// <summary>Writes <paramref name="text"/> as one JSON string, <see cref="ExampleBuffer.Segment"/> characters at a time, never splitting a surrogate pair.</summary>
+    private static void WriteSegmented(Utf8JsonWriter writer, string text, int limit)
+    {
+        ReadOnlySpan<char> rest = text;
+        do
+        {
+            int length = Math.Min(rest.Length, ExampleBuffer.Segment);
+            if (length < rest.Length && char.IsHighSurrogate(rest[length - 1]))
+            {
+                length--;
+            }
+
+            writer.WriteStringValueSegment(rest[..length], isFinalSegment: length == rest.Length);
+            rest = rest[length..];
+            writer.Flush();
+            CheckOutput(writer.BytesCommitted, limit);
+        }
+        while (!rest.IsEmpty);
     }
 
     private static void CheckOutput(long written, int limit)

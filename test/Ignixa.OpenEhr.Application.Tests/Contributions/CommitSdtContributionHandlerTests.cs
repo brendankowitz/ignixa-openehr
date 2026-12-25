@@ -6,10 +6,12 @@ using System.Text;
 using System.Text.Json;
 using Ignixa.OpenEhr.Application.Compositions;
 using Ignixa.OpenEhr.Application.Contributions;
+using Ignixa.OpenEhr.Application.EhrDirectory;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.Sdt;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Application.Tests.Compositions;
+using Ignixa.OpenEhr.Application.Tests.EhrDirectory;
 using Ignixa.OpenEhr.Application.Tests.Templates;
 using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.DataLayer.TestSupport;
@@ -35,6 +37,9 @@ public sealed class CommitSdtContributionHandlerTests
     private const string Creation = "249";
     private const string Modification = "251";
     private const string Deletion = "523";
+
+    // The kind mismatch of a composition deletion (what an SDT deletion always is) whose preceding version is the directory's.
+    private const string DirectoryKindMismatch = "The version's content and its preceding version are of different kinds (composition, directory).";
 
     // The same template as other text: a new revision under which the test bodies decode to the same composition.
     private static readonly string Conforming = OptXml + "\n<!-- revised -->";
@@ -485,6 +490,72 @@ public sealed class CommitSdtContributionHandlerTests
             CancellationToken.None);
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([$"versions[0]: {SdtRefusals.UnknownTemplate}"]);
+    }
+
+    [Fact]
+    public async Task GivenAnEhrWithADirectory_WhenADatalessSdtVersionDeletesTheDirectory_ThenInvalidKindMismatchAndTheDirectoryIsKept()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        var directoryCapable = new RecordingFolderUnitOfWork(App.Store);
+        ObjectVersionId directory = await CreateDirectoryAsync(ehr, directoryCapable);
+        int commits = directoryCapable.Commits.Count;
+
+        OpenEhrResult<SdtContributionView> result = await Handler(directoryCapable).HandleAsync(
+            Command(ehr, SdtShape.Flat, new SdtContributionVersion(null, directory, ApplicationHarness.ChangeType(Deletion))), CancellationToken.None);
+
+        ShouldBeInvalid(result, $"versions[0]: {DirectoryKindMismatch}");
+        directoryCapable.Commits.Count.ShouldBe(commits);
+        await ShouldHaveKeptTheDirectoryAsync(ehr, directory);
+    }
+
+    [Fact]
+    public async Task GivenAValidFirstVersion_WhenTheLastDatalessSdtVersionDeletesTheDirectory_ThenInvalidLabelledWithItsIndexAndNothingIsWritten()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        var directoryCapable = new RecordingFolderUnitOfWork(App.Store);
+        ObjectVersionId directory = await CreateDirectoryAsync(ehr, directoryCapable);
+        int commits = directoryCapable.Commits.Count;
+        var contributionUid = Guid.NewGuid();
+
+        OpenEhrResult<SdtContributionView> result = await Handler(directoryCapable).HandleAsync(
+            new CommitSdtContributionCommand(
+                Tenant,
+                ehr.EhrId,
+                SdtTemplateId,
+                SdtShape.Flat,
+                [Create(FlatBody(FlatFields("One"))), new SdtContributionVersion(null, directory, ApplicationHarness.ChangeType(Deletion))],
+                AuditInput.Empty,
+                contributionUid),
+            CancellationToken.None);
+
+        ShouldBeInvalid(result, $"versions[1]: {DirectoryKindMismatch}");
+        directoryCapable.Commits.Count.ShouldBe(commits);
+        (await App.Store.ExistsAsync(Tenant, contributionUid, CancellationToken.None)).ShouldBeFalse();
+        await ShouldHaveKeptTheDirectoryAsync(ehr, directory);
+    }
+
+    // Creates the EHR's directory by a canonical contribution through a directory-capable unit of work, as a directory-capable storage would hold it.
+    private async Task<ObjectVersionId> CreateDirectoryAsync(EhrView ehr, RecordingFolderUnitOfWork directoryCapable)
+    {
+        App.Time.Advance(TimeSpan.FromMinutes(1));
+        var canonical = new CommitContributionHandler(
+            App.Store, App.Store, App.Store, directoryCapable, App.SystemIds, App.Options, App.Time, App.Templates, App.CodeMemberships, new DirectoryGuardrailOptions());
+        ContributionView contribution = (await canonical.HandleAsync(
+            new CommitContributionCommand(
+                Tenant, ehr.EhrId, [new ContributionVersionInput(OpenEhrTestRm.Folder(), null, ApplicationHarness.ChangeType(Creation))], AuditInput.Empty),
+            CancellationToken.None)).Value;
+        ContributionVersionRef version = contribution.Versions.ShouldHaveSingleItem();
+        version.Kind.ShouldBe(VersionedObjectKind.Folder);
+        return version.Uid;
+    }
+
+    private async Task ShouldHaveKeptTheDirectoryAsync(EhrView ehr, ObjectVersionId directory)
+    {
+        VersionRecord latest = (await App.Store.GetLatestVersionAsync(Tenant, ehr.EhrId, Guid.Parse(directory.ObjectIdPart), CancellationToken.None)).ShouldNotBeNull();
+        latest.Uid.Value.ShouldBe(directory.Value);
+        latest.Kind.ShouldBe(VersionedObjectKind.Folder);
+        latest.IsDeleted.ShouldBeFalse();
+        (await App.Store.GetDirectoryUidAsync(Tenant, ehr.EhrId, CancellationToken.None)).ShouldBe(Guid.Parse(directory.ObjectIdPart));
     }
 
     private static SdtContributionVersion Create(SdtBody body) => new(body, null, ApplicationHarness.ChangeType(Creation));

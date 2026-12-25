@@ -28,6 +28,7 @@ internal sealed class ExampleBuilder
     private readonly CancellationToken _cancellationToken;
     private readonly FlatSegment _root;
     private readonly List<ExampleField> _fields = [];
+    private readonly ExampleTerms _terms;
     private readonly ExampleValues _values;
     private readonly string _language;
     private readonly string _territory;
@@ -48,10 +49,11 @@ internal sealed class ExampleBuilder
         _cancellationToken = cancellationToken;
         _root = ExamplePath.SegmentOf(template.Tree.Id, null);
         _now = ledger.Options.Clock.GetUtcNow().UtcDateTime;
-        _language = ListedCode(Attribute(template.Tree, "language")) ?? template.DefaultLanguage;
-        _territory = ListedCode(Attribute(template.Tree, "territory")) ?? "US";
+        _language = ListedCode(ledger, Attribute(template.Tree, "language")) ?? template.DefaultLanguage;
+        _territory = ListedCode(ledger, Attribute(template.Tree, "territory")) ?? "US";
         _categoryNode = Attribute(template.Tree, "category");
-        _values = new ExampleValues(ledger, new ExampleTerms(ledger, _language, template.DefaultLanguage), _now);
+        _terms = new ExampleTerms(ledger, _language, template.DefaultLanguage);
+        _values = new ExampleValues(ledger, _terms, _now);
     }
 
     /// <summary>Plans every field of the example; refuses (<see cref="SdtRefusalException"/>) when a requirement has no example.</summary>
@@ -68,6 +70,13 @@ internal sealed class ExampleBuilder
 
         Occurrence(_template.Tree, null, _template.Source!.Definition);
 
+        // An unlisted setting is not a field of the composition (see ExampleRules.Disposition): it is chosen as category and
+        // states are, from the caller's rows, and given to reading as ctx/setting, which resolves it through the same rows.
+        if (_hasContext && !Listed(SettingNode()))
+        {
+            Context("setting", _terms.Unlisted(Formats.Context.SdtContextTerms.SettingGroup).Code);
+        }
+
         // Every time of the example is the one frozen instant: given only where some slot takes it, so it is never unused.
         if (_hasContext || _timeOwners.Count > 0)
         {
@@ -77,13 +86,17 @@ internal sealed class ExampleBuilder
         return _fields;
     }
 
+    private static bool Listed(WebTemplateNode? node) => node?.Inputs.Any(input => input.Suffix == "code" && input.List.Count > 0) == true;
+
+    private WebTemplateNode? SettingNode() => Attribute(_template.Tree, "context") is { } context ? Attribute(context, "setting") : null;
+
     private static WebTemplateNode? Attribute(WebTemplateNode node, string attribute) =>
         node.Children.FirstOrDefault(child => child.Route is [{ Attribute: var name }] && name == attribute);
 
     /// <summary>The default or first code a node's code list holds, or <see langword="null"/> when it lists none.</summary>
-    private static string? ListedCode(WebTemplateNode? node) =>
+    private static string? ListedCode(SdtLedger ledger, WebTemplateNode? node) =>
         node?.Inputs.FirstOrDefault(input => input.Suffix == "code" && input.List.Count > 0) is { } input
-            ? input.DefaultValue is { Kind: WebTemplateScalarKind.Text } preset && input.List.Any(item => item.Value == preset.TextValue) ? preset.TextValue : input.List[0].Value
+            ? input.DefaultValue is { Kind: WebTemplateScalarKind.Text } preset && ExampleTerms.Listed(ledger, input, preset.TextValue) is not null ? preset.TextValue : input.List[0].Value
             : null;
 
     private static bool IsRefusalOfExample(SdtRefusalException refusal) => refusal.Issue.Kind != SdtIssueKind.Limit;

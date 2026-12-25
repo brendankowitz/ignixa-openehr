@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Templates;
 using static Ignixa.OpenEhr.Sdt.Tests.Compositions.CompositionHarness;
 using static Ignixa.OpenEhr.Sdt.Tests.Examples.ExampleOpt;
 using static Ignixa.OpenEhr.Sdt.Tests.OptXml;
@@ -45,6 +46,38 @@ public class TemplateExampleValueTests
     }
 
     [Theory]
+    [InlineData("10:00:00", true, null, false, "10:00:00")]
+    [InlineData("10:00:00", false, null, false, "10:00:01")]
+    [InlineData(null, false, "01:00:00", true, "01:00:00")]
+    [InlineData(null, false, "01:00:00", false, "00:59:59")]
+    [InlineData("01:00:00", true, "05:00:00", true, "02:43:17")]
+    public void GivenATimeRange_WhenGenerated_ThenTheClocksTimeOfDayIsComparedWithTheBoundsOnOneBasis(string? lower, bool lowerIncluded, string? upper, bool upperIncluded, string expected)
+    {
+        string item = Item("at0001", Time(null, Range("range", lower, lowerIncluded, upper, upperIncluded)));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe($$"""{"_type":"DV_TIME","value":"{{expected}}"}""");
+        TemplateValid(result, item);
+    }
+
+    [Fact]
+    public void GivenATimeRangeBelowMidnightExclusive_WhenGenerated_ThenSteppingOutOfTheDayIsUnsatisfiableConstraint()
+    {
+        SdtReadResult result = Generate(Item("at0001", Time(null, Range("range", null, false, "00:00:00", false))));
+
+        result.Refusal().ShouldBe(new SdtIssue("/", "unsatisfiable-constraint", "The template constraint cannot be satisfied.", SdtIssueSeverity.Error));
+    }
+
+    [Fact]
+    public void GivenADateRangeBelowTheFirstRepresentableDay_WhenGenerated_ThenSteppingIsUnsatisfiableConstraintNotAnException()
+    {
+        SdtReadResult result = Generate(Item("at0001", Date(null, Range("range", null, false, "0001-01-01", false))));
+
+        result.Refusal().Code.ShouldBe("unsatisfiable-constraint");
+    }
+
+    [Theory]
     [InlineData("-5", true, "5", true, 0)]
     [InlineData("0", false, "10", false, 1)]
     [InlineData("3", true, null, true, 3)]
@@ -71,10 +104,12 @@ public class TemplateExampleValueTests
         string empty = Row("cm", Range("magnitude", "5.0", false, "5.0", false));
         string exclusive = Row("mm", Range("magnitude", "0.1", false, "10.0", true), Range("precision", "2", true, "2", true));
 
-        SdtReadResult result = Generate(Item("at0001", Quantity(empty, exclusive)));
+        string item = Item("at0001", Quantity(empty, exclusive));
+
+        SdtReadResult result = Generate(item);
 
         Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":0.11,"precision":2,"units":"mm"}""");
-        TemplateValid(result);
+        TemplateValid(result, item);
     }
 
     [Fact]
@@ -83,6 +118,236 @@ public class TemplateExampleValueTests
         SdtReadResult result = Generate(Item("at0001", Quantity(Row("kg", Range("magnitude", "-50.0", true, "-1.5", false), Range("precision", "1", true, "1", true)))));
 
         Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":-1.6,"precision":1,"units":"kg"}""");
+    }
+
+    [Fact]
+    public void GivenAPrecisionRangeWhoseLowestPrecisionHasNoGridPointInTheMagnitudeRange_WhenGenerated_ThenAFinerAllowedPrecisionIsTaken()
+    {
+        string item = Item("at0001", Quantity(Row("mm", Range("magnitude", "0.11", true, "0.12", true), Range("precision", "0", true, "2", true))));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":0.11,"precision":2,"units":"mm"}""");
+        TemplateValid(result, item);
+    }
+
+    [Fact]
+    public void GivenAPrecisionRangeWithAnExclusiveLowerEndAtZero_WhenGenerated_ThenThatPrecisionIsNotWritten()
+    {
+        string item = Item("at0001", Quantity(Row("mm", Range("magnitude", "0.0", true, "10.0", true), Range("precision", "0", false, "2", true))));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":0,"precision":1,"units":"mm"}""");
+        TemplateValid(result, item);
+    }
+
+    [Fact]
+    public void GivenAQuantityRowWithoutPrecision_WhenGenerated_ThenTheMagnitudeIsTheNearestToZeroNotTheFirstWholeNumber()
+    {
+        SdtReadResult result = Generate(Item("at0001", Quantity(Row("mm", Range("magnitude", "0.5", true, "2.0", true)))));
+
+        Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":0.5,"units":"mm"}""");
+    }
+
+    [Fact]
+    public void GivenALargeMagnitudeBoundAtTheFinestPrecision_WhenGenerated_ThenItIsTakenWithoutOverflow()
+    {
+        string item = Item("at0001", Quantity(Row("mm", Range("magnitude", "1.0E20", true, "1.0E21", true), Range("precision", "15", true, "15", true))));
+
+        SdtReadResult result = Generate(item);
+
+        DvQuantity quantity = QuantityOf(result);
+        (quantity.Magnitude, quantity.Precision, quantity.Units).ShouldBe((1e20, (int?)15, "mm"));
+        TemplateValid(result, item);
+    }
+
+    [Theory]
+    [InlineData("1.0E28", true, "2.0E28", 1e28)]
+    [InlineData("7.922816251426433E28", false, "7.922816251426434E28", 7.922816251426434e28)]
+    [InlineData("7.922816251426434E28", false, "8.0E28", 7.922816251426436e28)]
+    [InlineData("1.0E30", true, "2.0E30", 1e30)]
+    [InlineData("-2.0E30", true, "-1.0E30", -1e30)]
+    public void GivenAMagnitudeNearOrBeyondTheDecimalLimit_WhenGenerated_ThenTheNearestAdmittedDoubleIsTaken(
+        string lower, bool lowerIncluded, string upper, double expected)
+    {
+        string item = Item("at0001", Quantity(Row("mm", Range("magnitude", lower, lowerIncluded, upper, true), Range("precision", "0", true, "15", true))));
+
+        SdtReadResult result = Generate(item);
+
+        DvQuantity quantity = QuantityOf(result);
+        (quantity.Magnitude, quantity.Precision).ShouldBe((expected, (int?)0));
+        TemplateValid(result, item);
+    }
+
+    [Fact]
+    public void GivenAdjacentExcludedDoublesBeyondDecimal_WhenGenerated_ThenTheNextQuantityRowIsTaken()
+    {
+        string empty = Row("kg", Range("magnitude", "1.0E30", false, "1.0000000000000002E30", false));
+        string item = Item("at0001", Quantity(empty, Row("g", Range("magnitude", "1.0E30", false, "2.0E30", true))));
+
+        SdtReadResult result = Generate(item);
+
+        DvQuantity quantity = QuantityOf(result);
+        (quantity.Magnitude, quantity.Units).ShouldBe((1.0000000000000002e30, "g"));
+        TemplateValid(result, item);
+    }
+
+    [Fact]
+    public void GivenALargeExclusiveLowerEndAtTheFinestPrecision_WhenGenerated_ThenTheMagnitudeIsTheNextDoubleNotTheEndItRoundsBackOnto()
+    {
+        // One grid step of 1e-15 above 1e12 is not a double of its own: it would be stored as the excluded end itself.
+        string item = Item("at0001", Quantity(Row("mm", Range("magnitude", "1.0E12", false, null, false), Range("precision", "15", true, "15", true))));
+
+        SdtReadResult result = Generate(item);
+
+        DvQuantity quantity = QuantityOf(result);
+        (quantity.Magnitude, quantity.Precision, quantity.Units).ShouldBe((Math.BitIncrement(1e12), (int?)15, "mm"));
+        Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":1000000000000.0001,"precision":15,"units":"mm"}""");
+        double.Parse("1000000000000.0001", System.Globalization.CultureInfo.InvariantCulture).ShouldBe(quantity.Magnitude);
+        TemplateValid(result, item);
+    }
+
+    [Fact]
+    public void GivenARowWithNoDoubleBetweenItsExclusiveEnds_WhenGenerated_ThenTheNextRowIsTakenAtItsNextDouble()
+    {
+        // 1000000000000.0001 reads as the double after 1e12: the first row holds decimals but no double.
+        string empty = Row("kg", Range("magnitude", "1.0E12", false, "1000000000000.0001", false));
+        string wider = Row("g", Range("magnitude", "1.0E12", false, null, false));
+        string item = Item("at0001", Quantity(empty, wider));
+
+        SdtReadResult result = Generate(item);
+
+        DvQuantity quantity = QuantityOf(result);
+        (quantity.Magnitude, quantity.Precision, quantity.Units).ShouldBe((Math.BitIncrement(1e12), (int?)null, "g"));
+        TemplateValid(result, item);
+    }
+
+    [Fact]
+    public void GivenOnlyARowWithNoDoubleBetweenItsExclusiveEnds_WhenGenerated_ThenUnsatisfiableConstraint()
+    {
+        SdtReadResult result = Generate(Item("at0001", Quantity(Row("kg", Range("magnitude", "1.0E12", false, "1000000000000.0001", false)))));
+
+        result.Refusal().ShouldBe(new SdtIssue("/", "unsatisfiable-constraint", "The template constraint cannot be satisfied.", SdtIssueSeverity.Error));
+    }
+
+    [Fact]
+    public void GivenAnInclusiveLowerEndWithMoreDigitsThanFifteen_WhenGenerated_ThenTheMagnitudeIsNotBelowTheStoredEnd()
+    {
+        // 0.30000000000000004 is the double above 0.3; a bound rounded to fifteen digits would admit 0.3, below it.
+        string item = Item("at0001", Quantity(Row("mm", Range("magnitude", "0.30000000000000004", true, "1.0", true), Range("precision", "1", true, "1", true))));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":0.4,"precision":1,"units":"mm"}""");
+        TemplateValid(result, item);
+    }
+
+    [Theory]
+    [InlineData("-1.0E-30", "1.0")]
+    [InlineData("-1.0E300", "1.0E300")]
+    public void GivenAMagnitudeRangeAdmittingZeroWithAnEndThatHasNoDecimalForm_WhenGenerated_ThenTheMagnitudeIsZero(string lower, string upper)
+    {
+        // -1e-30 is finer than decimal's 28 places and 1e300 beyond its range: neither end is a decimal, yet zero is inside.
+        string item = Item("at0001", Quantity(Row("mm", Range("magnitude", lower, true, upper, true))));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":0,"units":"mm"}""");
+        TemplateValid(result, item);
+    }
+
+    [Theory]
+    [InlineData("-1.0E-30", "1.0")]
+    [InlineData("-1.0E300", "1.0E300")]
+    public void GivenARatioNumeratorRangeAdmittingZeroWithAnEndThatHasNoDecimalForm_WhenGenerated_ThenTheNumeratorIsZero(string lower, string upper)
+    {
+        string item = Item("at0001", Proportion("numerator", Range("range", lower, true, upper, true), 0));
+
+        SdtReadResult result = Generate(item);
+
+        DvProportion proportion = ProportionOf(result);
+        (proportion.Numerator, proportion.Type).ShouldBe((0d, 0));
+        TemplateValid(result, item);
+    }
+
+    [Theory]
+    [InlineData(0, "-2", true, -2d)]
+    [InlineData(3, "-2", true, -2d)]
+    [InlineData(0, "0", true, -0.000001)]
+    [InlineData(3, "0", true, -1d)]
+    [InlineData(0, "-2", false, -2.000001)]
+    [InlineData(3, "-2", false, -3d)]
+    [InlineData(0, "0.0000001", true, -0.000001)]
+    [InlineData(3, "0.5", true, -1d)]
+    public void GivenNoPositiveDenominatorOnTheGrid_WhenGenerated_ThenTheNearestAdmittedNegativeIsTaken(
+        int type, string upper, bool included, double expected)
+    {
+        string item = Item("at0001", Proportion("denominator", Range("range", "-10", included, upper, included), type));
+
+        SdtReadResult result = Generate(item);
+
+        DvProportion proportion = ProportionOf(result);
+        proportion.Type.ShouldBe(type);
+        proportion.Denominator.ShouldNotBe(0d);
+        proportion.Denominator.ShouldBe(expected);
+        TemplateValid(result, item);
+    }
+
+    [Fact]
+    public void GivenAnExclusiveLowerEndFinerThanADecimal_WhenGenerated_ThenTheMagnitudeIsTheFirstGridPointAboveIt()
+    {
+        // 1e-30 has no decimal form: the search starts from the nearest decimal (0) and keeps only a double above the end.
+        string item = Item("at0001", Quantity(Row("mm", Range("magnitude", "1.0E-30", false, "1.0", true), Range("precision", "2", true, "2", true))));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":0.01,"precision":2,"units":"mm"}""");
+        TemplateValid(result, item);
+    }
+
+    [Fact]
+    public void GivenAnAssumedQuantityOffTheRowsPrecisionGrid_WhenGenerated_ThenTheRowsOwnValueIsTakenInstead()
+    {
+        string row = Row("kg", Range("magnitude", "0.0", true, "10.0", true), Range("precision", "0", true, "0", true));
+
+        SdtReadResult result = Generate(Item("at0001", QuantityWithDefault("<magnitude>1.25</magnitude><units>kg</units>", row)));
+
+        Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":0,"precision":0,"units":"kg"}""");
+    }
+
+    [Fact]
+    public void GivenAnAssumedQuantityWhosePrecisionTheRowForbids_WhenGenerated_ThenTheRowsOwnValueIsTakenInstead()
+    {
+        string row = Row("kg", Range("magnitude", "0.0", true, "10.0", true), Range("precision", "0", true, "1", true));
+
+        SdtReadResult result = Generate(Item("at0001", QuantityWithDefault("<magnitude>2.0</magnitude><units>kg</units><precision>3</precision>", row)));
+
+        Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":0,"precision":0,"units":"kg"}""");
+    }
+
+    [Fact]
+    public void GivenAnAssumedQuantityOfALaterRow_WhenGenerated_ThenTheLegalDefaultIsPreferredToTheFirstRowsValue()
+    {
+        string first = Row("cm", Range("magnitude", "0.0", true, "10.0", true));
+        string second = Row("kg", Range("magnitude", "0.0", true, "10.0", true));
+
+        SdtReadResult result = Generate(Item("at0001", QuantityWithDefault("<magnitude>4.0</magnitude><units>kg</units>", first, second)));
+
+        Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":4,"units":"kg"}""");
+    }
+
+    [Fact]
+    public void GivenALegalAssumedQuantity_WhenGenerated_ThenItIsTakenWithItsOwnPrecision()
+    {
+        string row = Row("kg", Range("magnitude", "0.0", true, "10.0", true), Range("precision", "0", true, "2", true));
+
+        string item = Item("at0001", QuantityWithDefault("<magnitude>2.5</magnitude><units>kg</units><precision>2</precision>", row));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe("""{"_type":"DV_QUANTITY","magnitude":2.5,"precision":2,"units":"kg"}""");
+        TemplateValid(result, item);
     }
 
     [Fact]
@@ -104,11 +369,77 @@ public class TemplateExampleValueTests
     }
 
     [Fact]
+    public void GivenALocalCodedDefaultOnALaterCode_WhenGenerated_ThenThatCodeIsTakenWithItsOwnLabelAndTerminology()
+    {
+        string terms = Terms + Term("at0010", "Low") + Term("at0011", "High");
+        string item = Item("at0001", CodedTextWithDefault("at0011", "at0010", "at0011"));
+
+        SdtReadResult result = Generate(item, terms);
+
+        Value(result).ShouldBe("""{"_type":"DV_CODED_TEXT","defining_code":{"_type":"CODE_PHRASE","code_string":"at0011","terminology_id":{"_type":"TERMINOLOGY_ID","value":"local"}},"value":"High"}""");
+    }
+
+    [Fact]
+    public void GivenOrdinalRowsOutOfOrdinalOrder_WhenGenerated_ThenTheFirstRowInTemplateOrderIsTakenAsOneTuple()
+    {
+        string terms = Terms + Term("at0010", "One") + Term("at0011", "Two");
+        string item = Item("at0001", Ordinal([(2, "at0011"), (1, "at0010")]));
+
+        DvOrdinal ordinal = OrdinalOf(Generate(item, terms));
+
+        (ordinal.Value, ordinal.Symbol!.Value, ordinal.Symbol.DefiningCode!.CodeString, ordinal.Symbol.DefiningCode.TerminologyId!.Value).ShouldBe((2, "Two", "at0011", "local"));
+    }
+
+    [Fact]
+    public void GivenAnOrdinalDefaultOnALaterRow_WhenGenerated_ThenThatRowsCompleteTupleIsTaken()
+    {
+        string terms = Terms + Term("at0010", "One") + Term("at0011", "Two") + Term("at0012", "Three");
+        string item = Item("at0001", Ordinal([(1, "at0010"), (2, "at0011"), (3, "at0012")], assumed: (3, "at0012")));
+
+        DvOrdinal ordinal = OrdinalOf(Generate(item, terms));
+
+        (ordinal.Value, ordinal.Symbol!.Value, ordinal.Symbol.DefiningCode!.CodeString, ordinal.Symbol.DefiningCode.TerminologyId!.Value).ShouldBe((3, "Three", "at0012", "local"));
+    }
+
+    [Fact]
+    public void GivenACountDefaultAwayFromZero_WhenGenerated_ThenTheDefaultIsTakenRatherThanTheNearestToZero()
+    {
+        SdtReadResult result = Generate(Item("at0001", ExampleOpt.Value("DV_COUNT", "magnitude", "INTEGER", $"""<item xsi:type="C_INTEGER">{Range("range", "-5", true, "5", true)}<assumed_value>3</assumed_value></item>""")));
+
+        Value(result).ShouldBe("""{"_type":"DV_COUNT","magnitude":3}""");
+    }
+
+    [Fact]
     public void GivenAnExternalCodeListWithoutLabels_WhenGenerated_ThenUnresolvedTermRatherThanAGuessedDisplay()
     {
         SdtReadResult result = Generate(Item("at0001", CodedText("SNOMED-CT", "271649006")));
 
         result.Refusal().ShouldBe(new SdtIssue("/", "unresolved-term", "Term cannot be resolved.", SdtIssueSeverity.Error));
+    }
+
+    [Theory]
+    [InlineData("<list>Alpha</list><list>Beta</list>", "Alpha")]
+    [InlineData("<list>Alpha</list><list>Beta</list><assumed_value>Beta</assumed_value>", "Beta")]
+    [InlineData("<pattern>Ex.*</pattern>", "Example text")]
+    [InlineData("<pattern>[A-Z][a-z]+</pattern><list>example</list><list>Gamma</list>", "Gamma")]
+    public void GivenAMergedCodedTextWhoseCodeHasNoDisplay_WhenGenerated_ThenItsFreeTextMeetsTheTextBranchConstraint(string text, string expected)
+    {
+        string item = Item("at0001", CodedText("SNOMED-CT", "271649006") + ExampleOpt.Value("DV_TEXT", "value", "STRING", $"""<item xsi:type="C_STRING">{text}</item>"""));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe($$"""{"_type":"DV_TEXT","value":"{{expected}}"}""");
+        TemplateValid(result, item);
+    }
+
+    [Theory]
+    [InlineData("<pattern>[0-9]+</pattern>")]
+    [InlineData("<pattern>[0-9]+</pattern><list>Alpha</list>")]
+    public void GivenAMergedCodedTextWhoseTextBranchAdmitsNoKnownText_WhenGenerated_ThenUnsatisfiableConstraint(string text)
+    {
+        SdtReadResult result = Generate(Item("at0001", CodedText("SNOMED-CT", "271649006") + ExampleOpt.Value("DV_TEXT", "value", "STRING", $"""<item xsi:type="C_STRING">{text}</item>""")));
+
+        result.Refusal().ShouldBe(new SdtIssue("/", "unsatisfiable-constraint", "The template constraint cannot be satisfied.", SdtIssueSeverity.Error));
     }
 
     [Fact]
@@ -131,6 +462,15 @@ public class TemplateExampleValueTests
     public void GivenATextPatternTheSyntheticTextDoesNotMatch_WhenGenerated_ThenUnsatisfiableConstraint(string pattern) =>
         Generate(Item("at0001", PatternText(pattern))).Refusal().Code.ShouldBe("unsatisfiable-constraint");
 
+    /// <summary>A proportion with one constrained real term and a fixed type.</summary>
+    private static string Proportion(string term, string range, int type) =>
+        Complex(
+            "DV_PROPORTION",
+            string.Empty,
+            Single(term, Primitive("REAL", $"""<item xsi:type="C_REAL">{range}</item>"""), 1, 1)
+            + Single("type", Primitive("INTEGER", $"""<item xsi:type="C_INTEGER"><list>{type}</list></item>"""), 1, 1),
+            lower: 1);
+
     private static SdtReadResult Generate(string item, string? terms = null) =>
         ExampleHarness.Generate(ExampleOpt.Template(Entry(item, terms ?? Terms)));
 
@@ -138,9 +478,22 @@ public class TemplateExampleValueTests
     private static string Value(SdtReadResult result) =>
         Canonical(((Element)((ItemTree)((AdminEntry)result.Example().Content![0]).Data!).Items![0]).Value!);
 
-    private static void TemplateValid(SdtReadResult result)
+    /// <summary>The first item's value, an ordinal.</summary>
+    private static DvOrdinal OrdinalOf(SdtReadResult result) =>
+        (DvOrdinal)((Element)((ItemTree)((AdminEntry)result.Example().Content![0]).Data!).Items![0]).Value!;
+
+    /// <summary>The first item's value, a quantity.</summary>
+    private static DvQuantity QuantityOf(SdtReadResult result) =>
+        (DvQuantity)((Element)((ItemTree)((AdminEntry)result.Example().Content![0]).Data!).Items![0]).Value!;
+
+    private static DvProportion ProportionOf(SdtReadResult result) =>
+        (DvProportion)((Element)((ItemTree)((AdminEntry)result.Example().Content![0]).Data!).Items![0]).Value!;
+
+    /// <summary>The example has no RM finding and no template finding against the source OPT of <paramref name="item"/>'s template.</summary>
+    private static void TemplateValid(SdtReadResult result, string item)
     {
-        result.Example();
-        RmValidator.Validate(result.Composition!).ShouldBeEmpty();
+        Rm.Composition example = result.Example();
+        RmValidator.Validate(example).ShouldBeEmpty();
+        TemplateValidator.Validate(example, ExampleOpt.Template(Entry(item, Terms)).Source!).Select(issue => $"{issue.Path}: {issue.Code}").ShouldBeEmpty();
     }
 }

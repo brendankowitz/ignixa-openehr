@@ -223,6 +223,110 @@ public sealed class AqlSqlCompilerFunctionTests
         Should.Throw<AqlNotSupportedException>(() => Compile($"SELECT {Eight(8)}" + FromC, options: options))
             .Message.ShouldContain("repeated function terms");
     }
+
+    // The six tests below pin the remaining argument reads. A text-returning call cannot sit in a number slot (nor a
+    // number or boolean in a text slot), so a number-slot chain alternates the call with LENGTH, which reads its
+    // argument once and so leaves the multiplier under test as the only one that grows. Each admitted side stays within
+    // the nesting, term and depth limits, so the refused side reaches only the repetition budget.
+    [Fact]
+    public void GivenSubstringLengthChained_WhenCompiling_ThenTheRepetitionBudgetAdmitsThreeLevelsAndRefusesFour()
+    {
+        // Each SUBSTRING reads its length six times, so level k spends 4 x (6^k - 1) and its LENGTH 2 x (6^(k+1) - 1):
+        // 670 repeated terms for three levels, 4,120 for four.
+        const string Call = "SUBSTRING('abc', 1, LENGTH({0}))";
+
+        Compile($"SELECT {Chain(Call, "'abc'", 3)}" + FromC).Sql.ShouldNotBeNullOrEmpty();
+        Should.Throw<AqlNotSupportedException>(() => Compile($"SELECT {Chain(Call, "'abc'", 4)}" + FromC))
+            .Message.ShouldContain("repeated function terms");
+    }
+
+    [Fact]
+    public void GivenSubstringStartChained_WhenCompiling_ThenTheRepetitionBudgetRefusesAWiderCallAtTheSameDepth()
+    {
+        // A two-argument SUBSTRING reads its start five times, so a chain of eight calls reaches 625 copies at the
+        // bottom: 2,008 repeated terms with a LENGTH there, 2,632 with a three-term POSITION.
+        const string Call = "SUBSTRING('abc', LENGTH({0}))";
+
+        Compile($"SELECT {Chain(Call, "SUBSTRING('abc', LENGTH('abc'))", 3)}" + FromC).Sql.ShouldNotBeNullOrEmpty();
+        Should.Throw<AqlNotSupportedException>(
+            () => Compile($"SELECT {Chain(Call, "SUBSTRING('abc', POSITION('a', 'b'))", 3)}" + FromC))
+            .Message.ShouldContain("repeated function terms");
+    }
+
+    [Fact]
+    public void GivenRoundNumberChained_WhenCompiling_ThenTheRepetitionBudgetAdmitsSixCallsAndRefusesSeven() =>
+        ShouldAdmitUpToAndRefusePast("ROUND({0}, 1)", "5", admittedCalls: 6);
+
+    [Fact]
+    public void GivenConcatWsValuesChained_WhenCompiling_ThenTheRepetitionBudgetAdmitsSevenCallsAndRefusesEight()
+    {
+        // A CONCAT_WS reads each value twice. Nine terms per call spend 1,080 repeated terms for seven calls and 2,223
+        // for eight; the term limit is raised to 72 so the repetition budget is the only one in play.
+        const string Call = "CONCAT_WS('-', {0}, 'x', 'x', 'x', 'x', 'x', 'x')";
+        var options = new SqlServerAqlOptions { MaxPredicateTerms = 72 };
+
+        Compile($"SELECT {Chain(Call, "'x'", 7)}" + FromC, options: options).Sql.ShouldNotBeNullOrEmpty();
+        Should.Throw<AqlNotSupportedException>(() => Compile($"SELECT {Chain(Call, "'x'", 8)}" + FromC, options: options))
+            .Message.ShouldContain("repeated function terms");
+    }
+
+    [Fact]
+    public void GivenConcatChainedInAContainsText_WhenCompiling_ThenTheRepetitionBudgetAdmitsSixCallsAndRefusesSeven()
+    {
+        // CONTAINS returns a boolean, so it is the outermost call and reads its text twice: nine-term CONCATs spend
+        // 1,080 repeated terms for six and 2,223 for seven. The term limit is raised to 72 for the sixty-six terms.
+        const string Concat = "CONCAT({0}, 'x', 'x', 'x', 'x', 'x', 'x', 'x')";
+        var options = new SqlServerAqlOptions { MaxPredicateTerms = 72 };
+
+        Compile($"SELECT CONTAINS({Chain(Concat, "'x'", 6)}, 'x')" + FromC, options: options).Sql.ShouldNotBeNullOrEmpty();
+        Should.Throw<AqlNotSupportedException>(
+            () => Compile($"SELECT CONTAINS({Chain(Concat, "'x'", 7)}, 'x')" + FromC, options: options))
+            .Message.ShouldContain("repeated function terms");
+    }
+
+    [Fact]
+    public void GivenConcatChainedInAPositionText_WhenCompiling_ThenTheRepetitionBudgetAdmitsSixCallsAndRefusesSeven()
+    {
+        // POSITION returns a number, so it is the outermost call and reads its text four times: eight-term CONCATs spend
+        // 1,968 repeated terms for six and 4,008 for seven.
+        const string Concat = "CONCAT({0}, 'x', 'x', 'x', 'x', 'x', 'x')";
+
+        Compile($"SELECT POSITION('a', {Chain(Concat, "'x'", 6)})" + FromC).Sql.ShouldNotBeNullOrEmpty();
+        Should.Throw<AqlNotSupportedException>(() => Compile($"SELECT POSITION('a', {Chain(Concat, "'x'", 7)})" + FromC))
+            .Message.ShouldContain("repeated function terms");
+    }
+
+    private static string ConcatOfLiterals(int arguments) =>
+        "CONCAT(" + string.Join(", ", Enumerable.Repeat("'x'", arguments)) + ")";
+
+    // The two pins below straddle the budget with one shape that fits and the nearest wider one, so a lower read count
+    // admits the refused side. The chains above stop at the first refused level, where a lower count still refuses it.
+    [Fact]
+    public void GivenSubstringLengthChainedOverAConcat_WhenCompiling_ThenTheRepetitionBudgetAdmitsFiveArgumentsAndRefusesSix()
+    {
+        // Three levels of SUBSTRING('abc', 1, LENGTH(x)) copy the leaf 216 times: 1,960 repeated terms for a CONCAT of
+        // five arguments, 2,175 for six. With five reads of the length rather than six, six arguments would cost 1,284.
+        const string Call = "SUBSTRING('abc', 1, LENGTH({0}))";
+
+        Compile($"SELECT {Chain(Call, ConcatOfLiterals(5), 3)}" + FromC).Sql.ShouldNotBeNullOrEmpty();
+        Should.Throw<AqlNotSupportedException>(() => Compile($"SELECT {Chain(Call, ConcatOfLiterals(6), 3)}" + FromC))
+            .Message.ShouldContain("repeated function terms");
+    }
+
+    [Fact]
+    public void GivenPositionTextChainedThroughSubstring_WhenCompiling_ThenTheRepetitionBudgetAdmitsExactlyTheLastFittingShape()
+    {
+        // POSITION returns a number, so the inner POSITION feeds the outer one through a SUBSTRING start, which reads
+        // it five times; the outer POSITION reads that text four times. MOD, CEIL and ABS read their argument three,
+        // three and once. The two shapes differ by one term (MOD's second argument): the CEIL variant spends exactly
+        // 2,048 repeated terms, the MOD variant 2,050. With three reads of a POSITION's text it would cost 1,564.
+        const string Inner = "POSITION('a', SUBSTRING('abc', POSITION('a', 'abc')))";
+
+        Compile($"SELECT CEIL(ABS(CEIL(MOD({Inner}, 1))))" + FromC).Sql.ShouldNotBeNullOrEmpty();
+        Should.Throw<AqlNotSupportedException>(() => Compile($"SELECT CEIL(ABS(MOD(MOD({Inner}, 1), 1)))" + FromC))
+            .Message.ShouldContain("repeated function terms");
+    }
+
     [Theory]
     [InlineData("true", true)]
     [InlineData("false", false)]

@@ -8,6 +8,7 @@ using Ignixa.OpenEhr.Application.Compositions;
 using Ignixa.OpenEhr.Application.Sdt;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Application.Tests.Compositions;
+using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Rm;
@@ -55,6 +56,26 @@ public sealed class GetTemplateExampleHandlerTests
         var entry = (AdminEntry)composition.Content!.ShouldHaveSingleItem();
         ((ItemTree)entry.Data!).Items!.Cast<Element>().Select(element => OpenEhrJson.Serialize(element.Value!)).ShouldBe(
             ["""{"_type":"DV_TEXT","value":"Example text"}""", """{"_type":"DV_COUNT","magnitude":2}"""]);
+    }
+
+    [Fact]
+    public async Task GivenATemplateWhoseWebTemplateWarns_WhenItsExampleIsRequested_ThenOnlyTheExamplesOwnWarningsAreCounted()
+    {
+        // The entry's root bound twice in one terminology: its web template warns, its example does not.
+        string count = "<term_definitions code=\"at0003\"><items id=\"text\">Count</items></term_definitions>";
+        string warned = OptText.ReplaceFirst(
+            ExampleOpt.Template(TemplateId),
+            count,
+            count + "<term_bindings terminology=\"SNOMED-CT\">"
+            + "<items code=\"at0000\"><value><terminology_id><value>SNOMED-CT</value></terminology_id><code_string>1</code_string></value></items>"
+            + "<items code=\"at0000\"><value><terminology_id><value>SNOMED-CT</value></terminology_id><code_string>2</code_string></value></items>"
+            + "</term_bindings>");
+        WebTemplateGenerator.Generate(TemplateCatalog.Parse(warned)).Issues.Select(issue => issue.Code).ShouldBe(["duplicate-term-binding"]);
+        await UploadAsync(warned);
+
+        TemplateExampleDocument example = (await QueryAsync(new CompositionOutput.Flat())).Value;
+
+        example.Warnings.ShouldBeEmpty();
     }
 
     [Theory]
@@ -206,6 +227,53 @@ public sealed class GetTemplateExampleHandlerTests
     }
 
     [Fact]
+    public async Task GivenACommandBudgetEachCheckFitsButNotBoth_WhenRequested_ThenInvalidSinceBothChecksShareIt()
+    {
+        string optXml = ExampleOpt.Template(TemplateId);
+        await UploadAsync(optXml);
+        OperationalTemplate source = TemplateCatalog.Parse(optXml);
+        var example = (Composition)TemplateExampleGenerator.Generate(
+            WebTemplateGenerator.Generate(source), _fixture.SdtOptions.Create(_fixture.App.Time.GetUtcNow()), CancellationToken.None).Composition!;
+        VersionPlan plan = VersionPlan.NewComposition(example, AuditInput.Empty).Value;
+        var stamped = (Composition)plan.Data!;
+        stamped.Uid = plan.VersionUid(_fixture.App.SystemIds.GetSystemId(Tenant));
+        int unstampedNeed = WorkNeed(example, source);
+        int stampedNeed = WorkNeed(stamped, source);
+        int shared = unstampedNeed + stampedNeed;
+        shared.ShouldBeGreaterThan(Math.Max(unstampedNeed, stampedNeed));
+
+        _fixture.App.Options.TemplateValidationMaxWorkUnitsPerCommand = shared;
+        OpenEhrResult<TemplateExampleDocument> fits = await QueryAsync(new CompositionOutput.CanonicalJson());
+        _fixture.App.Options.TemplateValidationMaxWorkUnitsPerCommand = shared - 1;
+        OpenEhrResult<TemplateExampleDocument> over = await QueryAsync(new CompositionOutput.CanonicalJson());
+
+        fits.IsSuccess.ShouldBeTrue();
+        over.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe([NotValid]);
+    }
+
+    [Fact]
+    public void GivenTheUnstampedExampleAndItsStampedCopy_WhenValidatedAgainstUidConstraints_ThenEachCheckCatchesWhatTheOtherCannot()
+    {
+        // The two checks differ only in the uid: the unstamped check judges the example as answered (none), the gate the
+        // disposable plan's copy with the uid a commit assigns. A prohibited uid only the gate catches; a required one only
+        // the unstamped check would (the generator refuses such a template first, see the uid tests above).
+        OperationalTemplate plain = TemplateCatalog.Parse(ExampleOpt.Template(TemplateId));
+        var unstamped = (Composition)TemplateExampleGenerator.Generate(
+            WebTemplateGenerator.Generate(plain), _fixture.SdtOptions.Create(_fixture.App.Time.GetUtcNow()), CancellationToken.None).Composition!;
+        VersionPlan plan = VersionPlan.NewComposition(unstamped, AuditInput.Empty).Value;
+        var stamped = (Composition)plan.Data!;
+        stamped.Uid = plan.VersionUid(_fixture.App.SystemIds.GetSystemId(Tenant));
+        OperationalTemplate prohibited = TemplateCatalog.Parse(ExampleOpt.Template(TemplateId, ExampleOpt.ProhibitedUid()));
+        OperationalTemplate required = TemplateCatalog.Parse(ExampleOpt.Template(TemplateId, ExampleOpt.RequiredUid()));
+
+        unstamped.Uid.ShouldBeNull();
+        TemplateValidator.Validate(unstamped, prohibited).ShouldBeEmpty();
+        TemplateValidator.Validate(stamped, prohibited).ShouldNotBeEmpty();
+        TemplateValidator.Validate(unstamped, required).ShouldNotBeEmpty();
+        TemplateValidator.Validate(stamped, required).ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task GivenARepresentationTheFormatCannotWrite_WhenRequested_ThenNotAcceptable()
     {
         await UploadAsync(ExampleOpt.Template(TemplateId));
@@ -213,6 +281,21 @@ public sealed class GetTemplateExampleHandlerTests
         OpenEhrResult<TemplateExampleDocument> result = await Handler(flat: new RefusingWriteFlatFormat()).HandleAsync(ExampleQuery(new CompositionOutput.Flat()), CancellationToken.None);
 
         result.Problem.ShouldBe(new OpenEhrProblem.NotAcceptable("The example cannot be represented in the requested format."));
+    }
+
+    [Theory]
+    [InlineData("json")]
+    [InlineData("xml")]
+    public async Task GivenACanonicalExampleOfExactlyTheExampleCap_WhenRequested_ThenItIsAnsweredAndOneByteLessIsNotAcceptable(string form)
+    {
+        await UploadAsync(ExampleOpt.Template(TemplateId));
+        int size = (await QueryAsync(Output(form))).Value.Document.Content.Length;
+
+        OpenEhrResult<TemplateExampleDocument> exact = await (Handler(maxExampleBytes: size)).HandleAsync(ExampleQuery(Output(form)), CancellationToken.None);
+        OpenEhrResult<TemplateExampleDocument> over = await (Handler(maxExampleBytes: size - 1)).HandleAsync(ExampleQuery(Output(form)), CancellationToken.None);
+
+        exact.Value.Document.Content.Length.ShouldBe(size);
+        over.Problem.ShouldBe(new OpenEhrProblem.NotAcceptable("The example cannot be represented in the requested format."));
     }
 
     [Fact]
@@ -274,14 +357,38 @@ public sealed class GetTemplateExampleHandlerTests
 
     private Task UploadAsync(string optXml) => UploadAsync(_fixture, optXml);
 
+    /// <summary>The least command budget in which <paramref name="composition"/> validates against <paramref name="source"/> under the gate's policy.</summary>
+    private static int WorkNeed(Composition composition, OperationalTemplate source)
+    {
+        var validation = new TemplateValidationOptions { ValueSetMembershipPolicy = ValueSetMembershipPolicy.RequireProvider };
+        int low = 1;
+        int high = 1_000_000;
+        TemplateValidator.Validate(new TemplateValidationWorkBudget(high), composition, source, validation, CancellationToken.None).ShouldBeEmpty();
+        while (low < high)
+        {
+            int middle = low + ((high - low) / 2);
+            if (TemplateValidator.Validate(new TemplateValidationWorkBudget(middle), composition, source, validation, CancellationToken.None).Count == 0)
+            {
+                high = middle;
+            }
+            else
+            {
+                low = middle + 1;
+            }
+        }
+
+        return low;
+    }
+
     private static async Task UploadAsync(FormattedCompositionFixture fixture, string optXml) =>
         (await fixture.App.UploadTemplate.HandleAsync(new UploadTemplateCommand(Tenant, optXml), CancellationToken.None)).IsSuccess.ShouldBeTrue();
 
     private Task<OpenEhrResult<TemplateExampleDocument>> QueryAsync(CompositionOutput output) => Handler().HandleAsync(ExampleQuery(output), CancellationToken.None);
 
-    private GetTemplateExampleHandler Handler(IFlatFormat? flat = null, SdtFormatOptionsFactory? sdtOptions = null) => Handler(_fixture, flat, sdtOptions);
+    private GetTemplateExampleHandler Handler(IFlatFormat? flat = null, SdtFormatOptionsFactory? sdtOptions = null, int? maxExampleBytes = null) =>
+        Handler(_fixture, flat, sdtOptions, maxExampleBytes);
 
-    private static GetTemplateExampleHandler Handler(FormattedCompositionFixture fixture, IFlatFormat? flat = null, SdtFormatOptionsFactory? sdtOptions = null) =>
+    private static GetTemplateExampleHandler Handler(FormattedCompositionFixture fixture, IFlatFormat? flat = null, SdtFormatOptionsFactory? sdtOptions = null, int? maxExampleBytes = null) =>
         new(
             fixture.App.Templates,
             fixture.App.CodeMemberships,
@@ -290,5 +397,8 @@ public sealed class GetTemplateExampleHandlerTests
             fixture.App.Time,
             flat ?? new FlatFormat(),
             new StructuredFormat(),
-            sdtOptions ?? fixture.SdtOptions);
+            sdtOptions ?? fixture.SdtOptions)
+        {
+            MaxExampleBytes = maxExampleBytes ?? TemplateExampleGenerator.MaxEncodedBytes,
+        };
 }

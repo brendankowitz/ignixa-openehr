@@ -59,8 +59,15 @@ internal sealed class ExampleTerms(SdtLedger ledger, string language, string def
             throw ExampleIssueCodes.Refuse(ExampleIssueCodes.MissingEvidence);
         }
 
-        return FirstRow(group) ?? Stated(group) ?? throw ExampleIssueCodes.Refuse(SdtIssueCodes.UnresolvedTerm);
+        return Unlisted(group);
     }
+
+    /// <summary>
+    /// The coded value of an openEHR <paramref name="group"/> the template leaves unlisted: the caller's row of the group
+    /// in the composition's language with the ordinally first code, else (setting only) the stated pair <c>238</c> /
+    /// <c>other care</c>. Refuses <c>unresolved-term</c> when neither exists.
+    /// </summary>
+    public ExampleCoded Unlisted(string group) => FirstRow(group) ?? Stated(group) ?? throw ExampleIssueCodes.Refuse(SdtIssueCodes.UnresolvedTerm);
 
     /// <summary>The ordinal input (no suffix) of an ordinal node: its default when listed, else its first row with a display.</summary>
     public (WebTemplateInputValue Item, string Display) Ordinal(WebTemplateNode node)
@@ -79,12 +86,10 @@ internal sealed class ExampleTerms(SdtLedger ledger, string language, string def
         throw ExampleIssueCodes.Refuse(SdtIssueCodes.UnresolvedTerm);
     }
 
-    /// <summary>The listed default first (when it is listed), then every item in template order.</summary>
-    private static IEnumerable<WebTemplateInputValue> Candidates(WebTemplateInput input)
+    /// <summary>The listed default first (when it is listed), then every item in template order; each item compared with the default is charged first.</summary>
+    private IEnumerable<WebTemplateInputValue> Candidates(WebTemplateInput input)
     {
-        WebTemplateInputValue? preset = input.DefaultValue is { Kind: WebTemplateScalarKind.Text } value
-            ? input.List.FirstOrDefault(item => item.Value == value.TextValue)
-            : null;
+        WebTemplateInputValue? preset = input.DefaultValue is { Kind: WebTemplateScalarKind.Text } value ? Listed(ledger, input, value.TextValue) : null;
         if (preset is not null)
         {
             yield return preset;
@@ -97,6 +102,21 @@ internal sealed class ExampleTerms(SdtLedger ledger, string language, string def
                 yield return item;
             }
         }
+    }
+
+    /// <summary>The item of <paramref name="input"/>'s list whose value is <paramref name="value"/>, each comparison charged before it is made.</summary>
+    public static WebTemplateInputValue? Listed(SdtLedger ledger, WebTemplateInput input, string value)
+    {
+        foreach (WebTemplateInputValue item in input.List)
+        {
+            ledger.ChargeWork(1);
+            if (item.Value == value)
+            {
+                return item;
+            }
+        }
+
+        return null;
     }
 
     private string? Display(WebTemplateInputValue item, string terminology, string? group) =>

@@ -24,7 +24,8 @@ namespace Ignixa.OpenEhr.Application.Compositions;
 /// retry decodes the original body again under the template as it is now: a body that now fails is refused as any body
 /// is, and one that decodes to another composition (a different digest of its canonical JSON, taken before planning and
 /// before the server's uid) is <see cref="OpenEhrProblem.AlreadyExists"/> with <see cref="SdtRefusals.ChangedMeaning"/>,
-/// whether or not planning would accept it. Holds no state beyond
+/// whether or not planning would accept it. The answer's warnings are the committed attempt's: its read's and its web
+/// template's, counted once. Holds no state beyond
 /// its dependencies.
 /// </summary>
 internal sealed class FormattedCompositionCommit(

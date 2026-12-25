@@ -71,7 +71,9 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         node.ValueBranches.Count > 0 ? node.ValueBranches[0].Effective : node.Route.Count > 0 ? node.Route[^1].Effective : null;
 
     /// <summary>The primitive constraint of a data value's <c>value</c> attribute, or of a primitive node itself.</summary>
-    private static CPrimitive? Primitive(WebTemplateNode node) => Constraint(node) switch
+    private static CPrimitive? Primitive(WebTemplateNode node) => Primitive(Constraint(node));
+
+    private static CPrimitive? Primitive(CObject? constraint) => constraint switch
     {
         CPrimitiveObject primitive => primitive.Item,
         CObject complex => complex.Children.FirstOrDefault(attribute => attribute.RmAttributeName == "value")?.Children.OfType<CPrimitiveObject>().FirstOrDefault()?.Item,
@@ -141,7 +143,7 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         }
         catch (SdtRefusalException refusal) when (merged && refusal.Issue.Kind != SdtIssueKind.Limit)
         {
-            return [new ExampleLeaf(null, OtherSuffix, String(SyntheticText))];
+            return [new ExampleLeaf(null, OtherSuffix, String(OtherText(node)))];
         }
 
         return
@@ -152,12 +154,59 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         ];
     }
 
+    /// <summary>
+    /// The free text of a merged coded text (<c>|other</c>), which its <c>other</c> input does not constrain, so the text
+    /// branch's own constraint decides: its default when legal, else its first listed value the pattern admits, else the
+    /// synthetic text where neither a closed list nor the pattern forbids it; otherwise <c>unsatisfiable-constraint</c>.
+    /// </summary>
+    private string OtherText(WebTemplateNode node)
+    {
+        if (Primitive(node.ValueBranches.FirstOrDefault(branch => branch.RmType == "DV_TEXT")?.Effective) is not CString text)
+        {
+            return SyntheticText;
+        }
+
+        if (text.AssumedValue is { } preset && (Listed(text, preset) || text.List.Count == 0 || text.ListOpen is true) && Matches(text, preset))
+        {
+            return preset;
+        }
+
+        foreach (string listed in text.List)
+        {
+            ledger.ChargeWork(1);
+            if (Matches(text, listed))
+            {
+                return listed;
+            }
+        }
+
+        return (text.List.Count == 0 || text.ListOpen is true) && Matches(text, SyntheticText)
+            ? SyntheticText
+            : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+    }
+
+    private bool Listed(CString text, string value)
+    {
+        foreach (string listed in text.List)
+        {
+            ledger.ChargeWork(1);
+            if (listed == value)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool Matches(CString text, string value) => text.Pattern is not { } pattern || Admits(pattern, value);
+
     /// <summary>A code phrase from its listed codes; an unlisted code phrase has no evidence.</summary>
     private IReadOnlyList<ExampleLeaf> CodePhrase(WebTemplateNode node)
     {
         WebTemplateInput input = node.Inputs.FirstOrDefault(candidate => candidate.Suffix == "code" && candidate.List.Count > 0)
             ?? throw ExampleIssueCodes.Refuse(ExampleIssueCodes.MissingEvidence);
-        string code = input.DefaultValue is { Kind: WebTemplateScalarKind.Text } preset && input.List.Any(item => item.Value == preset.TextValue)
+        string code = input.DefaultValue is { Kind: WebTemplateScalarKind.Text } preset && ExampleTerms.Listed(ledger, input, preset.TextValue) is not null
             ? preset.TextValue
             : input.List[0].Value;
         string terminology = input.Terminology ?? SdtTerms.Local;
@@ -165,8 +214,10 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
     }
 
     /// <summary>
-    /// The template's assumed quantity when a row admits it, else the first unit row whose range holds a value on its
-    /// precision's grid: that value nearest to zero, with the row's units, precision and units system.
+    /// The template's assumed quantity when it is legal for a row (its units, a magnitude in the row's range, and a
+    /// precision the row admits on whose grid the magnitude lies), else the first unit row with a representable value:
+    /// the magnitude and precision solved together (<see cref="ExampleNumbers.Nearest(ExampleBounds, Interval{int}?)"/>),
+    /// with the row's units and units system. A precision is written only where the row constrains it or the default has one.
     /// </summary>
     private IReadOnlyList<ExampleLeaf> Quantity(WebTemplateNode node)
     {
@@ -175,54 +226,61 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
             throw ExampleIssueCodes.Refuse(Constraint(node) is CDvQuantity { Property: not null } ? ExampleIssueCodes.UnsatisfiableConstraint : ExampleIssueCodes.MissingEvidence);
         }
 
+        if (quantity.AssumedValue is { } assumed)
+        {
+            foreach (CQuantityItem row in quantity.List)
+            {
+                ledger.ChargeWork(1 + ExampleNumbers.PrecisionCandidates);
+                if (Assumed(assumed, row) is { } legal)
+                {
+                    return QuantityLeaves(row, legal.Magnitude, legal.Places);
+                }
+            }
+        }
+
         foreach (CQuantityItem row in quantity.List)
         {
-            ledger.ChargeWork(1);
-            int? places = row.Precision is { } precision ? Places(precision) : null;
-            if (row.Precision is not null && places is null)
+            ledger.ChargeWork(1 + ExampleNumbers.PrecisionCandidates);
+            if (ExampleBounds.Of(row.Magnitude) is { } bounds && ExampleNumbers.Nearest(bounds, row.Precision) is { } chosen)
             {
-                continue;
+                return QuantityLeaves(row, chosen.Value, chosen.Places);
             }
-
-            decimal? magnitude = quantity.AssumedValue is { } assumed && assumed.Units == row.Units && ExampleBounds.Of(row.Magnitude) is { } assumedBounds
-                && assumedBounds.Contains((decimal)assumed.Magnitude)
-                ? (decimal)assumed.Magnitude
-                : ExampleBounds.Of(row.Magnitude) is { } bounds ? ExampleNumbers.Nearest(bounds, places is >= 0 ? places : null) : null;
-            if (magnitude is not { } chosen)
-            {
-                continue;
-            }
-
-            List<ExampleLeaf> leaves =
-            [
-                new ExampleLeaf(null, "magnitude", SdtValueToken.Number((double)chosen)),
-                new ExampleLeaf(null, "unit", String(row.Units)),
-            ];
-            if (places is { } fixedPlaces)
-            {
-                leaves.Add(new ExampleLeaf(null, "precision", SdtValueToken.Integral(fixedPlaces)));
-            }
-
-            if (row.UnitsSystem is { } system)
-            {
-                leaves.Add(new ExampleLeaf(null, "units_system", String(system)));
-            }
-
-            return leaves;
         }
 
         throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
     }
 
-    /// <summary>
-    /// The fewest decimal places from zero up a precision interval admits, else <c>-1</c> (no limit) when it admits that,
-    /// else <see langword="null"/>.
-    /// </summary>
-    private static int? Places(Interval<int> precision)
+    /// <summary>The assumed quantity's magnitude and written precision when it is legal for <paramref name="row"/>, else <see langword="null"/>.</summary>
+    private static (double Magnitude, int? Places)? Assumed(QuantityValue assumed, CQuantityItem row)
     {
-        ExampleBounds bounds = ExampleBounds.Of(precision);
-        ExampleBounds fromZero = bounds.Lower is { } lower && lower > 0m ? bounds : bounds with { Lower = 0m, LowerIncluded = true };
-        return ExampleNumbers.NearestWhole(fromZero) is { } places ? (int)places : bounds.Contains(-1m) ? -1 : null;
+        if (assumed.Units != row.Units || ExampleBounds.Exact(assumed.Magnitude) is not { } magnitude
+            || ExampleBounds.Of(row.Magnitude) is not { } bounds || !bounds.Contains(magnitude))
+        {
+            return null;
+        }
+
+        int? places = ExampleNumbers.PrecisionOf(magnitude, assumed.Precision, row.Precision);
+        return places is null && (assumed.Precision is not null || row.Precision is not null) ? null : (assumed.Magnitude, places);
+    }
+
+    private List<ExampleLeaf> QuantityLeaves(CQuantityItem row, double magnitude, int? places)
+    {
+        List<ExampleLeaf> leaves =
+        [
+            new ExampleLeaf(null, "magnitude", SdtValueToken.Number(magnitude)),
+            new ExampleLeaf(null, "unit", String(row.Units)),
+        ];
+        if (places is { } written)
+        {
+            leaves.Add(new ExampleLeaf(null, "precision", SdtValueToken.Integral(written)));
+        }
+
+        if (row.UnitsSystem is { } system)
+        {
+            leaves.Add(new ExampleLeaf(null, "units_system", String(system)));
+        }
+
+        return leaves;
     }
 
     /// <summary>A count's default, else its first listed value, else the whole number nearest to zero in its range.</summary>
@@ -276,41 +334,40 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         string kind = node.ProportionTypes.Count > 0 ? node.ProportionTypes[0] : ProportionKinds[0];
         int type = Array.IndexOf(ProportionKinds, kind);
         bool whole = type >= 3;
-        decimal denominator = kind switch
+        double denominator = kind switch
         {
-            "unitary" => 1m,
-            "percent" => 100m,
+            "unitary" => 1d,
+            "percent" => 100d,
             _ => Nonzero(ExampleBounds.Of(Input(node, "denominator")?.Validation?.Range), whole),
         };
-        decimal numerator = ExampleBounds.Of(Input(node, "numerator")?.Validation?.Range) is { } bounds
-            && (whole ? ExampleNumbers.NearestWhole(bounds) : ExampleNumbers.Nearest(bounds, null)) is { } nearest
+        double numerator = ExampleBounds.Of(Input(node, "numerator")?.Validation?.Range) is { } bounds
+            && ExampleNumbers.Nearest(bounds, whole) is { } nearest
                 ? nearest
                 : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
         return
         [
-            new ExampleLeaf(null, "numerator", SdtValueToken.Number((double)numerator)),
-            new ExampleLeaf(null, "denominator", SdtValueToken.Number((double)denominator)),
+            new ExampleLeaf(null, "numerator", SdtValueToken.Number(numerator)),
+            new ExampleLeaf(null, "denominator", SdtValueToken.Number(denominator)),
             new ExampleLeaf(null, "type", SdtValueToken.Integral(type < 0 ? 0 : type)),
         ];
     }
 
     /// <summary>The value nearest to zero in <paramref name="bounds"/> that is not zero, as a denominator must be.</summary>
-    private static decimal Nonzero(ExampleBounds? bounds, bool whole)
+    private static double Nonzero(ExampleBounds? bounds, bool whole)
     {
         if (bounds is null)
         {
             throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
         }
 
-        ExampleBounds positive = bounds.Lower is { } lower && lower > 0m ? bounds : bounds with { Lower = 0m, LowerIncluded = false };
-        decimal? chosen = whole ? ExampleNumbers.NearestWhole(positive) : ExampleNumbers.Nearest(positive, null);
-        if (chosen is null && (bounds.Upper is not { } upper || upper < 0m || (upper == 0m && !bounds.UpperIncluded)))
+        ExampleBounds positive = bounds.Lower is { Sign: > 0 } ? bounds : bounds with { Lower = ExampleEnd.ExcludedZero };
+        if (ExampleNumbers.Nearest(positive, whole) is { } chosen)
         {
-            ExampleBounds negative = bounds with { Upper = 0m, UpperIncluded = false };
-            chosen = whole ? ExampleNumbers.NearestWhole(negative) : ExampleNumbers.Nearest(negative, null);
+            return chosen;
         }
 
-        return chosen ?? throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+        ExampleBounds negative = bounds.Upper is { Sign: < 0 } ? bounds : bounds with { Upper = ExampleEnd.ExcludedZero };
+        return ExampleNumbers.Nearest(negative, whole) ?? throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
     }
 
     /// <summary>An interval's first bound that has a value; the other bound is left unbounded.</summary>

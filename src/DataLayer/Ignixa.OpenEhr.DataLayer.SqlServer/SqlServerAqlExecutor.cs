@@ -123,7 +123,7 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
         catch (AqlNotSupportedException ex)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return new AqlExecutionResult.NotSupported(ex.Message);
+            return new AqlExecutionResult.NotSupported(ex.Message) { Feature = ex.Feature };
         }
 
         cancellationToken.ThrowIfCancellationRequested();
