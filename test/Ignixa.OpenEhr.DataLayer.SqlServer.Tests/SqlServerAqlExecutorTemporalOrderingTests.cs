@@ -283,6 +283,7 @@ public sealed class SqlServerAqlExecutorTemporalOrderingTests(SqlServerTestDatab
 
     [SqlServerTheory]
     [InlineData("2026-02-30T10:00:59Z")]
+    [InlineData("2026-02-30T10:00:00.5Z")]
     [InlineData("2026-01-01T10:00:61Z")]
     [InlineData("2026-01-01T10:60:00Z")]
     [InlineData("2026-01-01T25:00:00+01:00")]
@@ -296,6 +297,8 @@ public sealed class SqlServerAqlExecutorTemporalOrderingTests(SqlServerTestDatab
     [InlineData("2026-01-01 10:00:60Z")]
     [InlineData("2026-01-01T10:00:600Z")]
     [InlineData("2026-01-01T10:00+oopsZ")]
+    [InlineData("20260101T100000Z")]
+    [InlineData("2026-01-01T10:00:00,5Z")]
     [InlineData("20260101T100060Z")]
     public async Task GivenAnUnconvertibleOffsetBearingDateTime_WhenUsingChronologicalOperations_ThenItIsRefusedWithoutLeakingTheValue(string invalid)
     {
@@ -315,7 +318,7 @@ public sealed class SqlServerAqlExecutorTemporalOrderingTests(SqlServerTestDatab
         })
         {
             var refusal = (await QueryAsync(database, aql)).ShouldBeOfType<AqlExecutionResult.NotSupported>(aql);
-            refusal.Reason.ShouldContain("not a valid instant");
+            refusal.Reason.ShouldContain("cannot be converted exactly by the SQL executor");
             refusal.Reason.ShouldNotContain(invalid);
         }
     }
