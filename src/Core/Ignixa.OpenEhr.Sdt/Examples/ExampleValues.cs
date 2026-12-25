@@ -285,7 +285,11 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         return leaves;
     }
 
-    /// <summary>A count's default when its constraint admits it, else its first listed value, else the whole number nearest to zero in its range.</summary>
+    /// <summary>
+    /// A count's default when its constraint admits it, else its first listed value within its range (in list order, each
+    /// entry charged before it is read), else, when it lists none, the whole number nearest to zero in its range. A list
+    /// none of whose values is in range refuses <c>unsatisfiable-constraint</c>, as the template validator admits none.
+    /// </summary>
     private long Count(WebTemplateNode node)
     {
         WebTemplateInput? input = Input(node, null);
@@ -294,14 +298,22 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
             return preset.IntegerValue;
         }
 
-        if (input?.List is [var first, ..])
+        ExampleBounds? bounds = ExampleBounds.Of(input?.Validation?.Range);
+        if (input is { List.Count: > 0 })
         {
-            return long.TryParse(first.Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long listed)
-                ? listed
-                : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+            foreach (WebTemplateInputValue item in input.List)
+            {
+                ledger.ChargeWork(1);
+                if (bounds is not null && long.TryParse(item.Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long listed) && bounds.Contains(listed))
+                {
+                    return listed;
+                }
+            }
+
+            throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
         }
 
-        return ExampleBounds.Of(input?.Validation?.Range) is { } bounds && ExampleNumbers.NearestWhole(bounds) is { } nearest
+        return bounds is not null && ExampleNumbers.NearestWhole(bounds) is { } nearest
             ? nearest
             : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
     }
