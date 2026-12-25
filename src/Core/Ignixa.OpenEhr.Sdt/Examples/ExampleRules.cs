@@ -75,11 +75,6 @@ internal static class ExampleRules
     /// <summary>The upper bound of a web template node's occurrences; <see cref="long.MaxValue"/> when unbounded.</summary>
     public static long Max(WebTemplateNode node) => node.Max < 0 ? long.MaxValue : node.Max;
 
-    /// <summary>Whether <paramref name="constraint"/> holds an archetype slot that must occur: a filler the template does not name.</summary>
-    public static bool HasRequiredSlot(CObject? constraint) =>
-        constraint is not null
-        && constraint.Children.Any(attribute => attribute.Children.Any(child => child is ArchetypeSlot slot && Lower(slot.Occurrences) >= 1));
-
     /// <summary>Whether a node of <paramref name="node"/> is a structure whose children are planned, not a value.</summary>
     public static bool IsStructural(WebTemplateNode node) =>
         node.Kind is not (WebTemplateNodeKind.ElementValue or WebTemplateNodeKind.ElementChoice) && !IsChoiceElement(node) && SdtRmAttributes.IsStructural(node.RmType);

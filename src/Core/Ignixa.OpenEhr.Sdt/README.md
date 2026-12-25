@@ -767,7 +767,10 @@ Each limit is the lesser of the example cap and the caller's `SdtFormatOptions`,
 staging, context and materialization share one ledger). Repeats are charged before they are expanded, alternatives
 before they are scanned and values before they are built, so a minimum of a million repeats is refused at the node cap
 without allocating per repeat. An occurrence's plan is charged by its number of children before its arrays are
-allocated, and finding a default in a code list charges each entry it compares. The encoded values are written (a
+allocated, and again by its width before each replan (after a filler is excluded) clears them and its children are
+rescanned; finding a group's next feasible name charges each name it passes, and a level's archetype slots are charged
+per object when first examined, while levels, attributes and group totals are kept so that no other plan step scans.
+Finding a default in a code list charges each entry it compares. The encoded values are written (a
 string in 256-character segments) into a buffer whose hard allocation bound is the encoded cap plus 8 KiB: a request
 for room past it is refused `output-limit` before anything is allocated. Separately, the JSON writer's largest single
 request is 4,608 bytes (a 256-character segment, up to 6 escaped characters each for a `\uXXXX` escape, 3 bytes
@@ -786,7 +789,8 @@ reads.
 
 `Examples/TemplateExampleLimitTests` pins each limit at its measured need and one below, the caps against higher caller
 limits, the allocation of minima of one and two million repeats, of 4,000 and 8,000 children under a small work cap,
-and of one 200,000- and 400,000-character value under a 4 KiB encoded cap (each also at its need and one below), and
+and of one 200,000- and 400,000-character value under a 4 KiB encoded cap (each also at its need and one below), the
+work of 100 and 200 listed names that each fail as a filler (quadratic, as its replans' rescans are), and
 values of escaped characters (`é` and `<`, six bytes each, and a tab, two) at exactly their encoded need and one below.
 
 Refusals are at `/` with a fixed message and never quote the template (an aqlPath would quote its node ids). This

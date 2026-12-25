@@ -120,6 +120,22 @@ public class TemplateExampleLimitTests
     }
 
     [Fact]
+    public void GivenAGroupOfNamesEveryOneOfWhichFailsAsAFiller_WhenItsWorkNeedIsMeasuredAtTwiceTheWidth_ThenItGrowsWithTheSquareOfTheRescans()
+    {
+        // Each failed name is excluded and the occurrence planned again: every replan clears and rescans the occurrence's
+        // children and scans the group past the names already excluded, so the work is quadratic in the width.
+        WebTemplate narrow = FailingNames(100);
+        WebTemplate wide = FailingNames(200);
+        ExampleHarness.Generate(wide).Refusal().Code.ShouldBe("unsatisfiable-constraint");
+
+        int atNarrow = RefusalNeed(narrow);
+        int atWide = RefusalNeed(wide);
+
+        atWide.ShouldBeGreaterThan(3 * atNarrow);
+        ExampleHarness.Generate(wide, With(nameof(SdtFormatOptions.MaxWorkUnits), atWide - 1)).Refusal().Code.ShouldBe("work-limit");
+    }
+
+    [Fact]
     public void GivenACodeListWhoseDefaultIsItsLastCode_WhenItsWorkNeedIsMeasured_ThenEveryEntryScannedForTheDefaultIsCharged()
     {
         int few = Need(DefaultLast(2), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
@@ -192,6 +208,27 @@ public class TemplateExampleLimitTests
         return low;
     }
 
+    /// <summary>The least work budget under which generating <paramref name="template"/> is refused for a reason other than work.</summary>
+    private static int RefusalNeed(WebTemplate template)
+    {
+        int low = 1;
+        int high = TemplateExampleGenerator.MaxWorkUnits;
+        while (low < high)
+        {
+            int middle = low + ((high - low) / 2);
+            if (ExampleHarness.Generate(template, With(nameof(SdtFormatOptions.MaxWorkUnits), middle)).Refusal().Code != "work-limit")
+            {
+                high = middle;
+            }
+            else
+            {
+                low = middle + 1;
+            }
+        }
+
+        return low;
+    }
+
     private static SdtFormatOptions With(string limit, int value) => ExampleHarness.Options(options: limit switch
     {
         nameof(SdtFormatOptions.MaxDepth) => new SdtFormatOptions { MaxDepth = value },
@@ -232,6 +269,17 @@ public class TemplateExampleLimitTests
         }
 
         return ExampleOpt.Template(Entry(items.ToString(), terms.ToString()), new WebTemplateOptions { MaxNodes = 1_000_000 });
+    }
+
+    /// <summary>
+    /// An entry whose required tree needs one item, which only an optional element named one of <paramref name="width"/>
+    /// listed names can be; its text value admits no text, so every name fails as the filler.
+    /// </summary>
+    private static WebTemplate FailingNames(int width)
+    {
+        string[] names = [.. Enumerable.Range(1, width).Select(index => "N" + index.ToString(System.Globalization.CultureInfo.InvariantCulture))];
+        string element = Complex("ELEMENT", "at0001", NameList(open: false, names) + Single("value", PatternText("[0-9]+")), lower: 0, upper: 1);
+        return ExampleOpt.Template(Entry(element, Term("at0000", "Entry") + Term("at0001", "Named"), lower: 1), new WebTemplateOptions { MaxNodes = 1_000_000 });
     }
 
     /// <summary>An entry whose element is a local coded text of <paramref name="codes"/> codes whose default is the last.</summary>

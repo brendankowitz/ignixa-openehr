@@ -31,6 +31,8 @@ internal sealed class ExampleOccurrence
     private readonly IReadOnlyList<WebTemplateNode> _children;
     private readonly Level _root;
     private readonly List<Level> _levels = [];
+    private readonly List<Group> _groups = [];
+    private readonly Group?[] _groupOf;
     private readonly long[] _counts;
     private readonly bool[] _forced;
     private readonly bool[] _excluded;
@@ -49,6 +51,7 @@ internal sealed class ExampleOccurrence
         ledger.ChargeWork(1 + (long)node.Children.Count);
         _ledger = ledger;
         _children = node.Children;
+        _groupOf = new Group?[_children.Count];
         _counts = new long[_children.Count];
         _forced = new bool[_children.Count];
         _excluded = new bool[_children.Count];
@@ -76,7 +79,13 @@ internal sealed class ExampleOccurrence
             ledger.ChargeWork(1);
             WebTemplateRouteStep own = child.Route[objectStep];
             Group group = level.Slot(own).Group(own, disposition);
+            if (group.Children.Count == 0)
+            {
+                _groups.Add(group);
+            }
+
             group.Add(index, Math.Max(child.Min, minimum?.Invoke(child) ?? 0), ExampleRules.Max(child));
+            _groupOf[index] = group;
         }
     }
 
@@ -95,15 +104,21 @@ internal sealed class ExampleOccurrence
     /// <summary>
     /// Plans the counts afresh without the excluded children; refuses a requirement nothing can meet. Only the occurrence
     /// itself is present at first: a collapsed level becomes present only when its attribute requires a member, and a
-    /// child's own minimum applies only within a present level.
+    /// child's own minimum applies only within a present level. Each plan is charged its width before it clears the
+    /// previous one, which covers the caller's rescan of the counts (one per child) as well.
     /// </summary>
     public void Plan()
     {
+        _ledger.ChargeWork((long)_children.Count + _groups.Count + _levels.Count);
         Array.Clear(_counts);
         Array.Clear(_forced);
+        foreach (Group group in _groups)
+        {
+            group.Total = 0;
+        }
+
         foreach (Level level in _levels)
         {
-            _ledger.ChargeWork(1);
             level.IsPresent = false;
         }
 
@@ -131,7 +146,7 @@ internal sealed class ExampleOccurrence
                     }
 
                     int first = group.Children[0];
-                    _counts[first] = group.Minimum;
+                    Seed(first, group.Minimum);
                     _forced[first] = true;
                     seeded = true;
                 }
@@ -220,7 +235,7 @@ internal sealed class ExampleOccurrence
             have += member switch
             {
                 Group { Disposition: ExampleDisposition.Reader } => 1,
-                Group group => Sum(group),
+                Group group => group.Total,
                 Level { IsPresent: true } => 1,
                 _ => 0,
             };
@@ -235,9 +250,9 @@ internal sealed class ExampleOccurrence
         foreach (object member in slot.Members)
         {
             _ledger.ChargeWork(1);
-            if (member is Group { Disposition: ExampleDisposition.Emit } group && Sum(group) < group.Maximum && Feasible(group) is { } child)
+            if (member is Group { Disposition: ExampleDisposition.Emit } group && group.Total < group.Maximum && Feasible(group) is { } child)
             {
-                _counts[child]++;
+                Increment(child);
                 return true;
             }
 
@@ -291,7 +306,7 @@ internal sealed class ExampleOccurrence
                 _ledger.ChargeWork(1);
                 if (member is Group { Disposition: ExampleDisposition.Emit } group && Feasible(group) is { } child)
                 {
-                    _counts[child]++;
+                    Increment(child);
                     return true;
                 }
 
@@ -309,7 +324,8 @@ internal sealed class ExampleOccurrence
     /// <summary>A level the example cannot hold: it requires a slot filler, or a mandatory RM attribute that nothing supplies.</summary>
     private bool Blocked(Level level)
     {
-        if (ExampleRules.HasRequiredSlot(level.Site))
+        level.RequiresSlot ??= RequiresSlot(level.Site);
+        if (level.RequiresSlot.Value)
         {
             return true;
         }
@@ -322,7 +338,7 @@ internal sealed class ExampleOccurrence
         foreach (RmAttributeInfo attribute in type.Attributes)
         {
             _ledger.ChargeWork(1);
-            if (attribute.IsMandatory && !ExampleRules.ReaderSupplies(level.RmType, attribute.Name) && !level.Slots.Any(slot => slot.Name == attribute.Name))
+            if (attribute.IsMandatory && !ExampleRules.ReaderSupplies(level.RmType, attribute.Name) && !level.HasSlot(attribute.Name))
             {
                 return true;
             }
@@ -331,23 +347,44 @@ internal sealed class ExampleOccurrence
         return false;
     }
 
-
-    private long Sum(Group group)
+    /// <summary>Whether <paramref name="site"/> holds an archetype slot that must occur: a filler the template does not name. Each attribute is charged before it is scanned.</summary>
+    private bool RequiresSlot(CObject? site)
     {
-        long sum = 0;
-        foreach (int child in group.Children)
+        foreach (CAttribute attribute in site?.Children ?? [])
         {
-            sum += _counts[child];
+            _ledger.ChargeWork(1 + (long)attribute.Children.Count);
+            if (attribute.Children.Any(child => child is ArchetypeSlot slot && ExampleRules.Lower(slot.Occurrences) >= 1))
+            {
+                return true;
+            }
         }
 
-        return sum;
+        return false;
     }
 
-    /// <summary>The first child of <paramref name="group"/> not excluded and below its maximum; the names of one object share its occurrences.</summary>
+    /// <summary>Gives the child at <paramref name="child"/> the count <paramref name="count"/>, keeping its group's total.</summary>
+    private void Seed(int child, long count)
+    {
+        _groupOf[child]!.Total += count - _counts[child];
+        _counts[child] = count;
+    }
+
+    /// <summary>Gives the child at <paramref name="child"/> one more occurrence, keeping its group's total.</summary>
+    private void Increment(int child)
+    {
+        _counts[child]++;
+        _groupOf[child]!.Total++;
+    }
+
+    /// <summary>
+    /// The first child of <paramref name="group"/> not excluded and below its maximum; the names of one object share its
+    /// occurrences. Each child is charged before it is scanned: a replan scans past every name already excluded.
+    /// </summary>
     private int? Feasible(Group group)
     {
         foreach (int child in group.Children)
         {
+            _ledger.ChargeWork(1);
             if (!_excluded[child] && _counts[child] < ExampleRules.Max(_children[child]))
             {
                 return child;
@@ -363,6 +400,9 @@ internal sealed class ExampleOccurrence
     /// <param name="site">The object's own constraint, after internal references are resolved.</param>
     private sealed class Level(object identity, string rmType, CObject? site)
     {
+        // The attributes of this level by name, so that finding one is not a scan.
+        private readonly Dictionary<string, Slot> _slots = new(StringComparer.Ordinal);
+
         public object Identity { get; } = identity;
 
         public string RmType { get; } = rmType;
@@ -374,13 +414,19 @@ internal sealed class ExampleOccurrence
         /// <summary>Gets or sets whether the plan holds this level: the occurrence always, a collapsed level once a requirement fills it.</summary>
         public bool IsPresent { get; set; }
 
+        /// <summary>Gets or sets whether <see cref="Site"/> holds an archetype slot that must occur; <see langword="null"/> until first needed.</summary>
+        public bool? RequiresSlot { get; set; }
+
+        /// <summary>Whether this level has the attribute <paramref name="name"/>.</summary>
+        public bool HasSlot(string name) => _slots.ContainsKey(name);
+
         /// <summary>The attribute of this level a route step names, created on first use in template order.</summary>
         public Slot Slot(WebTemplateRouteStep step)
         {
-            Slot? slot = Slots.FirstOrDefault(candidate => candidate.Name == step.Attribute);
-            if (slot is null)
+            if (!_slots.TryGetValue(step.Attribute, out Slot? slot))
             {
                 slot = new Slot(step.Attribute, step.Constraint);
+                _slots.Add(step.Attribute, slot);
                 Slots.Add(slot);
             }
 
@@ -395,8 +441,10 @@ internal sealed class ExampleOccurrence
 
         public CAttribute? Constraint { get; } = constraint;
 
-        // The groups of this attribute by the constraint object they were generated from, so that finding one is not a scan.
+        // The groups of this attribute by the constraint object they were generated from, and its levels by route
+        // identity, so that finding one is not a scan.
         private readonly Dictionary<CObject, Group> _groups = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<object, Level> _levels = new(ReferenceEqualityComparer.Instance);
 
         public List<object> Members { get; } = [];
 
@@ -408,10 +456,10 @@ internal sealed class ExampleOccurrence
         public Level Sublevel(WebTemplateRouteStep step, List<Level> levels)
         {
             object identity = (object?)step.UseSite ?? (object?)step.Constraint ?? step;
-            Level? level = Members.OfType<Level>().FirstOrDefault(candidate => ReferenceEquals(candidate.Identity, identity));
-            if (level is null)
+            if (!_levels.TryGetValue(identity, out Level? level))
             {
                 level = new Level(identity, step.RmType ?? string.Empty, step.Effective ?? step.UseSite);
+                _levels.Add(identity, level);
                 Members.Add(level);
                 levels.Add(level);
             }
@@ -449,6 +497,9 @@ internal sealed class ExampleOccurrence
         public long Minimum { get; private set; }
 
         public long Maximum { get; private set; } = long.MaxValue;
+
+        /// <summary>Gets or sets the planned occurrences of the group's children together, kept as their counts change.</summary>
+        public long Total { get; set; }
 
         public void Add(int child, long minimum, long maximum)
         {
