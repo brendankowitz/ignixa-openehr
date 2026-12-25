@@ -36,6 +36,8 @@ internal sealed class ExampleBuilder
     private readonly WebTemplateNode? _categoryNode;
 
     // The field marks of the observations and actions planned so far: their history and action times come from ctx/time.
+    // Each is appended at the fields planned when its occurrence starts, and a rollback removes those at or past its mark
+    // with the fields, so the marks never decrease.
     private readonly List<int> _timeOwners = [];
 
     private IReadOnlyList<ExampleLeaf> _category = [];
@@ -169,10 +171,30 @@ internal sealed class ExampleBuilder
         }
     }
 
+    /// <summary>
+    /// Rolls the plan back to <paramref name="mark"/>: the fields planned since, and the time owners at or past it. The
+    /// owners' marks are ordered, so the first to remove is found by halving them, not by scanning every owner planned
+    /// before the failure (a failed filler or choice would otherwise pay for all of them, uncharged).
+    /// </summary>
     private void Truncate(int mark)
     {
         _fields.RemoveRange(mark, _fields.Count - mark);
-        _timeOwners.RemoveAll(owner => owner >= mark);
+        int low = 0;
+        int high = _timeOwners.Count;
+        while (low < high)
+        {
+            int middle = low + ((high - low) / 2);
+            if (_timeOwners[middle] < mark)
+            {
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+
+        _timeOwners.RemoveRange(low, _timeOwners.Count - low);
     }
 
     /// <summary>The composition's event context occurs for an event composition, which reading creates it for anyway.</summary>
