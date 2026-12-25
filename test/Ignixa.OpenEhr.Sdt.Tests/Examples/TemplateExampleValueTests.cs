@@ -581,6 +581,33 @@ public class TemplateExampleValueTests
         TemplateValid(result, item);
     }
 
+    [Theory]
+    [InlineData("DV_DATE_TIME", "", "2001-02-03T04:05:06Z", "2001-02-03T04:05:06Z")]
+    [InlineData("DV_DATE", "", "2001-02-03", "2001-02-03")]
+    [InlineData("DV_TIME", "", "04:05:06", "04:05:06")]
+    [InlineData("DV_DATE_TIME", "<pattern>YYYY-MM-DDTHH:MM:SS</pattern>", "2001-02-03T04:05:06Z", "2001-02-03T04:05:06Z")]
+    [InlineData("DV_DATE_TIME", "<pattern>YYYY-MM-DD</pattern>", "2001-02-03T04:05:06Z", "2026-12-19")]
+    [InlineData("DV_DATE_TIME", "", "not a date time", "2026-12-19T02:43:17Z")]
+    [InlineData("DV_DATE", "<range><lower_included>true</lower_included><upper_included>false</upper_included><lower_unbounded>false</lower_unbounded><upper_unbounded>true</upper_unbounded><lower>2020-01-01</lower></range>", "2001-02-03", "2026-12-19")]
+    public void GivenATemplateLevelTemporalDefault_WhenGenerated_ThenItIsTakenOnlyWhereItsConstraintAdmitsIt(string rmType, string constraint, string preset, string expected)
+    {
+        string item = Item("at0001", TemporalItem(rmType, constraint));
+
+        SdtReadResult result = ExampleHarness.Generate(WithDefault(item, rmType, preset));
+
+        Value(result).ShouldBe($$"""{"_type":"{{rmType}}","value":"{{expected}}"}""");
+        TemplateValid(result, item);
+    }
+
+    [Fact]
+    public void GivenATemplateLevelDefaultOnAnUnconstrainedDate_WhenGenerated_ThenItIsTakenWhereItIsADate()
+    {
+        string item = Item("at0001", Complex("DV_DATE", string.Empty, lower: 1));
+
+        Value(ExampleHarness.Generate(WithDefault(item, "DV_DATE", "2001-02-03"))).ShouldBe("""{"_type":"DV_DATE","value":"2001-02-03"}""");
+        Value(ExampleHarness.Generate(WithDefault(item, "DV_DATE", "2001-02-03T04"))).ShouldBe("""{"_type":"DV_DATE","value":"2026-12-19"}""");
+    }
+
     [Fact]
     public void GivenAnExternalCodeListWithoutLabels_WhenGenerated_ThenUnresolvedTermRatherThanAGuessedDisplay()
     {
@@ -695,6 +722,15 @@ public class TemplateExampleValueTests
         "DV_TIME" => Time(pattern, range),
         _ => DateTime(pattern, range),
     };
+
+    /// <summary>The template of <paramref name="item"/> with a template-level default of <paramref name="rmType"/> whose <c>value</c> is <paramref name="value"/> on its value.</summary>
+    private static WebTemplate WithDefault(string item, string rmType, string value)
+    {
+        string constraints = "<attributes><rm_attribute_name>value</rm_attribute_name>"
+            + $"""<children><default_value xsi:type="{rmType}"><value>{value}</value></default_value></children>"""
+            + $"<differential_path>[openEHR-EHR-COMPOSITION.sdt_inline.v1]/content[{EntryId}]/data[at0900]/items[at0001]</differential_path></attributes>";
+        return WebTemplateGenerator.Generate(OptFixtures.Parse(Composition(Entry(item, Terms), constraints: constraints)));
+    }
 
     private static SdtReadResult Generate(string item, string? terms = null) =>
         ExampleHarness.Generate(ExampleOpt.Template(Entry(item, terms ?? Terms)));

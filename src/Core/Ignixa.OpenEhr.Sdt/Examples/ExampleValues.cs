@@ -52,7 +52,7 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
             "DV_COUNT" => [Bare(SdtValueToken.Integral(Count(node)))],
             "DV_ORDINAL" => Ordinal(node),
             "DV_BOOLEAN" or "BOOLEAN" => [Bare(SdtValueToken.Bool(Boolean(node)))],
-            "DV_DATE" or "DV_TIME" or "DV_DATE_TIME" => [Bare(String(ExampleTemporals.Point(node.RmType, Primitive(node) as CTemporal, now, ledger)))],
+            "DV_DATE" or "DV_TIME" or "DV_DATE_TIME" => [Bare(String(ExampleTemporals.Point(node.RmType, Primitive(node) as CTemporal, TextDefault(node), now, ledger)))],
             "DV_DURATION" => [Bare(String(ExampleTemporals.Duration(Primitive(node) as CDuration, ledger)))],
             "DV_PROPORTION" => Proportion(node),
             "DV_IDENTIFIER" => [new ExampleLeaf(null, "id", String(Text(node, "id", SyntheticIdentifier)))],
@@ -82,6 +82,10 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
     };
 
     private static ExampleLeaf Bare(SdtValueToken value) => new(null, null, value);
+
+    /// <summary>The text default of a node's own input: a template-level default where the template sets one, else its constraint's assumed value.</summary>
+    private static string? TextDefault(WebTemplateNode node) =>
+        Input(node, null)?.DefaultValue is { Kind: WebTemplateScalarKind.Text } preset ? preset.TextValue : null;
 
     private static WebTemplateInput? Input(WebTemplateNode node, string? suffix) => node.Inputs.FirstOrDefault(input => input.Suffix == suffix);
 

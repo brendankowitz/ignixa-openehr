@@ -18,8 +18,9 @@ namespace Ignixa.OpenEhr.Sdt.Examples;
 /// its range bounds are compared as times of day on one fixed date, the bounds normalized to UTC; a bound whose
 /// normalization crosses midnight is not compared (the template validator does not compare it either). A pattern or
 /// range this cannot read, a range no written value meets, or a step out of the representable range (a time past the
-/// day, a date before year 1 or after 9999) refuses <c>unsatisfiable-constraint</c>. An assumed value is taken only where
-/// the template validator admits it against its own constraint; otherwise the value is chosen as above.
+/// day, a date before year 1 or after 9999) refuses <c>unsatisfiable-constraint</c>. A template default (template-level,
+/// else the constraint's assumed value) is taken only where the template validator admits it against the constraint, or,
+/// for an unconstrained value, reads it as ISO 8601 text of the type; otherwise the value is chosen as above.
 /// </summary>
 internal static class ExampleTemporals
 {
@@ -40,10 +41,20 @@ internal static class ExampleTemporals
     // At least the longest range bound Bound can read; a longer one is unreadable.
     private const int MaxBoundLength = 64;
 
-    /// <summary>Returns the example value of a <c>DV_DATE</c>, <c>DV_TIME</c> or <c>DV_DATE_TIME</c> for <paramref name="constraint"/> at <paramref name="now"/>.</summary>
-    public static string Point(string rmType, CTemporal? constraint, DateTime now, SdtLedger ledger)
+    /// <summary>
+    /// Returns the example value of a <c>DV_DATE</c>, <c>DV_TIME</c> or <c>DV_DATE_TIME</c> for <paramref name="constraint"/>
+    /// at <paramref name="now"/>: <paramref name="preset"/> (the web template input's default: a template-level default, or
+    /// else the assumed value) when admitted, then the constraint's own assumed value when that is another and admitted.
+    /// </summary>
+    public static string Point(string rmType, CTemporal? constraint, string? preset, DateTime now, SdtLedger ledger)
     {
-        if (constraint?.AssumedValue is { Length: > 0 } assumed && Admits(constraint, assumed, ledger))
+        if (preset is { Length: > 0 } && Admits(rmType, constraint, preset, ledger))
+        {
+            return preset;
+        }
+
+        // The input's default is the assumed value itself (the same instance) unless a template-level default replaced it.
+        if (constraint?.AssumedValue is { Length: > 0 } assumed && !ReferenceEquals(assumed, preset) && Admits(constraint, assumed, ledger))
         {
             return assumed;
         }
@@ -150,6 +161,19 @@ internal static class ExampleTemporals
     /// </summary>
     private static bool Admits(CPrimitive constraint, string assumed, SdtLedger ledger) =>
         TemporalConstraint.Check(assumed, constraint, units => ledger.ChargeWork(units)) is null;
+
+    /// <summary>
+    /// Whether a template default of a value of <paramref name="rmType"/> is admitted: by <paramref name="constraint"/> as
+    /// above, or, when the value is unconstrained, as ISO 8601 text of the type, which the validator's lexical check
+    /// decides and charges by the text's length.
+    /// </summary>
+    private static bool Admits(string rmType, CTemporal? constraint, string value, SdtLedger ledger) =>
+        constraint is not null
+            ? Admits(constraint, value, ledger)
+            : TemporalConstraint.CheckNamed(
+                rmType switch { "DV_DATE" => "ISO8601_DATE", "DV_TIME" => "ISO8601_TIME", _ => "ISO8601_DATE_TIME" },
+                value,
+                units => ledger.ChargeWork(units)) is null;
 
     /// <summary>
     /// Which components are written: every component of the type the pattern does not forbid (<c>XX</c> or absent), cut
