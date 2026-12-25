@@ -10,6 +10,8 @@ using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.FhirConnect;
 using Ignixa.OpenEhr.Templates;
 using Medino;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Ignixa.OpenEhr.Application.FhirIntegration;
 
@@ -111,7 +113,7 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// kept then too.
 /// </para>
 /// </remarks>
-public sealed class BootstrapFhirConnectHandler
+public sealed partial class BootstrapFhirConnectHandler
     : IRequestHandler<BootstrapFhirConnectCommand, OpenEhrResult<FhirConnectBootstrapView>>
 {
     /// <summary>The most rejected mapping files a failure lists.</summary>
@@ -152,6 +154,7 @@ public sealed class BootstrapFhirConnectHandler
     private readonly FhirConnectEngineRegistry _registry;
     private readonly OpenEhrApplicationOptions _options;
     private readonly TimeProvider _timeProvider;
+    private readonly ILogger<BootstrapFhirConnectHandler> _logger;
     private readonly Func<string, FileAttributes?> _attributesOrAbsent;
     private readonly Func<TenantId, FhirConnectRepository, IReadOnlyList<OperationalTemplate>, FhirConnectTenantEngine> _buildEngine;
 
@@ -164,8 +167,9 @@ public sealed class BootstrapFhirConnectHandler
         IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>> upload,
         FhirConnectEngineRegistry registry,
         OpenEhrApplicationOptions options,
-        TimeProvider timeProvider)
-        : this(settings, templates, upload, registry, options, timeProvider, AttributesOrAbsent)
+        TimeProvider timeProvider,
+        ILogger<BootstrapFhirConnectHandler>? logger = null)
+        : this(settings, templates, upload, registry, options, timeProvider, AttributesOrAbsent, logger: logger)
     {
     }
 
@@ -185,6 +189,7 @@ public sealed class BootstrapFhirConnectHandler
     /// Builds the tenant's engine over its mappings and bootstrapped templates; null for the real build. Tests replace it to
     /// make the build fail after provisioning.
     /// </param>
+    /// <param name="logger">Reports a cleanup failure that would otherwise mask the original exception.</param>
     internal BootstrapFhirConnectHandler(
         FhirIntegrationSettings settings,
         ITemplateStore templates,
@@ -193,7 +198,8 @@ public sealed class BootstrapFhirConnectHandler
         OpenEhrApplicationOptions options,
         TimeProvider timeProvider,
         Func<string, FileAttributes?> attributesOrAbsent,
-        Func<TenantId, FhirConnectRepository, IReadOnlyList<OperationalTemplate>, FhirConnectTenantEngine>? buildEngine = null)
+        Func<TenantId, FhirConnectRepository, IReadOnlyList<OperationalTemplate>, FhirConnectTenantEngine>? buildEngine = null,
+        ILogger<BootstrapFhirConnectHandler>? logger = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _templates = templates ?? throw new ArgumentNullException(nameof(templates));
@@ -201,6 +207,7 @@ public sealed class BootstrapFhirConnectHandler
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        _logger = logger ?? NullLogger<BootstrapFhirConnectHandler>.Instance;
         _attributesOrAbsent = attributesOrAbsent ?? throw new ArgumentNullException(nameof(attributesOrAbsent));
         _buildEngine = buildEngine ?? Build;
         _lifecycle = templates as ITemplateLifecycle;
@@ -284,6 +291,7 @@ public sealed class BootstrapFhirConnectHandler
         // an owner of this reload's own; it is released whatever happens next, once the engine's own protection is settled.
         ITemplateLifecycle? lifecycle = _lifecycle;
         string pendingOwner = PendingOwnerPrefix + Guid.NewGuid().ToString();
+        bool primaryFailure = false;
         try
         {
             (int provisioned, int unchanged, List<string> provisionFailures) = lifecycle is null
@@ -310,14 +318,36 @@ public sealed class BootstrapFhirConnectHandler
                 engine.TemplateIds.Count,
                 mappings.Issues.Count);
         }
+        catch
+        {
+            primaryFailure = true;
+            throw;
+        }
         finally
         {
             if (lifecycle is not null)
             {
-                await lifecycle.ProtectAsync(tenantId, pendingOwner, NoTemplates, CancellationToken.None).ConfigureAwait(false);
+                try
+                {
+                    await lifecycle.ProtectAsync(tenantId, pendingOwner, NoTemplates, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception) when (primaryFailure)
+                {
+                    try
+                    {
+                        PendingReleaseFailed(_logger);
+                    }
+                    catch (Exception)
+                    {
+                        // A failing log sink must not replace the original exception either.
+                    }
+                }
             }
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "FHIR Connect bootstrap could not release its pending template protection.")]
+    private static partial void PendingReleaseFailed(ILogger logger);
 
     private static OpenEhrProblem.Invalid Invalid(string failure) => new([failure]);
 

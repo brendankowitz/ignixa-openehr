@@ -5,11 +5,13 @@
 
 using System.Collections.Concurrent;
 using System.Net;
+using System.Text.Json;
 using Autofac;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Web.Composition;
 using Medino;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,6 +30,45 @@ namespace Ignixa.OpenEhr.Web.Tests;
 public sealed class FhirConnectBootstrapStartupTests : IDisposable
 {
     private readonly BootstrapFolder _folder = new();
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenInjectedTemplateLifecycleContention_WhenReloaded_ThenItReturnsTheStandardRetryableProblem(bool cleanupFails)
+    {
+        const int tenant = 3;
+        var store = Substitute.For<ITemplateStore, ITemplateLifecycle>();
+        var lifecycle = (ITemplateLifecycle)store;
+        lifecycle.ProvisionAsync(Arg.Any<TenantId>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<TemplateRecord>>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new TemplateLifecycleContentionException());
+        lifecycle.ProtectAsync(Arg.Any<TenantId>(), Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, TemplateRevision>>(), Arg.Any<CancellationToken>())
+            .Returns(args => cleanupFails && args.Arg<string>().StartsWith(BootstrapFhirConnectHandler.PendingOwnerPrefix, StringComparison.Ordinal)
+                ? Task.FromException<TemplateProtectionResult>(new ObjectDisposedException("private cleanup payload"))
+                : Task.FromResult(TemplateProtectionResult.Protected));
+        await using WebFactory factory = _folder.Configure(new WebFactory(), withBootstrapPath: true, tenant)
+            .WithSetting("OpenEhr:Authentication:Mode", "LocalDemo")
+            .WithContainer(builder => builder.RegisterInstance(store).As<ITemplateStore>());
+        using HttpClient client = factory.CreateClient();
+        _folder.CopyBloodPressure(tenant);
+
+        using HttpResponseMessage response = await client.PostAsync("/tenant/3/admin/fhir-connect/$reload", null);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+        response.Headers.RetryAfter?.Delta.ShouldBe(TimeSpan.FromSeconds(1));
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        body.RootElement.GetProperty("code").GetInt32().ShouldBe(503);
+        body.RootElement.GetProperty("message").GetString().ShouldBe("The server cannot reload FHIR Connect now; retry later.");
+        body.RootElement.GetProperty("errors").GetArrayLength().ShouldBe(0);
+        factory.Services.GetRequiredService<FhirConnectEngineRegistry>().TryGet(new TenantId(tenant), out _).ShouldBeFalse();
+        if (cleanupFails)
+        {
+            factory.Logs.Entries.ShouldContain(entry => entry.Level == LogLevel.Warning
+                && entry.Message == "FHIR Connect bootstrap could not release its pending template protection."
+                && entry.Exception == null);
+            factory.Logs.Entries.SelectMany(entry => entry.Texts).ShouldNotContain(text =>
+                text.Contains("private cleanup payload", StringComparison.Ordinal));
+        }
+    }
 
     [Fact]
     public async Task GivenTwoTenantsWithBootstrapFolders_WhenHostStarts_ThenEachHasItsEngineAndTemplates()

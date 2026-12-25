@@ -174,6 +174,19 @@ public sealed class BootstrapTemplateProtectionTests : IDisposable
     }
 
     [Fact]
+    public async Task GivenAnUnrelatedTimeoutAndAFailingRelease_WhenReloaded_ThenTheOriginalExceptionEscapes()
+    {
+        _harness.CopyBloodPressure(Tenant);
+        var primary = new TimeoutException("Primary store failure");
+        var store = new HookedLifecycleStore(_harness.Store, static () => Task.CompletedTask,
+            (owner, _) => owner == BootstrapFhirConnectHandler.ProtectionOwner
+                ? primary
+                : new InvalidOperationException("Cleanup failure"));
+
+        (await Should.ThrowAsync<TimeoutException>(() => BootstrapOverAsync(store))).ShouldBeSameAs(primary);
+    }
+
+    [Fact]
     public async Task GivenABootstrappedTenantWhoseFolderWasRemoved_WhenReloaded_ThenItsTemplatesCanBeReplacedAndDeleted()
     {
         _harness.CopyBloodPressure(Tenant);

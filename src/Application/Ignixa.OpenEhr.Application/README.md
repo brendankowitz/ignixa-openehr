@@ -938,6 +938,9 @@ leaves more protected than needed, with the new engine still installed. Hosted S
 release can likewise leave the old protection in place after removal. Retry reload to settle protection. A template
 store without `ITemplateLifecycle` cannot change templates, so nothing is protected there.
 
+If releasing a pending reservation also throws while bootstrap is failing, the original exception still determines
+the outcome. The cleanup failure is reported with a fixed warning and no exception details.
+
 Trust model: `BootstrapPath` and everything under it is operator-owned configuration, like the configuration file that
 names it, and must be writable only by the operator. Bootstrap refuses a `BootstrapPath` that is itself a link and any
 link inside it (the tenant folder, `templates`, `mappings`, an OPT file, and what the loader finds below `mappings`),
