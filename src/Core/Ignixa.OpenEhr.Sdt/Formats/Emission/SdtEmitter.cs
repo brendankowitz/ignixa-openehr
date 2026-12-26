@@ -163,7 +163,7 @@ internal sealed class SdtEmitter
             return Fail(_fields.Count, path);
         }
 
-        DvText? derived = step is null ? SdtLocatableIdentity.RootName(_source, _language, _template.DefaultLanguage) : SdtLocatableIdentity.NodeName(_template, node, _language);
+        DvText? derived = step is null ? SdtLocatableIdentity.RootName(_source, _language, _template.DefaultLanguage, _ledger) : SdtLocatableIdentity.NodeName(_template, node, _language, _ledger);
         if (!Same(locatable.Name, derived))
         {
             RmAttributeInfo name = Info(locatable).FindAttribute(NameAttribute)!;
@@ -291,7 +291,7 @@ internal sealed class SdtEmitter
         if (element is Locatable locatable)
         {
             accounted.UnionWith([ArchetypeNodeIdAttribute, NameAttribute, ArchetypeDetails]);
-            if (!Same(locatable.Name, SdtLocatableIdentity.LevelName(_source, step, _language, _template.DefaultLanguage))
+            if (!Same(locatable.Name, SdtLocatableIdentity.LevelName(_source, step, _language, _template.DefaultLanguage, _ledger))
                 || !Same(locatable.ArchetypeDetails, SdtLocatableIdentity.Details(_source, step)))
             {
                 return Fail(_fields.Count, path);

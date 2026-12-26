@@ -61,7 +61,7 @@ internal sealed class SdtRouteMatch(WebTemplate template, string language, SdtLe
 
         if (element is Locatable { Name.Value: { } name })
         {
-            (WebTemplateNode Node, int Step)[] named = [.. candidates.Where(route => SdtLocatableIdentity.NodeName(template, route.Node, language)?.Value == name)];
+            (WebTemplateNode Node, int Step)[] named = [.. candidates.Where(route => SdtLocatableIdentity.NodeName(template, route.Node, language, ledger)?.Value == name)];
             return named.Length == 1 ? named[0].Node : null;
         }
 
