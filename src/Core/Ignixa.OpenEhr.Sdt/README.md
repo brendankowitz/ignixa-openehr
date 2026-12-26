@@ -287,7 +287,8 @@ Constraints an input cannot express are never dropped silently; each one is a wa
   that cannot be mapped is still charged at every matching node); one per KiB of default value XML, plus one, for
   each default once; and for an action's `careflow_step`, one per listed step, one per current state code of each transition
   and one per current state given to each step, so a long step list times a long state list is refused rather
-  than built.
+  than built. An attribute of a transition that is no part is reported once per name and visited once per action
+  however many references share the transition, for one unit.
 - Term binding keys are hashed only once charged: besides its unit, a binding costs one more per KiB of its code
   when its archetype's bindings are indexed by code, and per KiB of its terminology when it is read, and looking a
   code up costs one per KiB of the code. Keys shorter than 1 KiB add nothing. Likewise a `DV_DURATION` pattern costs

@@ -182,10 +182,16 @@ internal sealed class WebTemplateIsmTransition(WebTemplateGenerationContext cont
         return read[transition] = [.. phrases.SelectMany(phrase => phrase.CodeList).Distinct(StringComparer.Ordinal)];
     }
 
+    /// <summary>
+    /// Reports each attribute of the transitions other than the three parts, once per name. References to one transition
+    /// share its constraint, whose attributes are visited once (each for one unit) however many references there are; a
+    /// name is at most 256 characters (the OPT parser's bound), so hashing it is a constant cost.
+    /// </summary>
     private void ReportOtherAttributes(IReadOnlyList<(CAttribute Attribute, TemplateNode Node)> transitions, string path)
     {
+        var visited = new HashSet<CObject>(ReferenceEqualityComparer.Instance);
         var reported = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var attribute in transitions.SelectMany(transition => transition.Node.Effective.Children))
+        foreach (var attribute in transitions.Select(transition => transition.Node.Effective).Where(visited.Add).SelectMany(effective => effective.Children))
         {
             context.ChargeWork(1, path);
             if (attribute.RmAttributeName is not (CareflowStep or CurrentState or Transition) && reported.Add(attribute.RmAttributeName))
