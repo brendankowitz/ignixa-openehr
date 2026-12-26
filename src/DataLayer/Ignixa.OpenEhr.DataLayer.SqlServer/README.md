@@ -234,7 +234,7 @@ Migration `0008` (`PhysicalDelete`) adds the audit tables of physical delete (`d
 
 Physical delete (`IPhysicalDelete`) on this store:
 
-- **It needs a purge key.** The host supplies the keys (`IPurgeKeyProvider`). The shipped host registers none for SQL Server, so its physical delete endpoints answer 501.
+- **It needs a purge key.** The host supplies the keys (`IPurgeKeyProvider`). The shipped Web host reads them from the opt-in `OpenEhr:PurgeKeys` configuration ([setup and rotation](../../Application/Ignixa.OpenEhr.Web/README.md#physical-delete-and-purge-keys)); without that section its physical delete endpoints answer 501.
 - **Runtime grants.** Commits and failure records now also need `SELECT` on `dbo.PurgeTombstone`, `dbo.PurgedObject` and `dbo.PurgeDigest`, `INSERT` on `dbo.ContributionSource`, and `DELETE` on `dbo.IngestionReceipt` (an unsettled receipt of an erased source is removed when the source is refused).
 - **Purge grants.** A principal that also purges needs `INSERT` on the three audit tables, and `SELECT` and `DELETE` on `dbo.ItemTag`, `dbo.IngestionReceipt`, `dbo.IngestionAssociation`, `dbo.ContributionSource`, `dbo.NumericFact`, `dbo.Node`, `dbo.CompositionTemplateReference`, `dbo.ObjectVersion`, `dbo.Contribution`, `dbo.VersionedObject`, `dbo.SubjectLink` and `dbo.Ehr`. It needs no `UPDATE` or `DELETE` on the audit tables.
 - **What it protects.** An erased source is refused when a stored row names it. A contribution ingested without a version id names its source only from version 8 on. Older ones are not backfilled and do not block a purge, so after a purge such a source can be ingested again as new data, unless a receipt, an association or a subject link still named it.

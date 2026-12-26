@@ -167,5 +167,5 @@ answer, by the lookups too).
 Contract suite: `PhysicalDeleteContractTests` (the closure, the tombstone, idempotence, reserved ids, the refusals, tenant
 isolation, the ingestion enforcement (`PhysicalDeleteIngestionContractTests.cs`), and the races of a purge with a stale
 commit, another purge, a re-create, an item tag write, a directory write, an ingestion, a failure record and a replay of
-the same source); the in-memory store subscribes, the SQL Server store not yet (its obligations are in the Application README,
+the same source); the in-memory and SQL Server stores subscribe (a SQL store's obligations are in the Application README,
 "Admin: physical delete").

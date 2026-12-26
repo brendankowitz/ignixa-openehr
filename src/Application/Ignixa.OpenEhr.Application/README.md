@@ -604,8 +604,8 @@ Nothing in the application checks the digests beforehand; the store's answer is 
 **Purge keys.** `IPurgeKeyProvider` is the host's: each tenant's current key (`PurgeKey`: a key id and at least 32 bytes
 of secret material, never logged) and every retained key by id. The module registers `NoPurgeKeys` (no key for any
 tenant, so every purge is 501) and one `HmacSourceKeyDigester` over the selected provider as the `ISourceKeyDigester`,
-each unless the host registered its own; the in-memory data layer builds its store with the container's digester and
-`TimeProvider`, so the handlers and the store digest alike.
+each unless the host registered its own; the in-memory data layer and the Web host's SQL Server registration build their
+store with the container's digester and `TimeProvider`, so the handlers and the store digest alike.
 
 - The shipped Web host uses a deployment-wide ring from protected configuration; see [Web purge key setup and
   rotation](../Ignixa.OpenEhr.Web/README.md#physical-delete-and-purge-keys). A custom host can supply its own provider,
