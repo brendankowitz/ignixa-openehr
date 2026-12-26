@@ -42,6 +42,9 @@ jobs:
     permissions:
       contents: read
 
+    env:
+      IGNIXA_OPENEHR_SQLSERVER_TEST_CONNECTION: Server=127.0.0.1,1433;Database=master;User ID=sa;Password=Ignixa_Fixture_Pwd_1!;Encrypt=True;TrustServerCertificate=True
+
     services:
       sqlserver:
         image: mcr.microsoft.com/mssql/server:2022-latest
@@ -50,7 +53,7 @@ jobs:
           MSSQL_PID: Developer
           # Intentionally public, ephemeral test-fixture password for a throwaway container that is
           # only reachable from this runner (published on loopback only). It is not a real credential.
-          # Keep it identical to the Password in the connection string of the test step below.
+          # Keep it identical to the Password in the job's test connection string.
           MSSQL_SA_PASSWORD: Ignixa_Fixture_Pwd_1!
         ports:
           - '127.0.0.1:1433:1433'
@@ -73,9 +76,34 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: SQL Server integration tests
-        env:
-          IGNIXA_OPENEHR_SQLSERVER_TEST_CONNECTION: Server=127.0.0.1,1433;Database=master;User ID=sa;Password=Ignixa_Fixture_Pwd_1!;Encrypt=True;TrustServerCertificate=True
+      - name: SQL Server data-layer integration tests
         run: >
           dotnet test test/Ignixa.OpenEhr.DataLayer.SqlServer.Tests/Ignixa.OpenEhr.DataLayer.SqlServer.Tests.csproj
           --configuration Release --filter Category=Integration
+
+      - name: SQL Server Web host integration tests
+        shell: bash
+        run: |
+          results="$(mktemp -d "$RUNNER_TEMP/sqlserver-web.XXXXXX")"
+          dotnet test test/Ignixa.OpenEhr.Web.Tests/Ignixa.OpenEhr.Web.Tests.csproj \
+            --configuration Release --filter Category=Integration \
+            --results-directory "$results" --logger 'trx;LogFileName=web.trx'
+
+          # VSTest can exit zero when no tests match or every test is skipped.
+          python3 - "$results/web.trx" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          report = Path(sys.argv[1])
+          if not report.is_file():
+              sys.exit("SQL Server Web host tests did not produce a TRX report.")
+
+          summary = ET.parse(report).getroot().find("{*}ResultSummary")
+          if summary is not None and summary.get("outcome") == "Aborted":
+              sys.exit("SQL Server Web host test run aborted.")
+
+          counters = summary.find("{*}Counters") if summary is not None else None
+          if counters is None or int(counters.get("passed", "0")) == 0:
+              sys.exit("No SQL Server Web host tests passed; verify the test filter and SQL connection configuration.")
+          PY
