@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Buffers.Binary;
 using Microsoft.Data.SqlClient;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
@@ -17,4 +18,19 @@ internal static class SqlDataReaderExtensions
     /// <summary>Reads a nullable text column.</summary>
     public static string? GetNullableString(this SqlDataReader reader, int ordinal) =>
         reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
+
+    /// <summary>
+    /// Reads text selected as <c>CAST(column AS varbinary(max))</c>, the counterpart of <see cref="SqlParameters.Utf16CodeUnits"/>.
+    /// </summary>
+    public static string GetUtf16CodeUnits(this SqlDataReader reader, int ordinal)
+    {
+        byte[] units = reader.GetSqlBinary(ordinal).Value;
+        return string.Create(units.Length / sizeof(char), units, static (text, units) =>
+        {
+            for (int i = 0; i < text.Length; i++)
+            {
+                text[i] = (char)BinaryPrimitives.ReadUInt16LittleEndian(units.AsSpan(i * sizeof(char)));
+            }
+        });
+    }
 }

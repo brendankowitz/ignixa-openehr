@@ -82,14 +82,15 @@ internal sealed class PurgeTestDatabase
             Database,
             """
             INSERT INTO dbo.ContributionSource (TenantId, EhrId, ContributionUid, SourceEndpoint, ResourceType, LogicalId)
-            VALUES (@tenantId, @ehrId, @contributionUid, @endpoint, @type, @id);
+            VALUES (@tenantId, @ehrId, @contributionUid,
+                CAST(@endpoint AS nvarchar(max)), CAST(@type AS nvarchar(max)), CAST(@id AS nvarchar(max)));
             """,
             ("@tenantId", tenantId.Value),
             ("@ehrId", ehrId),
             ("@contributionUid", contributionUid),
-            ("@endpoint", source.SourceEndpoint),
-            ("@type", source.ResourceType),
-            ("@id", source.LogicalId));
+            ("@endpoint", TestSql.CodeUnits(source.SourceEndpoint)),
+            ("@type", TestSql.CodeUnits(source.ResourceType)),
+            ("@id", TestSql.CodeUnits(source.LogicalId)));
 
     /// <summary>
     /// Commits an EHR with a row of every kind a purge removes: relinked from one FHIR Patient to another, a directory,

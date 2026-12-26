@@ -232,6 +232,8 @@ Migration `0007` (`Directory`) adds the EHR directory: `dbo.VersionedObject` acc
 
 Migration `0008` (`PhysicalDelete`) adds the audit tables of physical delete (`dbo.PurgeTombstone`, `dbo.PurgedObject`, `dbo.PurgeDigest`), `dbo.ContributionSource`, and an index on each of `dbo.IngestionReceipt` and `dbo.IngestionAssociation`. It changes no existing row and needs no new grants. Deploy it in the same order and in a maintenance window: until the deployment transaction ends, the new foreign key's Sch-M lock blocks every use of `dbo.Contribution` and the index builds block writes to the ingestion tables. The store does not offer physical delete yet, so nothing writes to the new tables.
 
+Source keys (endpoint, resource type, logical id, version id) are stored and matched by their exact UTF-16 code units. A receipt or association that an older binary wrote with an unpaired surrogate in its key holds U+FFFD instead, and no longer matches the original key; the public commit and sync paths do not admit such keys.
+
 Observed composition commit cost around `0007`, from the existing commit harness (Release): 5 warmups and 100 timed production commits per revision, on a database seeded with 10 compositions, in a SQL Server 2022 16.0.4335.5 container on a shared host with 16 logical CPUs.
 
 | Production commits | Schema 6 (`0f4724b4`) | Schema 7 (`d703da9e`) |

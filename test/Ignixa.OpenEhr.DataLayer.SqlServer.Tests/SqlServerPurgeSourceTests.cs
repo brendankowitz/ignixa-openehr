@@ -18,6 +18,8 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 [Trait("Category", "Integration")]
 public sealed class SqlServerPurgeSourceTests(SqlServerTestDatabases databases) : IClassFixture<SqlServerTestDatabases>
 {
+    private static readonly string[] LosslessIds = ["obs-\uD800", "obs-\uDBFF", "obs-\uFFFD"];
+
     [SqlServerFact]
     public async Task GivenASourceWithAnotherOwnerOfAnyKind_WhenPurged_ThenOnlyItsVersionIsErasedUntilTheLastOwnerGoes()
     {
@@ -121,6 +123,89 @@ public sealed class SqlServerPurgeSourceTests(SqlServerTestDatabases databases) 
         (await database.Store.IsSourceVersionTombstonedAsync(Tenant, erased, CancellationToken.None)).ShouldBeTrue();
         (await database.Store.IsSourceVersionTombstonedAsync(Tenant, kept, CancellationToken.None)).ShouldBeFalse();
         (await database.Store.IsSourceTombstonedAsync(Tenant, erased.Resource, CancellationToken.None)).ShouldBeFalse();
+    }
+
+    [SqlServerTheory]
+    [InlineData("receipt and association")]
+    [InlineData("provenance")]
+    public async Task GivenSourcesThatDifferOnlyInAnUnpairedSurrogate_WhenEachIsPurged_ThenOnlyItsOwnKeyIsErased(string owner)
+    {
+        PurgeTestDatabase database = await CreateAsync(databases);
+        var digester = new HmacSourceKeyDigester(database.Keys);
+        SourceVersionKey[] sources = [.. LosslessIds.Select(id => TestWrites.SourceVersion(id, "v\uDC00"))];
+        List<PurgeTarget> targets = [];
+        foreach (SourceVersionKey source in sources)
+        {
+            if (owner == "provenance")
+            {
+                targets.Add(await CreateOwnerAsync(database, Tenant, owner, source));
+            }
+            else
+            {
+                Guid ehrId = await database.NewEhrAsync(Tenant);
+                targets.Add(PurgeTarget.Composition(ehrId, await database.IngestCompositionAsync(Tenant, ehrId, source, associate: true)));
+            }
+        }
+
+        for (int i = 0; i < sources.Length; i++)
+        {
+            PurgeTombstone tombstone = (await database.PurgeAsync(targets[i])).ShouldBeOfType<PurgeResult.Purged>().Tombstone;
+
+            tombstone.SourceKeys.ShouldBe([digester.Digest(Tenant, sources[i].Resource)]);
+            for (int j = 0; j < sources.Length; j++)
+            {
+                string because = $"source {j} after purge {i}";
+                (await database.Store.IsSourceTombstonedAsync(Tenant, sources[j].Resource, CancellationToken.None)).ShouldBe(j <= i, because);
+                (await database.Store.IsSourceVersionTombstonedAsync(Tenant, sources[j], CancellationToken.None)).ShouldBe(j <= i, because);
+                if (owner != "provenance")
+                {
+                    (await database.Store.GetReceiptAsync(Tenant, sources[j], CancellationToken.None) is null).ShouldBe(j <= i, because);
+                    (await database.Store.GetAssociationAsync(Tenant, sources[j].Resource, CancellationToken.None) is null).ShouldBe(j <= i, because);
+                }
+            }
+        }
+    }
+
+    [SqlServerFact]
+    public async Task GivenOneTargetWithSourcesThatDifferOnlyInUnpairedSurrogates_WhenPurged_ThenEachHasTheDigestOfItsExactKey()
+    {
+        PurgeTestDatabase database = await CreateAsync(databases);
+        var digester = new HmacSourceKeyDigester(database.Keys);
+        Guid ehrId = await database.NewEhrAsync(Tenant);
+        SourceVersionKey[] sources = [.. LosslessIds.SelectMany(id => LosslessIds.Select(version => TestWrites.SourceVersion(id, version)))];
+        foreach (SourceVersionKey source in sources)
+        {
+            await database.IngestCompositionAsync(Tenant, ehrId, source, associate: true);
+        }
+
+        PurgeResult.Purged purged = (await database.PurgeAsync(PurgeTarget.Ehr(ehrId))).ShouldBeOfType<PurgeResult.Purged>();
+
+        string keyId = TestPurgeKeyProvider.FirstKey.KeyId;
+        purged.Counts.Receipts.ShouldBe(sources.Length);
+        purged.Counts.Associations.ShouldBe(LosslessIds.Length);
+        purged.Tombstone.SourceKeys.ShouldBe(
+            sources.Select(source => digester.Digest(Tenant, source.Resource, keyId)).Distinct(), ignoreOrder: true);
+        purged.Tombstone.SourceVersionKeys.ShouldBe(sources.Select(source => digester.Digest(Tenant, source, keyId)), ignoreOrder: true);
+    }
+
+    // A text parameter stored the surrogate as U+FFFD. What the row holds is all the evidence of its key that is left.
+    [SqlServerFact]
+    public async Task GivenASourceStoredBeforeKeysKeptUnpairedSurrogates_WhenPurged_ThenOnlyTheKeyItsRowsHoldIsErased()
+    {
+        PurgeTestDatabase database = await CreateAsync(databases);
+        Guid ehrId = await database.NewEhrAsync(Tenant);
+        var uid = Guid.NewGuid();
+        await database.CommitAsync(Tenant, TestWrites.CreateComposition(ehrId, uid, TestRm.At(1)));
+        SourceResourceKey source = TestWrites.SourceVersion("obs-\uD800").Resource;
+        await StoreSeedRows.InsertAssociationAsync(
+            database.Database, Tenant.Value, (source.SourceEndpoint, source.ResourceType, source.LogicalId), ehrId, uid);
+
+        (await database.PurgeAsync(PurgeTarget.Composition(ehrId, uid)))
+            .ShouldBeOfType<PurgeResult.Purged>().Tombstone.SourceKeys.Count.ShouldBe(1);
+
+        (await database.Store.IsSourceTombstonedAsync(Tenant, TestWrites.SourceVersion("obs-\uFFFD").Resource, CancellationToken.None))
+            .ShouldBeTrue();
+        (await database.Store.IsSourceTombstonedAsync(Tenant, source, CancellationToken.None)).ShouldBeFalse();
     }
 
     [SqlServerFact]

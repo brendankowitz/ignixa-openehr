@@ -97,10 +97,10 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesSubjectLinkIdentity
 
     // A commit keeps the receipt's failed attempts and clears its last error; Attempts counts failures only.
     private const string InsertCommittedReceiptSql =
-        """
+        $"""
         INSERT INTO dbo.IngestionReceipt (
             TenantId, SourceEndpoint, ResourceType, LogicalId, VersionId, State, Attempts, LastError, ContributionUid)
-        VALUES (@tenantId, @sourceEndpoint, @resourceType, @logicalId, @versionId, @state, 0, NULL, @contributionUid);
+        VALUES (@tenantId, {ResourceKeyValues}, CAST(@versionId AS nvarchar(max)), @state, 0, NULL, @contributionUid);
         """;
 
     private const string UpdateCommittedReceiptSql =
@@ -111,16 +111,13 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesSubjectLinkIdentity
         """;
 
     private const string UpsertAssociationSql =
-        """
+        $"""
         UPDATE dbo.IngestionAssociation
         SET EhrId = @ehrId, VersionedObjectUid = @versionedObjectUid
-        WHERE TenantId = @tenantId AND
-        """ + " " + ResourceKeyMatches + ";" +
-        """
-
+        WHERE TenantId = @tenantId AND {ResourceKeyMatches};
         IF @@ROWCOUNT = 0
             INSERT INTO dbo.IngestionAssociation (TenantId, SourceEndpoint, ResourceType, LogicalId, EhrId, VersionedObjectUid)
-            VALUES (@tenantId, @sourceEndpoint, @resourceType, @logicalId, @ehrId, @versionedObjectUid);
+            VALUES (@tenantId, {ResourceKeyValues}, @ehrId, @versionedObjectUid);
         """;
 
     private const string UpsertCheckpointSql =

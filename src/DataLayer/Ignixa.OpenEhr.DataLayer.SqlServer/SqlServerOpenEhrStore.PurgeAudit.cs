@@ -3,7 +3,6 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Text;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Purge;
@@ -154,8 +153,6 @@ public sealed partial class SqlServerOpenEhrStore
         SourceVersionKey? version,
         CancellationToken cancellationToken)
     {
-        SourceResourceKey storedResource = AsStored(resource);
-        SourceVersionKey? storedVersion = version is null ? null : new(AsStored(version.Resource), AsStored(version.VersionId));
         List<(byte Kind, SourceKeyDigest Digest)> candidates = [];
         await using (SqlCommand command = CreateCommand(connection, transaction, tenantId, SelectDigestKeyIdsSql, []))
         await using (SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken))
@@ -163,10 +160,10 @@ public sealed partial class SqlServerOpenEhrStore
             while (await reader.ReadAsync(cancellationToken))
             {
                 string keyId = reader.GetString(0);
-                candidates.Add((ResourceDigestKind, _sourceKeyDigester.Digest(tenantId, storedResource, keyId)));
-                if (storedVersion is not null)
+                candidates.Add((ResourceDigestKind, _sourceKeyDigester.Digest(tenantId, resource, keyId)));
+                if (version is not null)
                 {
-                    candidates.Add((VersionDigestKind, _sourceKeyDigester.Digest(tenantId, storedVersion, keyId)));
+                    candidates.Add((VersionDigestKind, _sourceKeyDigester.Digest(tenantId, version, keyId)));
                 }
             }
         }
@@ -191,12 +188,4 @@ public sealed partial class SqlServerOpenEhrStore
 
         return false;
     }
-
-    // A purge digests the keys its rows hold, and a parameter stores an unpaired surrogate as U+FFFD. The digest keeps such
-    // texts apart, so a key must be digested as its rows would hold it, or its erased source would not be found. Every key
-    // that rows would hold as the same text therefore gets the same answer.
-    private static SourceResourceKey AsStored(SourceResourceKey key) =>
-        new(AsStored(key.SourceEndpoint), AsStored(key.ResourceType), AsStored(key.LogicalId));
-
-    private static string AsStored(string text) => Encoding.Unicode.GetString(Encoding.Unicode.GetBytes(text));
 }

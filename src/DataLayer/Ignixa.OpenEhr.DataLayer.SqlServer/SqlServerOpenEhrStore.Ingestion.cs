@@ -12,16 +12,21 @@ public sealed partial class SqlServerOpenEhrStore : IIngestionCheckpointStore, I
 {
     // Each key component matches ordinally. The hashes seek the index; the value comparisons make the match exact without
     // relying on the hashes being collision-free: '=' under the BIN2 collation compares code points but ignores trailing
-    // spaces, so the byte lengths must match too.
+    // spaces, so the byte lengths must match too. The parameters hold UTF-16 code units, whose hash and length are those of
+    // the text; only they are cast, so the columns stay seekable.
     private const string ResourceKeyMatches =
         """
         SourceEndpointHash = CAST(HASHBYTES('SHA2_256', @sourceEndpoint) AS binary(32))
             AND ResourceTypeHash = CAST(HASHBYTES('SHA2_256', @resourceType) AS binary(32))
             AND LogicalIdHash = CAST(HASHBYTES('SHA2_256', @logicalId) AS binary(32))
-            AND SourceEndpoint = @sourceEndpoint AND DATALENGTH(SourceEndpoint) = DATALENGTH(@sourceEndpoint)
-            AND ResourceType = @resourceType AND DATALENGTH(ResourceType) = DATALENGTH(@resourceType)
-            AND LogicalId = @logicalId AND DATALENGTH(LogicalId) = DATALENGTH(@logicalId)
+            AND SourceEndpoint = CAST(@sourceEndpoint AS nvarchar(max)) AND DATALENGTH(SourceEndpoint) = DATALENGTH(@sourceEndpoint)
+            AND ResourceType = CAST(@resourceType AS nvarchar(max)) AND DATALENGTH(ResourceType) = DATALENGTH(@resourceType)
+            AND LogicalId = CAST(@logicalId AS nvarchar(max)) AND DATALENGTH(LogicalId) = DATALENGTH(@logicalId)
         """;
+
+    // The values an insert gives SourceEndpoint, ResourceType and LogicalId.
+    private const string ResourceKeyValues =
+        "CAST(@sourceEndpoint AS nvarchar(max)), CAST(@resourceType AS nvarchar(max)), CAST(@logicalId AS nvarchar(max))";
 
     private const string SelectReceiptSql =
         """
@@ -32,26 +37,29 @@ public sealed partial class SqlServerOpenEhrStore : IIngestionCheckpointStore, I
         """
 
             AND VersionIdHash = CAST(HASHBYTES('SHA2_256', @versionId) AS binary(32))
-            AND VersionId = @versionId AND DATALENGTH(VersionId) = DATALENGTH(@versionId);
+            AND VersionId = CAST(@versionId AS nvarchar(max)) AND DATALENGTH(VersionId) = DATALENGTH(@versionId);
         """;
 
     // The same encoding drives the exclusive cursor and ORDER BY, including keys that are not
     // present. Recompile so SQL can remove unused predicates for the four filter/cursor shapes.
     private const string ListReceiptsSql =
         """
-        SELECT TOP (@limit) r.SourceEndpoint, r.ResourceType, r.LogicalId, r.VersionId,
+        SELECT TOP (@limit) CAST(r.SourceEndpoint AS varbinary(max)), CAST(r.ResourceType AS varbinary(max)),
+                            CAST(r.LogicalId AS varbinary(max)), CAST(r.VersionId AS varbinary(max)),
                             r.State, r.Attempts, r.LastError, r.ContributionUid
         FROM dbo.IngestionReceipt AS r
         CROSS APPLY (VALUES (dbo.ReceiptOrdinalKey(r.SourceEndpoint), dbo.ReceiptOrdinalKey(r.ResourceType),
                              dbo.ReceiptOrdinalKey(r.LogicalId), dbo.ReceiptOrdinalKey(r.VersionId)))
             AS k(EndpointKey, TypeKey, IdKey, VersionKey)
-        CROSS APPLY (VALUES (dbo.ReceiptOrdinalKey(@afterEndpoint), dbo.ReceiptOrdinalKey(@afterType),
-                             dbo.ReceiptOrdinalKey(@afterId), dbo.ReceiptOrdinalKey(@afterVersion)))
+        CROSS APPLY (VALUES (dbo.ReceiptOrdinalKey(CAST(@afterEndpoint AS nvarchar(max))),
+                             dbo.ReceiptOrdinalKey(CAST(@afterType AS nvarchar(max))),
+                             dbo.ReceiptOrdinalKey(CAST(@afterId AS nvarchar(max))),
+                             dbo.ReceiptOrdinalKey(CAST(@afterVersion AS nvarchar(max)))))
             AS a(EndpointKey, TypeKey, IdKey, VersionKey)
         WHERE r.TenantId = @tenantId AND r.State = @state
           AND (@sourceEndpoint IS NULL OR (
               r.SourceEndpointHash = CAST(HASHBYTES('SHA2_256', @sourceEndpoint) AS binary(32))
-              AND CONVERT(varbinary(max), r.SourceEndpoint) = CONVERT(varbinary(max), @sourceEndpoint)
+              AND CONVERT(varbinary(max), r.SourceEndpoint) = @sourceEndpoint
               AND DATALENGTH(r.SourceEndpoint) = DATALENGTH(@sourceEndpoint)))
           AND (@afterEndpoint IS NULL
                OR k.EndpointKey > a.EndpointKey
@@ -63,9 +71,9 @@ public sealed partial class SqlServerOpenEhrStore : IIngestionCheckpointStore, I
         """;
 
     private const string InsertReceiptSql =
-        """
+        $"""
         INSERT INTO dbo.IngestionReceipt (TenantId, SourceEndpoint, ResourceType, LogicalId, VersionId, State, Attempts, LastError)
-        VALUES (@tenantId, @sourceEndpoint, @resourceType, @logicalId, @versionId, @state, @attempts, @lastError);
+        VALUES (@tenantId, {ResourceKeyValues}, CAST(@versionId AS nvarchar(max)), @state, @attempts, @lastError);
         """;
 
     private const string UpdateReceiptSql =
@@ -113,16 +121,16 @@ public sealed partial class SqlServerOpenEhrStore : IIngestionCheckpointStore, I
             tenantId, ListReceiptsSql, ReadListedReceipt, cancellationToken,
             SqlParameters.Int("@state", (int)state),
             SqlParameters.Int("@limit", limit),
-            SqlParameters.NVarCharMax("@sourceEndpoint", sourceEndpoint),
-            SqlParameters.NVarCharMax("@afterEndpoint", after?.Resource.SourceEndpoint),
-            SqlParameters.NVarCharMax("@afterType", after?.Resource.ResourceType),
-            SqlParameters.NVarCharMax("@afterId", after?.Resource.LogicalId),
-            SqlParameters.NVarCharMax("@afterVersion", after?.VersionId));
+            SqlParameters.Utf16CodeUnits("@sourceEndpoint", sourceEndpoint),
+            SqlParameters.Utf16CodeUnits("@afterEndpoint", after?.Resource.SourceEndpoint),
+            SqlParameters.Utf16CodeUnits("@afterType", after?.Resource.ResourceType),
+            SqlParameters.Utf16CodeUnits("@afterId", after?.Resource.LogicalId),
+            SqlParameters.Utf16CodeUnits("@afterVersion", after?.VersionId));
     }
 
     private static SourceReceipt ReadListedReceipt(SqlDataReader reader) =>
         new(
-            new SourceVersionKey(new SourceResourceKey(reader.GetString(0), reader.GetString(1), reader.GetString(2)), reader.GetString(3)),
+            ReadSourceVersion(reader),
             (ReceiptState)reader.GetByte(4),
             reader.GetInt32(5),
             reader.GetNullableString(6),
@@ -242,13 +250,20 @@ public sealed partial class SqlServerOpenEhrStore : IIngestionCheckpointStore, I
 
     private static SqlParameter[] ResourceKeyParameters(SourceResourceKey key) =>
     [
-        SqlParameters.NVarCharMax("@sourceEndpoint", key.SourceEndpoint),
-        SqlParameters.NVarCharMax("@resourceType", key.ResourceType),
-        SqlParameters.NVarCharMax("@logicalId", key.LogicalId),
+        SqlParameters.Utf16CodeUnits("@sourceEndpoint", key.SourceEndpoint),
+        SqlParameters.Utf16CodeUnits("@resourceType", key.ResourceType),
+        SqlParameters.Utf16CodeUnits("@logicalId", key.LogicalId),
     ];
 
     private static SqlParameter[] ReceiptKeyParameters(SourceVersionKey key) =>
-        [.. ResourceKeyParameters(key.Resource), SqlParameters.NVarCharMax("@versionId", key.VersionId)];
+        [.. ResourceKeyParameters(key.Resource), SqlParameters.Utf16CodeUnits("@versionId", key.VersionId)];
+
+    // The first columns of the row are the key's, each cast to varbinary(max).
+    private static SourceResourceKey ReadSourceResource(SqlDataReader reader) =>
+        new(reader.GetUtf16CodeUnits(0), reader.GetUtf16CodeUnits(1), reader.GetUtf16CodeUnits(2));
+
+    private static SourceVersionKey ReadSourceVersion(SqlDataReader reader) =>
+        new(ReadSourceResource(reader), reader.GetUtf16CodeUnits(3));
 
     /// <summary>Maps a row of <see cref="SelectReceiptSql"/>.</summary>
     private static StoredReceipt ReadReceipt(SqlDataReader reader) =>

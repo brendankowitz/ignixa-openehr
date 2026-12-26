@@ -149,7 +149,7 @@ public sealed partial class SqlServerOpenEhrStore
         """;
 
     private const string InsertPurgeSourceSql =
-        "INSERT INTO #PurgeSource (SourceEndpoint, ResourceType, LogicalId) VALUES (@sourceEndpoint, @resourceType, @logicalId);";
+        $"INSERT INTO #PurgeSource (SourceEndpoint, ResourceType, LogicalId) VALUES ({ResourceKeyValues});";
 
     // A source is owned by an association, a committed receipt or a versionless contribution that stays or, for a Patient,
     // by a subject link that stays, whatever its scheme. A source without an owner is erased, and its receipts that have
@@ -218,11 +218,16 @@ public sealed partial class SqlServerOpenEhrStore
         """;
 
     private const string SelectErasedSourcesSql =
-        "SELECT SourceEndpoint, ResourceType, LogicalId FROM #PurgeSource WHERE Owned = 0;";
+        """
+        SELECT CAST(SourceEndpoint AS varbinary(max)), CAST(ResourceType AS varbinary(max)), CAST(LogicalId AS varbinary(max))
+        FROM #PurgeSource
+        WHERE Owned = 0;
+        """;
 
     private const string SelectErasedSourceVersionsSql =
         """
-        SELECT r.SourceEndpoint, r.ResourceType, r.LogicalId, r.VersionId
+        SELECT CAST(r.SourceEndpoint AS varbinary(max)), CAST(r.ResourceType AS varbinary(max)),
+            CAST(r.LogicalId AS varbinary(max)), CAST(r.VersionId AS varbinary(max))
         FROM #PurgeReceipt AS p
         INNER JOIN dbo.IngestionReceipt AS r ON r.TenantId = @tenantId AND r.ReceiptKey = p.ReceiptKey
         WHERE r.State = 2;
@@ -422,8 +427,7 @@ public sealed partial class SqlServerOpenEhrStore
             cancellationToken);
         List<SourceKeyDigest> sourceVersionKeys = await scope.ReadAsync(
             SelectErasedSourceVersionsSql,
-            reader => _sourceKeyDigester.Digest(
-                scope.TenantId, new SourceVersionKey(ReadSourceResource(reader), reader.GetString(3)), keyId),
+            reader => _sourceKeyDigester.Digest(scope.TenantId, ReadSourceVersion(reader), keyId),
             cancellationToken);
         var tombstone = new PurgeTombstone(
             scope.TenantId,
@@ -485,9 +489,6 @@ public sealed partial class SqlServerOpenEhrStore
             Ehrs: target.IsEhr ? 1 : 0,
             DirectoryLinks: reader.GetInt32(7),
             SubjectLinks: reader.GetInt32(8));
-
-    private static SourceResourceKey ReadSourceResource(SqlDataReader reader) =>
-        new(reader.GetString(0), reader.GetString(1), reader.GetString(2));
 
     private static async Task InsertTombstoneAsync(
         PurgeScope scope, PurgeTombstone tombstone, string keyId, int objects, CancellationToken cancellationToken)

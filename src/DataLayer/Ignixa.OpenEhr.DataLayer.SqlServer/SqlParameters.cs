@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Buffers.Binary;
 using System.Data;
 using Microsoft.Data.SqlClient;
 
@@ -17,6 +18,22 @@ internal static class SqlParameters
     /// <summary>An <c>nvarchar(max)</c> parameter; null is bound as SQL NULL.</summary>
     public static SqlParameter NVarCharMax(string name, string? value) =>
         new(name, SqlDbType.NVarChar, -1) { Value = (object?)value ?? DBNull.Value };
+
+    /// <summary>
+    /// A <c>varbinary(max)</c> parameter holding the UTF-16LE code units of <paramref name="value"/>; null is bound as SQL
+    /// NULL. SQL casts it to <c>nvarchar(max)</c> to get the exact text: a text parameter turns an unpaired surrogate into
+    /// U+FFFD. Its hash is that of the text.
+    /// </summary>
+    public static SqlParameter Utf16CodeUnits(string name, string? value)
+    {
+        byte[]? units = value is null ? null : new byte[value.Length * sizeof(char)];
+        for (int i = 0; i < value?.Length; i++)
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(units.AsSpan(i * sizeof(char)), value[i]);
+        }
+
+        return new(name, SqlDbType.VarBinary, -1) { Value = (object?)units ?? DBNull.Value };
+    }
 
     /// <summary>
     /// A <c>datetime2(7)</c> parameter holding the UTC instant of <paramref name="value"/>. The tick precision equals
