@@ -90,8 +90,9 @@ a pending ingestion receipt or a purge over the synchronous limit returns 409 wi
 
 The routes require tenant access and the `OpenEhrAdmin` policy. The authenticated identity must carry a nonblank `oid`
 or `sub`; the name-only `LocalDemo` identity is refused. Physical delete returns 501 if the
-store does not support it or the host has not configured a tenant purge key. Purges leave audit tombstones, but there
-is no API for reading them.
+store does not support it or the host has no [purge-key configuration](/ignixa-openehr/server/configuration/#purge-keys).
+Only `InMemory` supports physical delete today. Purges leave audit tombstones with no read API; in-memory data and
+tombstones do not survive a restart.
 
 ## `OPTIONS /` (system information)
 
@@ -391,7 +392,7 @@ The [Api reference](/ignixa-openehr/reference/api/#sql-workload-isolation) has a
   `MaxResultBytes`. Keep `MaxResultBytes` modest and bound connections at the server or a reverse proxy.
 - The query `200` carries no `ETag`: results are not cached or addressable.
 - Stored query definitions are available under `/definition/query`. Stored execution routes under `/query` are mapped
-  when AQL is enabled. SQL Server with schema `0006` supports both stored definitions and AQL execution; `InMemory`
+  when AQL is enabled. SQL Server with schema `0006` or later supports both stored definitions and AQL execution; `InMemory`
   supports definitions but does not execute AQL.
 
 ## Content negotiation
