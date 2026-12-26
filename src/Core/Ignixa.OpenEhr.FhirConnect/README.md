@@ -30,4 +30,12 @@ Read expressions allow up to six nested parentheses, including function argument
 
 ### Stack budget
 
-Measurements of Ignixa.FhirPath 0.6.108 on .NET 10.0.16 x64 (unoptimized tier-0 code on Linux and Windows) found up to about 18 KiB per delimiter level, 260 KiB for flat expressions, and 114 KiB for a 255-name dotted chain. These component measurements give estimated upper bounds of 314 KiB for refusal classification, 135 KiB for an individual matched writer step, and 368 KiB for read compilation. They are not direct measurements of the exact maximum inputs or guarantees for other runtimes. The estimates are at most about a quarter of a 1.5 MiB worker stack; the runtime check is a fallback, not the basis for the limits. Remeasure when upgrading Ignixa.FhirPath.
+Measured worst cases for Ignixa.FhirPath 0.6.108 on .NET 10.0.16 x64:
+
+| Input | Windows | Linux |
+| --- | ---: | ---: |
+| Read: flat operator chain at the character cap | 357 KiB | 311 KiB |
+| Refusal classifier: three nested calls with long chains | 186 KiB | 232 KiB |
+| Matched writer step: one `where()` with 64 names | 101 KiB | 109 KiB |
+
+These measurements include code warmed under tiered PGO, which can use up to about twice the stack of a first call on nested inputs. The largest measured use was under a quarter of a 1.5 MiB worker stack. The runtime check is a fallback, not the basis for the limits. Remeasure when Ignixa.FhirPath or the runtime changes.

@@ -457,7 +457,15 @@ public class SourceLimitTests
     [Fact]
     public void GivenBracketsInAString_WhenCompiled_ThenTheyDoNotCountTowardsTheNestingLimit()
     {
-        SourceQuery.TryCompile("code.where(text = '((((((([{}]')", out _, out _).ShouldBeTrue();
+        SourceQuery.TryCompile("""code.where(text = '\'((((((([{}]')""", out _, out _).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void GivenEscapedQuotesAroundDeepGrouping_WhenCompiled_ThenTheGroupingStillCounts()
+    {
+        const string Expression = """where(a = '\'' + ((((((((b)))))))) + '\'')""";
+        SourceQuery.TryCompile(Expression, UnexpectedStackCheck, out _, out var problem).ShouldBeFalse();
+        problem.ShouldBe("has more than 6 levels of parenthesis nesting");
     }
 
     private static bool UnexpectedStackCheck() => throw new InvalidOperationException("The input must be refused before checking the stack for parsing.");

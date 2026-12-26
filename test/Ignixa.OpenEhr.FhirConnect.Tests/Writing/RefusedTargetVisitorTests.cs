@@ -161,6 +161,13 @@ public sealed class RefusedTargetVisitorTests
     }
 
     [Fact]
+    public void GivenThreeAndFourOpenBrackets_WhenClassifying_ThenOnlyThreeAreAllowed()
+    {
+        RefusedTargetVisitor.IsOrdinary("(((code)))", Observation).ShouldBeTrue();
+        RefusedTargetVisitor.IsOrdinary("((((code))))", Observation).ShouldBeFalse();
+    }
+
+    [Fact]
     public void GivenAnOrdinaryPath_WhenTheStackCheckFails_ThenThePathIsNotProven()
     {
         RefusedTargetVisitor.IsOrdinary("code", Observation, static () => true).ShouldBeTrue();

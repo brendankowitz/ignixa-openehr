@@ -31,8 +31,8 @@ internal sealed class RefusedTargetVisitor : IFhirPathExpressionVisitor<TargetPr
 
     /// <summary>
     /// The most brackets a refused path may have open at once to be parsed for its provenance: the published parser
-    /// recurses through its whole operator grammar for each. The derived tier-0 estimate is about 314 KiB
-    /// (260 KiB for flat input plus 18 KiB per level); see the README for the measurement scope.
+    /// recurses through its whole operator grammar for each. Three nested calls with long chains used up to
+    /// 186 KiB on Windows and 232 KiB on Linux; see the README for the measurement scope.
     /// </summary>
     public const int MaxOpenBrackets = 3;
 
