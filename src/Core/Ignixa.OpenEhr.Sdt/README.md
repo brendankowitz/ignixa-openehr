@@ -594,7 +594,9 @@ a value's code among its listed codes) and looking the composition's language up
 a node's localized names or an archetype's terms each charge one more unit per whole KiB of the key before it is hashed,
 so the language, which only `MaxValueBytes` bounds, is paid each time a lookup hashes it; it is compared with the
 template's default language once per read, and a coded value whose display is given and whose terminology is derived
-looks no label up.
+looks no label up. Telling same-id siblings apart by name (writing, or checking a fragment) compares an element's name
+with every sibling's; each comparison of names of equal length is charged one more unit per whole KiB of the name
+before it is made.
 Sizes are checked on borrowed spans before a key or value is decoded or copied; an index is
 checked before it is accumulated. A canonical fragment (`|raw`, whole-occurrence, value or `_archetype_details`) is
 walked once before it is decoded: one unit per JSON value and one node per JSON object, the most RM objects the

@@ -61,7 +61,7 @@ internal sealed class SdtRouteMatch(WebTemplate template, string language, SdtLe
 
         if (element is Locatable { Name.Value: { } name })
         {
-            (WebTemplateNode Node, int Step)[] named = [.. candidates.Where(route => SdtLocatableIdentity.NodeName(template, route.Node, language, ledger)?.Value == name)];
+            (WebTemplateNode Node, int Step)[] named = [.. candidates.Where(route => IsNamed(route.Node, name))];
             return named.Length == 1 ? named[0].Node : null;
         }
 
@@ -71,4 +71,20 @@ internal sealed class SdtRouteMatch(WebTemplate template, string language, SdtLe
     /// <summary>True when two route steps are the same collapsed level (the same step, or steps of one use site).</summary>
     public static bool SameStep(WebTemplateRouteStep left, WebTemplateRouteStep right) =>
         ReferenceEquals(left, right) || (left.UseSite is not null && ReferenceEquals(left.UseSite, right.UseSite));
+
+    /// <summary>
+    /// Whether <paramref name="node"/>'s derived name is <paramref name="name"/>. An element's name is compared with every
+    /// candidate's, so a comparison of names of equal length is charged one unit per whole KiB of the name before it is
+    /// made (the caller pays each candidate's own unit); names of different lengths differ without being read.
+    /// </summary>
+    private bool IsNamed(WebTemplateNode node, string name)
+    {
+        if (SdtLocatableIdentity.NodeName(template, node, language, ledger)?.Value is not { } derived || derived.Length != name.Length)
+        {
+            return false;
+        }
+
+        ledger.ChargeKey(name);
+        return string.Equals(derived, name, StringComparison.Ordinal);
+    }
 }
