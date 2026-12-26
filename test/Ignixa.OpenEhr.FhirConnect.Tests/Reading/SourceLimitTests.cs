@@ -413,9 +413,8 @@ public class SourceLimitTests
     }
 
     [Theory]
-    [InlineData(10, true)]
-    [InlineData(65, false)]
-    [InlineData(2_000, false)]
+    [InlineData(6, true)]
+    [InlineData(7, false)]
     public void GivenNestedParentheses_WhenCompiled_ThenDeepNestingIsRefusedBeforeParsing(int depth, bool compiles)
     {
         var expression = "code.where(" + new string('(', depth - 1) + "text = 'a'" + new string(')', depth - 1) + ")";
@@ -423,7 +422,45 @@ public class SourceLimitTests
 
         (source.Compile(expression, SourceFixture.Origin) is not null).ShouldBe(compiles);
         source.Issues.Select(issue => issue.Code).ShouldBe(compiles ? [] : [FhirConnectIssueCodes.FhirPath]);
+        if (!compiles)
+        {
+            SourceQuery.TryCompile(expression, UnexpectedStackCheck, out _, out var problem).ShouldBeFalse();
+            problem.ShouldBe("has more than 6 levels of parenthesis nesting");
+        }
     }
+
+    [Theory]
+    [InlineData("code[0]", "uses an indexer or an operator outside the supported where criteria")]
+    [InlineData("code.where(text = {})", "uses a brace, which the read dialect does not allow")]
+    [InlineData("code.where((text[0]) = {})", "uses an indexer or an operator outside the supported where criteria")]
+    public void GivenAnUnsupportedDelimiter_WhenCompiled_ThenItIsRefusedByThePrecheck(string expression, string reason)
+    {
+        SourceQuery.TryCompile(expression, UnexpectedStackCheck, out _, out var problem).ShouldBeFalse();
+        problem.ShouldBe(reason);
+    }
+
+    [Fact]
+    public void GivenAnUnmatchedCloserBeforeGrouping_WhenCompiled_ThenItCannotReduceTheDepth()
+    {
+        SourceQuery.TryCompile(")(code)", UnexpectedStackCheck, out _, out var problem).ShouldBeFalse();
+        problem.ShouldBe("does not parse as FHIRPath");
+    }
+
+    [Fact]
+    public void GivenAValidRead_WhenTheStackCheckFails_ThenItReturnsTheFixedParseRefusal()
+    {
+        SourceQuery.TryCompile("code", static () => true, out _, out _).ShouldBeTrue();
+        SourceQuery.TryCompile("code", static () => false, out _, out var problem).ShouldBeFalse();
+        problem.ShouldBe("does not parse as FHIRPath");
+    }
+
+    [Fact]
+    public void GivenBracketsInAString_WhenCompiled_ThenTheyDoNotCountTowardsTheNestingLimit()
+    {
+        SourceQuery.TryCompile("code.where(text = '((((((([{}]')", out _, out _).ShouldBeTrue();
+    }
+
+    private static bool UnexpectedStackCheck() => throw new InvalidOperationException("The input must be refused before checking the stack for parsing.");
 
     [Theory]
     [InlineData(253, 254)]

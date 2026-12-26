@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Collections.Frozen;
+using System.Runtime.CompilerServices;
 using Ignixa.FhirPath.Expressions;
 using Ignixa.FhirPath.Parser;
 using Ignixa.FhirPath.Visitors;
@@ -30,9 +31,10 @@ internal sealed class RefusedTargetVisitor : IFhirPathExpressionVisitor<TargetPr
 
     /// <summary>
     /// The most brackets a refused path may have open at once to be parsed for its provenance: the published parser
-    /// recurses through its whole operator grammar for each, and a stack overflow cannot be caught.
+    /// recurses through its whole operator grammar for each. The derived tier-0 estimate is about 314 KiB
+    /// (260 KiB for flat input plus 18 KiB per level); see the README for the measurement scope.
     /// </summary>
-    public const int MaxOpenBrackets = 8;
+    public const int MaxOpenBrackets = 3;
 
     public static readonly RefusedTargetVisitor Instance = new();
 
@@ -50,7 +52,10 @@ internal sealed class RefusedTargetVisitor : IFhirPathExpressionVisitor<TargetPr
     }
 
     /// <summary>Returns whether the refused <paramref name="path"/> provably addresses ordinary content from <paramref name="receiver"/>.</summary>
-    public static bool IsOrdinary(string path, TargetProvenance receiver)
+    public static bool IsOrdinary(string path, TargetProvenance receiver) =>
+        IsOrdinary(path, receiver, RuntimeHelpers.TryEnsureSufficientExecutionStack);
+
+    internal static bool IsOrdinary(string path, TargetProvenance receiver, Func<bool> hasSufficientStack)
     {
         if (receiver.Kind == TargetProvenanceKind.Unproven)
         {
@@ -58,7 +63,7 @@ internal sealed class RefusedTargetVisitor : IFhirPathExpressionVisitor<TargetPr
         }
 
         // An empty path addresses the receiver itself and has no tree.
-        return (path.Length == 0 ? receiver : CultureNeutral.Run(() => Trace(path, receiver))).Kind == TargetProvenanceKind.Ordinary;
+        return (path.Length == 0 ? receiver : CultureNeutral.Run(() => Trace(path, receiver, hasSufficientStack))).Kind == TargetProvenanceKind.Ordinary;
     }
 
     /// <summary>Returns the provenance of what <paramref name="expression"/> selects from <paramref name="receiver"/>.</summary>
@@ -99,8 +104,10 @@ internal sealed class RefusedTargetVisitor : IFhirPathExpressionVisitor<TargetPr
 
     public TargetProvenance VisitInstanceSelector(InstanceSelectorExpression expression, TargetProvenance context) => default;
 
-    private static TargetProvenance Trace(string path, TargetProvenance receiver) =>
-        IsBounded(path) && PublishedFhirPathParser.TryParseExpression(path) is { } expression ? Trace(expression, receiver) : default;
+    private static TargetProvenance Trace(string path, TargetProvenance receiver, Func<bool> hasSufficientStack) =>
+        IsBounded(path) && hasSufficientStack() && PublishedFhirPathParser.TryParseExpression(path) is { } expression
+            ? Trace(expression, receiver)
+            : default;
 
     // Counts the published tokens only, before the recursive parser runs; a text they refuse is not parsed either.
     private static bool IsBounded(string path)

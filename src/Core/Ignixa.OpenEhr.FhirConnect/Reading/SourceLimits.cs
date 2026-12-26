@@ -58,6 +58,8 @@ internal static class SourceLimits
 
     /// <summary>The most expression nodes, and the deepest parenthesis nesting, of a mapping FHIRPath read.</summary>
     public const int MaxExpressionNodes = 64;
+    // Derived tier-0 estimate: 260 KiB for flat input plus 18 KiB per level, or about 368 KiB. See the README.
+    public const int MaxExpressionNesting = 6;
 
     /// <summary>
     /// The most issues one read lists. Two slots are reserved: the summary saying that more were found, and the first
