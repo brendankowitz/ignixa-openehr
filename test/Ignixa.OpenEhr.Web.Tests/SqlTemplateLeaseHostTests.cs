@@ -34,10 +34,10 @@ public sealed class SqlTemplateLeaseHostTests : IAsyncLifetime
         await DeployAsync();
         await using WebFactory first = Host();
         using HttpClient firstClient = first.CreateClient();
-        await WaitForStatusAsync(firstClient, HttpStatusCode.OK, Deadline);
+        await WaitForStatusAsync(first, firstClient, HttpStatusCode.OK, Deadline);
         await using WebFactory second = Host();
         using HttpClient secondClient = second.CreateClient();
-        await WaitForStatusAsync(secondClient, HttpStatusCode.ServiceUnavailable, Deadline);
+        await WaitForStatusAsync(second, secondClient, HttpStatusCode.ServiceUnavailable, Deadline);
 
         using var drain = new ManualResetEventSlim();
         var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -71,7 +71,7 @@ public sealed class SqlTemplateLeaseHostTests : IAsyncLifetime
         await DeployAsync();
         await using WebFactory first = Lease(Host(commandTimeout: 2), 8, 1, 2);
         using HttpClient firstClient = first.CreateClient();
-        await WaitForStatusAsync(firstClient, HttpStatusCode.OK, Deadline);
+        await WaitForStatusAsync(first, firstClient, HttpStatusCode.OK, Deadline);
         await using WebFactory second = Lease(Host(commandTimeout: 1), 4, 1, 1);
         using HttpClient secondClient = second.CreateClient();
         await AssertStatusAsync(secondClient, "/health/ready", HttpStatusCode.ServiceUnavailable);
@@ -86,7 +86,7 @@ public sealed class SqlTemplateLeaseHostTests : IAsyncLifetime
         await AssertStatusAsync(secondClient, "/health/ready", HttpStatusCode.ServiceUnavailable);
         (await ScalarAsync<long>("SELECT Generation FROM dbo.TemplateAuthorityLease WHERE LeaseId = 1;")).ShouldBe(generation);
 
-        await WaitForStatusAsync(secondClient, HttpStatusCode.OK, Deadline);
+        await WaitForStatusAsync(second, secondClient, HttpStatusCode.OK, Deadline);
         (await ScalarAsync<long>("SELECT Generation FROM dbo.TemplateAuthorityLease WHERE LeaseId = 1;")).ShouldBe(generation + 1);
         (await ScalarAsync<DateTime>("SELECT SYSUTCDATETIME();")).ShouldBeGreaterThanOrEqualTo(takeover);
     }
@@ -116,7 +116,7 @@ public sealed class SqlTemplateLeaseHostTests : IAsyncLifetime
         await AssertStatusAsync(client, "/health/ready", HttpStatusCode.ServiceUnavailable);
         await transaction.RollbackAsync();
 
-        await WaitForStatusAsync(client, HttpStatusCode.OK, Deadline);
+        await WaitForStatusAsync(factory, client, HttpStatusCode.OK, Deadline);
         (await ScalarAsync<long>("SELECT Generation FROM dbo.TemplateAuthorityLease WHERE LeaseId = 1;")).ShouldBe(1);
     }
 
@@ -135,7 +135,7 @@ public sealed class SqlTemplateLeaseHostTests : IAsyncLifetime
             .WithSetting("OpenEhr:Api:Aql:Enabled", "true")
             .WithContainer(builder => builder.RegisterInstance(executor).As<IAqlExecutor>());
         using HttpClient firstClient = first.CreateClient();
-        await WaitForStatusAsync(firstClient, HttpStatusCode.OK, Deadline);
+        await WaitForStatusAsync(first, firstClient, HttpStatusCode.OK, Deadline);
         await using WebFactory second = Host();
         using HttpClient secondClient = second.CreateClient();
         string query = Uri.EscapeDataString("SELECT e/ehr_id/value AS id FROM EHR e");
@@ -163,7 +163,7 @@ public sealed class SqlTemplateLeaseHostTests : IAsyncLifetime
         (await ScalarAsync<int>("SELECT COUNT(*) FROM dbo.TemplateAuthorityLease WHERE OwnerId IS NULL AND Generation = 1;"))
             .ShouldBe(1);
         await first.DisposeAsync();
-        await WaitForStatusAsync(secondClient, HttpStatusCode.OK, Deadline);
+        await WaitForStatusAsync(second, secondClient, HttpStatusCode.OK, Deadline);
 
         async Task<AqlExecutionResult> HoldRequestAsync()
         {
@@ -172,6 +172,27 @@ public sealed class SqlTemplateLeaseHostTests : IAsyncLifetime
             // The test observes the request's lifetime, not an AQL result. The host handles this fixed test fault.
             throw new InvalidOperationException("The test request has drained.");
         }
+    }
+
+    [SqlServerFact]
+    public async Task GivenAStandbyWait_WhenTheTestStopsTheHost_ThenFailureIdentifiesTheShutdown()
+    {
+        await DeployAsync();
+        await using WebFactory owner = Host();
+        using HttpClient ownerClient = owner.CreateClient();
+        await WaitForStatusAsync(owner, ownerClient, HttpStatusCode.OK, Deadline);
+        await using WebFactory standby = Host();
+        using HttpClient client = standby.CreateDefaultClient(new StopAfterReadinessResponse(standby));
+        (await standby.Logs.WaitForAsync(entry => entry.EventId.Name == "AuthorityHeld", 1, Deadline)).ShouldBe(1);
+
+        InvalidOperationException failure = await Should.ThrowAsync<InvalidOperationException>(
+            () => WaitForStatusAsync(standby, client, HttpStatusCode.OK, TimeSpan.FromSeconds(5)));
+
+        failure.Message.ShouldContain("ApplicationStopping fired");
+        failure.Message.ShouldContain(nameof(StopAfterReadinessResponse));
+        failure.Message.ShouldContain("IsHeld=False, Lost=False");
+        failure.Message.ShouldContain("generation=1, owner present=True");
+        failure.Message.ShouldMatch(@"Event -?\d+: SQL template authority held by another instance\.");
     }
 
     public Task InitializeAsync() => Task.CompletedTask;
@@ -223,27 +244,29 @@ public sealed class SqlTemplateLeaseHostTests : IAsyncLifetime
         response.StatusCode.ShouldBe(expected);
     }
 
-    private static async Task WaitForStatusAsync(HttpClient client, HttpStatusCode status, TimeSpan timeout)
-    {
-        using var deadline = new CancellationTokenSource(timeout);
-        try
+    private Task WaitForStatusAsync(WebFactory factory, HttpClient client, HttpStatusCode status, TimeSpan timeout) =>
+        SqlHostWait.ObserveAsync(factory, ConnectionString(), async stopping =>
         {
-            while (true)
+            using var deadline = new CancellationTokenSource(timeout);
+            try
             {
-                using HttpResponseMessage response = await client.GetAsync("/health/ready", deadline.Token);
-                if (response.StatusCode == status)
+                while (true)
                 {
-                    return;
-                }
+                    using HttpResponseMessage response = await client.GetAsync("/health/ready", deadline.Token);
+                    stopping.ThrowIfCancellationRequested();
+                    if (response.StatusCode == status)
+                    {
+                        return;
+                    }
 
-                await Task.Delay(100, deadline.Token);
+                    await Task.Delay(100, deadline.Token);
+                }
             }
-        }
-        catch (OperationCanceledException exception) when (deadline.IsCancellationRequested)
-        {
-            throw new TimeoutException("SQL readiness did not reach the expected status before the test deadline.", exception);
-        }
-    }
+            catch (OperationCanceledException exception) when (deadline.IsCancellationRequested)
+            {
+                throw new TimeoutException("SQL readiness did not reach the expected status before the test deadline.", exception);
+            }
+        });
 
     private async Task KillAuthorityAsync()
     {
@@ -266,5 +289,15 @@ public sealed class SqlTemplateLeaseHostTests : IAsyncLifetime
         await using var command = new SqlCommand(sql, connection);
         command.Parameters.Add(new SqlParameter("@name", SqlDbType.NVarChar, 128) { Value = _database });
         return (T)(await command.ExecuteScalarAsync())!;
+    }
+
+    private sealed class StopAfterReadinessResponse(WebFactory factory) : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            HttpResponseMessage response = await base.SendAsync(request, cancellationToken);
+            factory.Services.GetRequiredService<IHostApplicationLifetime>().StopApplication();
+            return response;
+        }
     }
 }
