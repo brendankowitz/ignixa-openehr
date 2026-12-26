@@ -59,7 +59,7 @@ internal static class WebTemplateRmTypes
     {
         // The registry's own rule (RmTypeNames.Normalize): every whitespace character is removed.
         var canonical = rmType.Any(char.IsWhiteSpace) ? string.Concat(rmType.Where(character => !char.IsWhiteSpace(character))) : rmType;
-        return new Resolution(canonical, canonical.Length <= MaxNameLength && RmTypeRegistry.TryGet(canonical, out var info) ? info : null);
+        return new Resolution(canonical.Length <= MaxNameLength && RmTypeRegistry.TryGet(canonical, out var info) ? info : null);
     }
 
     /// <summary>Whether <paramref name="rmType"/> is registered and conforms to <paramref name="ancestor"/> (generic forms included).</summary>
@@ -88,6 +88,6 @@ internal static class WebTemplateRmTypes
     /// <summary>The RM type as a web template writes it: the BMM primitive <c>String</c> is <c>STRING</c>.</summary>
     public static string Written(string rmType) => rmType == "String" ? "STRING" : rmType;
 
-    /// <summary>A long name's whitespace-free form and its registered type, if any.</summary>
-    private sealed record Resolution(string Canonical, RmTypeInfo? Info);
+    /// <summary>A long name's registered type, if any; its whitespace-free form is not kept.</summary>
+    private sealed record Resolution(RmTypeInfo? Info);
 }
