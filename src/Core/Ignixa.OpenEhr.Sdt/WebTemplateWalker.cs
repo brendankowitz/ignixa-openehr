@@ -42,6 +42,7 @@ internal sealed class WebTemplateWalker
         const int depth = 1;
         var root = TemplateNode.Root(_context.Template);
         _factory.Enter(depth, path.Text);
+        WebTemplateReferences.Prepare(root, _context, path.Text);
         var identity = _names.Root(root);
         var rmType = root.Effective.RmTypeName;
         var children = WebTemplateSiblings.Finalize(rmType, Children(root, path, depth), _context, path.Text);

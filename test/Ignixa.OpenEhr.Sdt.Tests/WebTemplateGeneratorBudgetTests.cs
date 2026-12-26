@@ -201,7 +201,8 @@ public class WebTemplateGeneratorBudgetTests
 
         var need = Work(longType);
 
-        // The value's inputs are chosen by a switch on its RM type name, which hashes the whole name.
+        // The name is normalized where the generator takes its object; the switch that chooses the value's inputs never
+        // hashes a name longer than any case.
         (need - Work(shortType)).ShouldBe(kib);
         AssertWorkBoundary(longType, need);
     }
@@ -220,7 +221,28 @@ public class WebTemplateGeneratorBudgetTests
         AssertWorkBoundary(longName, need);
     }
 
+    [Fact]
+    public void GivenAStructureTypeNamePaddedWithManyKiBOfWhitespace_WhenGenerated_ThenNormalizingItIsChargedOnceOneUnitPerKiB()
+    {
+        const int kib = 8;
+        var shortType = PaddedCluster(0);
+        var longType = PaddedCluster(kib * 1024);
+
+        var need = Work(longType);
+
+        // The registry strips the whitespace from the name and hashes it: done once, where the generator takes the
+        // object, however many questions about its type follow.
+        (need - Work(shortType)).ShouldBe(kib);
+        AssertWorkBoundary(longType, need);
+    }
+
     private static WebTemplateUsage Usage(string file) => WebTemplateTrees.Generate(file).Usage;
+
+    /// <summary>The inline cluster holding a cluster whose RM type is <c>CLUSTER</c> with <paramref name="padding"/> spaces inside the name, which the registry ignores.</summary>
+    private static OperationalTemplate PaddedCluster(int padding) =>
+        OptFixtures.Parse(OptXml.Template(
+            OptXml.Complex("CLU" + new string(' ', padding) + "STER", "at0002", OptXml.Multiple("items", OptXml.Element("at0003"))),
+            OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0002", "Padded") + OptXml.Term("at0003", "Text")));
 
     /// <summary>The inline cluster with one element whose text value constrains an attribute named <paramref name="attribute"/>, which its inputs do not read.</summary>
     private static OperationalTemplate ValueWithAttribute(string attribute) =>
