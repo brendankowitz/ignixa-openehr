@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Ignixa.OpenEhr.Sdt.Formats.Fields;
 using Ignixa.OpenEhr.Sdt.Formats.Values;
@@ -37,6 +38,9 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
     private const string OtherSuffix = "other";
 
     private static readonly string[] ProportionKinds = ["ratio", "unitary", "percent", "fraction", "integer_fraction"];
+
+    // The whole-string matcher of each text pattern met so far, or null for a pattern the validator rejects (see Admits).
+    private readonly Dictionary<string, Regex?> _patterns = new(StringComparer.Ordinal);
 
     /// <summary>Returns the fields of <paramref name="node"/>'s value; <paramref name="group"/> names the openEHR rows a coded value may come from.</summary>
     public IReadOnlyList<ExampleLeaf> Choose(WebTemplateNode node, string? group)
@@ -172,23 +176,38 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
     /// validator decides it (<c>ConstraintValue.TryCompilePattern</c>, private to the Templates package, so mirrored here):
     /// the pattern must compile on its own and then wrapped as a whole-string non-backtracking match. A pattern that
     /// compiles only inside the wrapper (<c>a)(b</c>) admits no text, since the validator rejects every text against it.
-    /// Both compilations and the match are charged before they run.
+    /// Both compilations and the match are charged at every call, before they run; the compiled matcher (or the pattern's
+    /// rejection) is kept per pattern for the rest of the generation, so a pattern is compiled once however many texts it
+    /// is matched against. Templates keeps its own prepared matcher per <see cref="CString"/>, but a web template input
+    /// carries only the pattern's text, not the constraint it came from.
     /// </summary>
     private bool Admits(string pattern, string text)
     {
         ledger.ChargeWork(1 + (2 * SdtLedger.ScanUnits(pattern.Length)) + SdtLedger.ScanUnits(text.Length));
+        ref Regex? matcher = ref CollectionsMarshal.GetValueRefOrAddDefault(_patterns, pattern, out bool compiled);
+        if (!compiled)
+        {
+            matcher = Compile(pattern);
+        }
+
+        return matcher?.IsMatch(text) == true;
+    }
+
+    /// <summary>The whole-string matcher of <paramref name="pattern"/>, or <see langword="null"/> when the validator rejects its syntax.</summary>
+    private static Regex? Compile(string pattern)
+    {
         try
         {
             _ = new Regex(pattern, RegexOptions.CultureInvariant, Regex.InfiniteMatchTimeout);
-            return new Regex(@"\A(?:" + pattern + @")\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout).IsMatch(text);
+            return new Regex(@"\A(?:" + pattern + @")\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
         }
         catch (ArgumentException)
         {
-            return false;
+            return null;
         }
         catch (NotSupportedException)
         {
-            return false;
+            return null;
         }
     }
 

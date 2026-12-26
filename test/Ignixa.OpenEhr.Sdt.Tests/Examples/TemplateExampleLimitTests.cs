@@ -137,6 +137,18 @@ public class TemplateExampleLimitTests
     }
 
     [Fact]
+    public void GivenATextListOnlyWhoseLastEntryThePatternAdmits_WhenGenerated_ThenThePatternIsCompiledOncePerGenerationNotPerEntry()
+    {
+        // Every listed text is matched against the pattern; the validator's two compilations of it (alone, then wrapped as a
+        // whole-string match) are made once per generation, so a longer list allocates no compiled pattern per entry.
+        long few = SuccessAllocation(PatternList(100));
+        long many = SuccessAllocation(PatternList(200));
+
+        (many - few).ShouldBeLessThan(100 * 512, $"100 entries: {few} B, 200 entries: {many} B");
+        ExampleHarness.Generate(PatternList(100)).Example().ShouldNotBeNull();
+    }
+
+    [Fact]
     public void GivenACodeListWhoseDefaultIsItsLastCode_WhenItsWorkNeedIsMeasured_ThenEveryEntryScannedForTheDefaultIsCharged()
     {
         int few = Need(DefaultLast(2), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
@@ -451,6 +463,28 @@ public class TemplateExampleLimitTests
         }
 
         return allocated;
+    }
+
+    /// <summary>The bytes one successful generation of <paramref name="template"/> allocates on this thread, warmed up first.</summary>
+    private static long SuccessAllocation(WebTemplate template)
+    {
+        ExampleHarness.Generate(template).IsSuccess.ShouldBeTrue();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        SdtReadResult result = ExampleHarness.Generate(template);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        result.IsSuccess.ShouldBeTrue();
+        return allocated;
+    }
+
+    /// <summary>
+    /// An entry whose text element lists <paramref name="count"/> values, <c>a0</c>, <c>a1</c>, ..., then <c>z</c>, and must
+    /// match the pattern <c>z</c>, which only the last admits.
+    /// </summary>
+    private static WebTemplate PatternList(int count)
+    {
+        string list = string.Concat(Enumerable.Range(0, count).Select(index => "<list>a" + index.ToString(System.Globalization.CultureInfo.InvariantCulture) + "</list>"));
+        string text = ExampleOpt.Value("DV_TEXT", "value", "STRING", $"""<item xsi:type="C_STRING"><pattern>z</pattern>{list}<list>z</list></item>""");
+        return ExampleOpt.Template(Entry(Item("at0001", text), Term("at0000", "Entry") + Term("at0001", "Text")));
     }
 
     /// <summary>An entry whose required tree holds <paramref name="width"/> optional text elements: its occurrence plans that many children.</summary>

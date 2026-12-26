@@ -792,7 +792,9 @@ work and text before the value is built:
   Ordinary text is constrained by its input (its list, `list_open`, pattern and default, a template default included);
   `|other`, whose input carries no constraint, by the text branch's OPT constraint. A pattern admits a text as the
   template validator decides it: only if the pattern compiles on its own, then wrapped as a whole-string match; one that
-  compiles only inside the wrapper (`a)(b`) admits no text, so such a text is `unsatisfiable-constraint`. An explicit
+  compiles only inside the wrapper (`a)(b`) admits no text, so such a text is `unsatisfiable-constraint`. Each match is
+  charged two scans of the pattern and one of the text, but a pattern is compiled (on its own, then wrapped) once per
+  generation and the outcome kept, however many texts it is matched against. An explicit
   empty pattern, which the web template does not write, is kept from the source `C_STRING`: the validator admits only
   the empty text against it, so no other text is chosen. URIs, media types and formalisms are fixed synthetic values (`https://example.org/example`,
   `text/plain`), and a required party other than the composer is named `Example party`.
