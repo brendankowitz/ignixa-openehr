@@ -779,11 +779,12 @@ work and text before the value is built:
   where a zone is mandatory or a date time has a time, and moved into the range when the clock lies outside it, an
   exclusive end stepping one unit of the finest written component inward. A time and its bounds are compared as times
   of day on one fixed date (bounds normalized to UTC; a bound whose normalization crosses midnight is not compared,
-  as the template validator does not compare it). A step out of the representable range (a time past its day, a date
-  before year 1 or after 9999) is `unsatisfiable-constraint`. A bound finer than a `DateTime` tick (more than seven
-  fractional digits) or a leap second is left to the template validator: the clock's value and each inclusive bound as
-  written are checked by it, and when none passes the example is `unsatisfiable-constraint` only where the
-  validator's own comparison shows the bounds admit nothing between them, else `missing-evidence`; a bound longer than
+  as the template validator does not compare it). When no value of the written components is known to lie in the
+  range (none does, a step leaves the representable range, or a bound is finer than a `DateTime` tick or a leap
+  second), the clock's value, each inclusive bound as written and a value just inside each exclusive bound (one
+  fractional digit finer: `23:59:59` exclusive gives `23:59:59.1`) are checked by the template validator (each check
+  charged), and when none passes the example is `unsatisfiable-constraint` only where the validator's own comparison
+  shows the bounds admit nothing between them, else `missing-evidence`; a bound longer than
   64 characters is `missing-evidence` unscanned. A duration is the first of a fixed set of at most eight
   candidates, built from the constraint in this order, that the validator's check admits (each check charged): the
   assumed value; each inclusive range end; one step of the finest unit the pattern allows inside each exclusive end;

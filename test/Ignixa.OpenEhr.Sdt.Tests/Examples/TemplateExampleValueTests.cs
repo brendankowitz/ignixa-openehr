@@ -125,19 +125,53 @@ public class TemplateExampleValueTests
     }
 
     [Fact]
-    public void GivenATimeRangeBelowMidnightExclusive_WhenGenerated_ThenSteppingOutOfTheDayIsUnsatisfiableConstraint()
+    public void GivenATimeRangeBelowMidnightExclusive_WhenGenerated_ThenSteppingOutOfTheDayIsMissingEvidenceAsNothingProvesItEmpty()
     {
+        // No time of day lies below 00:00:00, but with one end the validator's comparison proves nothing, so the refusal
+        // claims no emptiness.
         SdtReadResult result = Generate(Item("at0001", Time(null, Range("range", null, false, "00:00:00", false))));
 
-        result.Refusal().ShouldBe(new SdtIssue("/", "unsatisfiable-constraint", "The template constraint cannot be satisfied.", SdtIssueSeverity.Error));
+        result.Refusal().ShouldBe(new SdtIssue("/", "missing-evidence", "No admissible example value is known.", SdtIssueSeverity.Error));
     }
 
     [Fact]
-    public void GivenADateRangeBelowTheFirstRepresentableDay_WhenGenerated_ThenSteppingIsUnsatisfiableConstraintNotAnException()
+    public void GivenADateRangeBelowTheFirstRepresentableDay_WhenGenerated_ThenSteppingIsMissingEvidenceNotAnException()
     {
+        // ISO 8601 has dates below 0001-01-01 (year 0000), which a DateTime cannot step to; the range is not shown empty.
         SdtReadResult result = Generate(Item("at0001", Date(null, Range("range", null, false, "0001-01-01", false))));
 
-        result.Refusal().Code.ShouldBe("unsatisfiable-constraint");
+        result.Refusal().Code.ShouldBe("missing-evidence");
+    }
+
+    [Theory]
+    [InlineData("DV_TIME", "10:00:00.5", true, "10:00:00.7", true, "10:00:00.5")]
+    [InlineData("DV_DATE_TIME", "2020-01-01T10:00:00.5", true, "2020-01-01T10:00:00.7", true, "2020-01-01T10:00:00.5")]
+    [InlineData("DV_TIME", "10:00:00.5", false, "10:00:00.7", false, "10:00:00.51")]
+    [InlineData("DV_TIME", "10:00:00.5", false, "10:00:00.51", false, "10:00:00.509")]
+    [InlineData("DV_TIME", "23:59:59", false, null, false, "23:59:59.1")]
+    [InlineData("DV_DATE_TIME", "2020-01-01T23:59:59Z", false, "2020-01-02T00:00:00Z", false, "2020-01-01T23:59:59.1Z")]
+    public void GivenARangeOnlyAFractionOfASecondAdmits_WhenGenerated_ThenAnInclusiveEndOrAValueJustInsideAnExclusiveOneIsTheExample(string rmType, string lower, bool lowerIncluded, string? upper, bool upperIncluded, string expected)
+    {
+        // No whole second lies in these ranges. An inclusive end as written, else one fractional digit past an exclusive
+        // lower end (or just under an exclusive upper end), is checked by the validator instead.
+        string item = Item("at0001", Ranged(rmType, Range("range", lower, lowerIncluded, upper, upperIncluded)));
+
+        SdtReadResult result = Generate(item);
+
+        Outcome(result, item, rmType, expected);
+    }
+
+    [Theory]
+    [InlineData("DV_TIME", "10:00:00.7", true, "10:00:00.5", true)]
+    [InlineData("DV_TIME", "10:00:01", true, "10:00:00", true)]
+    [InlineData("DV_TIME", "10:00:00.5", true, "10:00:00.5", false)]
+    [InlineData("DV_DATE", "2020-01-02", true, "2020-01-01", true)]
+    [InlineData("DV_DATE_TIME", "2020-01-01T10:00:00.5Z", false, "2020-01-01T10:00:00.5Z", true)]
+    public void GivenAReadableRangeWhoseUpperEndTheValidatorPlacesBelowItsLowerEnd_WhenGenerated_ThenUnsatisfiableConstraint(string rmType, string lower, bool lowerIncluded, string upper, bool upperIncluded)
+    {
+        string item = Item("at0001", Ranged(rmType, Range("range", lower, lowerIncluded, upper, upperIncluded)));
+
+        Generate(item).Refusal().ShouldBe(new SdtIssue("/", "unsatisfiable-constraint", "The template constraint cannot be satisfied.", SdtIssueSeverity.Error));
     }
 
     [Theory]
@@ -677,10 +711,10 @@ public class TemplateExampleValueTests
 
     [Theory]
     [InlineData("DV_DATE_TIME", "0001-01-01T00:00:00+14:00", true, "9999-12-31T23:59:59-14:00", true, "2026-12-19T02:43:17Z")]
-    [InlineData("DV_DATE_TIME", "9999-12-31T23:59:59Z", false, null, false, "unsatisfiable-constraint")]
-    [InlineData("DV_DATE_TIME", null, false, "0001-01-01T00:00:00Z", false, "unsatisfiable-constraint")]
-    [InlineData("DV_DATE", "9999-12-31", false, null, false, "unsatisfiable-constraint")]
-    [InlineData("DV_TIME", "23:59:59Z", false, null, false, "unsatisfiable-constraint")]
+    [InlineData("DV_DATE_TIME", "9999-12-31T23:59:59Z", false, null, false, "9999-12-31T23:59:59.1Z")]
+    [InlineData("DV_DATE_TIME", null, false, "0001-01-01T00:00:00Z", false, "missing-evidence")]
+    [InlineData("DV_DATE", "9999-12-31", false, null, false, "missing-evidence")]
+    [InlineData("DV_TIME", "23:59:59Z", false, null, false, "23:59:59.1Z")]
     [InlineData("DV_TIME", "00:00:00+14:00", true, null, false, "missing-evidence")]
     [InlineData("DV_DATE_TIME", "0000-01-01T00:00:00Z", true, null, false, "missing-evidence")]
     [InlineData("DV_DATE", "0000-01-01", true, null, false, "missing-evidence")]

@@ -18,13 +18,13 @@ namespace Ignixa.OpenEhr.Sdt.Examples;
 /// when the clock lies outside it (an exclusive end moves one unit of the finest written component inward). A time and
 /// its range bounds are compared as times of day on one fixed date, the bounds normalized to UTC; a bound whose
 /// normalization crosses midnight is not compared (the template validator does not compare it either). A pattern this
-/// cannot read, a range no written value meets, or a step out of the representable range (a time past the day, a date
-/// before year 1 or after 9999) refuses <c>unsatisfiable-constraint</c>. A range bound finer than this compares (more
-/// fractional digits than a <see cref="DateTime"/> tick, or a leap second) is left to the template validator: the clock's
-/// value and each inclusive bound as written are checked by it, and when none passes the refusal is
-/// <c>unsatisfiable-constraint</c> only where its own comparison shows the bounds admit nothing between them, else
-/// <c>missing-evidence</c>; a bound longer than any this reads is refused <c>missing-evidence</c> unscanned. A template
-/// default (template-level,
+/// cannot read refuses <c>unsatisfiable-constraint</c>. When no value of the written components is known to lie in the
+/// range (none does, a step leaves the representable range, or a bound is finer than this compares: more fractional
+/// digits than a <see cref="DateTime"/> tick, or a leap second), the clock's value, each inclusive bound as written and a
+/// value just inside each exclusive bound (one fractional digit finer) are checked by the template validator, and when
+/// none passes the refusal is <c>unsatisfiable-constraint</c> only where its own comparison shows the bounds admit
+/// nothing between them, else <c>missing-evidence</c>; a bound longer than any this reads is refused
+/// <c>missing-evidence</c> unscanned. A template default (template-level,
 /// else the constraint's assumed value) is taken only where the template validator admits it against the constraint, or,
 /// for an unconstrained value, reads it as ISO 8601 text of the type; otherwise the value is chosen as above.
 /// </summary>
@@ -90,25 +90,95 @@ internal static class ExampleTemporals
 
         DateTime? lower = Bound(range.Lower, rmType);
         DateTime? upper = Bound(range.Upper, rmType);
-        if ((range.Lower is not null && lower is null) || (range.Upper is not null && upper is null))
-        {
-            // A bound finer than a DateTime tick (or a leap second) is beyond what this compares: the validator decides.
-            return Checked(constraint, range, [text, range.LowerIncluded ? range.Lower : null, range.UpperIncluded ? range.Upper : null], ledger);
-        }
 
-        DateTime? candidate = Truncate(now, written);
-        if (!Within(candidate.Value, lower, range.LowerIncluded, upper, range.UpperIncluded))
+        // A bound finer than a DateTime tick (or a leap second) is beyond what this compares: only the validator decides.
+        if ((range.Lower is null || lower is not null) && (range.Upper is null || upper is not null))
         {
-            candidate = lower is { } start && candidate < start ? Truncate(start, written) : Truncate(upper ?? candidate.Value, written);
+            DateTime? candidate = Truncate(now, written);
             if (!Within(candidate.Value, lower, range.LowerIncluded, upper, range.UpperIncluded))
             {
-                candidate = lower is { } from && candidate <= from ? Step(candidate.Value, written, 1) : Step(candidate.Value, written, -1);
+                candidate = lower is { } start && candidate < start ? Truncate(start, written) : Truncate(upper ?? candidate.Value, written);
+                if (!Within(candidate.Value, lower, range.LowerIncluded, upper, range.UpperIncluded))
+                {
+                    candidate = lower is { } from && candidate <= from ? Step(candidate.Value, written, 1) : Step(candidate.Value, written, -1);
+                }
+            }
+
+            if (candidate is { } chosen && Within(chosen, lower, range.LowerIncluded, upper, range.UpperIncluded))
+            {
+                return Format(chosen, written, zoned);
             }
         }
 
-        return candidate is { } chosen && Within(chosen, lower, range.LowerIncluded, upper, range.UpperIncluded)
-            ? Format(chosen, written, zoned)
-            : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+        // No value of the written components is known to lie in the range, which may still admit a finer one: each
+        // inclusive end as written, then a value just inside each exclusive end, goes to the validator, and the range is
+        // refused as empty only where the validator's own comparison proves it (Checked).
+        return Checked(constraint, range,
+            [text, range.LowerIncluded ? range.Lower : null, range.UpperIncluded ? range.Upper : null,
+                range.LowerIncluded ? null : JustAbove(range.Lower), range.UpperIncluded ? null : JustBelow(range.Upper)],
+            ledger);
+    }
+
+    /// <summary>
+    /// <paramref name="bound"/> with one more fractional digit, 1: the nearest value above it one digit finer than it is
+    /// written (<c>23:59:59</c> is <c>23:59:59.1</c>), its zone kept; <see langword="null"/> when it is absent or writes no
+    /// seconds, as a pattern of coarser components admits no fraction.
+    /// </summary>
+    private static string? JustAbove(string? bound) =>
+        bound is not null && Seconds(bound) is { } fraction
+            ? string.Concat(bound.AsSpan(0, fraction.End), fraction.Start == fraction.End ? ".1" : "1", bound.AsSpan(fraction.End))
+            : null;
+
+    /// <summary>
+    /// <paramref name="bound"/> with its last nonzero fractional digit lowered by one and a 9 after it: a value below it
+    /// and above anything one digit coarser (<c>10:00:00.7</c> is <c>10:00:00.69</c>), its zone kept;
+    /// <see langword="null"/> when it is absent, writes no seconds or has no nonzero fraction (a whole second's step
+    /// inward is taken above).
+    /// </summary>
+    private static string? JustBelow(string? bound)
+    {
+        if (bound is null || Seconds(bound) is not { } fraction)
+        {
+            return null;
+        }
+
+        int last = bound.AsSpan(fraction.Start, fraction.End - fraction.Start).LastIndexOfAnyExcept('0');
+        if (last < 0)
+        {
+            return null;
+        }
+
+        int digit = fraction.Start + last;
+        return bound[..digit] + (char)(bound[digit] - 1) + "9" + bound[fraction.End..];
+    }
+
+    /// <summary>
+    /// Where the fractional digits of an extended-format bound's seconds start and end (equal, after the seconds, when it
+    /// has none), after the date and <c>T</c> of a date time; <see langword="null"/> when it writes no seconds.
+    /// </summary>
+    private static (int Start, int End)? Seconds(string bound)
+    {
+        int time = bound.IndexOf('T', StringComparison.Ordinal) + 1;
+        int seconds = time + "HH:MM:".Length;
+        if (bound.Length < seconds + 2 || bound[time + 2] != ':' || bound[seconds - 1] != ':'
+            || !char.IsAsciiDigit(bound[seconds]) || !char.IsAsciiDigit(bound[seconds + 1]))
+        {
+            return null;
+        }
+
+        int start = seconds + 2;
+        if (start == bound.Length || bound[start] is not ('.' or ','))
+        {
+            return (start, start);
+        }
+
+        int end = start + 1;
+        while (end < bound.Length && char.IsAsciiDigit(bound[end]))
+        {
+            end++;
+        }
+
+        return (start + 1, end);
     }
 
     /// <summary>
