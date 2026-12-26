@@ -46,13 +46,13 @@ case-insensitively; anything else fails startup.
 | `InMemory` (default) | `InMemoryOpenEhrStore`: not durable; everything is lost when the process stops. The host logs a warning at startup. | Executes none: a query that parses and passes the `ehr_id` checks is 501. | Development and tests. |
 | `SqlServer` | Durable `SqlServerOpenEhrStore`. | `SqlServerAqlExecutor`. | Durable deployments; see [SQL Server operations](/ignixa-openehr/server/sql-server-operations/). |
 
-| Capability | `InMemory` | `SqlServer` (schema `0006`) |
+| Capability | `InMemory` | `SqlServer` (schema `0007`) |
 | --- | --- | --- |
 | Stored query definitions | Yes | Yes |
 | AQL execution (ad hoc and stored; opt-in) | No | Yes, for [supported queries](/ignixa-openehr/core-sdk/aql/#execution) |
 | Item tags | Yes | Yes |
 | Template lifecycle (replace or delete if unreferenced and unprotected) | Yes | Yes |
-| DIRECTORY | Yes | Not yet |
+| DIRECTORY | Yes | Yes |
 | Physical delete | Yes, with [tenant admin and purge-key setup](/ignixa-openehr/server/rest-api/#physical-delete-tenant-admin) | Not yet |
 
 With `SqlServer`:
@@ -118,7 +118,7 @@ See [REST API](/ignixa-openehr/server/rest-api/) for the endpoints and
 | Endpoint | Checks | Behaviour |
 | --- | --- | --- |
 | `/health/live` | Checks tagged `live`: one `self` check that is always healthy. | Returns `Healthy` while the process serves requests. |
-| `/health/ready` | SQL traffic admission, when using `SqlServer`. | On SQL Server, returns 503 with `Retry-After` until the host is ready to admit API traffic. See [SQL Server operations](/ignixa-openehr/server/sql-server-operations/#readiness-and-standby). |
+| `/health/ready` | SQL traffic admission, when using `SqlServer`. | With `InMemory`, always `Healthy` (200). With `SqlServer`, returns 503 with `Retry-After` until the host is ready to admit API traffic. See [SQL Server operations](/ignixa-openehr/server/sql-server-operations/#readiness-and-standby). |
 
 Both are anonymous and outside the openEHR route groups, so they are not tenant-scoped.
 

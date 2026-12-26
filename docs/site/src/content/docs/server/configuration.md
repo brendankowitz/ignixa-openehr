@@ -4,8 +4,8 @@ description: Every setting of the Ignixa openEHR server, with defaults and range
 ---
 
 The server reads its settings from the `OpenEhr` section of the ASP.NET Core configuration (`appsettings.json`,
-environment variables, the command line) and validates them at host start: an invalid value fails startup with an
-`OptionsValidationException`. The `Storage`, `Application`, `Api:Aql`, `Api:Compatibility`, `FhirIntegration` and `FhirSync` sections are read key by
+environment variables, the command line) and validates them at host start: an invalid value fails startup with a
+configuration validation error. The `Storage`, `Application`, `Api:Aql`, `Api:Compatibility`, `FhirIntegration` and `FhirSync` sections are read key by
 key, so an unknown key fails too, and their errors name the key, never the value. Environment variables use double underscores, for
 example `OpenEhr__Storage__Provider=SqlServer`. The [Api reference](/ignixa-openehr/reference/api/#configuration) has the
 validation rules of every key.
@@ -54,7 +54,7 @@ section is read only when the provider is `SqlServer`.
 | `SqlServer:Lease:RenewalIntervalSeconds` | `5` | Positive whole seconds, strictly less than one third of the lifetime. |
 | `SqlServer:Lease:SafetyMarginSeconds` | `5` | Positive whole seconds, at least one renewal interval. The margin plus two renewal intervals must be strictly less than the lifetime. |
 
-These settings apply only to `SqlServer`. For schema `0006`, least-privilege grants, and how to check readiness, see
+These settings apply only to `SqlServer`. For schema upgrades, least-privilege grants, and how to check readiness, see
 [SQL Server operations](/ignixa-openehr/server/sql-server-operations/). Only one host is active per database. The host
 stops admitting requests and starting sync turns when renewal fails or the local lifetime minus the safety margin elapses.
 After an unclean loss, takeover waits until the database-recorded expiry plus the previous holder's lifetime and
@@ -62,6 +62,31 @@ connection-string `Command Timeout`. The lease requires a positive `Command Time
 default (30 seconds). This timeout applies per SQL command, not to an entire request or sync turn.
 
 Eligible population AQL counts use the numeric path index only when `READ_COMMITTED_SNAPSHOT` is on. Azure SQL Database enables it by default. On SQL Server, stop the service and close other connections to the target database, then run `ALTER DATABASE [YourDatabase] SET READ_COMMITTED_SNAPSHOT ON;` from a connection to `master`. The server does not change this setting: when it is off, population queries use the JSON evaluator.
+
+## Purge keys
+
+The host reads the deployment-wide `OpenEhr:PurgeKeys` ring once at startup. Supply the whole ring through one
+protected configuration source. Set `CurrentKeyId` to a case-sensitive ID in `Keys`, and give each indexed entry
+a unique `Id` and `Material` (Base64-encoded material generated from at least 32 cryptographically random bytes).
+For environment injection, use `OpenEhr__PurgeKeys__CurrentKeyId`, `OpenEhr__PurgeKeys__Keys__0__Id`, and
+`OpenEhr__PurgeKeys__Keys__0__Material` for the first entry. Do not put material into settings files, shell
+arguments, source control, or logs. Providers overlay individual fields, so remove stale entries from other sources.
+
+Omit the entire section to leave purge keys unconfigured. A present but empty, partial, or malformed section stops
+startup. Missing configuration or a store without physical delete support results in HTTP 501 on an otherwise
+authorized [physical delete](/ignixa-openehr/server/rest-api/#physical-delete-tenant-admin). Only `InMemory` supports
+physical delete today: neither its data nor its tombstones survive a restart, even if the same ring is configured.
+
+For a durable store that supports physical delete, rotate in two restarts: first add a new ID and material and
+restart all instances with the old ID still current; then switch `CurrentKeyId` and restart again. Keep the original
+ID and material for every key referenced by live or restorable tombstones. **Never reuse an ID with different
+material:** a digest can stop matching and let an erased source back in without a missing-key error.
+
+If ingestion detects a missing retained key, `$commit` returns 500 with a trace ID, or background sync fails without
+advancing its checkpoint. Restore the original ID and bytes from the secret backup on every affected instance
+and restart before retrying. The restored key need not be current. See the
+[Web host purge-key runbook](https://github.com/brendankowitz/ignixa-openehr/blob/main/src/Application/Ignixa.OpenEhr.Web/README.md#physical-delete-and-purge-keys)
+for the full procedure and diagnostic signals.
 
 ## Application
 
