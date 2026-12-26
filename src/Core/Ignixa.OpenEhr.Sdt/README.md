@@ -791,7 +791,9 @@ work and text before the value is built:
   `C_DURATION` has no list). This is not a solver: when no candidate passes, the example is `missing-evidence`, and
   `unsatisfiable-constraint` only where that is shown, for ends the validator's own (exact) comparison shows admit no
   value between them, or a pattern that cannot be read; ends are never compared folded into a `decimal`, which cannot
-  tell apart ends that differ beyond its precision. An unconstrained duration is `PT0S`.
+  tell apart ends that differ beyond its precision. An end whose nominal seconds, or one step inside it, pass a
+  `decimal`'s range derives no candidate (it is still checked as written), and a check the validator cannot make (a
+  year-0000 range end) admits nothing and proves nothing, so neither throws. An unconstrained duration is `PT0S`.
 * **Text**: one selector for ordinary text and for the `|other` text of a merged coded text: the legal default (listed,
   or the list is empty or open, and admitted by the pattern, matched as the template validator matches it), else the
   first listed value the pattern admits, else the fixed synthetic text `Example text` (an identifier's

@@ -183,12 +183,28 @@ internal static class ExampleTemporals
         };
 
         // The upper end is first read with no constraint, so a later failure is the range comparison, not its lexical form.
-        return TemporalConstraint.Check(upper, synthetic.Unconstrained, Charge, ChargeRead) is null
-            && TemporalConstraint.Check(upper, synthetic.Bounded, Charge, ChargeRead)?.Code == "temporal";
-
-        void Charge(long units) => ledger.ChargeWork(units);
+        return Check(upper, synthetic.Unconstrained, ledger, ChargeRead) is null
+            && Check(upper, synthetic.Bounded, ledger, ChargeRead)?.Code == "temporal";
 
         void ChargeRead(string text) => ledger.ChargeWork(SdtLedger.ScanUnits(text.Length));
+    }
+
+    /// <summary>
+    /// The template validator's check of <paramref name="value"/> against <paramref name="constraint"/>, its work charged
+    /// to the ledger. The validator reads a year-0000 date (proleptic Gregorian) but throws when it places one on a
+    /// <see cref="DateTime"/> to compare it with a range bound; such a check decides nothing, so it is reported as
+    /// unsupported: the candidate is not admitted and nothing is proven, rather than the example throwing.
+    /// </summary>
+    private static (string Code, string Message)? Check(string value, CPrimitive constraint, SdtLedger ledger, Action<string>? onBoundRead = null)
+    {
+        try
+        {
+            return TemporalConstraint.Check(value, constraint, units => ledger.ChargeWork(units), onBoundRead);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return ("unsupported-constraint", "The template validator cannot compare this value with the range.");
+        }
     }
 
     /// <summary>
@@ -205,8 +221,8 @@ internal static class ExampleTemporals
         var candidates = new List<string>(8);
         Add(range is { LowerIncluded: true } ? range.Lower : null);
         Add(range is { UpperIncluded: true } ? range.Upper : null);
-        Add(range is { LowerIncluded: false } && lower is { } excludedLow ? InUnit(decimal.Floor(excludedLow / step) + 1) : null);
-        Add(range is { UpperIncluded: false } && upper is { } excludedHigh ? InUnit(decimal.Ceiling(excludedHigh / step) - 1) : null);
+        Add(range is { LowerIncluded: false } && lower is { } excludedLow ? InUnit(Above(decimal.Floor(excludedLow / step))) : null);
+        Add(range is { UpperIncluded: false } && upper is { } excludedHigh ? InUnit(Below(decimal.Ceiling(excludedHigh / step))) : null);
         Add(lower is { } from ? InUnit(decimal.Ceiling(from / step)) : null);
         Add(upper is { } to ? InUnit(decimal.Floor(to / step)) : null);
         Add(InUnit(0));
@@ -220,11 +236,17 @@ internal static class ExampleTemporals
             }
         }
 
+        // One whole unit inside an exclusive end; none where that passes decimal's range (a step is at least a second, so
+        // only the step itself can) or, below, falls under zero.
+        static decimal? Above(decimal count) => count < decimal.MaxValue ? count + 1 : null;
+
+        static decimal? Below(decimal count) => count >= 1 ? count - 1 : null;
+
         // A duration has no negative components here: a count below zero is no candidate.
-        string? InUnit(decimal count) =>
-            count < 0 ? null
-            : unit is 'H' or 'm' or 'S' ? string.Create(CultureInfo.InvariantCulture, $"PT{count}{char.ToUpperInvariant(unit)}")
-            : string.Create(CultureInfo.InvariantCulture, $"P{count}{unit}");
+        string? InUnit(decimal? count) =>
+            count is not { } value || value < 0 ? null
+            : unit is 'H' or 'm' or 'S' ? string.Create(CultureInfo.InvariantCulture, $"PT{value}{char.ToUpperInvariant(unit)}")
+            : string.Create(CultureInfo.InvariantCulture, $"P{value}{unit}");
     }
 
     /// <summary>
@@ -255,7 +277,8 @@ internal static class ExampleTemporals
 
     /// <summary>
     /// The nominal length in seconds of a range end (years of 365.24 days and months of 30.42, as the template validator
-    /// compares them), read once and charged by its length; <see langword="null"/> when absent or not a duration.
+    /// compares them), read once and charged by its length; <see langword="null"/> when absent, not a duration, or past
+    /// <see cref="decimal"/>'s range.
     /// </summary>
     private static decimal? NominalSeconds(string? bound, SdtLedger ledger)
     {
@@ -272,8 +295,17 @@ internal static class ExampleTemporals
 
         decimal days = (duration.Years.GetValueOrDefault() * 365.24m) + (duration.Months.GetValueOrDefault() * 30.42m)
             + (duration.Weeks.GetValueOrDefault() * 7m) + duration.Days.GetValueOrDefault();
-        decimal seconds = (days * 86_400m) + (duration.Hours.GetValueOrDefault() * 3_600m) + (duration.Minutes.GetValueOrDefault() * 60m)
-            + duration.Seconds.GetValueOrDefault();
+        decimal whole = (days * 86_400m) + (duration.Hours.GetValueOrDefault() * 3_600m) + (duration.Minutes.GetValueOrDefault() * 60m);
+
+        // Whole components are ints, so their sum stays far inside a decimal (under 10^17 seconds); the seconds component
+        // alone may reach decimal.MaxValue, and then the sum has no decimal, so the end derives no candidate.
+        decimal fraction = duration.Seconds.GetValueOrDefault();
+        if (fraction > decimal.MaxValue - whole)
+        {
+            return null;
+        }
+
+        decimal seconds = whole + fraction;
         return duration.IsNegative ? -seconds : seconds;
     }
 
@@ -283,7 +315,7 @@ internal static class ExampleTemporals
     /// it reads and the bounds it compares, is charged to the example's ledger before each step.
     /// </summary>
     private static bool Admits(CPrimitive constraint, string assumed, SdtLedger ledger) =>
-        TemporalConstraint.Check(assumed, constraint, units => ledger.ChargeWork(units)) is null;
+        Check(assumed, constraint, ledger) is null;
 
     /// <summary>
     /// Whether a template default of a value of <paramref name="rmType"/> is admitted: by <paramref name="constraint"/> as

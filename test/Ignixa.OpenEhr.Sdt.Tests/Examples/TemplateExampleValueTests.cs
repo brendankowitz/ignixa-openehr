@@ -655,6 +655,55 @@ public class TemplateExampleValueTests
         Generate(inexactItem).Refusal().ShouldBe(new SdtIssue("/", "missing-evidence", "No admissible example value is known.", SdtIssueSeverity.Error));
     }
 
+    [Theory]
+    [InlineData("PT79228162514264337593543950335S", false, null, false, "missing-evidence")]
+    [InlineData("PT79228162514264337593543950335S", true, null, false, "PT79228162514264337593543950335S")]
+    [InlineData("P1DT79228162514264337593543950335S", false, null, false, "missing-evidence")]
+    [InlineData("P1DT79228162514264337593543950335S", true, null, false, "P1DT79228162514264337593543950335S")]
+    [InlineData("P2147483647Y2147483647M2147483647W2147483647DT2147483647H2147483647M79228162514264337593543950335S", true, null, false, "P2147483647Y2147483647M2147483647W2147483647DT2147483647H2147483647M79228162514264337593543950335S")]
+    [InlineData("P79228162514264337593543950335Y", false, null, false, "missing-evidence")]
+    [InlineData("P79228162514264337593543950335Y", true, null, false, "missing-evidence")]
+    public void GivenADurationRangeEndPastDecimalsRange_WhenGenerated_ThenAnAdmittedExampleOrMissingEvidenceNotAnException(string lower, bool lowerIncluded, string? upper, bool upperIncluded, string outcome)
+    {
+        // One second inside an exclusive end of decimal.MaxValue seconds, or an end's seconds of decimal.MaxValue added to
+        // its other components, passes decimal's range: that candidate is skipped, and the end as written is still checked
+        // by the validator. Years past an int are no RM duration, so nothing is folded and no candidate passes.
+        string item = Item("at0001", Ranged("DV_DURATION", Range("range", lower, lowerIncluded, upper, upperIncluded)));
+
+        SdtReadResult result = Generate(item);
+
+        Outcome(result, item, "DV_DURATION", outcome);
+    }
+
+    [Theory]
+    [InlineData("DV_DATE_TIME", "0001-01-01T00:00:00+14:00", true, "9999-12-31T23:59:59-14:00", true, "2026-12-19T02:43:17Z")]
+    [InlineData("DV_DATE_TIME", "9999-12-31T23:59:59Z", false, null, false, "unsatisfiable-constraint")]
+    [InlineData("DV_DATE_TIME", null, false, "0001-01-01T00:00:00Z", false, "unsatisfiable-constraint")]
+    [InlineData("DV_DATE", "9999-12-31", false, null, false, "unsatisfiable-constraint")]
+    [InlineData("DV_TIME", "23:59:59Z", false, null, false, "unsatisfiable-constraint")]
+    [InlineData("DV_TIME", "00:00:00+14:00", true, null, false, "missing-evidence")]
+    [InlineData("DV_DATE_TIME", "0000-01-01T00:00:00Z", true, null, false, "missing-evidence")]
+    [InlineData("DV_DATE", "0000-01-01", true, null, false, "missing-evidence")]
+    public void GivenATemporalRangeEndAtTheEdgeOfTheRepresentableRange_WhenGenerated_ThenAnAdmittedExampleOrARefusalNotAnException(string rmType, string? lower, bool lowerIncluded, string? upper, bool upperIncluded, string outcome)
+    {
+        // UTC normalization or one step past these ends leaves DateTime's range or the day, and the validator cannot place
+        // a year-0000 bound on a DateTime; none of these may throw.
+        string item = Item("at0001", Ranged(rmType, Range("range", lower, lowerIncluded, upper, upperIncluded)));
+
+        SdtReadResult result = Generate(item);
+
+        Outcome(result, item, rmType, outcome);
+    }
+
+    [Fact]
+    public void GivenAYear0000RangeEndAndAnAssumedValue_WhenGenerated_ThenTheAssumedValuesCheckIsNoExceptionEither()
+    {
+        // The assumed value is compared with the year-0000 end before any range path; that check decides nothing.
+        string item = Item("at0001", TemporalItem("DV_DATE", Range("range", "0000-01-01", true, null, false) + "<assumed_value>2001-02-03</assumed_value>"));
+
+        Generate(item).Refusal().Code.ShouldBe("missing-evidence");
+    }
+
     [Fact]
     public void GivenADurationDefaultItsConstraintAdmits_WhenGenerated_ThenTheDefaultIsTaken()
     {
@@ -857,5 +906,22 @@ public class TemplateExampleValueTests
         Rm.Composition example = result.Example();
         RmValidator.Validate(example).ShouldBeEmpty();
         TemplateValidator.Validate(example, ExampleOpt.Template(Entry(item, Terms)).Source!).Select(issue => $"{issue.Path}: {issue.Code}").ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// <paramref name="outcome"/> is a refusal code, which the result is refused with, or else the value of
+    /// <paramref name="rmType"/> the result's example holds and that both validators admit.
+    /// </summary>
+    private static void Outcome(SdtReadResult result, string item, string rmType, string outcome)
+    {
+        if (outcome is "missing-evidence" or "unsatisfiable-constraint")
+        {
+            result.Refusal().Code.ShouldBe(outcome);
+        }
+        else
+        {
+            Value(result).ShouldBe($$"""{"_type":"{{rmType}}","value":"{{outcome}}"}""");
+            TemplateValid(result, item);
+        }
     }
 }
