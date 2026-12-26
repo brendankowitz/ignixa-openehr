@@ -595,6 +595,66 @@ public class TemplateExampleValueTests
         Generate(item).Refusal().ShouldBe(new SdtIssue("/", "unsatisfiable-constraint", "The template constraint cannot be satisfied.", SdtIssueSeverity.Error));
     }
 
+    [Theory]
+    [InlineData("DV_TIME", "10:00:00.0000000000000000000000000001", "10:00:00.0000000000000000000000000002")]
+    [InlineData("DV_DATE_TIME", "2020-01-01T10:00:00.0000000000000000000000000001", "2020-01-01T10:00:00.0000000000000000000000000002")]
+    [InlineData("DV_DURATION", "PT10H0.0000000000000000000000000001S", "PT10H0.0000000000000000000000000002S")]
+    public void GivenARangeWhoseEndsDifferOnlyBeyondDecimalPrecision_WhenGenerated_ThenItsInclusiveLowerEndIsTheExample(string rmType, string lower, string upper)
+    {
+        // Folded into a decimal (or a DateTime tick) the ends are equal and the range looks empty; the validator compares
+        // them exactly and admits the lower end.
+        string item = Item("at0001", Ranged(rmType, Range("range", lower, true, upper, false)));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe($$"""{"_type":"{{rmType}}","value":"{{lower}}"}""");
+        TemplateValid(result, item);
+    }
+
+    [Theory]
+    [InlineData("DV_TIME", "10:00:00.0000000000000000000000000002", true, "10:00:00.0000000000000000000000000001", true)]
+    [InlineData("DV_TIME", "10:00:00.0000000000000000000000000001", true, "10:00:00.0000000000000000000000000001", false)]
+    [InlineData("DV_DATE_TIME", "2020-01-01T10:00:00.0000000000000000000000000002", true, "2020-01-01T10:00:00.0000000000000000000000000001", true)]
+    [InlineData("DV_DURATION", "PT10H0.0000000000000000000000000002S", true, "PT10H0.0000000000000000000000000001S", true)]
+    [InlineData("DV_DURATION", "PT10H0.0000000000000000000000000001S", false, "PT10H0.0000000000000000000000000001S", true)]
+    public void GivenARangeWhoseUpperEndTheValidatorPlacesBelowItsLowerEnd_WhenGenerated_ThenUnsatisfiableConstraint(string rmType, string lower, bool lowerIncluded, string upper, bool upperIncluded)
+    {
+        // The validator's own comparison shows the upper end below the lower end, or equal to it with an end excluded:
+        // no value lies between them.
+        string item = Item("at0001", Ranged(rmType, Range("range", lower, lowerIncluded, upper, upperIncluded)));
+
+        Generate(item).Refusal().ShouldBe(new SdtIssue("/", "unsatisfiable-constraint", "The template constraint cannot be satisfied.", SdtIssueSeverity.Error));
+    }
+
+    [Theory]
+    [InlineData("DV_TIME", "10:00:00.")]
+    [InlineData("DV_DATE_TIME", "2020-01-01T10:00:00.")]
+    public void GivenATemporalRangeEndWithATenThousandDigitFraction_WhenGenerated_ThenMissingEvidenceWithinTheBudgetRatherThanAClaimItIsUnsatisfiable(string rmType, string prefix)
+    {
+        // The end is longer than any the generator reads, so it is neither scanned nor proven to admit nothing.
+        string lower = prefix + new string('0', 9_999) + "1";
+        string item = Item("at0001", Ranged(rmType, Range("range", lower, true, null, false)));
+
+        Generate(item).Refusal().ShouldBe(new SdtIssue("/", "missing-evidence", "No admissible example value is known.", SdtIssueSeverity.Error));
+    }
+
+    [Fact]
+    public void GivenADurationRangeEndWithATenThousandDigitFraction_WhenGenerated_ThenItsCandidatesAreDerivedWithinTheBudgetWithoutThrowing()
+    {
+        // One second with 10,000 fractional zeros is exact in a decimal, so the end itself is admitted; a final 1 makes it
+        // inexact, so neither the RM nor the validator reads that end and no candidate is admitted.
+        string exact = "PT1." + new string('0', 10_000) + "S";
+        string inexact = "PT1." + new string('0', 9_999) + "1S";
+        string exactItem = Item("at0001", Ranged("DV_DURATION", Range("range", exact, true, null, false)));
+        string inexactItem = Item("at0001", Ranged("DV_DURATION", Range("range", "PT1S", true, inexact, true)));
+
+        SdtReadResult result = Generate(exactItem);
+
+        Value(result).ShouldBe($$"""{"_type":"DV_DURATION","value":"{{exact}}"}""");
+        TemplateValid(result, exactItem);
+        Generate(inexactItem).Refusal().ShouldBe(new SdtIssue("/", "missing-evidence", "No admissible example value is known.", SdtIssueSeverity.Error));
+    }
+
     [Fact]
     public void GivenADurationDefaultItsConstraintAdmits_WhenGenerated_ThenTheDefaultIsTaken()
     {
@@ -758,6 +818,11 @@ public class TemplateExampleValueTests
         "DV_TIME" => Time(pattern, range),
         _ => DateTime(pattern, range),
     };
+
+    /// <summary>A date, time, date time or duration value constrained only by <paramref name="range"/>.</summary>
+    private static string Ranged(string rmType, string range) => rmType == "DV_DURATION"
+        ? ExampleOpt.Value("DV_DURATION", "value", "DURATION", $"""<item xsi:type="C_DURATION">{range}</item>""")
+        : TemporalOf(rmType, null, range);
 
     /// <summary>The template of <paramref name="item"/> with a template-level default of <paramref name="rmType"/> whose <c>value</c> is <paramref name="value"/> on its value.</summary>
     private static WebTemplate WithDefault(string item, string rmType, string value)

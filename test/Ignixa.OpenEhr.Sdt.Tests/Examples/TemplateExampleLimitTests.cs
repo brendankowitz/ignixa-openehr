@@ -176,9 +176,10 @@ public class TemplateExampleLimitTests
     [InlineData("DV_DATE_TIME", "2020-01-01T00:00:00.")]
     public void GivenATemporalRangeBoundLongerThanAnyReadableBound_WhenGenerated_ThenItIsRefusedBeforeAnyAllocationProportionalToIt(string rmType, string prefix)
     {
-        // The OPT parser admits any number of fractional digits; the bound is read for its zone and parsed only after its length is checked against the longest bound read.
-        long atMillion = Allocated(LongBound(rmType, prefix, 1_000_000), ExampleHarness.Options(), "unsatisfiable-constraint");
-        long atTwoMillion = Allocated(LongBound(rmType, prefix, 2_000_000), ExampleHarness.Options(), "unsatisfiable-constraint");
+        // The OPT parser admits any number of fractional digits; the bound is read for its zone and parsed only after its length
+        // is checked against the longest bound read. Unread, it proves nothing about the range, so the refusal claims no emptiness.
+        long atMillion = Allocated(LongBound(rmType, prefix, 1_000_000), ExampleHarness.Options(), "missing-evidence");
+        long atTwoMillion = Allocated(LongBound(rmType, prefix, 2_000_000), ExampleHarness.Options(), "missing-evidence");
 
         atMillion.ShouldBeLessThan(1024 * 1024);
         atTwoMillion.ShouldBeLessThan(atMillion + (64 * 1024));

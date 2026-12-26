@@ -780,13 +780,18 @@ work and text before the value is built:
   exclusive end stepping one unit of the finest written component inward. A time and its bounds are compared as times
   of day on one fixed date (bounds normalized to UTC; a bound whose normalization crosses midnight is not compared,
   as the template validator does not compare it). A step out of the representable range (a time past its day, a date
-  before year 1 or after 9999) is `unsatisfiable-constraint`. A duration is the first of a fixed set of at most eight
+  before year 1 or after 9999) is `unsatisfiable-constraint`. A bound finer than a `DateTime` tick (more than seven
+  fractional digits) or a leap second is left to the template validator: the clock's value and each inclusive bound as
+  written are checked by it, and when none passes the example is `unsatisfiable-constraint` only where the
+  validator's own comparison shows the bounds admit nothing between them, else `missing-evidence`; a bound longer than
+  64 characters is `missing-evidence` unscanned. A duration is the first of a fixed set of at most eight
   candidates, built from the constraint in this order, that the validator's check admits (each check charged): the
   assumed value; each inclusive range end; one step of the finest unit the pattern allows inside each exclusive end;
   each end re-expressed in that unit, rounded inward (`PT1H` is `PT60M` under `PTM`); zero in that unit (a
   `C_DURATION` has no list). This is not a solver: when no candidate passes, the example is `missing-evidence`, and
-  `unsatisfiable-constraint` only where that is shown, for ends that admit no value between them or a pattern that
-  cannot be read. An unconstrained duration is `PT0S`.
+  `unsatisfiable-constraint` only where that is shown, for ends the validator's own (exact) comparison shows admit no
+  value between them, or a pattern that cannot be read; ends are never compared folded into a `decimal`, which cannot
+  tell apart ends that differ beyond its precision. An unconstrained duration is `PT0S`.
 * **Text**: one selector for ordinary text and for the `|other` text of a merged coded text: the legal default (listed,
   or the list is empty or open, and admitted by the pattern, matched as the template validator matches it), else the
   first listed value the pattern admits, else the fixed synthetic text `Example text` (an identifier's

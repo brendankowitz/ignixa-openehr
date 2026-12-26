@@ -17,9 +17,14 @@ namespace Ignixa.OpenEhr.Sdt.Examples;
 /// seconds never), with <c>Z</c> where a zone is mandatory or a date time has a time, and moved into the template's range
 /// when the clock lies outside it (an exclusive end moves one unit of the finest written component inward). A time and
 /// its range bounds are compared as times of day on one fixed date, the bounds normalized to UTC; a bound whose
-/// normalization crosses midnight is not compared (the template validator does not compare it either). A pattern or
-/// range this cannot read, a range no written value meets, or a step out of the representable range (a time past the
-/// day, a date before year 1 or after 9999) refuses <c>unsatisfiable-constraint</c>. A template default (template-level,
+/// normalization crosses midnight is not compared (the template validator does not compare it either). A pattern this
+/// cannot read, a range no written value meets, or a step out of the representable range (a time past the day, a date
+/// before year 1 or after 9999) refuses <c>unsatisfiable-constraint</c>. A range bound finer than this compares (more
+/// fractional digits than a <see cref="DateTime"/> tick, or a leap second) is left to the template validator: the clock's
+/// value and each inclusive bound as written are checked by it, and when none passes the refusal is
+/// <c>unsatisfiable-constraint</c> only where its own comparison shows the bounds admit nothing between them, else
+/// <c>missing-evidence</c>; a bound longer than any this reads is refused <c>missing-evidence</c> unscanned. A template
+/// default (template-level,
 /// else the constraint's assumed value) is taken only where the template validator admits it against the constraint, or,
 /// for an unconstrained value, reads it as ISO 8601 text of the type; otherwise the value is chosen as above.
 /// </summary>
@@ -69,10 +74,11 @@ internal static class ExampleTemporals
         bool[] written = Components(constraint?.Pattern, rmType, first, last);
 
         // Bound reads no bound longer than a date time with seven fractional digits and an offset (33 characters); the OPT
-        // parser admits any number of fractional digits, so a longer bound is refused before it is scanned or copied.
+        // parser admits any number of fractional digits, so a longer bound is refused before it is scanned or copied. Unread,
+        // it shows nothing about the range, so the refusal claims no emptiness.
         if (constraint?.Range is { } bounds && (bounds.Lower?.Length > MaxBoundLength || bounds.Upper?.Length > MaxBoundLength))
         {
-            throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+            throw ExampleIssueCodes.Refuse(ExampleIssueCodes.MissingEvidence);
         }
 
         bool zoned = Zoned(rmType, constraint, written);
@@ -86,7 +92,8 @@ internal static class ExampleTemporals
         DateTime? upper = Bound(range.Upper, rmType);
         if ((range.Lower is not null && lower is null) || (range.Upper is not null && upper is null))
         {
-            throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+            // A bound finer than a DateTime tick (or a leap second) is beyond what this compares: the validator decides.
+            return Checked(constraint, range, [text, range.LowerIncluded ? range.Lower : null, range.UpperIncluded ? range.Upper : null], ledger);
         }
 
         DateTime? candidate = Truncate(now, written);
@@ -110,8 +117,8 @@ internal static class ExampleTemporals
     /// value one step of the finest unit the pattern allows inside each exclusive end; each end re-expressed in that unit
     /// (rounded inward, so <c>PT1H</c> is <c>PT60M</c> under <c>PTM</c>); zero in that unit. A <c>C_DURATION</c> has no
     /// list. At most eight candidates are checked, so this is no solver: when none passes, the refusal is
-    /// <c>missing-evidence</c>, unless the range's ends admit no value between them (<c>unsatisfiable-constraint</c>), as
-    /// for a pattern this cannot read. An unconstrained duration is zero seconds.
+    /// <c>missing-evidence</c>, unless the template validator's own comparison shows the range's ends admit no value between
+    /// them (<c>unsatisfiable-constraint</c>), as for a pattern this cannot read. An unconstrained duration is zero seconds.
     /// </summary>
     public static string Duration(CDuration? constraint, SdtLedger ledger)
     {
@@ -125,9 +132,25 @@ internal static class ExampleTemporals
             return assumed;
         }
 
-        foreach (string candidate in DurationCandidates(constraint, ledger))
+        return Checked(constraint, constraint.Range, DurationCandidates(constraint, ledger), ledger);
+    }
+
+    /// <summary>
+    /// The first of <paramref name="candidates"/> the template validator's check admits, each check charged. A range the
+    /// validator's own comparison shows admits nothing (<see cref="AdmitsNothing"/>) refuses
+    /// <c>unsatisfiable-constraint</c>; when no candidate passes otherwise, the refusal is <c>missing-evidence</c>, since a
+    /// fixed list is no solver and shows nothing about the values it leaves out.
+    /// </summary>
+    private static string Checked(CPrimitive constraint, Iso8601Interval? range, IEnumerable<string?> candidates, SdtLedger ledger)
+    {
+        if (range is not null && AdmitsNothing(constraint, range, ledger))
         {
-            if (Admits(constraint, candidate, ledger))
+            throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+        }
+
+        foreach (string? candidate in candidates)
+        {
+            if (candidate is not null && Admits(constraint, candidate, ledger))
             {
                 return candidate;
             }
@@ -137,8 +160,41 @@ internal static class ExampleTemporals
     }
 
     /// <summary>
+    /// Whether the template validator's own comparison shows that no value lies between the range's ends: the upper end,
+    /// read as a value of the type, fails a range of the lower end alone, included only when both ends are, so it lies
+    /// below the lower end or equals it with an end excluded. Nothing is folded: the validator compares fractional
+    /// seconds exactly. Any other outcome (an end it does not read, zoned against unzoned, a time crossing midnight, a
+    /// missing end) shows nothing. Each check, and each end it reads, is charged.
+    /// </summary>
+    private static bool AdmitsNothing(CPrimitive constraint, Iso8601Interval range, SdtLedger ledger)
+    {
+        if (range is not { Lower: { } lower, Upper: { } upper })
+        {
+            return false;
+        }
+
+        var lowerOnly = new Iso8601Interval(lower, range.LowerIncluded && range.UpperIncluded, null, false);
+        (CPrimitive Unconstrained, CPrimitive Bounded) synthetic = constraint switch
+        {
+            CDuration => (new CDuration(null, null, null), new CDuration(null, lowerOnly, null)),
+            CDate => (new CDate(null, null, null, null), new CDate(null, null, lowerOnly, null)),
+            CTime => (new CTime(null, null, null, null), new CTime(null, null, lowerOnly, null)),
+            _ => (new CDateTime(null, null, null, null), new CDateTime(null, null, lowerOnly, null)),
+        };
+
+        // The upper end is first read with no constraint, so a later failure is the range comparison, not its lexical form.
+        return TemporalConstraint.Check(upper, synthetic.Unconstrained, Charge, ChargeRead) is null
+            && TemporalConstraint.Check(upper, synthetic.Bounded, Charge, ChargeRead)?.Code == "temporal";
+
+        void Charge(long units) => ledger.ChargeWork(units);
+
+        void ChargeRead(string text) => ledger.ChargeWork(SdtLedger.ScanUnits(text.Length));
+    }
+
+    /// <summary>
     /// The candidates after the assumed value, without repeats. Each range end is read once, charged by its length (the
-    /// OPT parser admits any number of digits); ends that admit nothing between them refuse <c>unsatisfiable-constraint</c>.
+    /// OPT parser admits any number of digits). The ends are folded into nominal seconds only to derive candidates, never
+    /// to decide that the range is empty: a decimal cannot tell apart ends that differ beyond its precision.
     /// </summary>
     private static List<string> DurationCandidates(CDuration constraint, SdtLedger ledger)
     {
@@ -146,11 +202,6 @@ internal static class ExampleTemporals
         Iso8601Interval? range = constraint.Range;
         decimal? lower = NominalSeconds(range?.Lower, ledger);
         decimal? upper = NominalSeconds(range?.Upper, ledger);
-        if (lower is { } low && upper is { } high && (low > high || (low == high && !(range!.LowerIncluded && range.UpperIncluded))))
-        {
-            throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
-        }
-
         var candidates = new List<string>(8);
         Add(range is { LowerIncluded: true } ? range.Lower : null);
         Add(range is { UpperIncluded: true } ? range.Upper : null);
