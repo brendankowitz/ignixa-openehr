@@ -67,6 +67,53 @@ public class SdtLanguageLookupWorkTests
         extra.ShouldBeGreaterThanOrEqualTo(8 * (Length / 1024));
     }
 
+    [Fact]
+    public void GivenALongCompositionLanguage_WhenANodesNameIsLookedUp_ThenTheLanguageIsChargedByItsLengthBeforeTheNamesAreHashed()
+    {
+        // The node's names are keyed by the template's languages; neither language is one, so each lookup falls back to
+        // the default language (en, under 1 KiB, free) and only the composition language's charge differs.
+        WebTemplateNode node = Events.Tree.Children.First(child => child.LocalizedNames.Count > 0);
+
+        long Work(string language)
+        {
+            var ledger = new SdtLedger(new SdtFormatOptions());
+            SdtLocatableIdentity.NodeName(Events, node, language, ledger).ShouldNotBeNull();
+            return ledger.Work;
+        }
+
+        (Work(Long) - Work(Short)).ShouldBe(Length / 1024);
+    }
+
+    [Fact]
+    public void GivenALongCompositionLanguage_WhenATermIsLookedUp_ThenTheLanguageIsChargedByItsLengthBeforeTheTermsAreHashed()
+    {
+        // The composition's name is the term of its root code. Neither language has terms, so each lookup falls back to the
+        // default language (en, under 1 KiB, free), which has it; only the composition language's charge differs.
+        long Work(string language)
+        {
+            var ledger = new SdtLedger(new SdtFormatOptions());
+            SdtLocatableIdentity.RootName(Events.Source!, language, Events.DefaultLanguage, ledger)!.Value.ShouldBe("Inline");
+            return ledger.Work;
+        }
+
+        (Work(Long) - Work(Short)).ShouldBe(Length / 1024);
+    }
+
+    [Fact]
+    public void GivenALongDefaultLanguage_WhenATermIsNotInTheCompositionLanguage_ThenTheDefaultLanguageIsChargedByItsLengthBeforeTheTermsAreHashed()
+    {
+        // The template's default language is OPT text of any length. The composition language (short, free) has no terms,
+        // so the default language is looked up next; neither default has the term, and only its charge differs.
+        long Work(string defaultLanguage)
+        {
+            var ledger = new SdtLedger(new SdtFormatOptions());
+            SdtLocatableIdentity.RootName(Events.Source!, Short, defaultLanguage, ledger).ShouldBeNull();
+            return ledger.Work;
+        }
+
+        (Work(Long) - Work("zz")).ShouldBe(Length / 1024);
+    }
+
     /// <summary>The work of reading a composition of <paramref name="elements"/> events, each with its text element, in <paramref name="language"/>.</summary>
     private static long Work(int elements, string language)
     {
