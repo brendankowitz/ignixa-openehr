@@ -5,6 +5,7 @@
 
 using System.Globalization;
 using System.Text;
+using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Sdt.Formats.Fields;
 using Ignixa.OpenEhr.Templates;
 
@@ -104,54 +105,125 @@ internal static class ExampleTemporals
     }
 
     /// <summary>
-    /// Returns the example duration: the template's assumed value where the template validator admits it, else zero of
-    /// the finest component the pattern allows, else, when zero is below the range, its inclusive lower end. The fallback
-    /// is taken only where the same validator check admits it too (the lower end may lie outside the pattern, and zero
-    /// past an excluded upper end); otherwise <c>unsatisfiable-constraint</c>.
+    /// Returns the example duration: the first of a fixed list of candidates, built from the constraint in this order,
+    /// that the template validator's check admits (each check charged): the assumed value; each inclusive range end; the
+    /// value one step of the finest unit the pattern allows inside each exclusive end; each end re-expressed in that unit
+    /// (rounded inward, so <c>PT1H</c> is <c>PT60M</c> under <c>PTM</c>); zero in that unit. A <c>C_DURATION</c> has no
+    /// list. At most eight candidates are checked, so this is no solver: when none passes, the refusal is
+    /// <c>missing-evidence</c>, unless the range's ends admit no value between them (<c>unsatisfiable-constraint</c>), as
+    /// for a pattern this cannot read. An unconstrained duration is zero seconds.
     /// </summary>
     public static string Duration(CDuration? constraint, SdtLedger ledger)
     {
-        if (constraint?.AssumedValue is { Length: > 0 } assumed && Admits(constraint, assumed, ledger))
+        if (constraint is null)
+        {
+            return "PT0S";
+        }
+
+        if (constraint.AssumedValue is { Length: > 0 } assumed && Admits(constraint, assumed, ledger))
         {
             return assumed;
         }
 
-        string fallback = DurationFallback(constraint, ledger);
-        return constraint is null || Admits(constraint, fallback, ledger)
-            ? fallback
-            : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+        foreach (string candidate in DurationCandidates(constraint, ledger))
+        {
+            if (Admits(constraint, candidate, ledger))
+            {
+                return candidate;
+            }
+        }
+
+        throw ExampleIssueCodes.Refuse(ExampleIssueCodes.MissingEvidence);
     }
 
-    /// <summary>The one duration the constraint's range and pattern point to, before the validator checks it: zero of the finest allowed component, or a range's inclusive lower end above zero.</summary>
-    private static string DurationFallback(CDuration? constraint, SdtLedger ledger)
+    /// <summary>
+    /// The candidates after the assumed value, without repeats. Each range end is read once, charged by its length (the
+    /// OPT parser admits any number of digits); ends that admit nothing between them refuse <c>unsatisfiable-constraint</c>.
+    /// </summary>
+    private static List<string> DurationCandidates(CDuration constraint, SdtLedger ledger)
     {
-        string pattern = constraint?.Pattern ?? "PYMWDTHMS";
+        (char unit, decimal step) = FinestDurationUnit(constraint.Pattern);
+        Iso8601Interval? range = constraint.Range;
+        decimal? lower = NominalSeconds(range?.Lower, ledger);
+        decimal? upper = NominalSeconds(range?.Upper, ledger);
+        if (lower is { } low && upper is { } high && (low > high || (low == high && !(range!.LowerIncluded && range.UpperIncluded))))
+        {
+            throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+        }
+
+        var candidates = new List<string>(8);
+        Add(range is { LowerIncluded: true } ? range.Lower : null);
+        Add(range is { UpperIncluded: true } ? range.Upper : null);
+        Add(range is { LowerIncluded: false } && lower is { } excludedLow ? InUnit(decimal.Floor(excludedLow / step) + 1) : null);
+        Add(range is { UpperIncluded: false } && upper is { } excludedHigh ? InUnit(decimal.Ceiling(excludedHigh / step) - 1) : null);
+        Add(lower is { } from ? InUnit(decimal.Ceiling(from / step)) : null);
+        Add(upper is { } to ? InUnit(decimal.Floor(to / step)) : null);
+        Add(InUnit(0));
+        return candidates;
+
+        void Add(string? candidate)
+        {
+            if (candidate is not null && !candidates.Contains(candidate, StringComparer.Ordinal))
+            {
+                candidates.Add(candidate);
+            }
+        }
+
+        // A duration has no negative components here: a count below zero is no candidate.
+        string? InUnit(decimal count) =>
+            count < 0 ? null
+            : unit is 'H' or 'm' or 'S' ? string.Create(CultureInfo.InvariantCulture, $"PT{count}{char.ToUpperInvariant(unit)}")
+            : string.Create(CultureInfo.InvariantCulture, $"P{count}{unit}");
+    }
+
+    /// <summary>
+    /// The finest unit the pattern allows (<c>S</c>, minutes <c>m</c>, <c>H</c>, <c>D</c>, <c>W</c>, months <c>M</c>, <c>Y</c>)
+    /// with its nominal length in seconds, as the template validator compares durations; a pattern this cannot read is
+    /// <c>unsatisfiable-constraint</c>.
+    /// </summary>
+    private static (char Unit, decimal Seconds) FinestDurationUnit(string? pattern)
+    {
+        pattern ??= "PYMWDTHMS";
         if (pattern.Length > "PYMWDTHMS".Length || !pattern.StartsWith('P'))
         {
             throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
         }
 
-        // The OPT parser admits a bound with any number of digits: finding one above zero scans it, charged by its length.
-        if (constraint?.Range is { Lower: { } lower } range)
-        {
-            ledger.ChargeWork(SdtLedger.ScanUnits(lower.Length));
-            if (lower.AsSpan().IndexOfAnyInRange('1', '9') >= 0)
-            {
-                return range.LowerIncluded ? lower : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
-            }
-        }
-
         int split = pattern.IndexOf('T', StringComparison.Ordinal);
         string date = split < 0 ? pattern : pattern[..split];
         string time = split < 0 ? string.Empty : pattern[split..];
-        return time.Contains('S', StringComparison.Ordinal) ? "PT0S"
-            : time.Contains('M', StringComparison.Ordinal) ? "PT0M"
-            : time.Contains('H', StringComparison.Ordinal) ? "PT0H"
-            : date.Contains('D', StringComparison.Ordinal) ? "P0D"
-            : date.Contains('W', StringComparison.Ordinal) ? "P0W"
-            : date.Contains('M', StringComparison.Ordinal) ? "P0M"
-            : date.Contains('Y', StringComparison.Ordinal) ? "P0Y"
+        return time.Contains('S', StringComparison.Ordinal) ? ('S', 1m)
+            : time.Contains('M', StringComparison.Ordinal) ? ('m', 60m)
+            : time.Contains('H', StringComparison.Ordinal) ? ('H', 3_600m)
+            : date.Contains('D', StringComparison.Ordinal) ? ('D', 86_400m)
+            : date.Contains('W', StringComparison.Ordinal) ? ('W', 7m * 86_400m)
+            : date.Contains('M', StringComparison.Ordinal) ? ('M', 30.42m * 86_400m)
+            : date.Contains('Y', StringComparison.Ordinal) ? ('Y', 365.24m * 86_400m)
             : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+    }
+
+    /// <summary>
+    /// The nominal length in seconds of a range end (years of 365.24 days and months of 30.42, as the template validator
+    /// compares them), read once and charged by its length; <see langword="null"/> when absent or not a duration.
+    /// </summary>
+    private static decimal? NominalSeconds(string? bound, SdtLedger ledger)
+    {
+        if (bound is null)
+        {
+            return null;
+        }
+
+        ledger.ChargeWork(SdtLedger.ScanUnits(bound.Length));
+        if (!Iso8601Duration.TryParse(bound, out Iso8601Duration duration))
+        {
+            return null;
+        }
+
+        decimal days = (duration.Years.GetValueOrDefault() * 365.24m) + (duration.Months.GetValueOrDefault() * 30.42m)
+            + (duration.Weeks.GetValueOrDefault() * 7m) + duration.Days.GetValueOrDefault();
+        decimal seconds = (days * 86_400m) + (duration.Hours.GetValueOrDefault() * 3_600m) + (duration.Minutes.GetValueOrDefault() * 60m)
+            + duration.Seconds.GetValueOrDefault();
+        return duration.IsNegative ? -seconds : seconds;
     }
 
     /// <summary>

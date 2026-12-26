@@ -768,9 +768,13 @@ work and text before the value is built:
   exclusive end stepping one unit of the finest written component inward. A time and its bounds are compared as times
   of day on one fixed date (bounds normalized to UTC; a bound whose normalization crosses midnight is not compared,
   as the template validator does not compare it). A step out of the representable range (a time past its day, a date
-  before year 1 or after 9999) is `unsatisfiable-constraint`. Durations are zero of the finest allowed
-  component, or the inclusive lower end of a range above zero, taken only where the validator's check admits it (the
-  lower end may lie outside the pattern, zero past an excluded upper end); otherwise `unsatisfiable-constraint`.
+  before year 1 or after 9999) is `unsatisfiable-constraint`. A duration is the first of a fixed set of at most eight
+  candidates, built from the constraint in this order, that the validator's check admits (each check charged): the
+  assumed value; each inclusive range end; one step of the finest unit the pattern allows inside each exclusive end;
+  each end re-expressed in that unit, rounded inward (`PT1H` is `PT60M` under `PTM`); zero in that unit (a
+  `C_DURATION` has no list). This is not a solver: when no candidate passes, the example is `missing-evidence`, and
+  `unsatisfiable-constraint` only where that is shown, for ends that admit no value between them or a pattern that
+  cannot be read. An unconstrained duration is `PT0S`.
 * **Text**: one selector for ordinary text and for the `|other` text of a merged coded text: the legal default (listed,
   or the list is empty or open, and admitted by the pattern, matched as the template validator matches it), else the
   first listed value the pattern admits, else the fixed synthetic text `Example text` (an identifier's
@@ -796,7 +800,7 @@ per object when first examined, while levels, attributes and group totals are ke
 Finding a default in a code or text list (a coded text's, an ordinal's or a code phrase's code, the root language and
 territory, a text), or the row of an assumed quantity's units, charges each entry it visits, and each comparison of two
 strings of equal length one unit per started KiB, before it is made (strings of different lengths differ without being
-read). A duration range's lower bound is charged the same way before it is scanned for a digit above zero, each
+read). Each duration range end is charged the same way before it is read, once, for the candidates, each
 lookup of a code's label by the composition's language one unit per started KiB of the language, and choosing a value
 one unit per started KiB of its RM type's name, which the choice is dispatched on. Resolving a template's RM type name
 in the RM registry (which strips whitespace from it and hashes it) is charged one unit per started KiB of the name, once

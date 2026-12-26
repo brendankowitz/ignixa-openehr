@@ -560,12 +560,37 @@ public class TemplateExampleValueTests
     }
 
     [Theory]
-    [InlineData("<pattern>PTM</pattern>", "PT1H", true, null, false)]
-    [InlineData("", null, false, "PT0S", false)]
-    public void GivenADurationWhoseFallbackItsConstraintForbids_WhenGenerated_ThenUnsatisfiableConstraint(string pattern, string? lower, bool lowerIncluded, string? upper, bool upperIncluded)
+    [InlineData("<pattern>PTM</pattern>", "PT1H", true, "PT60M")]
+    [InlineData("", "PT0S", false, "PT1S")]
+    public void GivenADurationWhoseZeroAndInclusiveBoundItsConstraintForbids_WhenGenerated_ThenTheFirstFixedCandidateItAdmitsIsTaken(string pattern, string lower, bool lowerIncluded, string expected)
     {
-        // The inclusive lower end of a range above zero is outside the pattern; zero is past an excluded upper end.
+        // PT1H is outside the pattern PTM, but the same bound in minutes is not; zero is excluded, one second past it is not.
+        string item = Item("at0001", ExampleOpt.Value("DV_DURATION", "value", "DURATION", $"""<item xsi:type="C_DURATION">{pattern}{Range("range", lower, lowerIncluded, null, false)}</item>"""));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe($$"""{"_type":"DV_DURATION","value":"{{expected}}"}""");
+        TemplateValid(result, item);
+    }
+
+    [Theory]
+    [InlineData("", null, false, "PT0S", false)]
+    [InlineData("<pattern>PY</pattern>", "PT1S", true, "PT2S", true)]
+    public void GivenADurationNoFixedCandidateMeets_WhenGenerated_ThenMissingEvidenceRatherThanAClaimItIsUnsatisfiable(string pattern, string? lower, bool lowerIncluded, string? upper, bool upperIncluded)
+    {
+        // Below an excluded zero lie only negative durations, and whole years never fall within two seconds; neither is a
+        // candidate, and the generator has not shown that nothing else is.
         string item = Item("at0001", ExampleOpt.Value("DV_DURATION", "value", "DURATION", $"""<item xsi:type="C_DURATION">{pattern}{Range("range", lower, lowerIncluded, upper, upperIncluded)}</item>"""));
+
+        Generate(item).Refusal().ShouldBe(new SdtIssue("/", "missing-evidence", "No admissible example value is known.", SdtIssueSeverity.Error));
+    }
+
+    [Theory]
+    [InlineData("PT2H", true, "PT1H", true)]
+    [InlineData("PT1H", true, "PT60M", false)]
+    public void GivenADurationRangeWithNoValueBetweenItsBounds_WhenGenerated_ThenUnsatisfiableConstraint(string lower, bool lowerIncluded, string upper, bool upperIncluded)
+    {
+        string item = Item("at0001", ExampleOpt.Value("DV_DURATION", "value", "DURATION", $"""<item xsi:type="C_DURATION">{Range("range", lower, lowerIncluded, upper, upperIncluded)}</item>"""));
 
         Generate(item).Refusal().ShouldBe(new SdtIssue("/", "unsatisfiable-constraint", "The template constraint cannot be satisfied.", SdtIssueSeverity.Error));
     }
