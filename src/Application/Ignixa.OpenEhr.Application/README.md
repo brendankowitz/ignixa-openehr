@@ -1016,7 +1016,8 @@ template id or a codec's text. The Api answers `NotAcceptable` with its fixed ne
 - **Template id headers.** `openehr-template-id` is the canonical header; `openEHR-TEMPLATE_ID` is its deprecated
   predecessor (a different header name, not a case variant of it), also accepted. Exactly one value is allowed across
   both: a repeated header, a second value, or both headers present is a fixed 400. The value is the id as sent, within
-  `TemplateIdMaxUtf8Bytes` (256 UTF-8 bytes by default) and the template id path rules, never trimmed, completed or
+  `TemplateIdMaxUtf8Bytes` (256 UTF-8 bytes by default; the Application rechecks it and refuses a longer id as
+  `Invalid`, before any comparison or lookup of it) and the template id path rules, never trimmed, completed or
   inferred from a previous version; ids match exactly, by ordinal comparison. A simplified-format composition POST or PUT
   requires it, and a simplified-format contribution sends one for all its `versions[i].data`.
 - **Contribution envelope.** The NewContribution envelope is canonical JSON; only `versions[i].data` is in the simplified

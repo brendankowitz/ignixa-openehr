@@ -181,6 +181,101 @@ public sealed class CommitSdtContributionHandlerTests
     }
 
     [Fact]
+    public async Task GivenAnOverlongTemplateIdAndManyVersions_WhenCommitted_ThenInvalidBeforeAnyPerVersionWork()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        var store = new CountingTemplateStore(App.Store);
+        var reads = new RecordingReadFlatFormat();
+        int commits = App.UnitOfWork.Commits.Count;
+
+        // Equal, distinct strings, so an ordinal comparison of any two reads all 100,000 characters; the bodies are not JSON,
+        // so a parse would be refused with another message.
+        const int length = 100_000;
+        CommitSdtContributionCommand command = new(
+            Tenant,
+            ehr.EhrId,
+            new string('t', length),
+            SdtShape.Flat,
+            [.. Enumerable.Range(0, 50).Select(_ => Create(new SdtBody(new string('t', length), SdtShape.Flat, "not json"u8.ToArray())))],
+            AuditInput.Empty);
+        CommitSdtContributionHandler handler = Handler(flat: reads, templates: new TemplateCatalog(store, App.Options));
+
+        (OpenEhrResult<SdtContributionView> result, long allocated) = await AllocatedAsync(() => handler.HandleAsync(command, CancellationToken.None));
+
+        ShouldBeInvalid(result, TemplateIdBound.TooLong);
+        allocated.ShouldBeLessThan(64 * 1024);
+        store.Reads.ShouldBeEmpty();
+        reads.ReadWith.ShouldBeEmpty();
+        App.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenVersionsWhoseDataNamesAnOverlongTemplateId_WhenCommitted_ThenInvalidForEachBeforeTheyAreComparedWithTheRequest()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        var store = new CountingTemplateStore(App.Store);
+        string overlong = new('t', App.Options.TemplateIdMaxUtf8Bytes + 1);
+
+        OpenEhrResult<SdtContributionView> result = await Handler(templates: new TemplateCatalog(store, App.Options)).HandleAsync(
+            Command(
+                ehr,
+                SdtShape.Flat,
+                Create(FlatBody(FlatFields())),
+                Create(FlatBody(FlatFields(), overlong)),
+                Create(FlatBody(FlatFields("Other"), "other.en.v1")),
+                Create(FlatBody(FlatFields(), overlong))),
+            CancellationToken.None);
+
+        ShouldBeInvalid(result, $"versions[1]: {TemplateIdBound.TooLong}", $"versions[3]: {TemplateIdBound.TooLong}");
+        store.Reads.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(16, true)]
+    [InlineData(15, false)]
+    public async Task GivenATemplateIdAtAndOneByteOverTheLimit_WhenCommitted_ThenOnlyTheOneOverIsRefused(int limit, bool accepted)
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        SdtTemplateId.Length.ShouldBe(16);
+        App.Options.TemplateIdMaxUtf8Bytes = limit;
+
+        OpenEhrResult<SdtContributionView> result = await Handler().HandleAsync(
+            Command(ehr, SdtShape.Flat, Create(FlatBody(FlatFields()))), CancellationToken.None);
+
+        if (accepted)
+        {
+            result.IsSuccess.ShouldBeTrue();
+        }
+        else
+        {
+            ShouldBeInvalid(result, TemplateIdBound.TooLong);
+        }
+    }
+
+    [Theory]
+    [InlineData(128, false)]
+    [InlineData(129, true)]
+    public async Task GivenAMultibyteTemplateId_WhenCommitted_ThenTheLimitCountsUtf8BytesNotCharacters(int characters, bool refused)
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        string id = new('é', characters);
+        CommitSdtContributionCommand command = new(Tenant, ehr.EhrId, id, SdtShape.Flat, [Create(FlatBody(FlatFields(), id))], AuditInput.Empty);
+
+        OpenEhrResult<SdtContributionView> result = await Handler().HandleAsync(command, CancellationToken.None);
+
+        result.IsSuccess.ShouldBeFalse();
+        if (refused)
+        {
+            ShouldBeInvalid(result, TemplateIdBound.TooLong);
+        }
+        else
+        {
+            // Within the 256-byte limit: the id is looked up, and this tenant has no template of it.
+            result.Problem.ShouldNotBeOfType<OpenEhrProblem.Invalid>();
+        }
+    }
+
+    [Fact]
     public async Task GivenNoVersions_WhenCommitted_ThenInvalid()
     {
         EhrView ehr = await _fixture.ProvisionAsync(OptXml);

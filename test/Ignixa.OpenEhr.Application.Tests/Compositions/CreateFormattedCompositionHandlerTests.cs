@@ -462,6 +462,44 @@ public sealed class CreateFormattedCompositionHandlerTests
         canceling.Reads.ShouldBe(1);
     }
 
+    [Fact]
+    public async Task GivenAnOverlongTemplateId_WhenCreated_ThenInvalidBeforeTheBodyIsParsedOrAnyTemplateIsRead()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        var store = new CountingTemplateStore(_fixture.App.Store);
+        var overlong = new string('t', 100_000);
+        int commits = _fixture.App.UnitOfWork.Commits.Count;
+
+        // Not JSON, so parsing the body first would be refused as malformed instead.
+        OpenEhrResult<FormattedCompositionView> result = await _fixture.CreateHandler(templates: new TemplateCatalog(store, _fixture.App.Options))
+            .HandleAsync(Command(ehr, RawFlatBody("not json", overlong), new CompositionOutput.None()), CancellationToken.None);
+
+        result.Problem.ShouldBe(new OpenEhrProblem.Invalid([TemplateIdBound.TooLong]), new InvalidComparer());
+        store.Reads.ShouldBeEmpty();
+        _fixture.App.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Theory]
+    [InlineData(16, true)]
+    [InlineData(15, false)]
+    public async Task GivenATemplateIdAtAndOneByteOverTheLimit_WhenCreated_ThenOnlyTheOneOverIsRefused(int limit, bool accepted)
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        SdtTemplateId.Length.ShouldBe(16);
+        _fixture.App.Options.TemplateIdMaxUtf8Bytes = limit;
+
+        OpenEhrResult<FormattedCompositionView> result = await CreateAsync(ehr, FlatBody(FlatFields()), new CompositionOutput.None());
+
+        if (accepted)
+        {
+            result.IsSuccess.ShouldBeTrue();
+        }
+        else
+        {
+            result.Problem.ShouldBe(new OpenEhrProblem.Invalid([TemplateIdBound.TooLong]), new InvalidComparer());
+        }
+    }
+
     private static void ShouldNotEcho(string text, params string[] submitted)
     {
         foreach (string value in submitted)

@@ -20,7 +20,9 @@ namespace Ignixa.OpenEhr.Application.Contributions;
 /// template check, the contribution uid's replay precedence, the committer's checks and the store's atomic commit), in
 /// phases, the first that fails deciding the answer:
 /// <list type="number">
-/// <item>Before any body is parsed: no versions; the contribution uid and audit; for each version, a missing version,
+/// <item>Before any body is parsed: no versions; a template id longer than
+/// <see cref="OpenEhrApplicationOptions.TemplateIdMaxUtf8Bytes"/> UTF-8 bytes, the request's alone or else each
+/// version's data's, listed together (<see cref="TemplateIdBound.TooLong"/>), before any id is compared with another; the contribution uid and audit; for each version, a missing version,
 /// data of another template or shape than the request's (<see cref="OtherTemplateOrShape"/>), a deletion with data
 /// (<see cref="DeletionWithData"/>) and a creation or update without data (<see cref="DataRequired"/>), all
 /// <see cref="OpenEhrProblem.Invalid"/> listed together; then more than 64 MiB of data in all
@@ -103,6 +105,13 @@ public sealed class CommitSdtContributionHandler(
             return new OpenEhrProblem.Invalid([ContributionCommit.NoVersions]);
         }
 
+        // Before any version's id is compared with the request's: neither id is bounded by the transport's checks as far as
+        // this handler can tell, and a comparison costs as many characters as the ids have, for every version.
+        if (CheckTemplateIds(request) is { } overlong)
+        {
+            return overlong;
+        }
+
         // Admission reads only what is cheap: every version's body and operation, captured here. Each version's audit is
         // resolved (copied and validated) only once the request is admitted and its payloads parsed.
         List<string> errors = [];
@@ -166,6 +175,28 @@ public sealed class CommitSdtContributionHandler(
                 body?.Dispose();
             }
         }
+    }
+
+    // The request's template id past the bound is refused alone; otherwise each version's data past it is, labelled, all listed
+    // together. Constant time per id (see TemplateIdBound); a missing version is left to the admission checks.
+    private OpenEhrProblem.Invalid? CheckTemplateIds(CommitSdtContributionCommand request)
+    {
+        int max = options.TemplateIdMaxUtf8Bytes;
+        if (TemplateIdBound.IsTooLong(request.TemplateId, max))
+        {
+            return new OpenEhrProblem.Invalid([TemplateIdBound.TooLong]);
+        }
+
+        List<string>? errors = null;
+        for (int i = 0; i < request.Versions.Count; i++)
+        {
+            if (request.Versions[i]?.Data is { } data && TemplateIdBound.IsTooLong(data.TemplateId, max))
+            {
+                (errors ??= []).Add($"{ContributionCommit.Label(i)}: {TemplateIdBound.TooLong}");
+            }
+        }
+
+        return errors is null ? null : new OpenEhrProblem.Invalid(errors);
     }
 
     // The request errors that need no body parsed and no audit resolved, per version, and each version as admitted: its data

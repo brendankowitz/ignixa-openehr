@@ -79,6 +79,13 @@ internal sealed class FormattedCompositionCommit(
         ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(plan);
         cancellationToken.ThrowIfCancellationRequested();
+
+        // Before the id is hashed or looked up, or the body is parsed: the Api bounds the id, but Application does not rely on it.
+        if (TemplateIdBound.IsTooLong(body.TemplateId, options.TemplateIdMaxUtf8Bytes))
+        {
+            return new OpenEhrProblem.Invalid([TemplateIdBound.TooLong]);
+        }
+
         string systemId = _systemIds.GetSystemId(tenantId);
         SdtFormatOptions codecOptions = _sdtOptions.Create(_timeProvider.GetUtcNow(), payloadCount: 1);
         OpenEhrResult<ParsedSdtBody> parsed = ParsedSdtBody.Parse(body);
