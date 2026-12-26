@@ -75,7 +75,7 @@ AqlQuery scoped = query.From.RmType == "EHR"
 | Clause | Supported |
 | --- | --- |
 | SELECT | `DISTINCT`, `TOP`; identified paths with optional aliases, literals, built-in function calls, and `COUNT`, `MIN`, `MAX`, `SUM`, `AVG` |
-| FROM | One root class; archetype-id class predicates; `CONTAINS` with `AND`, `OR` and parentheses; `VERSION` and `VERSIONED_OBJECT`, including version selectors on `VERSION` |
+| FROM | One root class; class predicates that depend on the class (for example, an archetype ID, `[$p]`, or a comparison such as `[uid/value=$u]` on `COMPOSITION`); `CONTAINS` with `AND`, `OR` and parentheses; `VERSION` and `VERSIONED_OBJECT`, including version selectors on `VERSION` |
 | WHERE | `AND`, `OR`, `NOT`, parentheses, `EXISTS`; comparisons including supported function calls; `LIKE`; `MATCHES` with lists, a URI, or `TERMINOLOGY(...)` |
 | Path predicates | Node ids, archetype ids and `$p`, optionally with a name; `and path op value` comparisons |
 | Literals | Strings, integers (`long`), decimals (`decimal`, held exactly), booleans and `NULL`; dates and times as classified strings |
@@ -118,6 +118,10 @@ Starting with schema `0007`, generic `VERSION` and `VERSIONED_OBJECT` queries th
 also include EHR directory metadata within the same tenant and EHR scope. Counts from those queries can rise as
 directories and their versions are added. Queries restricted to `COMPOSITION` or `EHR_STATUS` are unchanged. SQL Server
 still refuses `FOLDER` as a class and does not query folder content.
+
+SQL Server supports comparison predicates such as `COMPOSITION[uid/value=$u]`, where the UID is the version UID.
+For classes other than `EHR`, `VERSION`, and `VERSIONED_OBJECT`, it refuses standard class comparisons unless the
+class is `COMPOSITION` and all comparison paths are `uid/value`.
 
 It executes less than the parser accepts: for example, remote terminology expansion is not supported. Other constructs
 it refuses as `NotSupported` (answered 400 by the server) include
