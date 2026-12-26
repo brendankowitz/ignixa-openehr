@@ -25,9 +25,9 @@ internal static class SqlParameters
     public static SqlParameter DateTime2Utc(string name, DateTimeOffset value) =>
         new(name, SqlDbType.DateTime2) { Scale = 7, Value = value.UtcDateTime };
 
-    /// <summary>A <c>uniqueidentifier</c> parameter.</summary>
-    public static SqlParameter UniqueIdentifier(string name, Guid value) =>
-        new(name, SqlDbType.UniqueIdentifier) { Value = value };
+    /// <summary>A <c>uniqueidentifier</c> parameter; null is bound as SQL NULL.</summary>
+    public static SqlParameter UniqueIdentifier(string name, Guid? value) =>
+        new(name, SqlDbType.UniqueIdentifier) { Value = (object?)value ?? DBNull.Value };
 
     /// <summary>An <c>int</c> parameter.</summary>
     public static SqlParameter Int(string name, int value) =>
@@ -40,4 +40,12 @@ internal static class SqlParameters
     /// <summary>A <c>tinyint</c> parameter.</summary>
     public static SqlParameter TinyInt(string name, byte value) =>
         new(name, SqlDbType.TinyInt) { Value = value };
+
+    /// <summary>An <c>nvarchar(64)</c> parameter holding the id of a purge key.</summary>
+    public static SqlParameter PurgeKeyId(string name, string value) =>
+        new(name, SqlDbType.NVarChar, 64) { Value = value };
+
+    /// <summary>A <c>binary(32)</c> parameter holding a SHA-256 value.</summary>
+    public static SqlParameter Sha256(string name, byte[] value) =>
+        new(name, SqlDbType.Binary, 32) { Value = value };
 }

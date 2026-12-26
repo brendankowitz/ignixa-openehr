@@ -6,6 +6,7 @@
 using System.Data;
 using System.Diagnostics.CodeAnalysis;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Purge;
 using Ignixa.OpenEhr.Domain.Storage;
 using Microsoft.Data.SqlClient;
 
@@ -45,6 +46,8 @@ public sealed partial class SqlServerOpenEhrStore :
     IIngestionStore
 {
     private readonly Func<TenantId, string> _connectionStringResolver;
+    private readonly ISourceKeyDigester _sourceKeyDigester;
+    private readonly TimeProvider _timeProvider;
 
     /// <summary>Creates a store that connects to the database the resolver names for each tenant.</summary>
     /// <param name="connectionStringResolver">
@@ -52,9 +55,18 @@ public sealed partial class SqlServerOpenEhrStore :
     /// for the default tenant.
     /// </param>
     public SqlServerOpenEhrStore(Func<TenantId, string> connectionStringResolver)
+        : this(connectionStringResolver, new HmacSourceKeyDigester(NoPurgeKeys.Instance), TimeProvider.System)
+    {
+    }
+
+    /// <summary>Creates a store that digests the sources a purge erases with the given keys and dates its tombstones.</summary>
+    internal SqlServerOpenEhrStore(
+        Func<TenantId, string> connectionStringResolver, ISourceKeyDigester sourceKeyDigester, TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(connectionStringResolver);
         _connectionStringResolver = connectionStringResolver;
+        _sourceKeyDigester = sourceKeyDigester;
+        _timeProvider = timeProvider;
     }
 
     /// <summary>Opens a connection to <paramref name="tenantId"/>'s database; the caller disposes it.</summary>
