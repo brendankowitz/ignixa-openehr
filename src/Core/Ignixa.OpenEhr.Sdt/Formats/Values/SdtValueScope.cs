@@ -51,13 +51,40 @@ internal sealed class SdtValueScope(SdtLedger ledger, string? language = null)
     }
 
     /// <summary>
-    /// Returns <paramref name="items"/> of the template object <paramref name="owner"/> (a coded input, an ordinal
-    /// constraint) keyed by <paramref name="key"/>, indexed once per call and charged once, so a term lookup per value is
-    /// not a scan of the list; a key that two items share maps to <see langword="null"/>, as it identifies neither. Every
-    /// item's key is indexed, used or not, and template text has no length bound of its own: each item costs one unit,
-    /// and one more per whole KiB of its key, charged before the key is hashed (a key under 1 KiB adds nothing).
+    /// Returns the item of <paramref name="items"/> of the template object <paramref name="owner"/> (a coded input, an
+    /// ordinal constraint) whose <paramref name="key"/> is <paramref name="value"/>, or <see langword="null"/> when none or
+    /// several are. The items are indexed once per call and charged once, so a term lookup per value is not a scan of the
+    /// list; every item's key is indexed, used or not, and template text has no length bound of its own: each item costs
+    /// one unit, and one more per whole KiB of its key, charged before the key is hashed (a key under 1 KiB adds nothing).
+    /// Each lookup costs one unit, and one more per whole KiB of <paramref name="value"/>, charged before it is hashed: the
+    /// same request text (a context short form) is looked up once per occurrence that takes it.
     /// </summary>
-    public IReadOnlyDictionary<string, T?> Index<T>(object owner, IReadOnlyList<T> items, Func<T, string> key)
+    public T? Find<T>(object owner, IReadOnlyList<T> items, Func<T, string> key, string value)
+        where T : class
+    {
+        IReadOnlyDictionary<string, T?> index = Index(owner, items, key);
+        Ledger.ChargeKey(value);
+        return index.GetValueOrDefault(value);
+    }
+
+    /// <summary>
+    /// Returns the entry of <paramref name="labels"/> (a listed value's or a node's localized texts) in <see cref="Language"/>,
+    /// or <see langword="null"/> without a language or an entry. The language is charged as a key before it is hashed
+    /// (<see cref="SdtLedger.ChargeKey"/>): it is request text up to the value limit, looked up once per listed item or
+    /// occurrence; the caller pays the lookup's own unit.
+    /// </summary>
+    public string? Localized(IReadOnlyDictionary<string, string> labels)
+    {
+        if (Language is not { } language)
+        {
+            return null;
+        }
+
+        Ledger.ChargeKey(language);
+        return labels.GetValueOrDefault(language);
+    }
+
+    private IReadOnlyDictionary<string, T?> Index<T>(object owner, IReadOnlyList<T> items, Func<T, string> key)
         where T : class
     {
         Ledger.ChargeWork(1);
@@ -71,7 +98,7 @@ internal sealed class SdtValueScope(SdtLedger ledger, string? language = null)
         foreach (T item in items)
         {
             string itemKey = key(item);
-            Ledger.ChargeWork(itemKey.Length / 1024);
+            Ledger.ChargeKey(itemKey);
             ref T? entry = ref CollectionsMarshal.GetValueRefOrAddDefault(index, itemKey, out bool exists);
             entry = exists ? null : item;
         }

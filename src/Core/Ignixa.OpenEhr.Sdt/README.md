@@ -585,7 +585,11 @@ reader's limits.
 
 Work is charged before it is done: one unit per property, item, token, segment, suffix, template step, lookup,
 occurrence, attribute, default target, term row, issue and emitted field, plus one per KiB of every text or byte scan,
-hash, comparison or copy. Sizes are checked on borrowed spans before a key or value is decoded or copied; an index is
+hash, comparison or copy. Looking a key up in a template list (a context short form among a list's codes or labels,
+a value's code among its listed codes) and looking the composition's language up in a listed value's localized labels
+each charge one more unit per whole KiB of the key before it is hashed, so the language, which only `MaxValueBytes`
+bounds, is paid each time a lookup hashes it; it is compared with the template's default language once per read.
+Sizes are checked on borrowed spans before a key or value is decoded or copied; an index is
 checked before it is accumulated. A canonical fragment (`|raw`, whole-occurrence, value or `_archetype_details`) is
 walked once before it is decoded: one unit per JSON value and one node per JSON object, the most RM objects the
 canonical reader can allocate for it (its root included, which is then not charged again as a built object), so a

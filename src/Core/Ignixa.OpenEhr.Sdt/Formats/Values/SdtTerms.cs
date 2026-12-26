@@ -37,7 +37,7 @@ internal static class SdtTerms
         }
 
         string listed = input.Terminology ?? Local;
-        if (listed is not (Local or OpenEhr) || scope.Index(input, input.List, item => item.Value).GetValueOrDefault(code) is not { } item)
+        if (listed is not (Local or OpenEhr) || scope.Find(input, input.List, item => item.Value, code) is not { } item)
         {
             return false;
         }
@@ -48,14 +48,14 @@ internal static class SdtTerms
 
     /// <summary>Returns the row of a listed ordinal constraint whose symbol code is <paramref name="code"/>, if exactly one is.</summary>
     public static Ordinal? OrdinalRow(CObject? constraint, string code, SdtValueScope scope) =>
-        constraint is CDvOrdinal { List.Count: > 0 } ordinal ? scope.Index(ordinal, ordinal.List, row => row.Symbol.CodeString).GetValueOrDefault(code) : null;
+        constraint is CDvOrdinal { List.Count: > 0 } ordinal ? scope.Find(ordinal, ordinal.List, row => row.Symbol.CodeString, code) : null;
 
     /// <summary>True when <paramref name="constraint"/> lists ordinal rows, so a symbol's terminology comes from its row.</summary>
     public static bool ListsOrdinals(CObject? constraint) => constraint is CDvOrdinal { List.Count: > 0 };
 
     /// <summary>Returns the template's label of ordinal code <paramref name="code"/> in the scope's language, if exactly one row has it.</summary>
     public static string? OrdinalLabel(WebTemplateNode? node, string code, SdtValueScope scope) =>
-        ListedInput(node, null) is { } input && scope.Index(input, input.List, item => item.Value).GetValueOrDefault(code) is { } item ? Label(item, scope) : null;
+        ListedInput(node, null) is { } input && scope.Find(input, input.List, item => item.Value, code) is { } item ? Label(item, scope) : null;
 
     private static WebTemplateInput? ListedInput(WebTemplateNode? node, string? suffix)
     {
