@@ -70,6 +70,8 @@ app.Services.GetRequiredService<IStartupValidator>().Validate();
 
 StartupLog.LogAuthenticationPosture(app.Logger, app.Services.GetRequiredService<IOptions<OpenEhrAuthenticationOptions>>().Value);
 StartupLog.LogStoragePosture(app.Logger, app.Services.GetRequiredService<IOptions<OpenEhrStorageOptions>>().Value);
+int purgeKeyCount = app.Services.GetService<ConfiguredPurgeKeys>()?.Count ?? 0;
+StartupLog.PurgeKeyPosture(app.Logger, purgeKeyCount != 0, purgeKeyCount);
 
 if (app.Services.GetService<OpenEhrServerModule.SqlAuthorityService>() is { } sqlAuthority)
 {

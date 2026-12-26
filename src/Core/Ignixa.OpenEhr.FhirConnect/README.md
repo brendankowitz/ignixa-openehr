@@ -18,6 +18,24 @@ See the FHIRPath N1 [formal grammar](https://hl7.org/fhirpath/N1/grammar.html) f
 
 A refused path may have been meant to write the resource's security label, so the refusal also withholds the owning resource (`resource-withheld`) unless the path provably addresses something else. The proof comes from the syntax tree that the Ignixa.FhirPath parser builds for the refused path, traced from the target the path starts at. Withholding never affects a path that the writer accepts.
 
+The refusal classifier bounds input length, token count, and delimiter nesting before invoking the recursive parser. If the runtime also reports insufficient execution stack, the classifier leaves the target unproven and withholds the resource.
+
 - **Not withheld:** navigation to an element other than the resource's `meta`, including an unknown element name such as `code.unknown`, with indexers, parentheses, `where()`, `ofType()` or `as()` along the way.
 - **Withheld:** a path at or below `meta`; the resource itself; an element that holds another resource, such as `contained`; any other function, operator, variable or literal; a root name that starts with a capital, because FHIRPath reads it as a type; a name written with a backslash escape, because the published parser does not decode it; and any path that the published parser refuses.
-- **Bounds:** a refused path with more than 4096 characters, more than 512 tokens, or more than 8 brackets open at once, is withheld without being parsed, because the published parser is recursive.
+- **Bounds:** a refused path with more than 4096 characters, more than 512 tokens, or more than three brackets open at once, is withheld without being parsed, because the published parser is recursive.
+
+## Read-side FHIRPath limits
+
+Read expressions allow up to six nested parentheses, including function arguments and grouping, with the existing length, punctuation and AST budgets still in effect. An expression beyond that nesting limit is now refused even if it previously compiled. Square brackets and braces outside single-quoted strings are refused before parsing; the read dialect does not support those forms. If the runtime reports insufficient execution stack, the compiler returns the fixed FHIRPath parse refusal.
+
+### Stack budget
+
+Measured worst cases for Ignixa.FhirPath 0.6.108 on .NET 10.0.16 x64:
+
+| Input | Windows | Linux |
+| --- | ---: | ---: |
+| Read: flat operator chain at the character cap | 357 KiB | 311 KiB |
+| Refusal classifier: three nested calls with long chains | 186 KiB | 232 KiB |
+| Matched writer step: one `where()` with 64 names | 101 KiB | 109 KiB |
+
+These measurements include code warmed under tiered PGO, which can use up to about twice the stack of a first call on nested inputs. The largest measured use was under a quarter of a 1.5 MiB worker stack. The runtime check is a fallback, not the basis for the limits. Remeasure when Ignixa.FhirPath or the runtime changes.

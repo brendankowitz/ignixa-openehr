@@ -23,6 +23,17 @@ database-backed authority lease.
    in the SQL Server data layer README.
 4. Start the new host (if not running already) and check `/health/ready` for `200` before directing API traffic to it.
 
+## Upgrade to schema 0007
+
+Migration `0007` adds versioned EHR directory storage and needs no new runtime grants. Schedule a maintenance window,
+stop the service, and take a verified backup before applying the migration out of band. Apply it before starting
+the new version. A host on schema `0006` cannot create a directory because the old kind constraint rejects `FOLDER`.
+
+The migration waits for active statements and open write transactions using `dbo.VersionedObject`. New statements
+that touch the table queue behind it. Once it acquires the schema-modification lock, the migration blocks every read
+and write that touches the table, including reads under `READ_COMMITTED_SNAPSHOT`, until it commits or rolls back.
+Check `/health/ready` before restoring traffic.
+
 ## Readiness and standby
 
 Only one host is active per database, even when serving multiple tenants. A standby is live (`/health/live`) but

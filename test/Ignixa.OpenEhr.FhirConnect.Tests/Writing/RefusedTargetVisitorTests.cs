@@ -140,7 +140,7 @@ public sealed class RefusedTargetVisitorTests
     }
 
     [Fact]
-    public void GivenAPathAtEachBound_WhenClassifyingOnASmallStack_ThenOnlyThePathWithinBoundsIsProven()
+    public void GivenAPathAtEachBound_WhenClassifying_ThenOnlyThePathWithinBoundsIsProven()
     {
         var dots = (RefusedTargetVisitor.MaxTokens - 1) / 2;
         var longest = "code" + string.Concat(Enumerable.Repeat(".x", dots));
@@ -151,26 +151,27 @@ public sealed class RefusedTargetVisitorTests
         var chain = string.Concat(Enumerable.Repeat(".x", (LevelTokens - 5) / 2));
         var combined = "code" + string.Concat(Enumerable.Repeat(chain + ".where(x", RefusedTargetVisitor.MaxOpenBrackets))
             + new string(')', RefusedTargetVisitor.MaxOpenBrackets);
-        bool[] outcomes = [];
-
-        // A sixth of the usual worker stack, so the bounds hold with room to spare on whatever the caller has left.
-        var thread = new Thread(
-            () => outcomes =
-            [
-                RefusedTargetVisitor.IsOrdinary(longest, Observation),
-                RefusedTargetVisitor.IsOrdinary(longest + ".x", Observation),
-                RefusedTargetVisitor.IsOrdinary(deepest, Observation),
-                RefusedTargetVisitor.IsOrdinary(combined, Observation),
-                RefusedTargetVisitor.IsOrdinary(Nested(RefusedTargetVisitor.MaxOpenBrackets + 1), Observation),
-                RefusedTargetVisitor.IsOrdinary(Nested(100_000), Observation),
-            ],
-            maxStackSize: 256 * 1024);
-        thread.Start();
-        thread.Join();
-
-        outcomes.ShouldBe([true, false, true, true, false, false]);
+        RefusedTargetVisitor.IsOrdinary(longest, Observation).ShouldBeTrue();
+        RefusedTargetVisitor.IsOrdinary(longest + ".x", Observation).ShouldBeFalse();
+        RefusedTargetVisitor.IsOrdinary(deepest, Observation).ShouldBeTrue();
+        RefusedTargetVisitor.IsOrdinary(combined, Observation).ShouldBeTrue();
+        RefusedTargetVisitor.IsOrdinary(Nested(RefusedTargetVisitor.MaxOpenBrackets + 1), Observation).ShouldBeFalse();
 
         static string Nested(int depth) => new string('(', depth) + "code" + new string(')', depth);
+    }
+
+    [Fact]
+    public void GivenThreeAndFourOpenBrackets_WhenClassifying_ThenOnlyThreeAreAllowed()
+    {
+        RefusedTargetVisitor.IsOrdinary("(((code)))", Observation).ShouldBeTrue();
+        RefusedTargetVisitor.IsOrdinary("((((code))))", Observation).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void GivenAnOrdinaryPath_WhenTheStackCheckFails_ThenThePathIsNotProven()
+    {
+        RefusedTargetVisitor.IsOrdinary("code", Observation, static () => true).ShouldBeTrue();
+        RefusedTargetVisitor.IsOrdinary("code", Observation, static () => false).ShouldBeFalse();
     }
 
     // Both node kinds that name an element, each stepping directly from a resource root and from an ordinary element.

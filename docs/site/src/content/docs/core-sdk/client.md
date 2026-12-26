@@ -105,7 +105,7 @@ OpenEhrResponse<OpenEhrResultSet> rows = await client.ExecuteStoredQueryAsync(
   Parameters and `EhrId` are validated like those of `OpenEhrAqlQuery`.
 
 On the Ignixa server, storing and reading definitions needs a store with stored-query support, and executing one also
-needs AQL enabled with an executor. SQL Server with schema `0006` supports both; `InMemory` supports definitions but
+needs AQL enabled with an executor. SQL Server with schema `0006` or later supports both; `InMemory` supports definitions but
 does not execute AQL. See the [stored-query walkthrough](/ignixa-openehr/core-sdk/aql/#register-and-run-a-stored-query).
 
 ## Unsupported AQL features
@@ -176,6 +176,9 @@ checked again when the contribution is written: a code changed after `Delete` is
 checked by the constructor.
 
 ## Physical delete (admin)
+
+Only the `InMemory` store supports physical delete today. See [Purge keys](/ignixa-openehr/server/configuration/#purge-keys)
+for the host setup and storage limitations.
 
 `PurgeEhrAsync(ehrId, reason?)` and `PurgeCompositionAsync(ehrId, versionedObjectUid, reason?)` call the Ignixa
 tenant-admin routes `DELETE {root}/tenant/{tenantId}/admin/ehr/{ehr_id}` and `.../composition/{uid}`, which remove the
