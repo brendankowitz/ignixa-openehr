@@ -291,8 +291,10 @@ Constraints an input cannot express are never dropped silently; each one is a wa
 - Term binding keys are hashed only once charged: besides its unit, a binding costs one more per KiB of its code
   when its archetype's bindings are indexed by code, and per KiB of its terminology when it is read, and looking a
   code up costs one per KiB of the code. Keys shorter than 1 KiB add nothing. Likewise a `DV_DURATION` pattern costs
-  one unit per whole KiB before it is normalized into the fields it names, a value's RM type name one unit per
-  whole KiB before its inputs are chosen by it, and an attribute of a value constraint that the inputs do not read one
+  one unit per whole KiB before it is normalized into the fields it names, an object's RM type name one unit per
+  whole KiB each time the generator takes the object (it is normalized once and its registry resolution kept, so no
+  later question about the type scans it again, and the switch that chooses a value's inputs never hashes a name
+  longer than any registered one), and an attribute of a value constraint that the inputs do not read one
   unit per whole KiB of its name, besides its own, before it is reported once per name.
 - An explicit `name` constraint is charged at its `name` path: one unit for the `name` attribute and one per object
   of it, as for any attribute; for each such object, one unit per attribute and object of its `value` (text) or
@@ -800,7 +802,8 @@ every rule asked of it; deciding whether a node is a structure costs two such un
 registry). An unlisted group's value is chosen from the
 caller's terminology rows, which are not length-bounded, in one pass without sorting: each row's language comparison,
 its code's lookup and its comparison with the ordinally first code so far are charged by what they read (a comparison
-one unit per started KiB of the shorter code). An ordinal's code and an empty locatable's coded name code are charged
+one unit per started KiB of the shorter code). Finding a value's primitive constraint charges each attribute and
+object its scan visits. An ordinal's code and an empty locatable's coded name code are charged
 as text with the label or name they are queued with. Reading the planned fields indexes a listed coded input's or an
 ordinal's codes once, each charged one unit and one more per whole KiB of the code before it is hashed. The encoded values are written (a
 string in 256-character segments) into a buffer whose hard allocation bound is the encoded cap plus 8 KiB: a request
