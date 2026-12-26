@@ -72,14 +72,42 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         node.ValueBranches.Count > 0 ? node.ValueBranches[0].Effective : node.Route.Count > 0 ? node.Route[^1].Effective : null;
 
     /// <summary>The primitive constraint of a data value's <c>value</c> attribute, or of a primitive node itself.</summary>
-    private static CPrimitive? Primitive(WebTemplateNode node) => Primitive(Constraint(node));
+    private CPrimitive? Primitive(WebTemplateNode node) => Primitive(Constraint(node));
 
-    private static CPrimitive? Primitive(CObject? constraint) => constraint switch
+    /// <summary>
+    /// The primitive constraint of <paramref name="constraint"/>'s <c>value</c> attribute, or of a primitive object itself.
+    /// The template may list any number of attributes before <c>value</c>, and objects within it, and a value is chosen
+    /// once per occurrence, so each attribute and object visited is charged one unit before it is read.
+    /// </summary>
+    private CPrimitive? Primitive(CObject? constraint)
     {
-        CPrimitiveObject primitive => primitive.Item,
-        CObject complex => complex.Children.FirstOrDefault(attribute => attribute.RmAttributeName == "value")?.Children.OfType<CPrimitiveObject>().FirstOrDefault()?.Item,
-        _ => null,
-    };
+        if (constraint is CPrimitiveObject primitive)
+        {
+            return primitive.Item;
+        }
+
+        foreach (CAttribute attribute in constraint?.Children ?? [])
+        {
+            ledger.ChargeWork(1);
+            if (attribute.RmAttributeName != "value")
+            {
+                continue;
+            }
+
+            foreach (CObject child in attribute.Children)
+            {
+                ledger.ChargeWork(1);
+                if (child is CPrimitiveObject item)
+                {
+                    return item.Item;
+                }
+            }
+
+            return null;
+        }
+
+        return null;
+    }
 
     private static ExampleLeaf Bare(SdtValueToken value) => new(null, null, value);
 
@@ -108,7 +136,7 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
     /// source <c>C_STRING</c>. The web template writes no empty pattern (a validation keeps none), but the template
     /// validator keeps it and admits only the empty text against it, so the example must too.
     /// </summary>
-    private static string? Pattern(WebTemplateNode node, WebTemplateInput input) =>
+    private string? Pattern(WebTemplateNode node, WebTemplateInput input) =>
         input.Validation?.Pattern ?? (input.Suffix is null && Primitive(node) is CString { Pattern: "" } ? string.Empty : null);
 
     /// <summary>
@@ -368,7 +396,7 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
     /// only valid value, else <see langword="true"/>. The web template lists nothing both when both values are valid and
     /// when neither is, so the source <c>C_BOOLEAN</c> tells them apart: neither refuses <c>unsatisfiable-constraint</c>.
     /// </summary>
-    private static bool Boolean(WebTemplateNode node)
+    private bool Boolean(WebTemplateNode node)
     {
         if (Primitive(node) is CBoolean { TrueValid: false, FalseValid: false })
         {

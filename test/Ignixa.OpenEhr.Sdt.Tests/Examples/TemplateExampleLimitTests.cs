@@ -308,6 +308,19 @@ public class TemplateExampleLimitTests
     }
 
     [Fact]
+    public void GivenARepeatedValueWhoseConstraintHasManyAttributesBeforeItsValue_WhenItsWorkNeedIsMeasured_ThenEveryAttributeScannedIsCharged()
+    {
+        // Each repeat finds its date time's value constraint by scanning the attributes listed before it: once per repeat,
+        // so the scan is paid for per attribute, not only per repeat.
+        int few = Need(AttributesBeforeValue(8, 8), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+        WebTemplate many = AttributesBeforeValue(40, 8);
+        int need = Need(many, nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
+
+        (need - few).ShouldBeGreaterThanOrEqualTo(8 * 32);
+        ExampleHarness.Generate(many, With(nameof(SdtFormatOptions.MaxWorkUnits), need - 1)).Refusal().Code.ShouldBe("work-limit");
+    }
+
+    [Fact]
     public void GivenALongAssumedDateTime_WhenItsWorkNeedIsMeasured_ThenCheckingItAgainstItsConstraintIsChargedByItsLength()
     {
         // The validator's check reads the whole assumed value (any number of fractional digits) and charges by its length.
@@ -661,6 +674,14 @@ public class TemplateExampleLimitTests
         string list = string.Concat(Enumerable.Range(0, count).Select(index => "<list>" + stem + index.ToString("D8", System.Globalization.CultureInfo.InvariantCulture) + "</list>"));
         string value = ExampleOpt.Value("DV_TEXT", "value", "STRING", $"""<item xsi:type="C_STRING">{list}<assumed_value>{stem}99999999</assumed_value></item>""");
         return ExampleOpt.Template(Entry(Item("at0001", value), Term("at0000", "Entry") + Term("at0001", "Listed")), new WebTemplateOptions { MaxTextCharacters = 10_000_000 });
+    }
+
+    /// <summary>An entry whose date time element repeats <paramref name="repeats"/> times, its value constraint listing <paramref name="attributes"/> other attributes before <c>value</c>.</summary>
+    private static WebTemplate AttributesBeforeValue(int attributes, int repeats)
+    {
+        string extra = string.Concat(Enumerable.Range(0, attributes).Select(index => Single("extra" + index.ToString(System.Globalization.CultureInfo.InvariantCulture), string.Empty)));
+        string value = Complex("DV_DATE_TIME", string.Empty, extra + Single("value", Primitive("DATE_TIME", """<item xsi:type="C_DATE_TIME" />"""), 1, 1), lower: 1);
+        return ExampleOpt.Template(Entry(Item("at0001", value, lower: repeats, upper: null), Term("at0000", "Entry") + Term("at0001", "Temporal")));
     }
 
     /// <summary>An entry whose text element's default is <paramref name="length"/> characters long.</summary>
