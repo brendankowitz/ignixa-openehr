@@ -106,8 +106,9 @@ internal sealed class WebTemplateIsmTransition(WebTemplateGenerationContext cont
     /// <summary>
     /// Unites the listed codes in template order; a careflow step listed by several transitions gets all their states,
     /// each state code once, in the order first seen. Each listed item costs one work unit and each state it is given one
-    /// more, charged before the states are collected, and the length of each state code a step lists is charged as text: a
-    /// careflow step list times a state list is quadratic in the template.
+    /// more, plus one per whole KiB of the code, charged before the code is hashed (a code has no length bound of its own),
+    /// and the length of each state code a step lists is charged as text: a careflow step list times a state list is
+    /// quadratic in the template.
     /// </summary>
     private WebTemplateInput Union(List<(WebTemplateInput[] Inputs, string[] States)> constrained, string path)
     {
@@ -144,12 +145,14 @@ internal sealed class WebTemplateIsmTransition(WebTemplateGenerationContext cont
         var length = 0L;
         foreach (var alternative in alternatives)
         {
-            var transitionStates = constrained[alternative].States;
-            context.ChargeWork(transitionStates.Length, path);
-            foreach (var state in transitionStates.Where(seen.Add))
+            foreach (var state in constrained[alternative].States)
             {
-                states.Add(state);
-                length += state.Length;
+                context.ChargeWork(1 + (state.Length / 1024), path);
+                if (seen.Add(state))
+                {
+                    states.Add(state);
+                    length += state.Length;
+                }
             }
         }
 
@@ -165,7 +168,8 @@ internal sealed class WebTemplateIsmTransition(WebTemplateGenerationContext cont
     /// <summary>
     /// Returns the distinct <c>current_state</c> codes of <paramref name="transition"/> in template order (none when it
     /// lists none), read once per transition constraint into <paramref name="read"/>: references to one transition share
-    /// its constraint, and so its states. Each listed code costs one work unit before it is hashed.
+    /// its constraint, and so its states. Each listed code costs one work unit, plus one per whole KiB of it, before it is
+    /// hashed.
     /// </summary>
     private string[] CurrentStates(TemplateNode transition, Dictionary<CObject, string[]> read, string path)
     {
@@ -178,7 +182,7 @@ internal sealed class WebTemplateIsmTransition(WebTemplateGenerationContext cont
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var code in StateCodes(transition, path))
         {
-            context.ChargeWork(1, path);
+            context.ChargeWork(1 + (code.Length / 1024), path);
             if (seen.Add(code))
             {
                 codes.Add(code);

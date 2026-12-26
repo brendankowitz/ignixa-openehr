@@ -206,6 +206,21 @@ public class WebTemplateGeneratorBudgetTests
     }
 
     [Fact]
+    public void GivenAStateCodeOfManyKiBInATransitionManyReferencesShare_WhenItIsGivenToTheCareflowStep_ThenEachHashOfItIsChargedByItsLength()
+    {
+        const int kib = 8;
+        static string Code(int length) => OptXml.CodePhrase("openehr", new string('5', length));
+
+        // The careflow step's own work: the template with the step, less the template without it.
+        int Careflow(int references, int length) => Work(SharedTransition(references, Code(length))) - Work(SharedTransition(references, Code(length), careflow: false));
+
+        // Every transition that lists the step gives it its states, each code hashed to keep it once: eight more references
+        // hash the long code eight more times, each charged one more unit per whole KiB of it.
+        ((Careflow(16, kib * 1024) - Careflow(8, kib * 1024)) - (Careflow(16, 4) - Careflow(8, 4))).ShouldBe(8 * kib);
+        AssertWorkBoundary(SharedTransition(16, Code(kib * 1024)), Work(SharedTransition(16, Code(kib * 1024))));
+    }
+
+    [Fact]
     public void GivenADurationPatternOfManyKiB_WhenGenerated_ThenNormalizingItIsChargedOneUnitPerKiB()
     {
         const int kib = 8;
