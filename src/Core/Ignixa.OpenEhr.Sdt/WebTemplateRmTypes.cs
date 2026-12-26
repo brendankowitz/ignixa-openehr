@@ -8,19 +8,17 @@ using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Sdt;
 
-/// <summary>
-/// RM type questions the generator, the FLAT and STRUCTURED formats and the example generator ask of template RM type
-/// names, answered from <see cref="RmTypeRegistry"/>: the one gateway from a template's type name to the registry.
-/// </summary>
+/// <summary>RM type questions the generator asks of template RM type names, answered from <see cref="RmTypeRegistry"/>.</summary>
 /// <remarks>
 /// The OPT keeps an <c>rm_type_name</c> of any length, and the registry strips whitespace from a name and hashes it on
 /// every lookup. A name no longer than <see cref="MaxNameLength"/> is looked up as it is, at bounded cost. A longer one
 /// is either an unregistered name or a registered one padded with whitespace: it is normalized once (<see cref="Prepare"/>,
 /// charged by the caller before it runs) and its resolution is kept for that string instance, which every later question
 /// reads in constant time. The generator prepares the name of every object it takes from the template
-/// (<see cref="WebTemplateReferences"/>, the root, an interval's bound type), and the web template's node and route types
-/// are those very instances, so the formats and the example only read prepared names. The kept resolution is a pure
-/// function of the string, shared process-wide and safe for concurrent use; it lives as long as the string does.
+/// (<see cref="WebTemplateReferences"/>, the root, an interval's bound type), so its own questions read prepared names.
+/// The web template's node and route types are those very instances; the FLAT and STRUCTURED formats still ask the
+/// registry directly. The kept resolution is a pure function of the string, shared process-wide and safe for concurrent
+/// use; it lives as long as the string does.
 /// </remarks>
 internal static class WebTemplateRmTypes
 {
@@ -50,35 +48,9 @@ internal static class WebTemplateRmTypes
         }
     }
 
-    /// <summary>
-    /// The name the registry would read: <paramref name="rmType"/> itself when it is no longer than
-    /// <see cref="MaxNameLength"/>, else its whitespace-free form, which is no longer than that only when it is registered.
-    /// </summary>
-    public static string Canonical(string rmType) => rmType.Length <= MaxNameLength ? rmType : ResolutionOf(rmType).Canonical;
-
     /// <summary>Returns the registered type, or <see langword="null"/> for a name the registry does not know (such as <c>STRING</c>).</summary>
     public static RmTypeInfo? Find(string rmType) =>
         rmType.Length <= MaxNameLength ? (RmTypeRegistry.TryGet(rmType, out var info) ? info : null) : ResolutionOf(rmType).Info;
-
-    /// <summary>
-    /// <see cref="RmAttributeInfo.TryResolveValueType"/> of the canonical name: a long name that is no registered type
-    /// resolves to nothing without the registry reading it.
-    /// </summary>
-    public static bool TryResolveValueType(RmAttributeInfo attribute, string rmType, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out RmValueTypeResolution? resolution)
-    {
-        var canonical = Canonical(rmType);
-        if (canonical.Length > MaxNameLength)
-        {
-            resolution = null;
-            return false;
-        }
-
-        return attribute.TryResolveValueType(canonical, out resolution);
-    }
-
-    /// <summary>Whether <paramref name="type"/> conforms to the template's type name <paramref name="rmType"/>, read in its canonical form.</summary>
-    public static bool ConformsTo(RmTypeInfo type, string rmType) =>
-        Canonical(rmType) is var canonical && canonical.Length <= MaxNameLength && type.Conforms(canonical);
 
     /// <summary>The resolution of a long name, normalized on its first take (a charged <see cref="Prepare"/>) and kept.</summary>
     private static Resolution ResolutionOf(string rmType) => Resolutions.GetValue(rmType, Resolve);
