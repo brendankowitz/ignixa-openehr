@@ -129,13 +129,13 @@ public static class OperationalTemplateParser
         var values = new List<TemplateDefaultValue>();
         foreach (var attribute in new OptElement(element, ConstraintsShape).Many("attributes").Select(a => new OptElement(a, ConstraintAttributeShape)))
         {
-            var rmAttributeName = attribute.RequiredText("rm_attribute_name").Trim();
+            var rmAttributeName = ConstraintReader.ReadName(attribute, "rm_attribute_name");
             var differentialPath = attribute.RequiredText("differential_path").Trim();
             foreach (var child in attribute.Many("children"))
             {
                 if (ConstraintReader.ReadTemplateObject(child, rmAttributeName, differentialPath, issues) is { } value)
                 {
-                    var type = XsiType.Resolve(value);
+                    var type = ConstraintReader.ReadDefaultValueType(value);
                     var xml = SelfContainedXml(value, remainingCharacters);
                     remainingCharacters -= xml.Length;
                     values.Add(new TemplateDefaultValue(differentialPath, rmAttributeName, type, xml));

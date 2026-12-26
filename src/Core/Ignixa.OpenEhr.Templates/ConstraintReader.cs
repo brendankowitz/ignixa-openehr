@@ -260,7 +260,7 @@ internal static class ConstraintReader
     /// <see cref="MaxNameLength"/> as written before it is trimmed, copied or hashed: the length is summed from the
     /// element's text nodes, as <see cref="XElement.Value"/> would concatenate (and so copy) them.
     /// </summary>
-    private static string ReadName(OptElement element, string field)
+    internal static string ReadName(OptElement element, string field)
     {
         var name = element.Required(field);
         var length = 0L;
@@ -269,9 +269,31 @@ internal static class ConstraintReader
             length += node is XText text ? text.Value.Length : 0;
         }
 
-        return length <= MaxNameLength
-            ? ShareName(element.Element, OptElement.Text(name).Trim())
-            : throw OptElement.Error(name, $"'{field}' exceeds the maximum length of {MaxNameLength} characters");
+        CheckNameLength(name, field, length);
+        return ShareName(element.Element, OptElement.Text(name).Trim());
+    }
+
+    /// <summary>
+    /// Resolves the <c>xsi:type</c> of a template <c>default_value</c>, the RM type name of the value, refusing one longer
+    /// than <see cref="MaxNameLength"/> as written, at the attribute, before it is trimmed, split or resolved.
+    /// </summary>
+    internal static string ReadDefaultValueType(XElement value)
+    {
+        if (XsiType.FindAttribute(value) is { } type)
+        {
+            CheckNameLength(type, "xsi:type", type.Value.Length);
+        }
+
+        return XsiType.Resolve(value);
+    }
+
+    // The reason is fixed text: it never quotes the name, which may be arbitrarily long.
+    private static void CheckNameLength(XObject at, string field, long length)
+    {
+        if (length > MaxNameLength)
+        {
+            throw OptElement.Error(at, $"'{field}' exceeds the maximum length of {MaxNameLength} characters");
+        }
     }
 
     private static string ShareName(XElement element, string name)
