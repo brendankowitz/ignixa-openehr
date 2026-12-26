@@ -23,15 +23,11 @@ public sealed class RefusedTargetProvenanceGuardTests
     }
 
     [Fact]
-    public void GivenUnmatchedClosesBeforeDeepNesting_WhenClassifyingOnASmallStack_ThenThePathIsNotOrdinary()
+    public void GivenUnmatchedClosesBeforeDeepNesting_WhenClassifying_ThenThePathIsNotOrdinary()
     {
         var path = new string(')', 100) + new string('(', 108) + "code" + new string(')', 108);
-        bool? ordinary = null;
-        var thread = new Thread(() => ordinary = RefusedTargetVisitor.IsOrdinary(path, Observation), maxStackSize: 256 * 1024);
-
-        thread.Start();
-        thread.Join();
-
-        ordinary.ShouldBe(false);
+        RefusedTargetVisitor.IsOrdinary(path, Observation, static () =>
+            throw new InvalidOperationException("Unmatched closes must be refused before checking the stack for parsing."))
+            .ShouldBeFalse();
     }
 }

@@ -54,7 +54,8 @@ internal sealed class PublishedFhirPathParser
     /// <summary>
     /// Parse-time rule (e): the most dotted names a <c>where()</c> path may have. The published parser reads a path as a
     /// nested chain, so this bounds the one parse of the step; it is independent of the writer's remaining depth, which
-    /// governs paths within the cap later.
+    /// governs paths within the cap later. A 64-name step used up to 101 KiB on Windows and 109 KiB on Linux;
+    /// see the README for the measurement scope.
     /// </summary>
     public const int MaxWherePathNames = 64;
 
