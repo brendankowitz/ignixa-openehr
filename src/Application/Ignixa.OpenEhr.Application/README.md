@@ -607,16 +607,15 @@ tenant, so every purge is 501) and one `HmacSourceKeyDigester` over the selected
 each unless the host registered its own; the in-memory data layer builds its store with the container's digester and
 `TimeProvider`, so the handlers and the store digest alike.
 
-- **Production** registers a provider backed by its secret store (a key vault reached with a managed identity), with a
-  current key per tenant and every earlier key retained for as long as any tombstone names it. Rotation makes a new key
-  current and keeps the old one: kept digests still match under their own key id. A retained key withdrawn while digests
-  name it makes `IsSourceTombstonedAsync` and every checked ingestion throw (`PurgeKeyUnavailableException`): ingestion
-  then fails closed rather than letting a purged source back in. With no tombstone digest in the tenant they need no key.
-- **Development** (the LocalDemo host over the in-memory store) opts into `EphemeralPurgeKeyProvider`: one random key per
-  process, matching the store's lifetime. The Web owner wires it in `OpenEhrServerModule`'s in-memory branch with
-  `builder.RegisterType<EphemeralPurgeKeyProvider>().As<IPurgeKeyProvider>().SingleInstance();` (before or after the
-  application module: its default is `IfNotRegistered`, and a later registration wins). Never with a durable store: its
-  tombstones would name a key id the next process lacks.
+- The shipped Web host uses a deployment-wide ring from protected configuration; see [Web purge key setup and
+  rotation](../Ignixa.OpenEhr.Web/README.md#physical-delete-and-purge-keys). A custom host can supply its own provider,
+  including tenant-specific rings. Rotation makes a new key current and retains earlier keys under their original IDs
+  and with their original material for as long as any tombstone names them. A missing retained key causes
+  `IsSourceTombstonedAsync` and checked ingestion to throw `PurgeKeyUnavailableException`: ingestion fails closed
+  rather than letting a purged source back in. With no tombstone digest in a tenant, those checks need no key.
+- `EphemeralPurgeKeyProvider` is an explicit option for custom development hosts whose data and tombstones do not
+  outlive the process. The shipped Web host does not enable it, and LocalDemo alone does not provide an attributable
+  purge actor.
 
 **For a SQL store (`IPhysicalDelete`).** The SQL Server store does not implement the capability yet, so the application
 answers 501 for it. Before it may:

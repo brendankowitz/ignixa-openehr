@@ -17,6 +17,7 @@ using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.DataLayer.SqlServer;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Purge;
 using Ignixa.OpenEhr.Domain.Storage;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
@@ -57,6 +58,12 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
         builder.Register(context => context.Resolve<IOptions<FhirSyncOptions>>().Value)
             .As<FhirSyncOptions>()
             .SingleInstance();
+
+        if (ConfiguredPurgeKeys.Read(configuration) is { } purgeKeys)
+        {
+            builder.RegisterInstance(purgeKeys).AsSelf().As<IPurgeKeyProvider>();
+        }
+
         builder.RegisterModule<OpenEhrApplicationModule>();
 
         // Both providers: the exception middleware and the schema deployment log a database failure as its error numbers.
