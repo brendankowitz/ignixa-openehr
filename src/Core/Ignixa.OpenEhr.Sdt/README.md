@@ -285,8 +285,10 @@ Constraints an input cannot express are never dropped silently; each one is a wa
   indexing the template defaults by path when generation starts, one per default plus one per character of its
   differential path and RM attribute name; one per default examined at each node on its path (a default
   that cannot be mapped is still charged at every matching node); one per KiB of default value XML, plus one, for
-  each default once; and for an action's `careflow_step`, one per listed step, one per current state code of each transition
-  and one per current state given to each step, so a long step list times a long state list is refused rather
+  each default once; and for an action's `careflow_step`, one per listed step; for collecting each transition's current
+  states, once per transition constraint (references to one transition share it), one per `defining_code` attribute
+  and per object of it, before its objects are visited, and one per current state code; and one per current state
+  given to each step, so a long step list times a long state list is refused rather
   than built. An attribute of a transition that is no part is reported once per name and visited once per action
   however many references share the transition, for one unit.
 - Term binding keys are hashed only once charged: besides its unit, a binding costs one more per KiB of its code

@@ -76,8 +76,8 @@ internal sealed class WebTemplateIsmTransition(WebTemplateGenerationContext cont
     private IReadOnlyList<WebTemplateInput> Inputs(
         string part, IReadOnlyList<(TemplateNode Transition, CAttribute Attribute, TemplateNode Value)> values, CArchetypeRoot owner, string path)
     {
-        // A transition with several careflow step alternatives lists its current states once.
-        var currentStates = new Dictionary<TemplateNode, string[]>(ReferenceEqualityComparer.Instance);
+        // A transition with several careflow step alternatives, or references to one transition, list its current states once.
+        var currentStates = new Dictionary<CObject, string[]>(ReferenceEqualityComparer.Instance);
         List<(WebTemplateInput[] Inputs, string[] States)> constrained =
         [
             .. values.Select(value => (
@@ -164,22 +164,46 @@ internal sealed class WebTemplateIsmTransition(WebTemplateGenerationContext cont
 
     /// <summary>
     /// Returns the distinct <c>current_state</c> codes of <paramref name="transition"/> in template order (none when it
-    /// lists none), read once per transition into <paramref name="read"/> for one work unit per listed code.
+    /// lists none), read once per transition constraint into <paramref name="read"/>: references to one transition share
+    /// its constraint, and so its states. Each listed code costs one work unit before it is hashed.
     /// </summary>
-    private string[] CurrentStates(TemplateNode transition, Dictionary<TemplateNode, string[]> read, string path)
+    private string[] CurrentStates(TemplateNode transition, Dictionary<CObject, string[]> read, string path)
     {
-        if (read.TryGetValue(transition, out var states))
+        if (read.TryGetValue(transition.Effective, out var states))
         {
             return states;
         }
 
-        var phrases = references.Alternatives(transition, CurrentState, path)
-            .SelectMany(state => state.Node.Effective.FindAttributes("defining_code"))
-            .SelectMany(attribute => attribute.Children)
-            .OfType<CCodePhrase>()
-            .ToArray();
-        context.ChargeWork(phrases.Sum(phrase => phrase.CodeList.Count), path);
-        return read[transition] = [.. phrases.SelectMany(phrase => phrase.CodeList).Distinct(StringComparer.Ordinal)];
+        var codes = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var code in StateCodes(transition, path))
+        {
+            context.ChargeWork(1, path);
+            if (seen.Add(code))
+            {
+                codes.Add(code);
+            }
+        }
+
+        return read[transition.Effective] = [.. codes];
+    }
+
+    /// <summary>
+    /// The codes the current state constraints of <paramref name="transition"/> list, in template order. Each
+    /// <c>defining_code</c> attribute and each object of it costs one work unit, charged before its objects are visited:
+    /// an object need not list any code.
+    /// </summary>
+    private IEnumerable<string> StateCodes(TemplateNode transition, string path)
+    {
+        var attributes = references.Alternatives(transition, CurrentState, path).SelectMany(state => state.Node.Effective.FindAttributes("defining_code"));
+        foreach (var attribute in attributes)
+        {
+            context.ChargeWork(1 + attribute.Children.Count, path);
+            foreach (var code in attribute.Children.OfType<CCodePhrase>().SelectMany(phrase => phrase.CodeList))
+            {
+                yield return code;
+            }
+        }
     }
 
     /// <summary>

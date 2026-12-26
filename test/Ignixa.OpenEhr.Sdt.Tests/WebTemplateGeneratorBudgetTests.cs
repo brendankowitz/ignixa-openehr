@@ -191,6 +191,21 @@ public class WebTemplateGeneratorBudgetTests
     }
 
     [Fact]
+    public void GivenACurrentStateOfManyCodePhrasesWithoutCodes_WhenTheStatesOfManyReferencesToItsTransitionAreCollected_ThenEachObjectIsChargedOnce()
+    {
+        static string Empty(int count) => string.Concat(Enumerable.Repeat(OptXml.CodePhrase("openehr"), count));
+
+        // The careflow step's own work: the template with the step, less the template without it.
+        int Careflow(int references, int phrases) => Work(SharedTransition(references, Empty(phrases))) - Work(SharedTransition(references, Empty(phrases), careflow: false));
+
+        // Collecting the step's current states visits every object of the state's defining_code, though none lists a code,
+        // one unit each; and once for the transition's constraint, which the references share.
+        (Careflow(8, 64) - Careflow(8, 1)).ShouldBe(63);
+        ((Careflow(16, 64) - Careflow(8, 64)) - (Careflow(16, 1) - Careflow(8, 1))).ShouldBe(0);
+        AssertWorkBoundary(SharedTransition(16, Empty(64)), Work(SharedTransition(16, Empty(64))));
+    }
+
+    [Fact]
     public void GivenADurationPatternOfManyKiB_WhenGenerated_ThenNormalizingItIsChargedOneUnitPerKiB()
     {
         const int kib = 8;
