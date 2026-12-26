@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Domain.Purge;
 using Microsoft.Data.SqlClient;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
@@ -28,16 +29,25 @@ public sealed partial class SqlServerOpenEhrStore : IIngestionCheckpointStore, I
     private const string ResourceKeyValues =
         "CAST(@sourceEndpoint AS nvarchar(max)), CAST(@resourceType AS nvarchar(max)), CAST(@logicalId AS nvarchar(max))";
 
-    private const string SelectReceiptSql =
-        """
-        SELECT ReceiptKey, State, Attempts, LastError, ContributionUid
-        FROM dbo.IngestionReceipt
-        WHERE TenantId = @tenantId AND
-        """ + " " + ResourceKeyMatches +
+    private const string ReceiptKeyMatches =
+        ResourceKeyMatches +
         """
 
             AND VersionIdHash = CAST(HASHBYTES('SHA2_256', @versionId) AS binary(32))
-            AND VersionId = CAST(@versionId AS nvarchar(max)) AND DATALENGTH(VersionId) = DATALENGTH(@versionId);
+            AND VersionId = CAST(@versionId AS nvarchar(max)) AND DATALENGTH(VersionId) = DATALENGTH(@versionId)
+        """;
+
+    private const string SelectReceiptSql =
+        $"""
+        SELECT ReceiptKey, State, Attempts, LastError, ContributionUid
+        FROM dbo.IngestionReceipt
+        WHERE TenantId = @tenantId AND {ReceiptKeyMatches};
+        """;
+
+    private const string DeleteUnsettledReceiptSql =
+        $"""
+        DELETE FROM dbo.IngestionReceipt
+        WHERE TenantId = @tenantId AND {ReceiptKeyMatches} AND State <> @committed;
         """;
 
     // The same encoding drives the exclusive cursor and ORDER BY, including keys that are not
@@ -150,10 +160,17 @@ public sealed partial class SqlServerOpenEhrStore : IIngestionCheckpointStore, I
 
         // Receipt keys carry no unique index (nvarchar(max) cannot be a key), so the read, the count and the write run
         // under the tenant write lock: concurrent failures of one key each count once, on one receipt.
-        return await RunInWriteTransactionAsync(
+        SourceReceipt? recorded = await RunInWriteTransactionAsync<SourceReceipt?>(
             tenantId,
             async (transaction, ct) =>
             {
+                if (await IsSourceErasedAsync(transaction.Connection, transaction, tenantId, key.Resource, key, ct))
+                {
+                    // Reported by a result, not thrown here, so that the removal commits.
+                    await DeleteUnsettledReceiptAsync(transaction, tenantId, key, ct);
+                    return null;
+                }
+
                 StoredReceipt? existing;
                 await using (SqlCommand select = CreateCommand(transaction, tenantId, SelectReceiptSql, ReceiptKeyParameters(key)))
                 await using (SqlDataReader reader = await select.ExecuteReaderAsync(ct))
@@ -182,7 +199,19 @@ public sealed partial class SqlServerOpenEhrStore : IIngestionCheckpointStore, I
                 return new SourceReceipt(key, state, attempts, errorMessage, null);
             },
             cancellationToken);
+        return recorded ?? throw new SourcePurgedException();
     }
+
+    // An erased version's own receipt names its source, so a refusal must not leave it behind. A committed receipt belongs
+    // to a contribution that still exists.
+    private static Task DeleteUnsettledReceiptAsync(
+        SqlTransaction transaction, TenantId tenantId, SourceVersionKey key, CancellationToken cancellationToken) =>
+        ExecuteAsync(
+            transaction,
+            tenantId,
+            DeleteUnsettledReceiptSql,
+            cancellationToken,
+            [.. ReceiptKeyParameters(key), SqlParameters.TinyInt("@committed", (byte)ReceiptState.Committed)]);
 
     /// <inheritdoc />
     public async Task<SourceAssociation?> GetAssociationAsync(

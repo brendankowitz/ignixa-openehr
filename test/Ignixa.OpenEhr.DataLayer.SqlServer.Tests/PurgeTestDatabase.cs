@@ -76,22 +76,6 @@ internal sealed class PurgeTestDatabase
         return uid;
     }
 
-    /// <summary>Records the source of a contribution ingested without a version id, which the store does not write yet.</summary>
-    public Task InsertContributionSourceAsync(TenantId tenantId, Guid ehrId, Guid contributionUid, SourceResourceKey source) =>
-        TestSql.ExecuteAsync(
-            Database,
-            """
-            INSERT INTO dbo.ContributionSource (TenantId, EhrId, ContributionUid, SourceEndpoint, ResourceType, LogicalId)
-            VALUES (@tenantId, @ehrId, @contributionUid,
-                CAST(@endpoint AS nvarchar(max)), CAST(@type AS nvarchar(max)), CAST(@id AS nvarchar(max)));
-            """,
-            ("@tenantId", tenantId.Value),
-            ("@ehrId", ehrId),
-            ("@contributionUid", contributionUid),
-            ("@endpoint", TestSql.CodeUnits(source.SourceEndpoint)),
-            ("@type", TestSql.CodeUnits(source.ResourceType)),
-            ("@id", TestSql.CodeUnits(source.LogicalId)));
-
     /// <summary>
     /// Commits an EHR with a row of every kind a purge removes: relinked from one FHIR Patient to another, a directory,
     /// and a composition of three versions that shares its first contribution with one composition before it and one
@@ -138,9 +122,10 @@ internal sealed class PurgeTestDatabase
                     WithReading(TestWrites.CreateCompositionVersion(ids.CompositionUid, TestRm.At(2))),
                     TestWrites.CreateCompositionVersion(ids.AfterUid, TestRm.At(2)),
                 ],
-                uid: ids.SharedContributionUid));
-        await InsertContributionSourceAsync(
-            tenantId, ids.EhrId, ids.SharedContributionUid, TestWrites.SourceVersion("obs-7").Resource);
+                uid: ids.SharedContributionUid) with
+            {
+                IngestedSource = TestWrites.SourceVersion("obs-7").Resource,
+            });
         await CommitAsync(
             tenantId,
             TestWrites.Contribution(
@@ -187,9 +172,11 @@ internal sealed class PurgeTestDatabase
         Guid ehrId = await NewEhrAsync(Tenant, new SubjectKey(TestWrites.SourceEndpoint, "patient-7"));
         var composition = Guid.NewGuid();
         ContributionWrite kept = TestWrites.Contribution(
-            ehrId, TestRm.At(1), [WithReading(TestWrites.CreateCompositionVersion(composition, TestRm.At(1)))]);
+            ehrId, TestRm.At(1), [WithReading(TestWrites.CreateCompositionVersion(composition, TestRm.At(1)))]) with
+        {
+            IngestedSource = TestWrites.SourceVersion("obs-8").Resource,
+        };
         await CommitAsync(Tenant, kept, TestWrites.Ingestion(TestWrites.SourceVersion("obs-2"), ehrId, composition));
-        await InsertContributionSourceAsync(Tenant, ehrId, kept.Uid, TestWrites.SourceVersion("obs-8").Resource);
         await TagAsync(Tenant, ehrId, new ItemTagTarget(VersionedObjectKind.Composition, composition), "a");
         await SeedEhrAsync(OtherTenant, ids);
     }

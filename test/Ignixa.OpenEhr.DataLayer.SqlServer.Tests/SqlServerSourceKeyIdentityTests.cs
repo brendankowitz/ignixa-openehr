@@ -157,12 +157,13 @@ public sealed class SqlServerSourceKeyIdentityTests(SqlServerTestDatabases datab
     public async Task GivenKeysAnOlderVersionStored_WhenUpgraded_ThenTheyAreFoundByWhatTheyHoldAndNotByWhatTheyLost()
     {
         string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
-        await SchemaDeployer.DeployAsync(database, 7, CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
         var ehrId = Guid.NewGuid();
         var objectUid = Guid.NewGuid();
         var store = new SqlServerOpenEhrStore(_ => database);
         await CommitAsync(store, TestWrites.NewEhr(ehrId, Guid.NewGuid(), null, TestRm.At(0)));
         await CommitAsync(store, TestWrites.CreateComposition(ehrId, objectUid, TestRm.At(1)));
+        await SchemaReverts.ToVersionSevenAsync(database);
         SourceVersionKey[] kept =
         [
             Key, TestWrites.SourceVersion("OBS-1", "v1"), TestWrites.SourceVersion("obs-1 ", "v1"),

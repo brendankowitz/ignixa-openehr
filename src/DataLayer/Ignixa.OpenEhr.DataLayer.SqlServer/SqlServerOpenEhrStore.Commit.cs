@@ -5,6 +5,7 @@
 
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Domain.Purge;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Serialization;
@@ -16,15 +17,29 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// A commit captures everything it reads from the caller's RM objects before it connects, then checks every
 /// precondition and writes every row in one transaction under the tenant's write lock (see
 /// <see cref="RunInWriteTransactionAsync{T}"/>): a typed failure is returned before the first write, and anything that
-/// throws rolls the whole contribution back.
+/// throws rolls the whole contribution back. One refusal writes: a purged source's also removes the refused version's
+/// unsettled receipt.
 /// </remarks>
 public sealed partial class SqlServerOpenEhrStore : IEnforcesSubjectLinkIdentity
 {
+    // A purged object's uid stays taken for good, so nothing new can be mistaken for what was erased.
     private const string VersionedObjectExistsSql =
         """
         SELECT CAST(1 AS bit)
         FROM dbo.VersionedObject
+        WHERE TenantId = @tenantId AND ObjectUid = @objectUid
+        UNION ALL
+        SELECT CAST(1 AS bit)
+        FROM dbo.PurgedObject
         WHERE TenantId = @tenantId AND ObjectUid = @objectUid;
+        """;
+
+    // A purged EHR's id stays taken, like a purged object's uid.
+    private const string PurgedEhrExistsSql =
+        """
+        SELECT CAST(1 AS bit)
+        FROM dbo.PurgeTombstone
+        WHERE TenantId = @tenantId AND EhrId = @ehrId AND CompositionUid IS NULL;
         """;
 
     // A row when the EHR exists, with its creation time and its EHR_STATUS's latest data; an EHR_STATUS is never
@@ -57,6 +72,13 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesSubjectLinkIdentity
         """
         INSERT INTO dbo.Contribution (TenantId, EhrId, ContributionUid, AuditJson, TimeCommitted)
         VALUES (@tenantId, @ehrId, @contributionUid, @auditJson, @timeCommitted);
+        """;
+
+    // Which source a contribution without a receipt came from: without it a purge could not tell what it erased.
+    private const string InsertContributionSourceSql =
+        $"""
+        INSERT INTO dbo.ContributionSource (TenantId, EhrId, ContributionUid, SourceEndpoint, ResourceType, LogicalId)
+        VALUES (@tenantId, @ehrId, @contributionUid, {ResourceKeyValues});
         """;
 
     // A versioned object is created with its first version, whose commit time is the object's creation time.
@@ -188,6 +210,17 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesSubjectLinkIdentity
                         "The associated versioned object must belong to the contribution or its EHR.", nameof(ingestion));
                 }
 
+                // Before every precondition, so a replay of an erased source is told so whatever else is wrong with it.
+                if (await FindPurgedSourceAsync(transaction, tenantId, contribution, versions, ingestion, ct) is { } purged)
+                {
+                    if (ingestion is not null)
+                    {
+                        await DeleteUnsettledReceiptAsync(transaction, tenantId, ingestion.Receipt, ct);
+                    }
+
+                    return new CommitResult.SourcePurged(purged);
+                }
+
                 CommitResult? failure = await CheckContributionAsync(transaction, tenantId, contribution, versions, ct);
                 if (failure is not null)
                 {
@@ -251,6 +284,44 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesSubjectLinkIdentity
     }
 
     /// <summary>
+    /// Returns the first of the contribution's sources that a purge erased: the version it ingests, the source it names
+    /// without a version, then the patient a FHIR writer's new EHR links. A contribution of no source is not checked, so
+    /// it needs no purge key.
+    /// </summary>
+    /// <exception cref="PurgeKeyUnavailableException">A key the tenant's digests name is no longer available.</exception>
+    private async Task<SourceResourceKey?> FindPurgedSourceAsync(
+        SqlTransaction transaction,
+        TenantId tenantId,
+        ContributionWrite contribution,
+        CapturedVersion[] versions,
+        IngestionWrite? ingestion,
+        CancellationToken cancellationToken)
+    {
+        Task<bool> IsErasedAsync(SourceResourceKey resource, SourceVersionKey? version) =>
+            IsSourceErasedAsync(transaction.Connection, transaction, tenantId, resource, version, cancellationToken);
+
+        if (ingestion is not null && await IsErasedAsync(ingestion.Receipt.Resource, ingestion.Receipt))
+        {
+            return ingestion.Receipt.Resource;
+        }
+
+        if (contribution.IngestedSource is { } source && await IsErasedAsync(source, null))
+        {
+            return source;
+        }
+
+        bool fromFhirWriter = ingestion is not null
+            || contribution.IngestedSource is not null
+            || contribution.ExpectedSubjectLink is not null;
+        return fromFhirWriter
+            && contribution.NewEhr is not null
+            && InitialEhrStatus(versions).SubjectLink?.FhirPatientSource is { } patient
+            && await IsErasedAsync(patient, null)
+                ? patient
+                : null;
+    }
+
+    /// <summary>
     /// Checks the contribution's preconditions in port order. Only initial EHR creation checks a status from the
     /// contribution; an existing EHR's latest stored status decides even if this contribution changes it.
     /// </summary>
@@ -279,7 +350,9 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesSubjectLinkIdentity
             SqlParameters.UniqueIdentifier("@ehrId", ehrId));
         if (contribution.NewEhr is not null)
         {
-            if (ehr is not null)
+            if (ehr is not null
+                || await ExistsAsync(
+                    transaction, tenantId, PurgedEhrExistsSql, cancellationToken, SqlParameters.UniqueIdentifier("@ehrId", ehrId)))
             {
                 return new CommitResult.EhrAlreadyExists(ehrId);
             }
@@ -521,6 +594,20 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesSubjectLinkIdentity
             SqlParameters.UniqueIdentifier("@contributionUid", contribution.Uid),
             SqlParameters.NVarCharMax("@auditJson", auditJson),
             SqlParameters.DateTime2Utc("@timeCommitted", contribution.TimeCommitted));
+
+        if (contribution.IngestedSource is { } source)
+        {
+            await ExecuteAsync(
+                transaction,
+                tenantId,
+                InsertContributionSourceSql,
+                cancellationToken,
+                [
+                    EhrIdParameter(),
+                    SqlParameters.UniqueIdentifier("@contributionUid", contribution.Uid),
+                    .. ResourceKeyParameters(source),
+                ]);
+        }
 
         for (int ordinal = 0; ordinal < versions.Length; ordinal++)
         {

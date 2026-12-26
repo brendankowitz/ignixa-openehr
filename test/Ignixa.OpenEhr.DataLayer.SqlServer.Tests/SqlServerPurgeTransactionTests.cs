@@ -28,8 +28,8 @@ public sealed class SqlServerPurgeTransactionTests(SqlServerTestDatabases databa
     private static readonly TemplateRecord Template = new("test", "<test/>", null, null, DateTimeOffset.UnixEpoch);
 
     [Fact]
-    public void GivenTheStoreHasNoWriteGuardsYet_WhenAskedForPhysicalDelete_ThenItDoesNotOfferIt() =>
-        typeof(SqlServerOpenEhrStore).IsAssignableTo(typeof(IPhysicalDelete)).ShouldBeFalse();
+    public void GivenTheStore_WhenAskedForPhysicalDelete_ThenItOffersIt() =>
+        typeof(SqlServerOpenEhrStore).IsAssignableTo(typeof(IPhysicalDelete)).ShouldBeTrue();
 
     [Fact]
     public async Task GivenAnInvalidArgument_WhenAPurgeMemberIsCalled_ThenItThrowsWithoutResolvingAConnection()
@@ -276,27 +276,5 @@ public sealed class SqlServerPurgeTransactionTests(SqlServerTestDatabases databa
     private sealed class DroppedTrigger(string database) : IAsyncDisposable
     {
         public async ValueTask DisposeAsync() => await TestSql.ExecuteAsync(database, "DROP TRIGGER dbo.PurgeProbe;");
-    }
-
-    /// <summary>Signals that the current key was asked for, and blocks the asker until released.</summary>
-    private sealed class HeldKeyProvider : IPurgeKeyProvider, IDisposable
-    {
-        private readonly TaskCompletionSource _asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private readonly ManualResetEventSlim _released = new();
-
-        public Task Asked => _asked.Task;
-
-        public void Release() => _released.Set();
-
-        public PurgeKey? GetCurrentKey(TenantId tenantId)
-        {
-            _asked.TrySetResult();
-            _released.Wait(Deadline);
-            return TestPurgeKeyProvider.FirstKey;
-        }
-
-        public PurgeKey? FindKey(TenantId tenantId, string keyId) => TestPurgeKeyProvider.FirstKey;
-
-        public void Dispose() => _released.Dispose();
     }
 }

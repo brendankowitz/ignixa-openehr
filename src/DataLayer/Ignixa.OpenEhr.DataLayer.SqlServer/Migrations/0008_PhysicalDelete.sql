@@ -2,7 +2,9 @@
 -- key and no clinical text: only ids, the actor, the reason and keyed digests of the erased source keys.
 --
 -- Upgrade: nothing is backfilled and no stored row changes. Which source a contribution ingested without a version id
--- came from was never stored before this version, so it cannot be recovered; its absence does not block a purge.
+-- came from was never stored before this version, so it cannot be recovered. Its absence does not block a purge, and
+-- after that purge the source can be ingested again: a purge protects only what the stored rows name, which includes
+-- versionless sources from this version on.
 
 -- One row per purge, of an EHR (no composition) or of one composition. An EHR purged after one of its compositions has
 -- its own row next to the composition's.

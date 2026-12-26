@@ -17,6 +17,7 @@ using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.DataLayer.SqlServer;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Purge;
 using Ignixa.OpenEhr.Domain.Storage;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
@@ -96,7 +97,11 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
         builder.Register(context =>
             {
                 var logger = context.Resolve<ILogger<SqlAuthorityService>>();
-                return new SqlServerOpenEhrStore(context.Resolve<SqlTemplateAuthority>(), () => PendingReleaseFailed(logger));
+                return new SqlServerOpenEhrStore(
+                    context.Resolve<SqlTemplateAuthority>(),
+                    () => PendingReleaseFailed(logger),
+                    context.Resolve<ISourceKeyDigester>(),
+                    context.Resolve<TimeProvider>());
             })
             .AsSelf()
             .AsImplementedInterfaces()

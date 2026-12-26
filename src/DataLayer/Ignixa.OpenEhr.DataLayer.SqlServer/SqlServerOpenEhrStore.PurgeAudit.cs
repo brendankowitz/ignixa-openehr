@@ -69,8 +69,8 @@ public sealed partial class SqlServerOpenEhrStore
         WHERE TenantId = @tenantId AND Kind = @kind AND KeyId = @keyId AND Digest = @digest;
         """;
 
-    /// <summary>The tombstone covering <paramref name="target"/>, as <see cref="IPhysicalDelete.GetTombstoneAsync"/> specifies.</summary>
-    internal async Task<PurgeTombstone?> GetTombstoneAsync(
+    /// <inheritdoc />
+    public async Task<PurgeTombstone?> GetTombstoneAsync(
         TenantId tenantId, PurgeTarget target, CancellationToken cancellationToken)
     {
         TenantId.ThrowIfDefault(tenantId);
@@ -79,8 +79,8 @@ public sealed partial class SqlServerOpenEhrStore
         return await ReadTombstoneAsync(connection, null, tenantId, target, cancellationToken);
     }
 
-    /// <summary>Whether a purge erased the source, as <see cref="IPhysicalDelete.IsSourceTombstonedAsync"/> specifies.</summary>
-    internal async Task<bool> IsSourceTombstonedAsync(
+    /// <inheritdoc />
+    public async Task<bool> IsSourceTombstonedAsync(
         TenantId tenantId, SourceResourceKey key, CancellationToken cancellationToken)
     {
         TenantId.ThrowIfDefault(tenantId);
@@ -89,11 +89,8 @@ public sealed partial class SqlServerOpenEhrStore
         return await IsSourceErasedAsync(connection, null, tenantId, key, null, cancellationToken);
     }
 
-    /// <summary>
-    /// Whether a purge erased the source version or its whole source, as
-    /// <see cref="IPhysicalDelete.IsSourceVersionTombstonedAsync"/> specifies.
-    /// </summary>
-    internal async Task<bool> IsSourceVersionTombstonedAsync(
+    /// <inheritdoc />
+    public async Task<bool> IsSourceVersionTombstonedAsync(
         TenantId tenantId, SourceVersionKey key, CancellationToken cancellationToken)
     {
         TenantId.ThrowIfDefault(tenantId);

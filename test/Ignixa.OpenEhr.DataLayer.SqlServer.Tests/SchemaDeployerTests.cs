@@ -198,7 +198,9 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         var store = new SqlServerOpenEhrStore(_ => database);
         var tenant = new TenantId(1);
         var key = new SourceVersionKey(new SourceResourceKey("endpoint", "Observation", "id "), "1");
-        SourceReceipt existing = await store.RecordFailureAsync(tenant, key, "kept", 1, CancellationToken.None);
+        // The store writes only the latest schema, so the receipt is inserted as a version 3 row.
+        var existing = new SourceReceipt(key, ReceiptState.Failed, 1, "kept", null);
+        await StoreSeedRows.InsertReceiptAsync(database, 1, ("endpoint", "Observation", "id ", "1"), (byte)ReceiptState.Failed, 1, "kept", null);
         const string IndexSql =
             """
             SELECT c.name
@@ -351,7 +353,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         IReadOnlyList<string> markers = await TestSql.StringsAsync(database, MarkersSql);
         facts.ShouldContain(fact => fact.EndsWith("|NULL", StringComparison.Ordinal));
         markers.Count(marker => marker.EndsWith("|1", StringComparison.Ordinal)).ShouldBe(4);
-        await RevertToVersionFourAsync(database);
+        await SchemaReverts.ToVersionFourAsync(database);
         await TestSql.ExecuteAsync(database, "DELETE FROM dbo.Node WHERE ObjectUid = @uid AND TrunkVersion = 1;", ("@uid", amended));
 
         await SchemaDeployer.DeployAsync(database, CancellationToken.None);
@@ -382,7 +384,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         var compositionUid = Guid.NewGuid();
         await AqlTestData.NewEhrAsync(store, tenant, ehrId);
         await AqlTestData.CommitAsync(store, tenant, ehrId, compositionUid, Vitals(72.5));
-        await RevertToVersionFourAsync(database);
+        await SchemaReverts.ToVersionFourAsync(database);
         await TestSql.ExecuteAsync(database, corruptSql, ("@uid", compositionUid));
         string nodes = string.Concat(await TestSql.StringsAsync(database, NodeRowsSql));
 
@@ -726,13 +728,14 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
     public async Task GivenVersionSixDatabaseWithData_WhenDeployingLatestTwice_ThenOnlyDirectorySupportIsAddedAndTheReplayChangesNothing()
     {
         string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
-        await SchemaDeployer.DeployAsync(database, 6, CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
         var store = new SqlServerOpenEhrStore(_ => database);
         var tenant = new TenantId(1);
         var ehrId = Guid.NewGuid();
         await AqlTestData.NewEhrAsync(store, tenant, ehrId);
         await AqlTestData.CommitAsync(store, tenant, ehrId, Guid.NewGuid(), Vitals(72.5));
         await AqlTestData.NewEhrWithAsync(store, new TenantId(2), Vitals(5));
+        await SchemaReverts.ToVersionSixAsync(database);
         IReadOnlyList<string> rows = await TestSql.StringsAsync(database, VersionSixRowsSql);
         IReadOnlyList<string> ledgerBefore = await TestSql.StringsAsync(database, LedgerTimesSql);
         ledgerBefore.Count.ShouldBe(6);
@@ -792,8 +795,9 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
     public async Task GivenVersionSevenDatabaseWithData_WhenDeployingLatestTwice_ThenOnlyPhysicalDeleteStorageIsAddedAndTheReplayChangesNothing()
     {
         string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
-        await SchemaDeployer.DeployAsync(database, 7, CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
         await SeedIngestedCompositionAsync(database);
+        await SchemaReverts.ToVersionSevenAsync(database);
         IReadOnlyList<string> rows = await TestSql.StringsAsync(database, VersionSevenRowsSql);
         IReadOnlyList<string> ledgerBefore = await TestSql.StringsAsync(database, LedgerTimesSql);
         ledgerBefore.Count.ShouldBe(7);
@@ -822,8 +826,9 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
     public async Task GivenVersionSevenDatabaseWithAnAssociationIndexNameTaken_WhenDeployingLatest_ThenItStaysAtVersionSevenUntilTheNameIsFree()
     {
         string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
-        await SchemaDeployer.DeployAsync(database, 7, CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
         await SeedIngestedCompositionAsync(database);
+        await SchemaReverts.ToVersionSevenAsync(database);
         await TestSql.ExecuteAsync(
             database, "CREATE INDEX IX_IngestionAssociation_VersionedObject ON dbo.IngestionAssociation (TenantId, VersionedObjectUid);");
         IReadOnlyList<string> ledger = await TestSql.StringsAsync(database, LedgerTimesSql);
@@ -871,38 +876,6 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         + $"{rebuilt} missing node trees rebuilt, {invalid} refused for invalid canonical data, {inconsistent} refused for a partial "
         + $"or inconsistent node tree, {incomplete} left incomplete. First refused object UIDs: {string.Join(", ", refused)}. "
         + "See 'Upgrading to schema version 5' in the SQL Server data layer README.";
-
-    // Undoes migrations 8, 7, 6 and 5 in place, so the store-written rows become a version 4 database.
-    private static async Task RevertToVersionFourAsync(string database)
-    {
-        await TestSql.ExecuteAsync(
-            database,
-            """
-            DROP TABLE dbo.PurgeDigest;
-            DROP TABLE dbo.PurgedObject;
-            DROP TABLE dbo.PurgeTombstone;
-            DROP TABLE dbo.ContributionSource;
-            DROP INDEX IX_IngestionReceipt_Contribution ON dbo.IngestionReceipt;
-            DROP INDEX IX_IngestionAssociation_VersionedObject ON dbo.IngestionAssociation;
-            DROP INDEX UX_VersionedObject_Directory ON dbo.VersionedObject;
-            ALTER TABLE dbo.VersionedObject DROP CONSTRAINT CK_VersionedObject_Kind;
-            ALTER TABLE dbo.VersionedObject ADD CONSTRAINT CK_VersionedObject_Kind CHECK (Kind IN (1, 2));
-            DROP TABLE dbo.TemplateAuthorityLease;
-            DROP TABLE dbo.TemplateProtection;
-            DROP TABLE dbo.CompositionTemplateReference;
-            ALTER TABLE dbo.Template DROP COLUMN Revision;
-            DROP TABLE dbo.ItemTag;
-            DROP TABLE dbo.StoredQuery;
-            DROP TABLE dbo.NumericFact;
-            DROP TABLE dbo.NumericPath;
-            DROP INDEX IX_ObjectVersion_NumericFactsIncomplete ON dbo.ObjectVersion;
-            DROP INDEX IX_ObjectVersion_LatestLive ON dbo.ObjectVersion;
-            ALTER TABLE dbo.ObjectVersion DROP CONSTRAINT DF_ObjectVersion_NumericFactsComplete;
-            ALTER TABLE dbo.ObjectVersion DROP COLUMN NumericFactsComplete;
-            DELETE FROM dbo.SchemaVersion WHERE Version IN (5, 6, 7, 8);
-            """);
-        (await TestSql.ScalarAsync<int>(database, "SELECT MAX(Version) FROM dbo.SchemaVersion;")).ShouldBe(4);
-    }
 
     // A COMPOSITION object whose version n holds dataJson[n - 1], all from one contribution; the last is the latest.
     private static async Task InsertLegacyObjectAsync(string database, int tenantId, Guid ehrId, Guid objectUid, IReadOnlyList<string> dataJson)

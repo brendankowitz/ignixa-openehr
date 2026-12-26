@@ -13,8 +13,8 @@ using Microsoft.Data.SqlClient;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 
-// Physical delete. Internal: the store does not implement IPhysicalDelete until its write paths refuse erased ids and
-// sources, because without those refusals a replay could restore what a purge erased.
+// Physical delete. The write paths keep an erased id or source from coming back: CommitAsync refuses both, and
+// RecordFailureAsync refuses a source.
 public sealed partial class SqlServerOpenEhrStore
 {
     // Whether a row s and a row k name the same source resource: the hashes narrow the seek, the text decides, ordinally.
@@ -351,15 +351,14 @@ public sealed partial class SqlServerOpenEhrStore
 
     private const string DeletePurgedEhrSql = "DELETE FROM dbo.Ehr WHERE TenantId = @tenantId AND EhrId = @ehrId;";
 
-    /// <summary>
-    /// Physically deletes an EHR or one composition, as <see cref="IPhysicalDelete.PurgeAsync"/> specifies, in one
-    /// transaction under the tenant's write lock: the audit is written and everything planned goes, or nothing changes.
-    /// </summary>
+    /// <inheritdoc />
     /// <remarks>
-    /// Like every ordinary write it waits for the lock up to the command timeout, and it never takes the template
-    /// authority. A stored EHR_STATUS that cannot be read fails the purge of its EHR, whose former subjects it may name.
+    /// It runs in one transaction under the tenant's write lock: the audit is written and everything planned goes, or
+    /// nothing changes. Like every ordinary write it waits for the lock up to the command timeout, and it never takes
+    /// the template authority. A stored EHR_STATUS that cannot be read fails the purge of its EHR, whose former subjects
+    /// it may name.
     /// </remarks>
-    internal async Task<PurgeResult> PurgeAsync(
+    public async Task<PurgeResult> PurgeAsync(
         TenantId tenantId, PurgeTarget target, PurgeAudit audit, int maxRows, CancellationToken cancellationToken)
     {
         TenantId.ThrowIfDefault(tenantId);

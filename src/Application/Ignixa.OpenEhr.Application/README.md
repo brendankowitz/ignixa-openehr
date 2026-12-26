@@ -425,8 +425,8 @@ conformance report's NE-023 entry and the named exception still describe the old
   writes and whose mixed-contribution cases pin that a refused contribution leaves the link unchanged and stores nothing.
   SQL-only tests pin the same for a database failure after the FOLDER was written.
 
-The SQL Server store does not implement physical delete ("Admin: physical delete"). When it does, deleting an EHR must
-remove the directory's object row with its versions and contributions in the same transaction.
+The SQL Server store implements physical delete ("Admin: physical delete"). Deleting an EHR removes the directory's
+object row with its versions and contributions in the same transaction.
 
 <a id="admin-physical-delete"></a>
 
@@ -618,8 +618,8 @@ each unless the host registered its own; the in-memory data layer builds its sto
   application module: its default is `IfNotRegistered`, and a later registration wins). Never with a durable store: its
   tombstones would name a key id the next process lacks.
 
-**For a SQL store (`IPhysicalDelete`).** The SQL Server store does not implement the capability yet, so the application
-answers 501 for it. Before it may:
+**For a SQL store (`IPhysicalDelete`).** The SQL Server store implements the capability; without a purge key
+from the host the application still answers 501. A SQL store must:
 
 - run the whole purge in one write transaction under the per-tenant exclusive lock every write takes
   (`RunInWriteTransactionAsync`, `sp_getapplock`): the tombstone and reserved-id lookups, the existence checks, the pending

@@ -43,13 +43,17 @@ public sealed partial class SqlServerOpenEhrStore :
     IContributionStore,
     ITemplateStore,
     ITemplateSummaryStore,
-    IIngestionStore
+    IIngestionStore,
+    IPhysicalDelete
 {
     private readonly Func<TenantId, string> _connectionStringResolver;
     private readonly ISourceKeyDigester _sourceKeyDigester;
     private readonly TimeProvider _timeProvider;
 
-    /// <summary>Creates a store that connects to the database the resolver names for each tenant.</summary>
+    /// <summary>
+    /// Creates a store that connects to the database the resolver names for each tenant, with no purge key: it refuses
+    /// every physical delete.
+    /// </summary>
     /// <param name="connectionStringResolver">
     /// Returns the connection string of the database holding a tenant's data. It is called once per operation, never
     /// for the default tenant.
@@ -59,11 +63,19 @@ public sealed partial class SqlServerOpenEhrStore :
     {
     }
 
-    /// <summary>Creates a store that digests the sources a purge erases with the given keys and dates its tombstones.</summary>
-    internal SqlServerOpenEhrStore(
+    /// <summary>Creates a store that connects to the database the resolver names for each tenant.</summary>
+    /// <param name="connectionStringResolver">
+    /// Returns the connection string of the database holding a tenant's data. It is called once per operation, never
+    /// for the default tenant.
+    /// </param>
+    /// <param name="sourceKeyDigester">Digests the sources a physical delete erases, and those a write is checked for.</param>
+    /// <param name="timeProvider">Dates the tombstones.</param>
+    public SqlServerOpenEhrStore(
         Func<TenantId, string> connectionStringResolver, ISourceKeyDigester sourceKeyDigester, TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(connectionStringResolver);
+        ArgumentNullException.ThrowIfNull(sourceKeyDigester);
+        ArgumentNullException.ThrowIfNull(timeProvider);
         _connectionStringResolver = connectionStringResolver;
         _sourceKeyDigester = sourceKeyDigester;
         _timeProvider = timeProvider;

@@ -349,16 +349,15 @@ public sealed class SqlServerPurgeSourceTests(SqlServerTestDatabases databases) 
 
         Guid ehrId = await database.NewEhrAsync(tenantId);
         var uid = Guid.NewGuid();
-        ContributionWrite contribution = TestWrites.CreateComposition(ehrId, uid, TestRm.At(1));
+        ContributionWrite contribution = TestWrites.CreateComposition(ehrId, uid, TestRm.At(1)) with
+        {
+            IngestedSource = owner == "provenance" ? source : null,
+        };
         await database.CommitAsync(tenantId, contribution, owner == "receipt" ? TestWrites.Ingestion(version) : null);
         if (owner == "association")
         {
             await StoreSeedRows.InsertAssociationAsync(
                 database.Database, tenantId.Value, (source.SourceEndpoint, source.ResourceType, source.LogicalId), ehrId, uid);
-        }
-        else if (owner == "provenance")
-        {
-            await database.InsertContributionSourceAsync(tenantId, ehrId, contribution.Uid, source);
         }
 
         return PurgeTarget.Composition(ehrId, uid);
