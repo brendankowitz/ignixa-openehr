@@ -320,7 +320,10 @@ Constraints an input cannot express are never dropped silently; each one is a wa
   refused with `output-limit` as soon as the next write would exceed it, and the stream overload copies the
   document to the stream only when it is complete.
 
-The template parser has its own limits (see the Templates README); they are separate from these.
+The template parser has its own limits (see the Templates README); they are separate from these. Among them, every
+`rm_type_name` and `rm_attribute_name` is at most 256 characters as written, so no web template, FLAT or STRUCTURED
+read or write, or example ever reads a longer type or attribute name: a template with one is refused when it is
+parsed, before any of them runs, and each later lookup, normalization or hash of such a name is a small constant cost.
 
 ## Diagnostics
 

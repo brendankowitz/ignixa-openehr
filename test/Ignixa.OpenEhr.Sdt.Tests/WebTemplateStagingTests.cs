@@ -22,17 +22,6 @@ public class WebTemplateStagingTests
     private const int PastThePathLimit = ArchetypePath.MaxLength + 1;
 
     [Fact]
-    public void GivenAnAttributeNameFarPastThePathLimit_WhenGenerated_ThenItIsRefusedWithoutBuildingThePath()
-    {
-        var (issue, allocated) = Refused(length => ClusterAttribute(new string('a', length)), PastThePathLimit);
-
-        issue.Code.ShouldBe("path-limit");
-        issue.Path.Length.ShouldBe(WebTemplateIssue.MaxPathLength);
-        issue.Path.ShouldStartWith("/content[" + OptXml.ClusterId + "]/aaaa");
-        allocated.ShouldBeLessThan(Huge);
-    }
-
-    [Fact]
     public void GivenANodeIdFarPastThePathLimit_WhenGenerated_ThenItIsRefusedWithoutBuildingThePath()
     {
         var (issue, allocated) = Refused(length => OptFixtures.Parse(OptXml.Template(OptXml.Element("at" + new string('0', length)), OptXml.Term("at0000", "Inline cluster"))), PastThePathLimit);
@@ -52,22 +41,6 @@ public class WebTemplateStagingTests
         issue.Code.ShouldBe("path-limit");
         issue.Path.Length.ShouldBe(WebTemplateIssue.MaxPathLength);
         issue.Path.ShouldStartWith("/content[openEHR-EHR-CLUSTER.xxxx");
-        allocated.ShouldBeLessThan(Huge);
-    }
-
-    [Fact]
-    public void GivenAnElementAttributeNameFarPastThePathLimit_WhenGenerated_ThenItIsWarnedAtAClippedPathWithoutBuildingThePath()
-    {
-        static OperationalTemplate Template(int length) => OptFixtures.Parse(OptXml.Template(
-            OptXml.Element("at0001", attributes: OptXml.Single(new string('a', length), string.Empty)),
-            OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Text")));
-
-        var (template, allocated) = Generated(Template, new WebTemplateOptions());
-
-        var warning = template.Issues.ShouldHaveSingleItem();
-        warning.Code.ShouldBe("unrepresented-constraint");
-        warning.Path.Length.ShouldBe(WebTemplateIssue.MaxPathLength);
-        warning.Path.ShouldStartWith(OptXml.Cluster + "/items[at0001]/aaaa");
         allocated.ShouldBeLessThan(Huge);
     }
 

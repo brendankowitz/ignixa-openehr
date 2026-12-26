@@ -202,38 +202,6 @@ public class TemplateExampleLimitTests
     }
 
     [Fact]
-    public void GivenALongUnknownValueTypeBeforeAKnownOne_WhenEachRepeatDispatchesOnIt_ThenEveryDispatchIsChargedByTheTypeNamesLength()
-    {
-        // Each repeat's value tries the unknown type first: dispatching on its name hashes it whole before it is refused.
-        const int Length = 64 * 1024;
-        string longType = new('X', Length);
-        int shortEight = Need(UnknownThenText("XX_UNKNOWN", 8), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
-        int shortSixteen = Need(UnknownThenText("XX_UNKNOWN", 16), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
-        int longEight = Need(UnknownThenText(longType, 8), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
-        WebTemplate many = UnknownThenText(longType, 16);
-        int longSixteen = Need(many, nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
-
-        ((longSixteen - longEight) - (shortSixteen - shortEight)).ShouldBeGreaterThanOrEqualTo(8 * ((Length / 1024) - 1));
-        ExampleHarness.Generate(many, With(nameof(SdtFormatOptions.MaxWorkUnits), longSixteen - 1)).Refusal().Code.ShouldBe("work-limit");
-    }
-
-    [Fact]
-    public void GivenAStructureWhoseTypeNameIsPaddedWithWhitespace_WhenEachRepeatResolvesIt_ThenEveryResolutionIsChargedByTheNamesLength()
-    {
-        // The registry ignores whitespace in a type name, so a padded CLUSTER is a cluster: resolving it scans and hashes
-        // the whole name, at every rule that asks what the cluster is.
-        const int Length = 64 * 1024;
-        int shortEight = Need(PaddedClusters(0, 8), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
-        int shortSixteen = Need(PaddedClusters(0, 16), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
-        int longEight = Need(PaddedClusters(Length, 8), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
-        WebTemplate many = PaddedClusters(Length, 16);
-        int longSixteen = Need(many, nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
-
-        ((longSixteen - longEight) - (shortSixteen - shortEight)).ShouldBeGreaterThanOrEqualTo(8 * (Length / 1024));
-        ExampleHarness.Generate(many, With(nameof(SdtFormatOptions.MaxWorkUnits), longSixteen - 1)).Refusal().Code.ShouldBe("work-limit");
-    }
-
-    [Fact]
     public void GivenAnOrdinalWithALongCode_WhenItsTextNeedIsMeasured_ThenItsCodeIsChargedAsItsLabelIs()
     {
         // The ordinal's code is queued for reading with its label: planning charges both as text before queueing them, then
@@ -540,14 +508,6 @@ public class TemplateExampleLimitTests
         return ExampleOpt.Template(Entry(Item("at0001", value), Term("at0000", "Entry") + Term("at0001", "Temporal")), new WebTemplateOptions { MaxTextCharacters = 10_000_000 });
     }
 
-    /// <summary>An entry whose element repeats <paramref name="repeats"/> times, its value either of the unknown type <paramref name="rmType"/> or a text, in that order.</summary>
-    private static WebTemplate UnknownThenText(string rmType, int repeats)
-    {
-        string values = Complex(rmType, string.Empty, lower: 0) + Complex("DV_TEXT", string.Empty, lower: 0);
-        string element = Complex("ELEMENT", "at0001", Single("value", values, 1, 1), lower: repeats, upper: null);
-        return ExampleOpt.Template(Entry(element, Term("at0000", "Entry") + Term("at0001", "Either")), new WebTemplateOptions { MaxTextCharacters = 10_000_000 });
-    }
-
     /// <summary>
     /// The operator rows, the category <c>433</c> in <paramref name="language"/>, and <paramref name="count"/> category rows
     /// in other languages: when <paramref name="near"/>, of its length and differing only in their last eight characters;
@@ -595,16 +555,6 @@ public class TemplateExampleLimitTests
         string name = Single("name", Complex("DV_CODED_TEXT", string.Empty, Single("defining_code", CodePhrase("local", code), 1, 1), lower: 1), 1, 1);
         string section = Required(Root("SECTION", "openEHR-EHR-SECTION.sdt_named.v1", name, Term("at0000", "Section") + Term(code, "Coded")));
         return WebTemplateGenerator.Generate(OptFixtures.Parse(Composition(section)), new WebTemplateOptions { MaxTextCharacters = 10_000_000 });
-    }
-
-    /// <summary>
-    /// An entry whose tree requires <paramref name="repeats"/> clusters, each holding a required text element; the
-    /// cluster's RM type is <c>CLUSTER</c> with <paramref name="padding"/> spaces inside the name, which the registry ignores.
-    /// </summary>
-    private static WebTemplate PaddedClusters(int padding, int repeats)
-    {
-        string cluster = Complex("CLU" + new string(' ', padding) + "STER", "at0001", Multiple("items", Item("at0002", Complex("DV_TEXT", string.Empty, lower: 1)), 1, null), lower: repeats, upper: null);
-        return ExampleOpt.Template(Entry(cluster, Term("at0000", "Entry") + Term("at0001", "Cluster") + Term("at0002", "Text")), new WebTemplateOptions { MaxTextCharacters = 100_000_000 });
     }
 
     /// <summary>A template in <paramref name="language"/> whose entry requires <paramref name="repeats"/> repeats of a local coded text with one labelled code.</summary>
