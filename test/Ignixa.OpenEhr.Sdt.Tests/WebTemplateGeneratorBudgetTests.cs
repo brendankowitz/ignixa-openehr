@@ -14,6 +14,9 @@ namespace Ignixa.OpenEhr.Sdt.Tests;
 /// </summary>
 public class WebTemplateGeneratorBudgetTests
 {
+    /// <summary>The longest identifier the OPT parser accepts, in UTF-16 code units.</summary>
+    private const int IdentifierLimit = 256;
+
     private const string ShapesClusterId = "openEHR-EHR-CLUSTER.sdt_shapes.v1";
 
     [Fact]
@@ -65,18 +68,18 @@ public class WebTemplateGeneratorBudgetTests
     }
 
     [Fact]
-    public void GivenPathsUpToTheArchetypePathLimit_WhenGenerated_ThenTheyPassAndOneCharacterMoreIsRefused()
+    public void GivenAClusterArchetypeIdUpToTheIdentifierLimit_WhenGenerated_ThenItsPathsCarryItAndOneCharacterMoreIsRefusedAtParse()
     {
-        var shortest = WebTemplateGenerator.Generate(OptFixtures.Parse(ShapesWithClusterConcept(1)));
-        var fits = 1 + ArchetypePath.MaxLength - shortest.Tree.SelfAndDescendants().Max(node => node.AqlPath.Length);
+        // An archetype id is an identifier of at most 256 characters, so it no longer reaches the archetype path limit on
+        // its own: that limit's boundary is pinned by a name predicate (below) and by nested node ids (WebTemplateStagingTests).
+        var concept = IdentifierLimit - "openEHR-EHR-CLUSTER.".Length - ".v1".Length;
+        var archetypeId = "openEHR-EHR-CLUSTER." + new string('x', concept) + ".v1";
 
-        var longest = WebTemplateGenerator.Generate(OptFixtures.Parse(ShapesWithClusterConcept(fits)));
-        longest.Tree.SelfAndDescendants().Max(node => node.AqlPath.Length).ShouldBe(ArchetypePath.MaxLength);
+        var longest = WebTemplateGenerator.Generate(OptFixtures.Parse(ShapesWithClusterConcept(concept)));
 
-        var issue = WebTemplateTrees.Refusal(OptFixtures.Parse(ShapesWithClusterConcept(fits + 1)));
-        issue.Code.ShouldBe("path-limit");
-        issue.Message.ShouldBe("A web template path is longer than an archetype path may be.");
-        issue.Path.Length.ShouldBe(WebTemplateIssue.MaxPathLength);
+        longest.Tree.SelfAndDescendants().ShouldContain(node => node.AqlPath.Contains(archetypeId, StringComparison.Ordinal));
+        Should.Throw<OperationalTemplateParseException>(() => OptFixtures.Parse(ShapesWithClusterConcept(concept + 1)))
+            .Reason.ShouldBe("'archetype_id' exceeds the maximum length of 256 characters");
     }
 
     [Fact]
@@ -165,17 +168,21 @@ public class WebTemplateGeneratorBudgetTests
     }
 
     [Fact]
-    public void GivenTermBindingsWithLongKeys_WhenGenerated_ThenHashingEachKeyIsChargedOneUnitPerKiB()
+    public void GivenTermBindingKeysAtTheIdentifierLimit_WhenGenerated_ThenHashingThemCostsWhatShortKeysDoAndOneCharacterMoreIsRefusedAtParse()
     {
-        const int kib = 4;
+        const int limit = IdentifierLimit;
         var shortKeys = Bound("SNOMED-CT", "at9999");
-        var longKeys = Bound(new string('S', kib * 1024), new string('a', kib * 1024));
+        var longKeys = Bound(new string('S', limit), new string('a', limit));
 
         var need = Work(longKeys);
 
-        // The unmatched code is hashed when the cluster's bindings are indexed, the terminology when the element's binding is read.
-        (need - Work(shortKeys)).ShouldBe(kib + kib);
+        // Hashing a key is charged one unit per whole KiB of it; an identifier of at most 256 characters has none.
+        need.ShouldBe(Work(shortKeys));
         AssertWorkBoundary(longKeys, need);
+        Should.Throw<OperationalTemplateParseException>(() => Bound(new string('S', limit + 1), "at9999"))
+            .Reason.ShouldBe("'terminology' exceeds the maximum length of 256 characters");
+        Should.Throw<OperationalTemplateParseException>(() => Bound("SNOMED-CT", new string('a', limit + 1)))
+            .Reason.ShouldBe("'code' exceeds the maximum length of 256 characters");
     }
 
     [Fact]
@@ -206,18 +213,20 @@ public class WebTemplateGeneratorBudgetTests
     }
 
     [Fact]
-    public void GivenAStateCodeOfManyKiBInATransitionManyReferencesShare_WhenItIsGivenToTheCareflowStep_ThenEachHashOfItIsChargedByItsLength()
+    public void GivenAStateCodeAtTheIdentifierLimitInATransitionManyReferencesShare_WhenItIsGivenToTheCareflowStep_ThenEachHashCostsWhatAShortCodesDoes()
     {
-        const int kib = 8;
+        const int limit = IdentifierLimit;
         static string Code(int length) => OptXml.CodePhrase("openehr", new string('5', length));
 
         // The careflow step's own work: the template with the step, less the template without it.
         int Careflow(int references, int length) => Work(SharedTransition(references, Code(length))) - Work(SharedTransition(references, Code(length), careflow: false));
 
-        // Every transition that lists the step gives it its states, each code hashed to keep it once: eight more references
-        // hash the long code eight more times, each charged one more unit per whole KiB of it.
-        ((Careflow(16, kib * 1024) - Careflow(8, kib * 1024)) - (Careflow(16, 4) - Careflow(8, 4))).ShouldBe(8 * kib);
-        AssertWorkBoundary(SharedTransition(16, Code(kib * 1024)), Work(SharedTransition(16, Code(kib * 1024))));
+        // Every transition that lists the step gives it its states, each code hashed to keep it once, charged one more unit
+        // per whole KiB of it: a code of at most 256 characters, the parser's limit, has none.
+        ((Careflow(16, limit) - Careflow(8, limit)) - (Careflow(16, 4) - Careflow(8, 4))).ShouldBe(0);
+        AssertWorkBoundary(SharedTransition(16, Code(limit)), Work(SharedTransition(16, Code(limit))));
+        Should.Throw<OperationalTemplateParseException>(() => SharedTransition(8, Code(limit + 1)))
+            .Reason.ShouldBe("'code_list' exceeds the maximum length of 256 characters");
     }
 
     [Fact]
