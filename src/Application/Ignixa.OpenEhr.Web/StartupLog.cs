@@ -8,7 +8,7 @@ using Ignixa.OpenEhr.Web.Composition;
 
 namespace Ignixa.OpenEhr.Web;
 
-/// <summary>Startup messages about the effective authentication and storage posture.</summary>
+/// <summary>Startup messages about the effective authentication, storage, and purge key posture.</summary>
 internal static partial class StartupLog
 {
     /// <summary>Warns when the configured authentication mode cannot work or is not authenticating anyone.</summary>
@@ -51,4 +51,10 @@ internal static partial class StartupLog
         Level = LogLevel.Warning,
         Message = "OpenEhr:Storage:Provider is InMemory: the store is not durable, so every EHR, composition and template is lost when the process stops. Development and tests only.")]
     private static partial void InMemoryStorage(ILogger logger);
+
+    [LoggerMessage(
+        EventId = 4,
+        Level = LogLevel.Information,
+        Message = "Purge keys configured: {Configured}. Key count: {KeyCount}.")]
+    internal static partial void PurgeKeyPosture(ILogger logger, bool configured, int keyCount);
 }

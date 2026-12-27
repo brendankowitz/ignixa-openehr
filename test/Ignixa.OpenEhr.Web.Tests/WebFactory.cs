@@ -6,6 +6,7 @@
 using Autofac;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -16,6 +17,7 @@ namespace Ignixa.OpenEhr.Web.Tests;
 internal sealed class WebFactory : WebApplicationFactory<Program>
 {
     private readonly Dictionary<string, string?> _settings = [];
+    private readonly Dictionary<string, string?> _appSettings = [];
     private readonly List<Action<ContainerBuilder>> _containerActions = [];
     private readonly List<Action<IServiceCollection>> _serviceActions = [];
 
@@ -25,6 +27,13 @@ internal sealed class WebFactory : WebApplicationFactory<Program>
     {
         _settings[key] = value;
 
+        return this;
+    }
+
+    /// <summary>Adds application configuration without the test host's host-setting-to-command-line conversion.</summary>
+    public WebFactory WithAppSetting(string key, string? value)
+    {
+        _appSettings[key] = value;
         return this;
     }
 
@@ -72,8 +81,14 @@ internal sealed class WebFactory : WebApplicationFactory<Program>
         }
     }
 
+    public new void UseKestrel(int port) => throw new NotSupportedException("WebFactory starts the host itself; use UseKestrel(Action<KestrelServerOptions>) and options.Listen.");
+
     protected override IHost CreateHost(IHostBuilder builder)
     {
+        TaskCompletionSource startObserved = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        builder.ConfigureContainer<ContainerBuilder>((_, container) =>
+            container.RegisterDecorator<IHost>((_, _, host) => new DisposalGatedHost(host, startObserved.Task)));
+
         // ConfigureTestContainer is a Startup-class feature and is ignored by minimal hosting, so container overrides
         // go through the host builder, which runs them after the app's own ConfigureContainer callback.
         foreach (Action<ContainerBuilder> configure in _containerActions)
@@ -81,7 +96,26 @@ internal sealed class WebFactory : WebApplicationFactory<Program>
             builder.ConfigureContainer<ContainerBuilder>((_, container) => configure(container));
         }
 
-        return base.CreateHost(builder);
+        // The base method starts the host in one blocking call, leaving nowhere to release the gate.
+        // Its explicit port is not applied here, so use the options overload even on base-typed or
+        // WithWebHostBuilder-derived factories, which bypass the guard above.
+        try
+        {
+            IHost host = builder.Build();
+
+            // StartAsync looks up the host's services before it returns its task; the task then carries whatever
+            // exception the entry point ends with.
+            Task start = host.StartAsync();
+            startObserved.SetResult();
+            start.GetAwaiter().GetResult();
+
+            return host;
+        }
+        finally
+        {
+            // A failed build must not leave the entry point waiting to dispose its host.
+            startObserved.TrySetResult();
+        }
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -91,10 +125,41 @@ internal sealed class WebFactory : WebApplicationFactory<Program>
             builder.UseSetting(key, value);
         }
 
+        if (_appSettings.Count != 0)
+        {
+            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(_appSettings));
+        }
+
         builder.ConfigureLogging(logging => logging.AddProvider(Logs));
         foreach (Action<IServiceCollection> configure in _serviceActions)
         {
             builder.ConfigureServices(configure);
+        }
+    }
+
+    /// <summary>
+    /// Holds the host's disposal until the test's thread is observing the start. The entry point runs on its own thread
+    /// and disposes the host when the start fails; if it got there first, the test would see the disposed container
+    /// instead of the exception that ended the start.
+    /// </summary>
+    private sealed class DisposalGatedHost(IHost host, Task startObserved) : IHost, IAsyncDisposable
+    {
+        public IServiceProvider Services => host.Services;
+
+        public Task StartAsync(CancellationToken cancellationToken) => host.StartAsync(cancellationToken);
+
+        public Task StopAsync(CancellationToken cancellationToken) => host.StopAsync(cancellationToken);
+
+        public void Dispose()
+        {
+            startObserved.GetAwaiter().GetResult();
+            host.Dispose();
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await startObserved;
+            await ((IAsyncDisposable)host).DisposeAsync();
         }
     }
 }

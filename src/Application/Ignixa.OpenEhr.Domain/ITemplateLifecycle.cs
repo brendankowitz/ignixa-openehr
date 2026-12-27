@@ -44,7 +44,7 @@ namespace Ignixa.OpenEhr.Domain;
 /// <para>
 /// It is not in the <c>Ignixa.OpenEhr.Domain.Storage</c> namespace, whose interfaces every storage provider registers: a
 /// store implements it once it subscribes to the DataLayer test support's opt-in <c>TemplateLifecycleContractTests</c>
-/// suite (the in-memory store does; the SQL Server store does not yet).
+/// suite (both the in-memory and SQL Server stores do).
 /// </para>
 /// </remarks>
 public interface ITemplateLifecycle

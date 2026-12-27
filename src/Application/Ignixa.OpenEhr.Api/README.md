@@ -526,8 +526,8 @@ deletion. A non-modifiable EHR returns 409 `The EHR is not modifiable, so its di
 The transport byte limit (`Api:MaxJsonBodyBytes` or the server's lower limit) applies before parsing JSON or XML, including
 streamed bodies (413). Separately, Application enforces `OpenEhr:Application:DirectoryGuardrails` (default `MaxDepth=32`,
 `MaxItemsPerFolder=1000`, `MaxFolders=1000`) and the FOLDER rules (400). A storage provider without the required
-directory capability returns 501 `This server's storage does not support the EHR directory.` The in-memory provider
-supports DIRECTORY; SQL Server needs the atomic directory-link storage support before it can serve these routes.
+directory capability returns 501 `This server's storage does not support the EHR directory.` The in-memory and
+SQL Server providers support DIRECTORY (SQL Server from schema migration `0007`).
 A CONTRIBUTION can also create, update or delete the directory (a `VERSION<FOLDER>`, at most one per contribution)
 with the same rules, guardrails and texts as the directory routes, and CONTRIBUTION reads render its FOLDER versions,
 deletions included.
@@ -1012,9 +1012,12 @@ this section is how the Api serves it (`FhirConnectEndpoints`, `FhirConnectAdmin
   [Authentication](#authentication-and-tenant-authorization)) rebuilds the tenant's engine from its bootstrap folder
   and provisions new templates. It takes no body (a body is 415 `This resource accepts no request body.`) and answers
   200 `{"engineRegistered":true,"templatesProvisioned":0,"templatesUnchanged":1,"mappingDocumentsLoaded":3,"mappableTemplates":1,"warnings":0}`
-  (`FhirConnectBootstrapView`, counts only). A problem keeps the engine in place: 400 with the bootstrap's fixed sentences
+  (`FhirConnectBootstrapView`, counts only). Validation and configuration problems keep the engine in place: 400 with the bootstrap's fixed sentences
   in `errors[]` (files named relative to the tenant's folder, never the bootstrap path), or 501 for a tenant the FHIR
-  integration does not configure. Startup sends the same command for every configured tenant (see
+  integration does not configure. Hosted SQL tenant-lock contention answers 503 with `Retry-After: 1` and
+  `The server cannot reload FHIR Connect now; retry later.` If contention occurs after publication, the new engine
+  (or its confirmed removal) remains in effect with the wider protection retained; retry reload to settle protection.
+  Startup sends the same command for every configured tenant (see
   [Configuration](#configuration)).
 
 ## FHIR sync job
