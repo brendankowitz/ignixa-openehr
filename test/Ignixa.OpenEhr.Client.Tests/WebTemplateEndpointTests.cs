@@ -71,6 +71,52 @@ public sealed class WebTemplateEndpointTests
         response.Value.GetRawText().ShouldBe(body);
     }
 
+    // The server's Web Template is 128 tree levels deep by default and at most 256, each tree level two JSON levels, plus at
+    // most 8 more: up to 2 * 256 + 8 = 520 JSON levels. 264 is a default-depth template's.
+    [Theory]
+    [InlineData(264)]
+    [InlineData(520)]
+    public async Task GivenAWebTemplateWithinTheServersJsonDepth_WhenGetWebTemplate_ThenReadsItAndEveryStringIsChecked(int depth)
+    {
+        string body = TreeOfDepth(depth, "\"leaf\"");
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, body, WebTemplateType);
+
+        OpenEhrResponse<JsonElement> response = await TestClient.Create(handler).GetWebTemplateAsync("t");
+
+        response.Value.GetRawText().ShouldBe(body);
+    }
+
+    [Fact]
+    public async Task GivenAWebTemplateDeeperThan520_WhenGetWebTemplate_ThenUnreadableBody()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, TreeOfDepth(521, "\"leaf\""), WebTemplateType);
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => TestClient.Create(handler).GetWebTemplateAsync("t"));
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+    }
+
+    [Fact]
+    public async Task GivenAnUnpairedSurrogateAtTheDeepestLevel_WhenGetWebTemplate_ThenUnreadableBody()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, TreeOfDepth(520, "\"\\ud800\""), WebTemplateType);
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => TestClient.Create(handler).GetWebTemplateAsync("t"));
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+    }
+
+    [Fact]
+    public async Task GivenAFlatExampleDeeperThan128_WhenGetTemplateExample_ThenTheSimplifiedLimitStillApplies()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, TreeOfDepth(129, "1"), SimplifiedCompositionEndpointTests.FlatType);
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(
+            () => TestClient.Create(handler).GetTemplateExampleAsync("t", OpenEhrSimplifiedFormat.Flat));
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData(".")]
@@ -209,5 +255,24 @@ public sealed class WebTemplateEndpointTests
         exception.Reason.ShouldBe(OpenEhrFailureReason.Rejected);
         exception.StatusCode.ShouldBe(status);
         exception.ServerMessage.ShouldBe("refused");
+    }
+
+    // A Web Template-like nesting of the given JSON depth: objects whose "children" array holds the next object, alternating
+    // object and array as the server's tree does, with the leaf value innermost.
+    private static string TreeOfDepth(int depth, string leaf)
+    {
+        var text = new System.Text.StringBuilder();
+        for (int level = 1; level <= depth; level++)
+        {
+            text.Append(level % 2 == 1 ? "{\"id\":\"n\",\"children\":" : "[");
+        }
+
+        text.Append(leaf);
+        for (int level = depth; level >= 1; level--)
+        {
+            text.Append(level % 2 == 1 ? '}' : ']');
+        }
+
+        return text.ToString();
     }
 }

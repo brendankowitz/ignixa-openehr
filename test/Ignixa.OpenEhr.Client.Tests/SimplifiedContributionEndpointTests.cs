@@ -144,14 +144,17 @@ public sealed class SimplifiedContributionEndpointTests
     {
         var handler = new FakeHttpMessageHandler().Respond(
             HttpStatusCode.BadRequest,
-            """{"message":"The contribution is not valid.","errors":[{"value":"versions[0]: A field the template requires is missing. (missing-required)"}]}""");
+            """{"message":"The request content is not acceptable openEHR content.","code":400,"errors":[{"_type":"DV_CODED_TEXT","value":"versions[0]: A field the template requires is missing. (missing-required)","defining_code":{"terminology_id":{"value":"local"},"code_string":"400"}}]}""",
+            "application/json; charset=utf-8");
 
         OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(
             () => TestClient.Create(handler).CreateSimplifiedContributionAsync(Fixtures.EhrId, TemplateId, FlatContribution()));
 
         exception.Reason.ShouldBe(OpenEhrFailureReason.Rejected);
         exception.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        exception.Errors.ShouldBe([new OpenEhrErrorDetail("versions[0]: A field the template requires is missing. (missing-required)", null)]);
+        exception.ServerMessage.ShouldBe("The request content is not acceptable openEHR content.");
+        exception.Code.ShouldBe(400);
+        exception.Errors.ShouldBe([new OpenEhrErrorDetail("versions[0]: A field the template requires is missing. (missing-required)", "400")]);
         exception.Message.ShouldNotContain("vitals");
     }
 

@@ -75,31 +75,36 @@ internal static class RestJson
 
     /// <summary>
     /// Decodes every string and property name in <paramref name="element"/>, so elements handed to callers cannot throw on read.
-    /// Recursion is bounded by <see cref="JsonDocument"/>'s maximum depth (64 by default).
+    /// The walk keeps its own stack rather than recursing, so it is safe at any depth the parser allowed.
     /// </summary>
     /// <exception cref="JsonException">A string or property name is not valid Unicode.</exception>
     public static void RequireValidStrings(JsonElement element)
     {
-        switch (element.ValueKind)
+        var pending = new Stack<JsonElement>();
+        pending.Push(element);
+        while (pending.TryPop(out JsonElement current))
         {
-            case JsonValueKind.String:
-                StringValue(element);
-                break;
-            case JsonValueKind.Array:
-                foreach (JsonElement item in element.EnumerateArray())
-                {
-                    RequireValidStrings(item);
-                }
+            switch (current.ValueKind)
+            {
+                case JsonValueKind.String:
+                    StringValue(current);
+                    break;
+                case JsonValueKind.Array:
+                    foreach (JsonElement item in current.EnumerateArray())
+                    {
+                        pending.Push(item);
+                    }
 
-                break;
-            case JsonValueKind.Object:
-                foreach (JsonProperty property in element.EnumerateObject())
-                {
-                    PropertyName(property);
-                    RequireValidStrings(property.Value);
-                }
+                    break;
+                case JsonValueKind.Object:
+                    foreach (JsonProperty property in current.EnumerateObject())
+                    {
+                        PropertyName(property);
+                        pending.Push(property.Value);
+                    }
 
-                break;
+                    break;
+            }
         }
     }
 

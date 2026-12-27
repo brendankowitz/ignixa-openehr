@@ -64,7 +64,7 @@ internal static class ResponseBody
 
     /// <summary>A Web Template, only from <c>application/openehr.wt+json</c>, as a detached JSON object.</summary>
     public static JsonElement ReadWebTemplate(byte[] body, MediaTypeHeaderValue? contentType)
-        => IsMediaType(contentType, WebTemplateMediaType) ? JsonObjectBody.ParseDetached(body) : throw UnsupportedMediaType();
+        => IsMediaType(contentType, WebTemplateMediaType) ? JsonObjectBody.ParseWebTemplate(body) : throw UnsupportedMediaType();
 
     /// <summary>Whether <paramref name="contentType"/> names exactly <paramref name="mediaType"/>, parameters aside.</summary>
     public static bool IsMediaType(MediaTypeHeaderValue? contentType, string mediaType)

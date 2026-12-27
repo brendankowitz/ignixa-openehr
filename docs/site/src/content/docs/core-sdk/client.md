@@ -8,7 +8,8 @@ ADL 1.4 templates (and tenant-admin template replace and delete), EHR, EHR_STATU
 contributions, item tags, ad-hoc AQL and stored queries, and the tenant-admin physical delete of an EHR or a
 composition. It exchanges RM types from `Ignixa.OpenEhr.Rm` as canonical JSON, or canonical XML
 on request, through `Ignixa.OpenEhr.Serialization`, uses no reflection and has no other
-package dependencies. The repository's end-to-end tests (`test/Ignixa.OpenEhr.E2ETests`) drive the compose stack
+package dependencies. Compositions can also be read and written in the FLAT and STRUCTURED simplified formats, with Web
+Templates and template examples. The repository's end-to-end tests (`test/Ignixa.OpenEhr.E2ETests`) drive the compose stack
 through it; see [Getting Started](/ignixa-openehr/getting-started/).
 
 Full reference: [Ignixa.OpenEhr.Client README](/ignixa-openehr/reference/client/).
@@ -50,6 +51,7 @@ need a store that supports them (see [Stored queries](#stored-queries)). See [RE
 | Compositions | `CreateCompositionAsync`, `GetCompositionAsync`, `UpdateCompositionAsync`, `DeleteCompositionAsync`, `GetVersionedCompositionAsync`, `GetCompositionRevisionHistoryAsync`, `GetCompositionVersionAsync`, `GetCompositionVersionByIdAsync` |
 | Directory | `CreateDirectoryAsync`, `UpdateDirectoryAsync`, `DeleteDirectoryAsync`, `GetDirectoryAsync`, `GetDirectoryByVersionAsync` |
 | Contributions | `CreateContributionAsync`, `GetContributionAsync` |
+| Simplified formats | `GetWebTemplateAsync`, `GetTemplateExampleAsync` (canonical, or FLAT/STRUCTURED), `GetSimplifiedCompositionAsync`, `CreateSimplifiedCompositionAsync`, `UpdateSimplifiedCompositionAsync`, `CreateSimplifiedContributionAsync` |
 | AQL | `ExecuteAqlAsync` (POST), `ExecuteAqlWithGetAsync` (GET) |
 | Stored queries | `StoreQueryAsync`, `ListStoredQueriesAsync`, `GetStoredQueryAsync`, `ExecuteStoredQueryAsync` (POST), `ExecuteStoredQueryWithGetAsync` (GET) |
 | Item tags | `ListEhrTagsAsync`, and for a composition or an EHR_STATUS `Get...TagsAsync`, `Set...TagsAsync`, `Delete...TagsAsync` |
@@ -58,6 +60,10 @@ need a store that supports them (see [Stored queries](#stored-queries)). See [RE
 
 Every method takes a `CancellationToken`. Each call sends exactly one request, with no retries; put resilience in the
 `HttpClient` pipeline.
+
+Simplified writes send the template id in the `openehr-template-id` header. The client sends only printable-ASCII template
+ids, because `HttpClient` refuses non-ASCII header values by default; this is a client limit, not the server's. See
+[Simplified formats](/ignixa-openehr/reference/client/#simplified-formats).
 
 ## Canonical XML
 

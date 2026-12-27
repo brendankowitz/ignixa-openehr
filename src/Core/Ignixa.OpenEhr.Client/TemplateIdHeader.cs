@@ -17,7 +17,8 @@ internal static class TemplateIdHeader
 
     /// <summary>
     /// <paramref name="templateId"/>, checked. Messages are fixed and never quote the id. Non-ASCII is a limit of this client,
-    /// not of the server: <see cref="HttpClient"/> refuses non-ASCII header values by default.
+    /// not of the server: <see cref="HttpClient"/> refuses non-ASCII header values by default (a caller can change that with
+    /// <c>SocketsHttpHandler.RequestHeaderEncodingSelector</c>, but the client does not depend on it).
     /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="templateId"/> is null.</exception>
     /// <exception cref="ArgumentException">The id cannot be sent as the header's one value.</exception>
@@ -39,7 +40,7 @@ internal static class TemplateIdHeader
         if (!HeaderText.IsPrintable(templateId))
         {
             throw new ArgumentException(
-                "This client sends only printable-ASCII template ids, because HttpClient refuses other header values; send a composition of this template as canonical JSON or XML.",
+                "This client sends only printable-ASCII template ids, because HttpClient refuses other header values by default; send a composition of this template as canonical JSON or XML.",
                 paramName);
         }
 

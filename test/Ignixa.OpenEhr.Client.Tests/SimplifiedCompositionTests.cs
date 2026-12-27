@@ -39,15 +39,25 @@ public sealed class SimplifiedCompositionTests
     }
 
     [Fact]
-    public void GivenASnapshot_WhenReadAsAnElement_ThenTheElementIsDetachedAndEachReadIsFresh()
+    public void GivenASnapshot_WhenReadAsElements_ThenEachStaysReadableAfterItsDocumentIsGoneAndOtherReads()
     {
         OpenEhrSimplifiedComposition composition = OpenEhrSimplifiedComposition.FromJson(OpenEhrSimplifiedFormat.Flat, Flat);
 
+        // The parsing document is disposed inside the call; an element still tied to it would throw ObjectDisposedException.
         JsonElement first = composition.ToJsonElement();
+        for (int i = 0; i < 50; i++)
+        {
+            OpenEhrSimplifiedComposition.FromJson(OpenEhrSimplifiedFormat.Structured, "{\"other\":" + i + "}").ToJsonElement();
+        }
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
         JsonElement second = composition.ToJsonElement();
 
         first.GetProperty("vitals/language|code").GetString().ShouldBe("en");
+        first.GetRawText().ShouldBe(Flat);
         second.GetRawText().ShouldBe(Flat);
+        JsonElement.DeepEquals(first, second).ShouldBeTrue();
     }
 
     [Theory]

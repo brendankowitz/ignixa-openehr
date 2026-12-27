@@ -23,7 +23,7 @@ public sealed class SimplifiedCompositionEndpointTests
         "The template id must be nonblank, without leading or trailing white space, commas, slashes, backslashes or control characters, and not . or ..";
 
     internal const string NonAsciiTemplateRefusal =
-        "This client sends only printable-ASCII template ids, because HttpClient refuses other header values; send a composition of this template as canonical JSON or XML.";
+        "This client sends only printable-ASCII template ids, because HttpClient refuses other header values by default; send a composition of this template as canonical JSON or XML.";
 
     private const string EhrPath = "https://ehr.example.org/openehr/v1/ehr/7d44b88c-4199-4bad-97dc-d78268e01398";
 
@@ -340,14 +340,20 @@ public sealed class SimplifiedCompositionEndpointTests
     }
 
     [Theory]
-    [InlineData(HttpStatusCode.BadRequest, 400, "Supply exactly one valid openehr-template-id header value.")]
-    [InlineData(HttpStatusCode.NotAcceptable, 406, "The composition cannot be represented in the requested format; nothing was committed.")]
-    [InlineData(HttpStatusCode.UnsupportedMediaType, 415, "The content type is not supported.")]
-    [InlineData(HttpStatusCode.UnprocessableEntity, 422, "The body cannot be read against the template.")]
-    public async Task GivenATypedRefusal_WhenCreateSimplifiedComposition_ThenRejectedWithTheServersDetailsOutsideTheMessage(HttpStatusCode status, int code, string message)
+    // The server's error bodies: each item's code_string is the HTTP status; the format's code is only in the text's parentheses.
+    // 406 and 415 carry the generic message and no items.
+    [InlineData(HttpStatusCode.BadRequest, 400, "The request is not valid.", "A field name has a missing or malformed segment. (invalid-segment)")]
+    [InlineData(HttpStatusCode.BadRequest, 400, "The request is not valid.", "Supply exactly one valid openehr-template-id header value.")]
+    [InlineData(HttpStatusCode.UnprocessableEntity, 422, "The request content is not acceptable openEHR content.", "A field the template requires is missing. (missing-required)")]
+    [InlineData(HttpStatusCode.NotAcceptable, 406, "The requested media type is not supported.", null)]
+    [InlineData(HttpStatusCode.UnsupportedMediaType, 415, "The request content type is not supported.", null)]
+    public async Task GivenATypedRefusal_WhenCreateSimplifiedComposition_ThenRejectedWithTheServersDetailsOutsideTheMessage(HttpStatusCode status, int code, string message, string? error)
     {
-        string body = $$$"""{"message":"{{{message}}}","code":{{{code}}},"errors":[{"_type":"DV_CODED_TEXT","value":"A field the template requires is missing. (missing-required)","defining_code":{"_type":"CODE_PHRASE","terminology_id":{"_type":"TERMINOLOGY_ID","value":"local"},"code_string":"missing-required"}}]}""";
-        var handler = new FakeHttpMessageHandler().Respond(status, body);
+        string errors = error is null
+            ? "[]"
+            : $$$"""[{"_type":"DV_CODED_TEXT","value":"{{{error}}}","defining_code":{"terminology_id":{"value":"local"},"code_string":"{{{code}}}"}}]""";
+        string body = $$$"""{"message":"{{{message}}}","code":{{{code}}},"errors":{{{errors}}}}""";
+        var handler = new FakeHttpMessageHandler().Respond(status, body, "application/json; charset=utf-8");
 
         OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => TestClient.Create(handler).CreateSimplifiedCompositionAsync(
             Fixtures.EhrId, TemplateId, OpenEhrSimplifiedComposition.FromJson(OpenEhrSimplifiedFormat.Flat, FlatJson)));
@@ -356,7 +362,7 @@ public sealed class SimplifiedCompositionEndpointTests
         exception.StatusCode.ShouldBe(status);
         exception.ServerMessage.ShouldBe(message);
         exception.Code.ShouldBe(code);
-        exception.Errors.ShouldBe([new OpenEhrErrorDetail("A field the template requires is missing. (missing-required)", "missing-required")]);
+        exception.Errors.ShouldBe(error is null ? [] : [new OpenEhrErrorDetail(error, code.ToString(System.Globalization.CultureInfo.InvariantCulture))]);
         exception.Message.ShouldNotContain("Vital");
         exception.Message.ShouldNotContain("vitals");
         exception.Message.ShouldNotContain(message);

@@ -303,7 +303,8 @@ public sealed class OpenEhrClient(
     /// document; every string and property name in it is checked to be valid Unicode first, so reading it never throws.
     /// </summary>
     /// <remarks>
-    /// The body is read only from <c>application/openehr.wt+json</c>, as one JSON object nested at most 128 levels deep; anything
+    /// The body is read only from <c>application/openehr.wt+json</c>, as one JSON object in valid UTF-8 nested at most 520 levels
+    /// deep, the server's own limit for a Web Template (two JSON levels for each of at most 256 tree levels, plus 8); anything
     /// else is <see cref="OpenEhrFailureReason.UnreadableBody"/>. The server answers 404 for an unknown template and 422 for one it
     /// cannot express as a Web Template, and may report generation warnings in <see cref="OpenEhrResponse.SdtWarnings"/>.
     /// </remarks>
