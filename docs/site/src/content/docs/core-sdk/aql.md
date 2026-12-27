@@ -110,14 +110,26 @@ configured storage provider:
 | SQL Server | `SqlServerAqlExecutor` | Compiles the AST to SQL over the node index and runs it. |
 | In-memory | `InMemoryAqlExecutor` | Executes nothing: every query is `NotSupported` with scope `Store`, which the server answers with 501. |
 
-`SqlServerAqlExecutor` queries only the tenant's currently queryable EHRs. Ordinary composition containment selects
-latest live versions; version containment supports historical queries. SQL Server also supports selected `EHR_STATUS`
-paths, exact `SUM` and `AVG` within its numeric limits, and scalar string, numeric, and temporal functions.
+`SqlServerAqlExecutor` queries only the tenant's currently queryable EHRs, even for historical versions. Ordinary
+composition containment selects latest live versions; version containment supports historical queries. SQL Server also
+supports selected `EHR_STATUS` paths, exact `SUM` and `AVG` within its numeric limits, and scalar string, numeric, and
+temporal functions.
+
+SQL Server supports [whole-object projections](/ignixa-openehr/server/rest-api/#whole-objects-in-sql-server-aql)
+for stored RM objects, including FOLDER, and abstract containment over concrete stored classes. It can select a
+whole object while ordering by a scalar path. A whole EHR, VERSION, VERSIONED_OBJECT or repeated attribute
+is not a supported projection.
+
+Structured values such as `c/context` and DV_QUANTITY can be selected as JSON. `DISTINCT` and
+`COUNT(DISTINCT ...)` identify duplicates by identical stored JSON text. Only statically typed DV_DATE_TIME
+supports whole-value ordering. If a path can hold both primitives and objects, ordering refuses when any
+matched row holds a structured value, even outside the requested page. Use scalar members such as `/value`
+or `/magnitude` to order other structured values, compare them, or pass them to functions or value aggregates.
 
 Starting with schema `0007`, generic `VERSION` and `VERSIONED_OBJECT` queries that do not restrict the object class
 also include EHR directory metadata within the same tenant and EHR scope. Counts from those queries can rise as
-directories and their versions are added. Queries restricted to `COMPOSITION` or `EHR_STATUS` are unchanged. SQL Server
-still refuses `FOLDER` as a class and does not query folder content.
+directories and their versions are added. Queries restricted to `COMPOSITION` or `EHR_STATUS` are unchanged.
+FOLDER can be selected as a versioned root; nested folders are not indexed for `CONTAINS`.
 
 SQL Server supports comparison predicates such as `COMPOSITION[uid/value=$u]`, where the UID is the version UID.
 For classes other than `EHR`, `VERSION`, and `VERSIONED_OBJECT`, it refuses standard class comparisons unless the
@@ -125,8 +137,8 @@ class is `COMPOSITION` and all comparison paths are `uid/value`.
 
 It executes less than the parser accepts: for example, remote terminology expansion is not supported. Other constructs
 it refuses as `NotSupported` (answered 400 by the server) include
-projections of a whole LOCATABLE or container, unknown attributes, traversal of a multivalued attribute without a
-predicate, independent repeated projection branches, and ordering of partial dates, times and durations. Text
+unknown attributes, traversal of a multivalued attribute without a predicate, independent repeated projection branches,
+and ordering of partial dates, times and durations. Text
 comparisons and ordering are ordinal; `DV_DATE_TIME` values with an offset order chronologically. Numbers compare as
 exact decimals within fixed bounds. Before compiling, it checks static shape budgets (containment nodes, joins, projected
 paths, predicate terms); after, it caps the rows and bytes returned and never truncates a result. The limits and their

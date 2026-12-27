@@ -276,6 +276,16 @@ public sealed class DirectoryEndpointsTests
     }
 
     [Fact]
+    public async Task GivenAMalformedVersionUid_WhenADirectoryIsRead_Then400()
+    {
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
+        using HttpClient client = factory.CreateClient();
+        using HttpResponseMessage read = await client.GetAsync($"{await NewDirectoryUriAsync(client)}/not-a-version");
+        (await read.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items
+            .ShouldBe(["version_uid is not a version uid (object_id::creating_system_id::version_tree_id)."]);
+    }
+
+    [Fact]
     public async Task GivenMultiTenantJwt_WhenAccessingDirectory_ThenOnlyAuthorizedTenantCanReadIt()
     {
         await using OpenEhrFactory factory = OpenEhrFactory.MultiTenantJwt();

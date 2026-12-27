@@ -98,8 +98,9 @@ Every text is fixed. None quotes the query, a parameter name or value, the parse
 The handler answers a 400 with one fixed sentence instead, because the parser's messages and the executor's reasons can
 quote identifiers, literals and parameter values from the query. The one detail it can add is a typed `AqlFeature`, which
 the API emits as `unsupportedFeature`. The executor decides whether it may be named (`NotSupported.IsFeaturePublic`): the
-SQL Server executor allows it when a supported feature is applied to a whole object it cannot work on, such as
-`ORDER BY c` or `MAX(c)`. A feature it does not support at all stays in the diagnostics, and the field is omitted.
+SQL Server executor allows it when a supported feature is applied to a whole object or structured value it cannot
+work on, such as `ORDER BY c` or `MAX(c/context/start_time)`. A feature it does not support at all stays in the
+diagnostics, and the field is omitted.
 
 **Paging.** The query's own `LIMIT`/`OFFSET` select a window of rows; the REST `offset` and `fetch` slice that window
 (`offset` rows of the window are skipped, then at most `fetch` are returned). The executor does the slicing; the handler
@@ -776,9 +777,9 @@ the FHIR Connect bootstrap does not depend on it, answering the new metadata; a 
 storage can replace templates, the whole decision is the store's, atomic: `ReplaceAsync` answers `Unchanged` (the stored
 record, nothing written) for the stored text before it checks references, so concurrent uploads of one new text write it
 once and all answer the first's metadata, even after a composition was committed against it. The route never answers 501.
-The openEHR conformance suite (CNF) expects 201 for some identical re-uploads (NE-013, 33 tests; NE-010 `has_composition`
-and `has_contribution`) and for a different, unreferenced OPT under an existing id (NE-010 `validate_opt` "Removed Optional
-Elements"); the default answers 409 to them, as those named exceptions record. The CNF
+The openEHR conformance suite (CNF) expects 201 for some identical re-uploads and for a different, unreferenced OPT
+under an existing id (the NE-010 and NE-013 entries in `test/conformance/named-exceptions.json`); the default answers
+409 to them, as those entries record. The CNF
 `upload_opt-valid_opt_twice_conflict` suite expects the 409.
 
 | Upload of a taken template id | Problem | HTTP | Text |

@@ -490,7 +490,8 @@ EHR_STATUS body on an EHR create still gets the default status). See [Problem ma
   `contribution_uid` must be a UUID in its canonical hyphenated form with nothing around it: 8-4-4-4-12 ASCII
   hexadecimal digits (either case) and nothing else, so no braces, no `0x` prefix or sign within a group, and no
   surrounding whitespace (`%20` before or after it is refused too); else 400, naming the parameter. On the
-  `versioned_ehr_status` and `versioned_composition` GETs, a malformed `ehr_id` instead returns 404 (see
+  `versioned_ehr_status` and `versioned_composition` GETs, a malformed `ehr_id` instead returns 404, and on the
+  `versioned_composition` GETs so does a malformed `versioned_object_uid` (see
   [Deviations](#deviations-from-the-specification)).
   A version uid
   (`ehr_status/{version_uid}`, `version/{version_uid}`, `DELETE`) must be an OBJECT_VERSION_ID (else 400).
@@ -507,7 +508,9 @@ EHR_STATUS body on an EHR create still gets the default status). See [Problem ma
   then
   `If-Match`, then the audit headers, then the body
   (over `Api:MaxJsonBodyBytes`: 413); the first that fails is the answer (400 otherwise), before
-  anything reaches Medino. `version_at_time` is read only where the spec declares it: on
+  anything reaches Medino. On versioned COMPOSITION GETs, a malformed `versioned_object_uid` is handled before the
+  version selector. If `ehr_id` is well formed, the endpoint checks whether the caller can see that EHR before choosing
+  the fixed EHR or COMPOSITION 404. `version_at_time` is read only where the spec declares it: on
   `/ehr_status/{version_uid}` a version uid given with it is 400 (the Application's answer);
   `/version/{version_uid}` declares none, so there the uid alone selects and `version_at_time` is ignored.
 - **Times.** `Last-Modified` is the version's commit time (the EHR's creation for an EHR create); `time_created` and
@@ -949,8 +952,9 @@ ALTER RESOURCE GOVERNOR RECONFIGURE;
   `The AQL query is not valid (line L, column C).`; `ehr_id` on a query it does not apply to; a query the store cannot
   execute: `The AQL query uses a construct, value or result size this server cannot execute.`, never the store's
   reason. That refusal adds `unsupportedFeature` to the error object, containing only the name of a defined
-  `AqlFeature`, when the executor marks the feature as public: a supported feature applied to a whole object, such as
-  `OrderBy` for `ORDER BY c`. For any other refusal the field is omitted. A result above the store's row or byte limit
+  `AqlFeature`, when the executor marks it as public. SQL Server does this when it refuses an operation on a whole
+  object or structured value, such as `OrderBy` for `ORDER BY c` or `ORDER BY c/context`. For other refusals the field
+  is omitted. A result above the store's row or byte limit
   has its own sentence, see [AQL limits](#aql-limits)); 404 the `ehr_id` EHR; 406 an `Accept` without JSON;
   413 and 415 (`POST`); 501 the store executes no AQL;
   503 the store did not admit the query now (`The server cannot run the query now; retry later.`, `Retry-After: 1`).
@@ -1299,7 +1303,7 @@ and what its response set allows: `IfMatchUpdate`, `DirectDelete`, `Unprocessabl
 | `Unprocessable` | 422, `errors[]` from the problem (bounded, below); 400 with the same message and `errors[]` (`UnprocessableAsBadRequest`) on `POST /ehr`, `PUT /ehr/{ehr_id}`, `PUT /ehr/{ehr_id}/ehr_status`, `POST /ehr/{ehr_id}/contribution`, and directory POST/PUT |
 | `NotSupported` | 501 |
 | `ServiceUnavailable` | 503 with `Retry-After: 1` (a short fixed back-off: the store refuses only after a brief admission wait) |
-| `AqlUnsupported` | 400, fixed `errors[]` item; `unsupportedFeature` only for a defined feature the executor marks as public |
+| `AqlUnsupported` | 400, fixed `errors[]` item; `unsupportedFeature` only for a defined feature the executor marks as public, such as a refused whole-object or structured operation in SQL Server |
 
 Messages are fixed per kind, except `NotFound`, `AlreadyExists`, `VersionConflict`, `NotLatest`, `NotSupported` and
 `ServiceUnavailable`, whose handler messages never quote client values. An `Unprocessable` answered 400 keeps its own
@@ -1396,9 +1400,12 @@ parses client XML answers the client's errors itself (template upload: the Appli
   and the four versioned COMPOSITION GETs (`.../versioned_composition/{versioned_object_uid}`), an `ehr_id` that
   cannot name an EHR instead returns the fixed EHR-not-found 404, as for a well-formed but unknown EHR id (NE-008
   for EHR_STATUS). This applies to metadata, revision history, version at time and version by id. The pinned ITS-REST
-  1.1.0 EHR OpenAPI document defines 404 for a missing EHR and no 400 for `ehr_id` on these reads. A malformed
-  versioned object uid, version uid or `contribution_uid` still returns 400, as does a malformed `version_at_time`
-  where it is read, even on routes whose OpenAPI response list omits 400.
+  1.1.0 EHR OpenAPI document defines 404 for a missing EHR and no 400 for `ehr_id` on these reads. On the four
+  versioned COMPOSITION GETs, a `versioned_object_uid` that cannot name an object likewise returns the same fixed 404
+  as an unknown one, once the EHR is found for the caller (else the EHR-not-found 404), whatever the `version_uid` or
+  `version_at_time`. A malformed versioned object uid on `PUT` composition, a malformed version uid or
+  `contribution_uid` still returns 400, as does a malformed `version_at_time` where it is read, even on routes whose
+  OpenAPI response list omits 400.
 - Standalone [item-tag routes](#item-tags) are supported, but RM reads and writes do not integrate the
   `openehr-item-tag` or `openehr-version-item-tag` headers; those request headers are ignored.
 - `POST /ehr/{ehr_id}/contribution`: a version's `signature` and non-empty `attestations` are refused (400) rather

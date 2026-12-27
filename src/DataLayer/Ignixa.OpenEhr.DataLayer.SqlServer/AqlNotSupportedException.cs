@@ -22,7 +22,7 @@ internal sealed class AqlNotSupportedException(string message, AqlFeature? featu
 
     /// <summary>
     /// Gets a value indicating whether the caller may be told <see cref="Feature"/>. Only the refusal of an operation on a
-    /// whole RM object sets it: the same feature refused for another reason stays private.
+    /// whole RM object or structured value sets it: the same feature refused for another reason stays private.
     /// </summary>
     public bool IsFeaturePublic { get; init; }
 

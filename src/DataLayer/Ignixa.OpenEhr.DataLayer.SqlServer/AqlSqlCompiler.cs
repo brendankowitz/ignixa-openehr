@@ -57,8 +57,12 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// Paths are typed against the RM before they run (<see cref="AqlRmPathType"/>), and a path or an AND that has no
 /// single meaning is refused with a named reason rather than answered with NULL or a guess. A whole RM object can be
 /// selected, counted and tested for existence, as the canonical JSON its version stored; it is never compared, ordered
-/// on, made distinct or otherwise aggregated, because its JSON text is not its value. A repeated attribute is not
-/// selected at all.
+/// on, made distinct or otherwise aggregated, because its JSON text is not its value. A structured value that is not a
+/// LOCATABLE, such as a DV_QUANTITY, has the same uses, and is also made distinct by its stored JSON; ORDER BY one sorts
+/// by the scalar the RM orders its type by (<see cref="AqlRmPathType.OrderScalar"/>) and is refused when it has none.
+/// ORDER BY a path that only the stored value types (<see cref="AqlRmPathType.IsAmbiguous"/>) sorts its primitives, and is
+/// refused when the query matches an object or array there, whichever rows it returns; see <see cref="HoldsStructured"/>. A
+/// repeated attribute is not selected at all.
 /// </para>
 /// </remarks>
 internal sealed partial class AqlSqlCompiler
@@ -971,14 +975,17 @@ internal sealed partial class AqlSqlCompiler
             case VariableKind.Ehr when IsPath(path, "time_created", "value"):
                 return Column(StoredInstant($"{alias}.TimeCreated"));
             case VariableKind.Ehr when IsPath(path, "time_created"):
-                // The whole DV_DATE_TIME, as canonical JSON; its fixed-width UTC value orders chronologically as text.
+                // The whole DV_DATE_TIME, as canonical JSON.
                 string created = $"{alias}.TimeCreated";
                 return Column(new ValueRef(
                     $"CONCAT(N'{{\"_type\":\"DV_DATE_TIME\",\"value\":\"', {UtcText(created)}, N'\"}}')",
                     $"CASE WHEN {created} IS NOT NULL THEN 5 END",
                     NoOwnerType,
                     ValueShape.Scalar,
-                    null));
+                    null)
+                {
+                    Structured = AqlRmPathType.Of(RmTypeRegistry.Get("DV_DATE_TIME")),
+                });
             case VariableKind.Ehr:
                 throw new AqlNotSupportedException(
                     $"The EHR path {path} is not lowered to SQL; only ehr_id, ehr_id/value, system_id, system_id/value, time_created, "
@@ -1024,6 +1031,7 @@ internal sealed partial class AqlSqlCompiler
         AqlRmPathType current = AqlRmPathType.Of(RmTypeRegistry.Get("AUDIT_DETAILS"));
         List<string> tail = [];
         ValueShape shape = ValueShape.Scalar;
+        AqlRmPathType? structured = null;
         for (int i = 1; i < path.Segments.Length; i++)
         {
             _cancellationToken.ThrowIfCancellationRequested();
@@ -1036,10 +1044,11 @@ internal sealed partial class AqlSqlCompiler
 
             tail.Add(attribute);
             shape = multiple || next.HasLocatable ? ValueShape.Bare : ValueShape.Scalar;
+            structured = StructuredType(next, multiple);
             current = next;
         }
 
-        return new MetadataJson(alias, $"{alias}.AuditJson", tail, shape);
+        return new MetadataJson(alias, $"{alias}.AuditJson", tail, shape, structured);
     }
 
     /// <summary>
@@ -1064,7 +1073,7 @@ internal sealed partial class AqlSqlCompiler
             return new MetadataJson(row, $"{row}.DataJson", attributes, ValueShape.Scalar);
         }
 
-        return DocumentShape("EHR_STATUS", attributes) == ValueShape.Object
+        return DocumentType("EHR_STATUS", attributes)?.Shape == ValueShape.Object
             ? new MetadataJson(row, $"{row}.DataJson", attributes, ValueShape.Object)
             : throw new AqlNotSupportedException(
                 $"The EHR_STATUS path {string.Join('/', attributes)} is not lowered to SQL; only RM objects reached through single-valued steps, uid/value, "
@@ -1079,17 +1088,17 @@ internal sealed partial class AqlSqlCompiler
             return new MetadataColumn(Stored($"{row}.VersionUid"));
         }
 
-        return DocumentShape("FOLDER", attributes) is { } shape
-            ? new MetadataJson(row, $"{row}.DataJson", attributes, shape)
+        return DocumentType("FOLDER", attributes) is { } type
+            ? new MetadataJson(row, $"{row}.DataJson", attributes, type.Shape, type.Structured)
             : throw new AqlNotSupportedException(
                 $"The FOLDER path {string.Join('/', attributes)} is not lowered to SQL; only RM attributes reached through single-valued steps are.");
     }
 
     /// <summary>
-    /// The shape of the value at <paramref name="attributes"/> inside a document of <paramref name="rmType"/>, or null
-    /// when the RM defines no such attribute or a step before the last holds several values.
+    /// The shape and any structured type of the value at <paramref name="attributes"/> inside a document of
+    /// <paramref name="rmType"/>, or null when the RM defines no such attribute or a step before the last holds several values.
     /// </summary>
-    private ValueShape? DocumentShape(string rmType, string[] attributes)
+    private (ValueShape Shape, AqlRmPathType? Structured)? DocumentType(string rmType, string[] attributes)
     {
         AqlRmPathType current = AqlRmPathType.Of(RmTypeRegistry.Get(rmType));
         for (int i = 0; i < attributes.Length; i++)
@@ -1103,13 +1112,14 @@ internal sealed partial class AqlSqlCompiler
             (current, bool multiple, _) = current.Advance(attributes[i], predicated: false);
             if (multiple)
             {
-                return i == attributes.Length - 1 ? ValueShape.Bare : null;
+                return i == attributes.Length - 1 ? (ValueShape.Bare, null) : null;
             }
         }
 
-        return current.IsObject ? ValueShape.Object
+        ValueShape shape = current.IsObject ? ValueShape.Object
             : current.IsPrimitive ? ValueShape.Scalar
             : ValueShape.Mixed;
+        return (shape, StructuredType(current, multiple: false));
     }
 
     /// <summary>
@@ -1131,6 +1141,11 @@ internal sealed partial class AqlSqlCompiler
     private string MetadataTest(ref LoweringState state, VariableKind kind, string alias, AqlPredicateComparison comparison)
     {
         MetadataValue value = Metadata(kind, alias, alias, comparison.Path);
+        if (value is MetadataJson { Structured: not null })
+        {
+            throw StructuredValue(comparison.Path.Segments[^1].Attribute, AqlFeature.VersionPredicate);
+        }
+
         AqlScalar scalar = Operand(comparison.Value);
         if (value is MetadataColumn column)
         {
@@ -1186,7 +1201,11 @@ internal sealed partial class AqlSqlCompiler
             }
 
             var document = (MetadataJson)value;
-            return JsonScalar(ref state, document.Row, document.Document, document.Tail) with { Shape = document.Shape };
+            return JsonScalar(ref state, document.Row, document.Document, document.Tail) with
+            {
+                Shape = document.Shape,
+                Structured = document.Structured,
+            };
         }
 
         ImmutableArray<AqlPathSegment> segments = path.Path is null ? [] : path.Path.Segments;
@@ -1206,6 +1225,8 @@ internal sealed partial class AqlSqlCompiler
         List<string> tail = [];
         AqlRmPathType current = variable.Type!;
         ValueShape shape = ValueShape.Scalar;
+        AqlRmPathType? structured = null;
+        bool mayBeStructured = false;
         for (int i = 0; i < segments.Length; i++)
         {
             _cancellationToken.ThrowIfCancellationRequested();
@@ -1248,9 +1269,11 @@ internal sealed partial class AqlSqlCompiler
                 }
                 else
                 {
-                    // An object that is not a LOCATABLE, such as a DV_TEXT, is a data value and keeps its scalar reading.
+                    // An object that is not a LOCATABLE, such as a DV_TEXT, is a data value and is selected like a scalar.
                     tail.Add(segment.Attribute);
                     shape = multiple ? ValueShape.Bare : next.HasLocatable ? ValueShape.Object : ValueShape.Scalar;
+                    structured = StructuredType(next, multiple);
+                    mayBeStructured = next.IsAmbiguous;
                 }
             }
 
@@ -1262,12 +1285,18 @@ internal sealed partial class AqlSqlCompiler
             return WholeNode(node, node == variable.Alias ? variable.Version : null);
         }
 
-        return JsonScalar(ref state, node, $"{node}.JsonFragment", tail) with { Shape = shape };
+        return JsonScalar(ref state, node, $"{node}.JsonFragment", tail) with
+        {
+            Shape = shape,
+            Structured = structured,
+            MayBeStructured = mayBeStructured,
+        };
     }
 
     /// <summary>
-    /// A whole stored node. A root node keeps no fragment of its own, so where <paramref name="version"/> names its
-    /// version row, the root is that row's document.
+    /// A whole stored node. Where <paramref name="version"/> names its version row, the root is read from that row: a
+    /// composition is its version's document, so it comes from the stored document, as EHR_STATUS and FOLDER do, not
+    /// from the node index's copy of it.
     /// </summary>
     private static ValueRef WholeNode(string node, string? version) => new(
         version is null
@@ -1295,21 +1324,23 @@ internal sealed partial class AqlSqlCompiler
     /// Resolves a path that <paramref name="feature"/> orders by or computes with, which needs a scalar: the JSON of an
     /// object or of a repeated attribute is not a value.
     /// </summary>
-    private ValueRef Projected(ref LoweringState state, AqlIdentifiedPath path, AqlFeature feature)
-    {
-        ValueRef reference = Resolve(ref state, path);
-        return reference.Shape == ValueShape.Scalar ? reference : throw BareObject(path, reference.Shape, feature);
-    }
+    private ValueRef Projected(ref LoweringState state, AqlIdentifiedPath path, AqlFeature feature) =>
+        RequireScalar(Resolve(ref state, path), path, feature);
+
+    private static ValueRef RequireScalar(ValueRef reference, AqlIdentifiedPath path, AqlFeature feature) =>
+        reference.Shape != ValueShape.Scalar ? throw BareObject(path, reference.Shape, feature)
+        : reference.Structured is not null ? throw StructuredValue(path.Path!.Segments[^1].Attribute, feature)
+        : reference;
 
     /// <summary>
-    /// Resolves a path that <paramref name="feature"/> compares in WHERE. A value that is or may be a whole object is
-    /// refused; a repeated attribute is an array, whose type equals no operand's, so its comparison is false as for any
+    /// Resolves a path that <paramref name="feature"/> compares in WHERE. A value that is or may be a whole object, or is
+    /// structured, is refused; a repeated attribute is an array, whose type equals no operand's, so its comparison is false as for any
     /// other type.
     /// </summary>
     private ValueRef Compared(ref LoweringState state, AqlIdentifiedPath path, AqlFeature feature)
     {
         ValueRef reference = Resolve(ref state, path);
-        return reference.Shape is ValueShape.Object or ValueShape.Mixed ? throw BareObject(path, reference.Shape, feature) : reference;
+        return reference.Shape == ValueShape.Bare ? reference : RequireScalar(reference, path, feature);
     }
 
     /// <summary>
@@ -1412,7 +1443,7 @@ internal sealed partial class AqlSqlCompiler
         {
             foreach (AqlOrderBy order in _query.OrderBy)
             {
-                Projected(ref state, order.Path, AqlFeature.OrderBy);
+                Ordered(ref state, order.Path);
             }
         }
     }
@@ -1512,7 +1543,7 @@ internal sealed partial class AqlSqlCompiler
         foreach (AqlOperand value in matches.Values)
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            tests.Add(Comparison(ref state, matches.Left, AqlComparisonOperator.Equal, Operand(value), AqlFeature.MatchesValues));
+            tests.Add(Comparison(ref state, matches.Left, AqlComparisonOperator.Equal, value, AqlFeature.MatchesValues));
         }
 
         return "(" + string.Join(" OR ", tests) + ")";
@@ -1526,9 +1557,11 @@ internal sealed partial class AqlSqlCompiler
         return Flag($"{reference.T} IS NOT NULL AND {reference.T} <> 0");
     }
 
-    private string Comparison(ref LoweringState state, AqlIdentifiedPath left, AqlComparisonOperator op, AqlScalar scalar, AqlFeature feature)
+    private string Comparison(ref LoweringState state, AqlIdentifiedPath left, AqlComparisonOperator op, AqlOperand right, AqlFeature feature)
     {
+        // The path first: a structured value is refused by name whatever it is compared with.
         ValueRef reference = Compared(ref state, left, feature);
+        AqlScalar scalar = Operand(right);
         return IsEhrId(state, left) ? EhrIdComparison(ref state, scalar, op) : Compare(ref state, reference, op, scalar);
     }
 
@@ -1568,6 +1601,12 @@ internal sealed partial class AqlSqlCompiler
 
     private string Like(ref LoweringState state, AqlLike like)
     {
+        if (IsEhrId(state, like.Left))
+        {
+            throw new AqlNotSupportedException("LIKE on the EHR id is not supported.");
+        }
+
+        ValueRef reference = Compared(ref state, like.Left, AqlFeature.Like);
         string pattern = like.Pattern switch
         {
             AqlStringLiteral literal => literal.Value,
@@ -1576,12 +1615,6 @@ internal sealed partial class AqlSqlCompiler
         };
         CheckLikePatternLength(pattern.Length);
 
-        if (IsEhrId(state, like.Left))
-        {
-            throw new AqlNotSupportedException("LIKE on the EHR id is not supported.");
-        }
-
-        ValueRef reference = Compared(ref state, like.Left, AqlFeature.Like);
         var translated = new StringBuilder(pattern.Length);
         foreach (char c in pattern)
         {
@@ -1689,6 +1722,7 @@ internal sealed partial class AqlSqlCompiler
         bool distinct = _query.Select.Distinct;
         var orderKeys = new List<string>();
         var ordered = new HashSet<string>(StringComparer.Ordinal);
+        var guardedTypes = new List<string>();
 
         // SQL rejects an expression listed twice, so a repeated ORDER BY path or tiebreaker keeps its first direction.
         void AddOrderKey(ValueRef reference, string? direction)
@@ -1696,10 +1730,43 @@ internal sealed partial class AqlSqlCompiler
             if (ordered.Add(reference.V + "|" + reference.T))
             {
                 orderKeys.Add(direction is null ? TieBreakKey(reference) : OrderKey(reference, direction));
+                if (direction is not null && reference.MayBeStructured)
+                {
+                    guardedTypes.Add(reference.T);
+                }
             }
         }
 
-        ValueRef Distinct(int index) => new($"d.v{index}", $"d.t{index}", $"d.r{index}", ValueShape.Scalar, null);
+        ValueRef Distinct(int index) => new($"d.v{index}", $"d.t{index}", $"d.r{index}", ValueShape.Scalar, null)
+        {
+            MayBeStructured = selectedPaths[index].Reference.MayBeStructured,
+        };
+
+        // A structured column is grouped by its stored JSON but sorted by a scalar read from each group, once per column.
+        var groupScalars = new Dictionary<int, (ValueRef Reference, string Join)>();
+        ValueRef DistinctKey(int index, AqlIdentifiedPath path)
+        {
+            if (selectedPaths[index].Reference.Structured is not { } structured)
+            {
+                return Distinct(index);
+            }
+
+            if (structured.OrderScalar is not { } scalar)
+            {
+                throw StructuredValue(path.Path!.Segments[^1].Attribute, AqlFeature.OrderBy);
+            }
+
+            if (!groupScalars.TryGetValue(index, out (ValueRef Reference, string Join) read))
+            {
+                string alias = NewAlias(ref state, "k");
+                read = (
+                    new ValueRef($"{alias}.v", $"{alias}.t", $"{alias}.r", ValueShape.Scalar, null),
+                    $" OUTER APPLY ({JsonScalarSelect(ref state, $"CASE WHEN d.t{index} = 5 THEN d.v{index} END", [scalar])}) AS {alias}");
+                groupScalars.Add(index, read);
+            }
+
+            return read.Reference;
+        }
 
         foreach (AqlOrderBy order in _query.OrderBy)
         {
@@ -1711,15 +1778,15 @@ internal sealed partial class AqlSqlCompiler
                 int index = selectedPaths.FindIndex(s => s.Key == key);
                 if (index < 0)
                 {
-                    Projected(ref state, order.Path, AqlFeature.OrderBy);
+                    Ordered(ref state, order.Path);
                     throw new AqlNotSupportedException($"With DISTINCT, ORDER BY {order.Path} must be one of the selected paths.");
                 }
 
-                AddOrderKey(Distinct(index), direction);
+                AddOrderKey(DistinctKey(index, order.Path), direction);
             }
             else
             {
-                AddOrderKey(Projected(ref state, order.Path, AqlFeature.OrderBy), direction);
+                AddOrderKey(Ordered(ref state, order.Path), direction);
             }
         }
 
@@ -1770,7 +1837,8 @@ internal sealed partial class AqlSqlCompiler
                 AddOrderKey(Distinct(i), null);
             }
 
-            source = $"(SELECT {string.Join(", ", inner)} FROM {FromClause()} WHERE {where} GROUP BY {string.Join(", ", groups)}) AS d";
+            source = $"(SELECT {string.Join(", ", inner)} FROM {FromClause()} WHERE {where} GROUP BY {string.Join(", ", groups)}) AS d"
+                + string.Concat(groupScalars.Values.Select(read => read.Join));
         }
         else
         {
@@ -1789,16 +1857,22 @@ internal sealed partial class AqlSqlCompiler
         {
             string hint = !distinct && SerialRowSelection(state) ? SerialHint : string.Empty;
             string page = Paging(ref state, skip, take);
-            return Finish(state, $"SELECT {selectList} FROM {source} ORDER BY {keys} {page}{hint}", resultColumns, projections, isAggregate: false);
+            string guard = guardedTypes.Count == 0 ? string.Empty : StructuredOrderGuard(HoldsStructured(guardedTypes)) + ", ";
+            return Finish(state, $"SELECT {selectList} FROM {source} ORDER BY {guard}{keys} {page}{hint}", resultColumns, projections, isAggregate: false);
         }
 
         // TOP n BACKWARD is the last n rows of the complete stable order, returned in that order: number the rows
         // once, keep the tail, and page within it. The executor's skip and take already slice the n-row window.
         string count = AddParameter(ref state, SqlDbType.BigInt, (long)_query.Select.Top!.Count);
         string paging = Paging(ref state, skip, take);
+
+        // ROW_NUMBER cannot order by a window aggregate, so the guard is a column of every numbered row, read outside.
+        (string held, string outerGuard) = guardedTypes.Count == 0
+            ? (string.Empty, string.Empty)
+            : ($", {HoldsStructured(guardedTypes)} AS u", StructuredOrderGuard("b.u") + ", ");
         return Finish(state,
-            $"SELECT {string.Join(", ", names)} FROM (SELECT {selectList}, ROW_NUMBER() OVER (ORDER BY {keys}) AS rn, COUNT_BIG(*) OVER () AS rc "
-            + $"FROM {source}) AS b WHERE b.rn > b.rc - {count} ORDER BY b.rn {paging}",
+            $"SELECT {string.Join(", ", names)} FROM (SELECT {selectList}, ROW_NUMBER() OVER (ORDER BY {keys}) AS rn, COUNT_BIG(*) OVER () AS rc{held} "
+            + $"FROM {source}) AS b WHERE b.rn > b.rc - {count} ORDER BY {outerGuard}b.rn {paging}",
             resultColumns,
             projections,
             isAggregate: false);
@@ -1921,6 +1995,11 @@ internal sealed partial class AqlSqlCompiler
             {
                 IsFeaturePublic = refusal.IsFeaturePublic,
             };
+        }
+
+        if (target.Structured is not null)
+        {
+            throw StructuredValue(argument.Path!.Segments[^1].Attribute, feature);
         }
 
         if (IsEhrId(state, argument))
@@ -2085,7 +2164,7 @@ internal sealed partial class AqlSqlCompiler
 
     private enum ValueShape
     {
-        /// <summary>A JSON value that can be compared, ordered and aggregated.</summary>
+        /// <summary>A JSON value that can be compared, ordered and aggregated, unless <see cref="ValueRef.Structured"/> says otherwise.</summary>
         Scalar,
 
         /// <summary>A whole RM object; it can be selected, counted and tested, but its JSON is not a value to compare or order by.</summary>
@@ -2133,7 +2212,21 @@ internal sealed partial class AqlSqlCompiler
     /// </summary>
     private sealed record Variable(string Alias, VariableKind Kind, bool InsideOr, AqlRmPathType? Type, string? Version = null);
 
-    private sealed record ValueRef(string V, string T, string R, ValueShape Shape, string? NodeKey);
+    private sealed record ValueRef(string V, string T, string R, ValueShape Shape, string? NodeKey)
+    {
+        /// <summary>
+        /// The RM type of a value that, when present, is certainly one RM object other than a LOCATABLE. Its text is its
+        /// stored JSON, which identifies it but is not an operand. Null for a scalar, a LOCATABLE, a repeated attribute and
+        /// a value that may be a primitive.
+        /// </summary>
+        public AqlRmPathType? Structured { get; init; }
+
+        /// <summary>
+        /// True when the value may be a primitive or an object or array, which only its stored type tells. ORDER BY one is
+        /// guarded; see <see cref="HoldsStructured"/>.
+        /// </summary>
+        public bool MayBeStructured { get; init; }
+    }
 
     /// <summary>A metadata path's value: a stored column, or a value inside a version row's JSON document.</summary>
     private abstract record MetadataValue;
@@ -2142,9 +2235,10 @@ internal sealed partial class AqlSqlCompiler
 
     /// <summary>
     /// The value at <paramref name="Tail"/> inside <paramref name="Document"/>, a JSON column of the row
-    /// <paramref name="Row"/>.
+    /// <paramref name="Row"/>; <paramref name="Structured"/> is as for <see cref="ValueRef.Structured"/>.
     /// </summary>
-    private sealed record MetadataJson(string Row, string Document, IReadOnlyList<string> Tail, ValueShape Shape) : MetadataValue;
+    private sealed record MetadataJson(
+        string Row, string Document, IReadOnlyList<string> Tail, ValueShape Shape, AqlRmPathType? Structured = null) : MetadataValue;
 
     private sealed record Witness(string Alias, AqlClassExpression Expression, ImmutableArray<string> Extras);
 }
