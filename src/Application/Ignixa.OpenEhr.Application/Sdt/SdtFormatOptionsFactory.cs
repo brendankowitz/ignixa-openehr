@@ -42,6 +42,15 @@ public sealed class SdtFormatOptionsFactory(SdtSettings settings, TimeProvider w
     private readonly TimeProvider _workClock = workClock ?? throw new ArgumentNullException(nameof(workClock));
 
     /// <summary>
+    /// Creates a factory whose operations measure the elapsed-time limit on <see cref="TimeProvider.System"/>: the
+    /// constructor of earlier releases, kept for callers that construct the factory themselves.
+    /// </summary>
+    public SdtFormatOptionsFactory(SdtSettings settings)
+        : this(settings, TimeProvider.System)
+    {
+    }
+
+    /// <summary>
     /// Creates the options of one web template generation: the operator's <see cref="SdtSettings.MaxElapsedTime"/> measured
     /// on the host's clock, and the request's token; every other limit is the generator's default.
     /// </summary>

@@ -911,8 +911,9 @@ codecs poll it at their charges (the first and every 64th, and before success) a
 remains blind is listed in the Sdt README ("Blind intervals").
 
 - **Expiry vs cancellation.** Expiry is the codec's existing typed `work-limit` refusal, mapped as each request already
-  maps that refusal (below). Cancellation is not expiry: the request's token reaches each generation and read (through a
-  per-call copy of the options), which throw `OperationCanceledException` carrying it at their next charge, never a
+  maps that refusal (below). Cancellation is not expiry: the request's token reaches each generation, read and render (through a
+  per-call copy of the options; a render's copy is the renderer's, so a write's render before submit and a read's
+  render observe it alike), which throw `OperationCanceledException` carrying it at their next charge, never a
   problem, also when it lands while a refusal is raised; the handlers also check it between the codecs, as before.
 - **Expiry only before commit.** On every write path (create, update, contribution) the codecs run before the store
   commits: decoding in planning, and the render of a FLAT or STRUCTURED response in the committer's `beforeSubmit`. An

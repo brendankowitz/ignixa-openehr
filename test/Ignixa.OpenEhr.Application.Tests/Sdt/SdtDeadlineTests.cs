@@ -253,6 +253,54 @@ public sealed class SdtDeadlineTests
         (read.CancellationToken, read.MaxElapsedTime, read.WorkClock).ShouldBe((source.Token, Limit, (TimeProvider)_clock));
     }
 
+    [Fact]
+    public async Task GivenTheRequestCanceledAsAStoredCompositionIsRendered_WhenItIsReadAsFlat_ThenTheCodecObservesTheRequestsTokenAtItsCharge()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        VersionView created = await CreateAsync(ehr);
+        using var source = new CancellationTokenSource();
+        var flat = new RecordingFlat { BeforeWrite = source.Cancel };
+
+        var canceled = await Should.ThrowAsync<OperationCanceledException>(() => new GetSdtCompositionHandler(
+            App.GetComposition, App.Templates, flat, new StructuredFormat(), _fixture.SdtOptions, App.Time).HandleAsync(
+            new GetSdtCompositionQuery(Tenant, ehr.EhrId, created.Uid.ObjectIdPart, null, new CompositionOutput.Flat()), source.Token));
+
+        canceled.CancellationToken.ShouldBe(source.Token);
+        flat.WriteCanceled.ShouldNotBeNull().CancellationToken.ShouldBe(source.Token);
+        flat.Writes.ShouldHaveSingleItem().CancellationToken.ShouldBe(source.Token);
+    }
+
+    [Theory]
+    [InlineData("create")]
+    [InlineData("update")]
+    public async Task GivenTheRequestCanceledAsTheCommittedCopyIsRendered_WhenAWriteAnswersInFlat_ThenTheCodecObservesTheRequestsTokenAndNothingIsCommitted(string write)
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        VersionView existing = await CreateAsync(ehr);
+        int commits = App.UnitOfWork.Commits.Count;
+        using var source = new CancellationTokenSource();
+        var flat = new RecordingFlat { BeforeWrite = source.Cancel };
+
+        var canceled = await Should.ThrowAsync<OperationCanceledException>(
+            () => WriteAsync(write, ehr, existing, source.Token, new CompositionOutput.Flat(), flat));
+
+        canceled.CancellationToken.ShouldBe(source.Token);
+        flat.WriteCanceled.ShouldNotBeNull().CancellationToken.ShouldBe(source.Token);
+        flat.Writes.ShouldHaveSingleItem().CancellationToken.ShouldBe(source.Token);
+        App.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public void GivenOnlyTheSettings_WhenTheFactoryIsConstructedWithItsEarlierConstructor_ThenItMeasuresOnTheSystemClock()
+    {
+        var factory = new SdtFormatOptionsFactory(new SdtSettings(new SdtOptions { MaxElapsedTime = Limit }));
+
+        SdtFormatOptions codec = factory.Create(App.Time.GetUtcNow());
+
+        (codec.MaxElapsedTime, codec.WorkClock).ShouldBe((Limit, TimeProvider.System));
+        factory.CreateWebTemplate(CancellationToken.None).WorkClock.ShouldBe(TimeProvider.System);
+    }
+
     private static CompositionOutput CompositionOutputFor(string write) => write == "contribution" ? new CompositionOutput.None() : new CompositionOutput.Flat();
 
     private async Task<VersionView> CreateAsync(EhrView ehr) =>
@@ -339,6 +387,11 @@ public sealed class SdtDeadlineTests
 
         public List<SdtFormatOptions> Reads { get; } = [];
 
+        public List<SdtFormatOptions> Writes { get; } = [];
+
+        /// <summary>Gets the cancellation the inner codec raised from within its write, if any.</summary>
+        public OperationCanceledException? WriteCanceled { get; private set; }
+
         public System.Action? BeforeRead { get; init; }
 
         public System.Action? BeforeWrite { get; init; }
@@ -352,8 +405,17 @@ public sealed class SdtDeadlineTests
 
         public System.Text.Json.JsonElement Write(Composition composition, WebTemplate webTemplate, SdtFormatOptions? options = null)
         {
+            Writes.Add(options!);
             BeforeWrite?.Invoke();
-            return _inner.Write(composition, webTemplate, options);
+            try
+            {
+                return _inner.Write(composition, webTemplate, options);
+            }
+            catch (OperationCanceledException canceled)
+            {
+                WriteCanceled = canceled;
+                throw;
+            }
         }
     }
 }

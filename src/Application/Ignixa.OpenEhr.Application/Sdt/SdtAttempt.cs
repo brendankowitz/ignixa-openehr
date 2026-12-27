@@ -22,7 +22,7 @@ namespace Ignixa.OpenEhr.Application.Sdt;
 /// attempt's answer. Owned by one attempt and used by it alone, one call at a time; not thread-safe.
 /// </summary>
 /// <remarks>
-/// The codecs are synchronous. The request's token reaches each generation and read (they throw
+/// The codecs are synchronous. The request's token reaches each generation, read and render (they throw
 /// <see cref="OperationCanceledException"/> at their next charge), and cancellation is also checked between them, so a
 /// canceled request is never answered with what a codec produced, nor with a problem its cancellation caused. Every codec
 /// call also has the operator's elapsed-time limit, whose expiry is the codec's <c>work-limit</c> refusal; all of them run
