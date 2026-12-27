@@ -146,7 +146,7 @@ public sealed class GetTemplateExampleHandler(
         WebTemplate webTemplate;
         try
         {
-            webTemplate = WebTemplateGenerator.Generate(template.Template);
+            webTemplate = WebTemplateGenerator.Generate(template.Template, _sdtOptions.CreateWebTemplate(cancellationToken));
         }
         catch (WebTemplateGenerationException)
         {
@@ -168,7 +168,11 @@ public sealed class GetTemplateExampleHandler(
 
         // Every representation is bounded by the example cap, or the lesser MaxOutputBytes: FLAT and STRUCTURED as the
         // codec writes them, canonical JSON and XML as serialized. Larger is a representation this server does not answer.
-        SdtFormatOptions renderOptions = codecOptions with { MaxOutputBytes = Math.Min(codecOptions.MaxOutputBytes, MaxExampleBytes) };
+        SdtFormatOptions renderOptions = codecOptions with
+        {
+            MaxOutputBytes = Math.Min(codecOptions.MaxOutputBytes, MaxExampleBytes),
+            CancellationToken = cancellationToken,
+        };
         CompositionDocument? document = CompositionRenderer.Render(
             example, webTemplate, request.Output, _flat, _structured, renderOptions, maxCanonicalBytes: renderOptions.MaxOutputBytes, cancellationToken);
         return document is null

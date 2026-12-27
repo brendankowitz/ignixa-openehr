@@ -34,15 +34,26 @@ public sealed class FormattedCompositionFixture
     public static readonly string OptXml = OptText.TestTemplate(SdtTemplateId, string.Empty);
 
     public FormattedCompositionFixture()
+        : this(TimeProvider.System)
+    {
+    }
+
+    /// <summary>A fixture whose Sdt options measure their elapsed-time limit, <paramref name="maxElapsedTime"/> when given, on <paramref name="workClock"/>.</summary>
+    public FormattedCompositionFixture(TimeProvider workClock, TimeSpan? maxElapsedTime = null)
     {
         SdtOptions options = new();
+        if (maxElapsedTime is { } max)
+        {
+            options.MaxElapsedTime = max;
+        }
+
         foreach ((string group, string code, string display) in (ReadOnlySpan<(string, string, string)>)
             [("composition category", "433", "event"), ("composition category", "431", "persistent"), ("setting", "238", "other care")])
         {
             options.TerminologyRows.Add(new SdtTerminologyRowOptions { Group = group, Language = "en", Code = code, Display = display });
         }
 
-        SdtOptions = new SdtFormatOptionsFactory(new SdtSettings(options));
+        SdtOptions = new SdtFormatOptionsFactory(new SdtSettings(options), workClock);
     }
 
     public ApplicationHarness App { get; } = new();
