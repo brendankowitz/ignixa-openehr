@@ -184,13 +184,19 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
     private bool Admits(string pattern, string text)
     {
         ledger.ChargeWork(1 + (2 * SdtLedger.ScanUnits(pattern.Length)) + SdtLedger.ScanUnits(text.Length));
+
+        // Compiling and matching are opaque and their cost follows the pattern's structure, not only its charged length:
+        // each is polled as soon as it returns (a poll cannot interrupt them).
         ref Regex? matcher = ref CollectionsMarshal.GetValueRefOrAddDefault(_patterns, pattern, out bool compiled);
         if (!compiled)
         {
             matcher = Compile(pattern);
+            ledger.Poll();
         }
 
-        return matcher?.IsMatch(text) == true;
+        bool admits = matcher?.IsMatch(text) == true;
+        ledger.Poll();
+        return admits;
     }
 
     /// <summary>The whole-string matcher of <paramref name="pattern"/>, or <see langword="null"/> when the validator rejects its syntax.</summary>

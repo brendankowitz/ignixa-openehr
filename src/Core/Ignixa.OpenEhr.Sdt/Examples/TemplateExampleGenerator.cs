@@ -127,6 +127,9 @@ public static class TemplateExampleGenerator
     private static SdtReadResult Read(WebTemplate template, IReadOnlyList<ExampleField> fields, SdtLedger ledger, CancellationToken cancellationToken)
     {
         using JsonDocument values = Encode(fields, ledger);
+
+        // Parsing the encoded values back is one opaque call over up to the output cap; it is polled once it returns.
+        ledger.Poll();
         cancellationToken.ThrowIfCancellationRequested();
         var driver = new SdtStagingDriver(new SdtContext(template, SdtShape.Flat, ledger));
         int ordinal = 0;

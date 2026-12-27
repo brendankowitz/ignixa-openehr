@@ -302,8 +302,12 @@ internal static class SdtJsonOutput
             int depth = Writer.CurrentDepth;
             Writer.Flush();
             int from = buffer.WrittenSpan.Length;
+
+            // The canonical serializer is opaque and its string bytes are only charged once written (below): it is polled as
+            // soon as it returns.
             value.WriteTo(Writer, field.Path?.ToString() ?? SdtIssueCodes.RootPath);
             Writer.Flush();
+            Ledger.Poll();
             ReadOnlySpan<byte> fragment = buffer.WrittenSpan[from..];
             CheckValueBytes(fragment.Length);
             ScanFragment(fragment, depth);

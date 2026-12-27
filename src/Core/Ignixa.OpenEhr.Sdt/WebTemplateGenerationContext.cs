@@ -255,7 +255,11 @@ internal sealed class WebTemplateGenerationContext
         }
 
         ChargeWork(1, path);
-        return rubrics.Rubric(code, language);
+
+        // The source is the host's code, whose duration is not charged by size: it is polled as soon as it returns.
+        var rubric = rubrics.Rubric(code, language);
+        Poll();
+        return rubric;
     }
 
     /// <summary>Charges a localized map entry (its language key and its value) as generated text.</summary>
