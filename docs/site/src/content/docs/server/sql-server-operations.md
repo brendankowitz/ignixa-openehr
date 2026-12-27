@@ -40,9 +40,10 @@ Migration `0008` adds the physical-delete audit tables (`dbo.PurgeTombstone`, `d
 the provenance table `dbo.ContributionSource`, and indexes on `dbo.IngestionReceipt` and `dbo.IngestionAssociation`.
 It rewrites no existing rows.
 
-1. Schedule a maintenance window and take a verified backup. Apply the schema before starting the new binaries;
-   their commits use the new tables. The foreign key from `dbo.ContributionSource` takes a schema-modification
-   (Sch-M) lock on `dbo.Contribution`, blocking reads and writes, and the index builds block writes to
+1. Schedule a maintenance window, stop every pre-`0008` binary, and take a verified backup before applying `0008`.
+   Apply the schema before starting the new binaries; their commits use the new tables. The foreign key from
+   `dbo.ContributionSource` takes a schema-modification (Sch-M) lock on `dbo.Contribution`, blocking reads and
+   writes, and the index builds block writes to
    `dbo.IngestionReceipt` and `dbo.IngestionAssociation`. These locks last until the deployment transaction ends.
 2. Update grants before restoring traffic:
    - **Runtime, even without purges:** `SELECT` on the three audit tables, `INSERT` on `dbo.ContributionSource`,
@@ -51,8 +52,8 @@ It rewrites no existing rows.
      purge reads and removes rows from. No `UPDATE` or `DELETE` on audit tables is needed.
 
    See the [full grants and migration details](/ignixa-openehr/reference/sqlserver/#schema-first-upgrade-and-rollback).
-3. Before the first purge, stop every pre-`0008` binary. Never restart one against the purged database. An older
-   binary cannot record provenance for a source without a version ID or refuse erased IDs or sources.
+3. Do not start a pre-`0008` binary again against this database. An older binary cannot record provenance for a
+   source without a version ID or refuse erased IDs or sources.
 4. Check `/health/ready` before restoring traffic.
 
 ## Operate purge keys

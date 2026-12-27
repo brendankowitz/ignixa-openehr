@@ -101,9 +101,10 @@ Physical delete affects only the live store. On SQL Server, it does not erase ba
 copies such as exports. A composition purge does not rewrite surviving `FOLDER` items, which can still hold the
 purged composition's UID. Purging the whole EHR removes its own directory.
 
-SQL Server does not backfill source provenance for contributions ingested before schema `0008` without a source version
-ID. Those contributions can be purged, but their source can be ingested again unless another tracked record, such as
-an ingestion receipt, ingestion association, or subject link, identified it at purge time.
+SQL Server does not backfill source provenance for contributions ingested without a source version ID before schema
+`0008`, or by a pre-`0008` binary running after it. Those contributions can be purged, but their source can be ingested
+again unless a receipt, an ingestion association or (for a Patient) an `EHR_STATUS` subject link in the purged data
+named it. A surviving record that still owns the source prevents a resource-level tombstone.
 
 ## `OPTIONS /` (system information)
 
