@@ -34,7 +34,9 @@ public sealed class SqlServerWholeObjectAqlHostTests : IAsyncLifetime
         OpenEhrClient client = ClientHosts.Client(http, factory);
         await client.UploadTemplateAsync(ClientFixtures.EvaluationTemplate);
         string ehrId = (await client.CreateEhrAsync()).ETag!;
-        string versionUid = (await client.CreateCompositionAsync(ehrId, ClientFixtures.Evaluation)).ETag!;
+        string firstVersion = (await client.CreateCompositionAsync(ehrId, ClientFixtures.Evaluation)).ETag!;
+        string versionUid = (await client.UpdateCompositionAsync(
+            ehrId, ClientFixtures.ObjectIdOf(firstVersion), firstVersion, ClientFixtures.EvaluationRevised)).ETag!;
 
         JsonElement composition = await SelectOneAsync(client, "SELECT c FROM EHR e CONTAINS COMPOSITION c");
         JsonElement entry = await SelectOneAsync(client, "SELECT x FROM EHR e CONTAINS COMPOSITION c CONTAINS ENTRY x");
