@@ -34,4 +34,10 @@ internal enum FlatTokenKind
 
     /// <summary>The <c>|</c> that would start a suffix beyond <see cref="SdtFormatOptions.MaxSuffixes"/>.</summary>
     SuffixLimit,
+
+    /// <summary>
+    /// The first <see cref="FlatKeyTokenizer.MaxNameUnits"/> code units of a longer run of name characters outside an
+    /// index: a part over the identifier limit in every role. The grammar refuses it as it would the whole run.
+    /// </summary>
+    NameLimit,
 }

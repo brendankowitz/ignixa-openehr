@@ -31,12 +31,23 @@ public class SdtNameMatchWorkTests
         (PerLength(16) - PerLength(8)).ShouldBe(Elements * 8 * 2);
     }
 
-    /// <summary>The work of writing, as FLAT, a composition of <see cref="Elements"/> elements named after <paramref name="siblings"/> names of <paramref name="length"/> characters.</summary>
+    /// <summary>
+    /// The work of writing, as FLAT, a composition of <see cref="Elements"/> elements named after <paramref name="siblings"/>
+    /// names of <paramref name="length"/> characters. A name's generated id is a wire key, bounded at 256 characters, so the
+    /// composition is read with short names of the same order and its elements renamed: emission matches by name.
+    /// </summary>
     private static long Work(int siblings, int length)
     {
         string[] names = Names(siblings, length);
+        string[] shortNames = Names(siblings, 10);
         WebTemplate template = Template(names);
-        Rm.Composition composition = CompositionHarness.ReadFlat(template, Document(template, names)).Accepted();
+        WebTemplate readable = Template(shortNames);
+        Rm.Composition composition = CompositionHarness.ReadFlat(readable, Document(readable, shortNames)).Accepted();
+        foreach (Rm.Element element in ((Rm.ItemTree)((Rm.Observation)composition.Content![0]).Data!.Events![0].Data!).Items!.Cast<Rm.Element>())
+        {
+            element.Name!.Value = names[Array.IndexOf(shortNames, element.Name.Value)];
+        }
+
         var ledger = new SdtLedger(CompositionHarness.Options());
         SdtEmitter.Emit(composition, template, ledger);
         return ledger.Work;

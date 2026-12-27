@@ -52,7 +52,7 @@ namespace Ignixa.OpenEhr.Application;
 /// <see cref="FhirSyncMetrics"/> (the sync job's meter)
 /// is registered unless the host registered its own, and is disposed with the container.
 /// For the simplified formats, it registers the stateless <see cref="FlatFormat"/> and <see cref="StructuredFormat"/> as
-/// <see cref="IFlatFormat"/> and <see cref="IStructuredFormat"/>, <see cref="SdtOptions"/> (defaults: no terminology rows)
+/// <see cref="IFlatFormat"/> and <see cref="IStructuredFormat"/>, <see cref="SdtOptions"/> (defaults: no terminology rows, a 30-second elapsed-time limit)
 /// with the <see cref="SdtSettings"/> snapshot of them and the <see cref="SdtFormatOptionsFactory"/> over it, each as a
 /// single instance unless the host registered its own. The selected <see cref="SdtSettings"/> is resolved when the
 /// container is built, so malformed Sdt options fail <c>Build()</c> (with its <see cref="InvalidOperationException"/>,

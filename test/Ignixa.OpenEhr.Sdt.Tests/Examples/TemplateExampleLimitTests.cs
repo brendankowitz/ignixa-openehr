@@ -6,6 +6,7 @@
 using System.Collections.Immutable;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Sdt.Examples;
+using Ignixa.OpenEhr.Templates;
 using static Ignixa.OpenEhr.Sdt.Tests.Compositions.CompositionHarness;
 using static Ignixa.OpenEhr.Sdt.Tests.Examples.ExampleOpt;
 using static Ignixa.OpenEhr.Sdt.Tests.OptXml;
@@ -19,6 +20,9 @@ namespace Ignixa.OpenEhr.Sdt.Tests.Examples;
 /// </summary>
 public class TemplateExampleLimitTests
 {
+    /// <summary>The longest identifier the OPT parser accepts, in UTF-16 code units.</summary>
+    private const int IdentifierLimit = 256;
+
     public static TheoryData<string, int, string> Limits() => new()
     {
         { nameof(SdtFormatOptions.MaxDepth), TemplateExampleGenerator.MaxDepth, "depth-limit" },
@@ -197,21 +201,21 @@ public class TemplateExampleLimitTests
         ExampleHarness.Generate(longer, With(nameof(SdtFormatOptions.MaxWorkUnits), need - 1)).Refusal().Code.ShouldBe("work-limit");
     }
 
-    [Fact]
-    public void GivenALongCompositionLanguage_WhenEachRepeatOfACodedValueLooksUpItsLabel_ThenEveryLookupIsChargedByTheLanguagesLength()
-    {
-        // Each repeat looks its code's label up by the composition's language, a key hashed and compared by its length.
-        const int Length = 64 * 1024;
-        string language = new('e', Length);
-        ImmutableArray<SdtTerminologyRow> rows = [.. ExampleHarness.Rows, new("composition category", language, "433", "event")];
-        int shortEight = Need(LabelledRepeats("en", 8), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
-        int shortSixteen = Need(LabelledRepeats("en", 16), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
-        int longEight = Need(LabelledRepeats(language, 8), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits, rows);
-        WebTemplate many = LabelledRepeats(language, 16);
-        int longSixteen = Need(many, nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits, rows);
+    public static TheoryData<string> TemplateIdentifiers => new() { "composition language", "ordinal row code", "listed code" };
 
-        ((longSixteen - longEight) - (shortSixteen - shortEight)).ShouldBeGreaterThanOrEqualTo(8 * ((Length / 1024) - 1));
-        ExampleHarness.Generate(many, With(nameof(SdtFormatOptions.MaxWorkUnits), longSixteen - 1, rows)).Refusal().Code.ShouldBe("work-limit");
+    [Theory]
+    [MemberData(nameof(TemplateIdentifiers))]
+    public void GivenATemplateIdentifierAtTheLimit_WhenTheExampleIsGenerated_ThenItSucceedsAndOneCharacterMoreIsRefusedAtParse(string kind)
+    {
+        // Identifiers are at most 256 characters (the parser's limit): each lookup, hash or comparison of one by the example
+        // (a label by the composition's language, an ordinal's row codes indexed, a default compared with listed codes)
+        // is under a KiB, so the per-KiB charges once measured here on far longer ones have nothing left to charge.
+        const int Limit = IdentifierLimit;
+        (WebTemplate template, ImmutableArray<SdtTerminologyRow>? rows) = IdentifierExample(kind, Limit);
+
+        ExampleHarness.Generate(template, With(nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits, rows)).IsSuccess.ShouldBeTrue();
+        Should.Throw<OperationalTemplateParseException>(() => IdentifierExample(kind, Limit + 1))
+            .Reason.ShouldBe($"'{(kind == "listed code" ? "code_list" : "code_string")}' exceeds the maximum length of 256 characters");
     }
 
     [Fact]
@@ -219,44 +223,13 @@ public class TemplateExampleLimitTests
     {
         // The ordinal's code is queued for reading with its label: planning charges both as text before queueing them, then
         // reading charges the code again.
-        const int Length = 64 * 1024;
+        const int Length = IdentifierLimit / 2;
         int shorter = Need(LongOrdinalCode(Length), nameof(SdtFormatOptions.MaxTextCharacters), (int)TemplateExampleGenerator.MaxTextCharacters);
         WebTemplate longer = LongOrdinalCode(2 * Length);
         int need = Need(longer, nameof(SdtFormatOptions.MaxTextCharacters), (int)TemplateExampleGenerator.MaxTextCharacters);
 
         (need - shorter).ShouldBeGreaterThanOrEqualTo(2 * Length);
         ExampleHarness.Generate(longer, With(nameof(SdtFormatOptions.MaxTextCharacters), need - 1)).Refusal().Code.ShouldBe("text-limit");
-    }
-
-    [Fact]
-    public void GivenAnOrdinalWithLongCodesItNeverWrites_WhenItsWorkNeedIsMeasured_ThenIndexingEveryRowsCodeIsChargedByItsLength()
-    {
-        // Reading the written ordinal looks its code up in an index of every row's code, built once: hashing each code,
-        // the long ones never written included, costs work by its length.
-        const int Length = 64 * 1024;
-        int few = Need(LongOrdinalRows(8, Length), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
-        WebTemplate many = LongOrdinalRows(16, Length);
-        int need = Need(many, nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
-
-        (need - few).ShouldBeGreaterThanOrEqualTo(8 * (Length / 1024));
-        ExampleHarness.Generate(many, With(nameof(SdtFormatOptions.MaxWorkUnits), need - 1)).Refusal().Code.ShouldBe("work-limit");
-    }
-
-    [Fact]
-    public void GivenRowsInALanguageOfTheCompositionsLengthThatDiffersAtItsEnd_WhenAnUnlistedGroupIsChosen_ThenEveryLanguageComparedIsCharged()
-    {
-        // The caller's rows are not length-bounded: choosing the category from them compares every row's language with
-        // the composition's, which reads a near miss of the same length whole and one a character longer not at all.
-        // Both kinds are indexed alike, so the difference is the comparisons.
-        const int Length = 64 * 1024;
-        string language = new('e', Length);
-        WebTemplate template = LabelledRepeats(language, 1);
-        int far = Need(template, nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits, OtherLanguageRows(language, 16, near: false));
-        ImmutableArray<SdtTerminologyRow> near = OtherLanguageRows(language, 16, near: true);
-        int need = Need(template, nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits, near);
-
-        (need - far).ShouldBeGreaterThanOrEqualTo(16 * ((Length / 1024) - 1));
-        ExampleHarness.Generate(template, With(nameof(SdtFormatOptions.MaxWorkUnits), need - 1, near)).Refusal().Code.ShouldBe("work-limit");
     }
 
     [Fact]
@@ -279,7 +252,7 @@ public class TemplateExampleLimitTests
     {
         // A locatable none of whose children is required is written with its own coded name: its code is queued with its
         // text, so planning charges both before queueing them, then reading charges the code again.
-        const int Length = 64 * 1024;
+        const int Length = IdentifierLimit / 2;
         int shorter = Need(LongCodedName(Length), nameof(SdtFormatOptions.MaxTextCharacters), (int)TemplateExampleGenerator.MaxTextCharacters);
         WebTemplate longer = LongCodedName(2 * Length);
         int need = Need(longer, nameof(SdtFormatOptions.MaxTextCharacters), (int)TemplateExampleGenerator.MaxTextCharacters);
@@ -321,19 +294,6 @@ public class TemplateExampleLimitTests
         const int Length = 64 * 1024;
         int few = Need(UnlistedTextDefault(8, Length), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
         WebTemplate many = UnlistedTextDefault(16, Length);
-        int need = Need(many, nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
-
-        (need - few).ShouldBeGreaterThanOrEqualTo(8 * (Length / 1024));
-        ExampleHarness.Generate(many, With(nameof(SdtFormatOptions.MaxWorkUnits), need - 1)).Refusal().Code.ShouldBe("work-limit");
-    }
-
-    [Fact]
-    public void GivenACodedDefaultComparedWithLongListedCodesOfItsLength_WhenItsWorkNeedIsMeasured_ThenEveryCharacterComparedIsCharged()
-    {
-        // The default is the last of codes of one length that differ only at their end: finding it compares every code.
-        const int Length = 64 * 1024;
-        int few = Need(LongCodesDefaultLast(8, Length), nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
-        WebTemplate many = LongCodesDefaultLast(16, Length);
         int need = Need(many, nameof(SdtFormatOptions.MaxWorkUnits), TemplateExampleGenerator.MaxWorkUnits);
 
         (need - few).ShouldBeGreaterThanOrEqualTo(8 * (Length / 1024));
@@ -544,17 +504,19 @@ public class TemplateExampleLimitTests
     }
 
     /// <summary>
-    /// The operator rows, the category <c>433</c> in <paramref name="language"/>, and <paramref name="count"/> category rows
-    /// in other languages: when <paramref name="near"/>, of its length and differing only in their last eight characters;
-    /// otherwise those languages with one more character.
+    /// An example template whose <paramref name="kind"/> identifier is <paramref name="length"/> characters, with the rows it
+    /// needs: the composition's language (and a category row in it), sixteen ordinal row codes, or sixteen listed codes.
     /// </summary>
-    private static ImmutableArray<SdtTerminologyRow> OtherLanguageRows(string language, int count, bool near) =>
-    [
-        .. ExampleHarness.Rows,
-        new("composition category", language, "433", "event"),
-        .. Enumerable.Range(0, count).Select(index => new SdtTerminologyRow(
-            "composition category", language[..^8] + index.ToString("D8", System.Globalization.CultureInfo.InvariantCulture) + (near ? string.Empty : "x"), "433", "event")),
-    ];
+    private static (WebTemplate Template, ImmutableArray<SdtTerminologyRow>? Rows) IdentifierExample(string kind, int length)
+    {
+        string language = new('e', length);
+        return kind switch
+        {
+            "composition language" => (LabelledRepeats(language, 16), [.. ExampleHarness.Rows, new("composition category", language, "433", "event")]),
+            "ordinal row code" => (LongOrdinalRows(16, length), null),
+            _ => (LongCodesDefaultLast(16, length), null),
+        };
+    }
 
     /// <summary>The operator rows and <paramref name="count"/> English category rows whose codes, of <paramref name="length"/> characters, differ only in their last eight and sort after every other.</summary>
     private static ImmutableArray<SdtTerminologyRow> LongCodeRows(int count, int length)

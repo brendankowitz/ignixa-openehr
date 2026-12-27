@@ -274,12 +274,16 @@ Constraints an input cannot express are never dropped silently; each one is a wa
 | `MaxTextCharacters` | 32 Mi UTF-16 code units | `text-limit` |
 | `OpenEhrTermRubrics` | none | |
 | `DefaultLanguage` | none (derived) | |
+| `MaxElapsedTime`, `WorkClock`, `CancellationToken` | 30 s on `TimeProvider.System`, no token | `work-limit` (see Elapsed time and cancellation) |
 
 - Depth counts removed levels and expanded references too, so a level that does not appear in the JSON still
   uses depth.
 - Nodes counts every node created (removed and synthetic ones too) and every input list item.
 - Work counts one unit per constraint object or attribute visited, reference step, term lookup, listed name or
-  code of an explicit name constraint, sibling id assignment and binding; for indexing the ontologies when generation starts, one per
+  code of an explicit name constraint, sibling id assignment, unique-id candidate tried (`_1`, `_2`, ... past ids a
+  sibling already carries) and binding; a generated id, which comes from a name of any length, also costs one unit per
+  whole KiB of it where it is generated from the name, each time it is hashed while sibling ids are made unique, and for
+  each suffixed candidate built; for indexing the ontologies when generation starts, one per
   ontology, one per language of each ontology and, when an ontology repeats an archetype id and language already
   indexed, one per term it merges plus, on the first such merge, one per term already indexed (copied once); for
   indexing the template defaults by path when generation starts, one per default plus one per character of its
@@ -294,7 +298,10 @@ Constraints an input cannot express are never dropped silently; each one is a wa
   however many references share the transition, for one unit.
 - Term binding keys are hashed only once charged: besides its unit, a binding costs one more per KiB of its code
   when its archetype's bindings are indexed by code, and per KiB of its terminology when it is read, and looking a
-  code up costs one per KiB of the code. Keys shorter than 1 KiB add nothing. Likewise a `DV_DURATION` pattern costs
+  code up costs one per KiB of the code. Keys shorter than 1 KiB add nothing. A term lookup is one unit per language
+  whatever the code: a code longer than 256 units (a quantity's units, which the parser does not bound, are looked up
+  as term codes for their `localizedLabels`) matches no term, as every term code is a capped identifier, so it is a
+  miss without being hashed. Likewise a `DV_DURATION` pattern costs
   one unit per whole KiB before it is normalized into the fields it names, an object's RM type name one unit per
   whole KiB each time the generator takes the object (it is normalized once and its registry resolution kept, so no
   later question about the type scans it again, and the switch that chooses a value's inputs never hashes a name
@@ -325,9 +332,116 @@ Constraints an input cannot express are never dropped silently; each one is a wa
   document to the stream only when it is complete.
 
 The template parser has its own limits (see the Templates README); they are separate from these. Among them, every
-`rm_type_name` and `rm_attribute_name` is at most 256 characters as written, so no web template, FLAT or STRUCTURED
-read or write, or example ever reads a longer type or attribute name: a template with one is refused when it is
-parsed, before any of them runs, and each later lookup, normalization or hash of such a name is a small constant cost.
+`rm_type_name` and `rm_attribute_name`, and every OPT identifier (node ids, archetype ids, codes, terminology ids,
+languages, term keys, target path segments), is at most 256 characters as written, so no web template, FLAT or
+STRUCTURED read or write, or example ever reads a longer type name, attribute name or identifier from a template: a
+template with one is refused when it is parsed, before any of them runs, and each later lookup, normalization or hash
+of one is a small constant cost. `WebTemplateOptions.DefaultLanguage` is held to the same 256 (a longer one is an
+`ArgumentOutOfRangeException` when set). A generated node id derived from a longer name is still generated; only its
+use as a wire key is refused (see Limits).
+
+## Elapsed time and cancellation
+
+Every operation (a web template generation, a FLAT or STRUCTURED read or write, an example) has one elapsed-time
+budget from its start, across all its phases. **The deadline is a safety net polled at charges; it does not interrupt
+running work.** It sits behind the deterministic limits, which bound the work; it catches an operation that is slow
+anyway (a slow machine, a slow host callback, an opaque call). No timer or task is involved.
+
+| Option (both `SdtFormatOptions` and `WebTemplateOptions`) | Type | Range | Default |
+|---|---|---|---|
+| `MaxElapsedTime` | `TimeSpan` | greater than zero (`Timeout.InfiniteTimeSpan` and negatives are an `ArgumentOutOfRangeException`) | 30 seconds (`SdtFormatOptions.DefaultMaxElapsedTime`) |
+| `WorkClock` | `TimeProvider` | not null; only its monotonic timestamps are read | `TimeProvider.System`; not `Clock`, which a host may freeze |
+| `CancellationToken` | `CancellationToken` | any | none |
+
+The Application gives every operation its configured limit, with the host's `TimeProvider` as the work clock and the
+request's token (see the Application README, "Simplified formats"). Its configuration key is
+`OpenEhr:Application:Sdt:MaxElapsedTime` (`TimeSpan`, greater than zero and less than `TimeSpan.MaxValue`, default
+`00:00:30`), but the shipped Web host does not bind the `OpenEhr:Application:Sdt` section yet: any key under it,
+`TerminologyRows` included, fails startup. As this release ships, the library default of 30 seconds therefore applies and
+the host cannot change it; the key becomes configurable when the host binding lands.
+
+- **Polling.** The start is read when the operation begins (a generation before it indexes the ontologies). Every
+  charge, zero units included (work, text, nodes, keys, leaves, depth), checks the token first; the first charge and
+  every 64th charge (calls 1, 64, 128, …, counted in calls, not units) also read the clock. The clock is read again
+  unconditionally before success, and immediately before and as soon as each opaque call listed below returns, so an operation already expired
+  or canceled never starts one; cancellation is checked first at each of these polls.
+- **Expiry** (elapsed time at or past `MaxElapsedTime` at a poll) is the existing typed refusal `work-limit` at `/`
+  with the existing fixed text: `Format limit exceeded.` for a read, write or example, `The web template work limit
+  was exceeded.` for a generation. It never yields a partial result, and it carries no ordinal or span.
+- **Cancellation is not expiry.** A canceled token throws `OperationCanceledException` carrying that token, never a
+  refusal, also when it lands while a refusal is being raised (each refusal handler checks the token). When the token
+  is canceled and the time has run out at the same poll, cancellation wins. An example observes its explicit token
+  before the options token.
+- **Expiry only before commit.** The library commits nothing: a host must run every operation of a write before it
+  commits, as the Application does, so expiry can refuse a write but never turn a committed one into a refusal.
+- The 256-character identifier cap (see Limits) and the Application's template-id limit in UTF-8 bytes
+  (`OpenEhrApplicationOptions.TemplateIdMaxUtf8Bytes`, `The template id is longer than the server accepts.`, 400) are
+  separate checks; neither replaces the other.
+
+**Outcome per request.** The library's codes and refusals become the Application's problems as below. Each cell gives
+the problem kind and the Application's text, then the status the Api maps that kind to; the simplified-format requests
+are **planned routes** (the Api does not route them yet), so a status is the mapping of the kind, not a documented
+answer. `Invalid` is 400 and `Unprocessable` 422, each with the text in `errors[]`, except that a contribution's
+`Unprocessable` is **400**, as on the existing contribution endpoint. `NotAcceptable` is 406 with the Api's own fixed
+text `The requested media type is not supported.`: the Application's text quoted below is not sent. "Decode" is reading
+a body (or the keys an example is built from); "render" is writing FLAT or STRUCTURED.
+
+| Request | Identifier over 256 characters | Work limit | Deadline expired |
+|---|---|---|---|
+| Web template GET | **OPT:** refused at upload (parser, `Invalid` 400 on the existing upload route), so it never reaches the GET; a revision stored before the cap fails its cold parse (500, see the Application's rollout note). **Generated id over 256:** generated and answered; only its use as a wire key is refused (decode and render below) | `Unprocessable`, `The template cannot be expressed as a web template.` (422) | as work limit |
+| Example | **OPT:** as above. **Decode:** a key built from a generated id over 256 is `key-length-limit`: `Invalid`, `The template's example cannot be constructed.` (400). **Render:** not reached for such a key | web template generation: `Invalid`, `The template's example cannot be constructed.` (400); example: `Invalid`, `The template's example cannot be constructed: the example exceeds a limit of the server. (work-limit)` (400); render: `NotAcceptable`, `The example cannot be represented in the requested format.` (406, Api text) | as work limit, by phase |
+| Read (FLAT, STRUCTURED) | **Decode:** none. **Render:** a stored identifier over 256 is `value-limit`, a generated output key over 256 `key-length-limit`; either is `NotAcceptable`, `The composition cannot be represented in the requested format.` (406, Api text) | generation: `NotAcceptable`, `The composition's template is not available to represent it in the requested format.` (406, Api text); render: `NotAcceptable`, `The composition cannot be represented in the requested format.` (406, Api text) | as work limit, by phase |
+| Create, update | **Decode:** a key part `key-length-limit`, a value `value-limit`: `Unprocessable`, `The body exceeds a limit of the simplified format. (key-length-limit)` or `(value-limit)` (422). **Render** of the committed copy, before submit: a generated output key over 256 `key-length-limit` (an identifier value `value-limit`): `NotAcceptable`, `The composition cannot be represented in the requested format; nothing was committed.` (406, Api text). Nothing is committed either way | generation: `Unprocessable`, `The template cannot be expressed as a web template.` (422); decode: `Unprocessable`, `The body exceeds a limit of the simplified format. (work-limit)` (422); render before submit: `NotAcceptable`, `...; nothing was committed.` (406, Api text). Nothing is committed | as work limit, by phase; never after the store commits |
+| Contribution | **Decode:** as create, each error prefixed `versions[i]: `; `Unprocessable`, answered **400**. **Render:** none (no document is answered) | generation and decode as create, each error prefixed `versions[i]: `; `Unprocessable`, answered **400** | as work limit; never after the store commits |
+
+No existing status or text changes: expiry reuses each request's `work-limit` refusal, and an identifier over 256
+reuses `key-length-limit` and `value-limit` with their existing mappings.
+
+### Blind intervals
+
+Between two polls nothing checks the time. Each significant interval of the design's inventory (M1-23 §3) is polled,
+bounded (its iterations and their width are paid by a charge before it runs, or capped, so it is no longer than charged
+work), or remains:
+
+| Phase | Interval | Status |
+|---|---|---|
+| Generation | `WebTemplateWalker` shared predicates, member maxima | bounded by the object, name and prefix charges; a predicate is at most 4096 |
+| Generation | `WebTemplateNames` binding lookup build | bounded: prepaid from the bindings' count (each code is at most 256 characters) before the lookup is built; no sizing pass runs first |
+| Generation | ontology merge (`WebTemplateGenerationContext.AddOntologyTerms`) | bounded by the charge before the copy and merge |
+| Generation | `WebTemplateIds` id from a name; unique-id candidates | id: bounded by the name's text and width charges; candidates: polled (each is charged) |
+| Generation | `WebTemplateSiblings` grouping, ids by serial | bounded by the children charge |
+| Generation | `WebTemplatePaths` length and escape loops | bounded by the 4096 path cap |
+| Generation | `WebTemplateDefaultValues` XML | bounded by its per-KiB charge, 1 Mi characters and depth 64 |
+| Generation | `WebTemplateDefaultPresets` apply, report | bounded by the defaults charge; their bodies charge |
+| Generation | parser warnings copied | bounded by the parser's 1,024 issues |
+| Generation | host rubric source (`IOpenEhrTermRubrics`) | polled immediately before and after each call (`WebTemplateGenerationContext.cs:261`, `:263`) |
+| Formats | `FlatKeyTokenizer`, `FlatKeyGrammar`, `StructuredPath` | bounded by the key's charges, `MaxKeyLength`, `MaxSegments` and `MaxSuffixes` |
+| Formats | `FlatIdentifierTokenizer` | polled (each token is charged) |
+| Formats | `SdtJsonGuards` batch walks | bounded by the property-count and length charges before them |
+| Formats | `SdtStagingDriver`, `SdtStagingObject` sorts and groups | bounded by the n log n and count charges before them |
+| Formats | `SdtTemplateIndex` positions, same-base groups | bounded by the charge before them; the groups charge each name |
+| Formats | `SdtContextFields` indices, times | bounded by the context field charge |
+| Formats | `SdtValueInput` expectations and children | bounded by the per-entry and children charges |
+| Formats | route grouping and filtering (`SdtEmitter`, `SdtFragmentRoutes`) | bounded by the route and child charges (C005) |
+| Formats | `SdtHistoryTimes` | bounded by the per-time charges; fractions have at most 18 digits |
+| Formats | `SdtJsonOutput` steps, string chunks | bounded by the step charge; chunks by the charged text and `MaxValueBytes` |
+| Formats | `SdtContextResolver` path copies | polled per child visited; a copy is bounded by `MaxDepth` × (attribute + index) |
+| Formats | canonical fragment decode (`SdtRawFragment`) | polled immediately before and after the decode (`SdtRawFragment.cs:62`, `:74`); the walk that follows charges each value and object |
+| Formats | canonical serializer of a written raw fragment | polled immediately before and after (`SdtJsonOutput.cs:312`, `:315`); its string bytes are charged only after it writes, bounded meanwhile by the output buffer |
+| Formats | written document parsed back (`SdtJsonOutput.Write`) | polled immediately before and after (`SdtJsonOutput.cs:74`, `:76`); the copy that follows is polled as the writer returns (`SdtWriter.cs:40`) |
+| Formats | `RmValidator.CheckMandatory` (`SdtMaterializer`, `SdtWriter`) | bounded by the node charge and the writer's graph walk; polled immediately before and after (`SdtMaterializer.cs:431`, `:433`; `SdtWriter.cs:70`, `:72`) |
+| Examples | `ExampleBuilder` truncation, emission | bounded (a binary search over charged fields); emission polled |
+| Examples | `ExampleOccurrence` children, `Satisfy` | bounded by the charge before them; `Satisfy` polled |
+| Examples | `ExampleTemporals` pattern, bounds, candidates | bounded by the 9-character pattern and the bound charge; candidates polled |
+| Examples | values encoded, then decoded (`TemplateExampleGenerator`) | encode polled per field; the decode polled immediately before and after (`TemplateExampleGenerator.cs:185`, `:98`), bounded by the 10 MiB example cap |
+| Examples | pattern compilation (alone, then wrapped) and match (`Regex`) | polled immediately before each compilation (`ExampleValues.cs:216`, `:222`), before the match whether the matcher is new or cached (`:204`), and after it (`:206`); the call itself remains |
+| Outside both meters | OPT parsing and the template's indexes | remains: bounded by the parser's character limit and the upload size, once per stored revision (cached) |
+| Outside both meters | web template serialization (`WebTemplateJsonWriter`) | remains: bounded by `WebTemplateJsonOptions.MaxOutputBytes` and the generation's node and text charges; it has no clock or token |
+
+What remains blind: the time **inside** an opaque call (a host's rubric source, a regular expression's compilation or
+match, the canonical serializer, the JSON decode of an example's values) until it returns, OPT parsing, and web
+template serialization. Each is bounded by a cap or by work already charged, except a host's rubric source, whose
+duration is the host's own. A canceled request is still observed at the next charge.
 
 ## Diagnostics
 
@@ -586,13 +700,27 @@ reader's limits.
 | `MaxNodes`, `MaxTextCharacters` | 200,000 staged objects, the objects materialized from them and every canonical fragment object; 32 Mi UTF-16 units | `node-limit`, `text-limit` |
 | `MaxWorkUnits`, `MaxIssues` | 4,000,000 units; 1,024 issues including the reserved last | `work-limit`, `diagnostic-limit` |
 | `MaxOutputBytes` | 64 MiB of written UTF-8 JSON | `output-limit` |
+| `MaxElapsedTime`, `WorkClock`, `CancellationToken` | 30 s on `TimeProvider.System`, no token | `work-limit` (see Elapsed time and cancellation) |
+| (fixed) identifier width | 256 UTF-16 units, the OPT parser's identifier limit: each key segment (the root, a path segment without its `_` marker, a context field) and suffix, without its index; each code, terminology, `ctx/language` and `ctx/territory` value (even one an explicit field overrides), and every `archetype_node_id`, archetype id, terminology id and `code_string` a canonical fragment or a written composition holds, at any depth. A key part is bounded while it is read: the tokenizer reads at most 258 units of a run outside an index, and a property name within `MaxKeyLength` is decoded only up to there, so a longer part is neither copied nor scanned (its excess span covers the units read). An index is read in full | `key-length-limit` for key parts, `value-limit` for values |
+
+Identifiers are checked before anything looks them up, hashes or copies them: a key part on its span while the key is
+parsed (in STRUCTURED, before the member name is hashed to refuse a repeat); a value's JSON string token, refused unread
+when it is longer than six bytes per allowed unit plus its quotes, then its decoded length; a fragment's top-level
+`_type` before it is resolved, and every identifier of its RM objects right after its one charged decode, walked by RM
+type (never by JSON member name) with one unit per object, member and item, before it is routed. The writer walks the
+composition the same way before planning, and checks each emitted root, segment and suffix before grouping or writing
+them, as an example checks the keys it builds, so nothing is written that the reader refuses. A term chosen from the
+caller's rows (a context setting or state, a participation mode) whose code is past the width is refused `value-limit`;
+the rows themselves stay length-metered. Text longer than the width can still be a display (`ctx/setting`): it is not
+looked up among the template's codes, which cannot match it, and is still looked up among their labels. Free text,
+names, `|value` and identifiers held as clinical data (`DV_IDENTIFIER`) are not bounded by it.
 
 Work is charged before it is done: one unit per property, item, token, segment, suffix, template step, lookup,
 occurrence, attribute, default target, term row, issue and emitted field, plus one per KiB of every text or byte scan,
 hash, comparison or copy. Looking a key up in a template list (a context short form among a list's codes or labels,
 a value's code among its listed codes) and looking the composition's language up in a listed value's localized labels,
 a node's localized names or an archetype's terms each charge one more unit per whole KiB of the key before it is hashed,
-so the language, which only `MaxValueBytes` bounds, is paid each time a lookup hashes it; it is compared with the
+so the language (an identifier, at most 256 units, so under a KiB) adds no unit to a lookup; it is compared with the
 template's default language once per read, and a coded value whose display is given and whose terminology is derived
 looks no label up. Telling same-id siblings apart by name (writing, or checking a fragment) compares an element's name
 with every sibling's; each comparison of names of equal length is charged one more unit per whole KiB of the name

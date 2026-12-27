@@ -58,8 +58,10 @@ internal sealed class WebTemplateNodeFactory(
     {
         var text = name is null ? null : context.ChargeText(name.Text, path);
         var bounds = WebTemplateBounds.Of(occurrences);
+        var idSource = text ?? fallbackId;
+        context.ChargeWork(WebTemplateIds.Width(idSource), path);
         return new WebTemplateDraft(
-            NextSerial(), WebTemplateIds.FromName(text ?? fallbackId), WebTemplateRmTypes.Written(rmType), path, bounds.Min, bounds.WrittenMax, kind)
+            NextSerial(), WebTemplateIds.FromName(idSource), WebTemplateRmTypes.Written(rmType), path, bounds.Min, bounds.WrittenMax, kind)
         {
             Name = text,
             LocalizedName = text is null ? null : context.ChargeText(text, path),

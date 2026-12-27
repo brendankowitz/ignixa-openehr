@@ -6,6 +6,7 @@
 using System.Data.Common;
 using System.Diagnostics;
 using Ignixa.OpenEhr.Api.Content;
+using Ignixa.OpenEhr.Api.Tenancy;
 using Ignixa.OpenEhr.Application.Templates;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
@@ -175,11 +176,7 @@ public sealed class OpenEhrExceptionMiddleware(
         // would quote the OPT. Other XML or encoder failures are no evidence of a stored template and are unexpected.
         if (exception is StoredTemplateUnparseableException or StoredTemplateUnencodableException)
         {
-            logger.LogError(
-                "A stored template could not be read; trace id {TraceId}. Exception types: {ExceptionTypes}. Stack frames:{StackFrames}",
-                context.TraceIdentifier,
-                ExceptionDescription.TypeNames(exception),
-                ExceptionDescription.StackFrames(exception));
+            LogStoredTemplateFailure(context, exception);
             TagFailure(context, exception);
 
             return WriteBodyAsync(
@@ -196,6 +193,34 @@ public sealed class OpenEhrExceptionMiddleware(
         TagFailure(context, exception);
 
         return WriteUnexpectedErrorAsync(context);
+    }
+
+    // An unparseable stored template is named by its tenant and template id, so an operator can find the stored text (for
+    // example one a parser upgrade's tighter bounds no longer accept); a template id is unique only within its tenant. The
+    // tenant is the one the tenant resolution middleware set on this request, read without throwing (a request that never
+    // resolved one has none). The id is the tenant's identifier for the template, not the OPT's content, and never reaches
+    // the response. It is client-supplied text, so the exception carries it already escaped and bounded for a log
+    // (StoredTemplateUnparseableException.TemplateId).
+    private void LogStoredTemplateFailure(HttpContext context, Exception exception)
+    {
+        if (exception is StoredTemplateUnparseableException unparseable)
+        {
+            string tenantId = context.Features.Get<TenantContext>() is { } tenant ? tenant.TenantId.ToString() : "unresolved";
+            logger.LogError(
+                "A stored template could not be read; trace id {TraceId}. Tenant id: {TenantId}. Template id: {TemplateId}. Exception types: {ExceptionTypes}. Stack frames:{StackFrames}",
+                context.TraceIdentifier,
+                tenantId,
+                unparseable.TemplateId,
+                ExceptionDescription.TypeNames(exception),
+                ExceptionDescription.StackFrames(exception));
+            return;
+        }
+
+        logger.LogError(
+            "A stored template could not be read; trace id {TraceId}. Exception types: {ExceptionTypes}. Stack frames:{StackFrames}",
+            context.TraceIdentifier,
+            ExceptionDescription.TypeNames(exception),
+            ExceptionDescription.StackFrames(exception));
     }
 
     private Task WriteUnexpectedErrorAsync(HttpContext context) =>

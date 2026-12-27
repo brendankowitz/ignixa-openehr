@@ -6,6 +6,7 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
 using Ignixa.OpenEhr.Sdt.Ast;
+using Ignixa.OpenEhr.Sdt.Formats.Fields;
 using Superpower;
 using Superpower.Model;
 using K = Ignixa.OpenEhr.Sdt.Parsing.FlatTokenKind;
@@ -146,7 +147,7 @@ internal sealed class FlatKeyGrammar
     private TokenListParser<K, FlatSegment> Segment(SegmentRole role) => input =>
     {
         Lexeme name = Peek(input);
-        if (name.Kind != K.Name)
+        if (name.Kind is not (K.Name or K.NameLimit))
         {
             throw Refuse(SdtIssueCodes.InvalidSegment, SdtIssueCodes.InvalidSegmentMessage, SdtIssueKind.Segment, name);
         }
@@ -155,6 +156,7 @@ internal sealed class FlatKeyGrammar
         WorkUnits += text.Length;
         bool isRmAttribute = role == SegmentRole.Path && text[0] == FlatKeySyntax.RmAttributeMarker;
         ReadOnlySpan<char> spelled = isRmAttribute ? text[1..] : text;
+        CheckWidth(spelled.Length, name.Position.Absolute + (text.Length - spelled.Length));
         bool valid = role == SegmentRole.ContextField || isRmAttribute ? FlatKeySyntax.IsWord(spelled) : FlatKeySyntax.IsId(spelled);
         if (!valid)
         {
@@ -191,6 +193,11 @@ internal sealed class FlatKeyGrammar
     {
         Lexeme name = Peek(input);
         WorkUnits += name.Span.Length;
+        if (name.Kind is K.Name or K.NameLimit)
+        {
+            CheckWidth(name.Span.Length, name.Position.Absolute);
+        }
+
         if (name.Kind != K.Name || !FlatKeySyntax.IsSuffixName(Text(name)))
         {
             throw Refuse(SdtIssueCodes.InvalidSuffix, SdtIssueCodes.InvalidSuffixMessage, SdtIssueKind.Suffix, name);
@@ -293,6 +300,19 @@ internal sealed class FlatKeyGrammar
 
         WorkUnits++;
         return result.Remainder;
+    }
+
+    // A segment, root, context field or suffix is an identifier (SdtIdentifiers.MaxLength), checked on its span before
+    // any string of it is built; its '_' marker and index are not part of it. The excess is reported, as for a whole key,
+    // as far as it was read: a NameLimit token holds only the first FlatKeyTokenizer.MaxNameUnits code units of its run,
+    // always over the limit, so its excess span is at most two units.
+    private static void CheckWidth(int length, int start)
+    {
+        if (length > SdtIdentifiers.MaxLength)
+        {
+            var excess = new SdtSpan(start + SdtIdentifiers.MaxLength, length - SdtIdentifiers.MaxLength);
+            throw new FlatParseAbortedException(SdtIssueCodes.LimitExceeded(SdtIssueCodes.KeyLengthLimit, excess));
+        }
     }
 
     private static ReadOnlySpan<char> Text(Lexeme token) => token.Span.Source.AsSpan(token.Position.Absolute, token.Span.Length);

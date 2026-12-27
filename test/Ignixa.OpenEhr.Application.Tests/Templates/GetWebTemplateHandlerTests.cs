@@ -36,7 +36,7 @@ public sealed class GetWebTemplateHandlerTests
 
     public GetWebTemplateHandlerTests()
     {
-        _handler = new GetWebTemplateHandler(_app.Templates);
+        _handler = new GetWebTemplateHandler(_app.Templates, _app.SdtOptions);
     }
 
     [Fact]
@@ -197,7 +197,7 @@ public sealed class GetWebTemplateHandlerTests
         var readMayFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var store = new CountingTemplateStore(_app.Store);
         store.HoldReads(TenantA, readMayFinish.Task);
-        var handler = new GetWebTemplateHandler(new TemplateCatalog(store, _app.Options));
+        var handler = new GetWebTemplateHandler(new TemplateCatalog(store, _app.Options), _app.SdtOptions);
         SynchronizationContext? previous = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(new CancelingSynchronizationContext(source));
         Task<OpenEhrResult<WebTemplateDocument>> pending;
@@ -233,7 +233,7 @@ public sealed class GetWebTemplateHandlerTests
         await UploadAsync(TenantA, Original);
         var counting = new CountingTemplateStore(_app.Store);
         counting.HoldReads(TenantA, gate.Task);
-        var handler = new GetWebTemplateHandler(new TemplateCatalog(counting, _app.Options));
+        var handler = new GetWebTemplateHandler(new TemplateCatalog(counting, _app.Options), _app.SdtOptions);
         using var source = new CancellationTokenSource();
 
         Task<OpenEhrResult<WebTemplateDocument>> canceled = handler.HandleAsync(new GetWebTemplateQuery(TenantA, TemplateId), source.Token);
@@ -251,7 +251,7 @@ public sealed class GetWebTemplateHandlerTests
     {
         await UploadAsync(TenantA, Original);
         var counting = new CountingTemplateStore(_app.Store);
-        var handler = new GetWebTemplateHandler(new TemplateCatalog(counting, _app.Options));
+        var handler = new GetWebTemplateHandler(new TemplateCatalog(counting, _app.Options), _app.SdtOptions);
 
         OpenEhrResult<WebTemplateDocument>[] results = await Task.WhenAll(Enumerable.Range(0, 32).Select(_ =>
             Task.Run(() => handler.HandleAsync(new GetWebTemplateQuery(TenantA, TemplateId), CancellationToken.None))));
@@ -279,7 +279,7 @@ public sealed class GetWebTemplateHandlerTests
     public async Task GivenADefaultTenant_WhenItsWebTemplateIsRequested_ThenItIsAProgrammerErrorBeforeAnythingIsRead()
     {
         var counting = new CountingTemplateStore(_app.Store);
-        var handler = new GetWebTemplateHandler(new TemplateCatalog(counting, _app.Options));
+        var handler = new GetWebTemplateHandler(new TemplateCatalog(counting, _app.Options), _app.SdtOptions);
 
         await Should.ThrowAsync<ArgumentException>(() => handler.HandleAsync(new GetWebTemplateQuery(default, TemplateId), CancellationToken.None));
 

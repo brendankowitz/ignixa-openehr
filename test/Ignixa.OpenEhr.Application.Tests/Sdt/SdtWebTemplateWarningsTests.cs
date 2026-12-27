@@ -46,7 +46,7 @@ public sealed class SdtWebTemplateWarningsTests
     {
         await _fixture.ProvisionAsync(Warned);
 
-        WebTemplateDocument document = (await new GetWebTemplateHandler(App.Templates).HandleAsync(
+        WebTemplateDocument document = (await new GetWebTemplateHandler(App.Templates, App.SdtOptions).HandleAsync(
             new GetWebTemplateQuery(Tenant, SdtTemplateId), CancellationToken.None)).Value;
 
         document.Warnings.ShouldBe([DuplicateTermBinding, UnrecognisedCodeReference]);

@@ -3,8 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Ignixa.OpenEhr.Sdt.Formats.Fields;
 using Ignixa.OpenEhr.Sdt.Formats.Values;
@@ -41,6 +41,12 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
 
     // The whole-string matcher of each text pattern met so far, or null for a pattern the validator rejects (see Admits).
     private readonly Dictionary<string, Regex?> _patterns = new(StringComparer.Ordinal);
+
+    /// <summary>Gets how many pattern compilations have started (the pattern alone, then wrapped); a test seam.</summary>
+    internal int PatternCompilations { get; private set; }
+
+    /// <summary>Gets how many pattern matches have started; a test seam.</summary>
+    internal int PatternMatches { get; private set; }
 
     /// <summary>Returns the fields of <paramref name="node"/>'s value; <paramref name="group"/> names the openEHR rows a coded value may come from.</summary>
     public IReadOnlyList<ExampleLeaf> Choose(WebTemplateNode node, string? group)
@@ -184,31 +190,63 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
     private bool Admits(string pattern, string text)
     {
         ledger.ChargeWork(1 + (2 * SdtLedger.ScanUnits(pattern.Length)) + SdtLedger.ScanUnits(text.Length));
-        ref Regex? matcher = ref CollectionsMarshal.GetValueRefOrAddDefault(_patterns, pattern, out bool compiled);
-        if (!compiled)
+
+        // Compiling (twice) and matching are opaque and their cost follows the pattern's structure, not only its charged
+        // length: each is polled immediately before it starts (a poll cannot interrupt them), so an operation that expires
+        // during one never starts the next, whether the pattern is compiled now or its matcher is cached; and as soon as
+        // the last returns. A matcher is cached only once both compilations have completed.
+        if (!_patterns.TryGetValue(pattern, out Regex? matcher))
         {
             matcher = Compile(pattern);
+            _patterns.Add(pattern, matcher);
         }
 
-        return matcher?.IsMatch(text) == true;
+        ledger.Poll();
+        bool admits = matcher is not null && Match(matcher, text);
+        ledger.Poll();
+        return admits;
     }
 
-    /// <summary>The whole-string matcher of <paramref name="pattern"/>, or <see langword="null"/> when the validator rejects its syntax.</summary>
-    private static Regex? Compile(string pattern)
+    /// <summary>
+    /// The whole-string matcher of <paramref name="pattern"/>, or <see langword="null"/> when the validator rejects its
+    /// syntax. Each compilation is polled immediately before it starts.
+    /// </summary>
+    private Regex? Compile(string pattern)
     {
+        ledger.Poll();
+        if (!TryCompile(pattern, RegexOptions.CultureInvariant, out _))
+        {
+            return null;
+        }
+
+        ledger.Poll();
+        return TryCompile(@"\A(?:" + pattern + @")\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, out Regex? wrapped) ? wrapped : null;
+    }
+
+    private bool TryCompile(string pattern, RegexOptions options, [NotNullWhen(true)] out Regex? compiled)
+    {
+        PatternCompilations++;
         try
         {
-            _ = new Regex(pattern, RegexOptions.CultureInvariant, Regex.InfiniteMatchTimeout);
-            return new Regex(@"\A(?:" + pattern + @")\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
+            compiled = new Regex(pattern, options, Regex.InfiniteMatchTimeout);
+            return true;
         }
         catch (ArgumentException)
         {
-            return null;
+            compiled = null;
+            return false;
         }
         catch (NotSupportedException)
         {
-            return null;
+            compiled = null;
+            return false;
         }
+    }
+
+    private bool Match(Regex matcher, string text)
+    {
+        PatternMatches++;
+        return matcher.IsMatch(text);
     }
 
     /// <summary>A coded text from its list or group; a merged coded and text node falls back to free text (<c>|other</c>).</summary>

@@ -10,8 +10,10 @@ namespace Ignixa.OpenEhr.Application.Sdt;
 /// Creates the <see cref="SdtFormatOptions"/> of one read or write of a simplified format. Reads and writes alike get the
 /// operator's <see cref="SdtSettings.TerminologyRows"/> and a clock fixed at the attempt's captured instant, so every
 /// time a format derives (a missing composition time, an event time, a history origin) is the same across the versions
-/// of one contribution and across a retry of the attempt. Every limit not shared with other payloads is the
-/// <see cref="SdtFormatOptions"/> default. Thread-safe.
+/// of one contribution and across a retry of the attempt. Every operation, web template generations included
+/// (<see cref="CreateWebTemplate"/>), gets the operator's <see cref="SdtSettings.MaxElapsedTime"/> measured on
+/// <c>workClock</c>, the host's monotonic clock (not the fixed clinical clock); the caller adds the request's token to
+/// each call's copy. Every limit not shared with other payloads is the <see cref="SdtFormatOptions"/> default. Thread-safe.
 /// </summary>
 /// <remarks>
 /// One attempt that decodes <c>N</c> payloads (the compositions of one contribution) shares an aggregate budget of
@@ -23,7 +25,7 @@ namespace Ignixa.OpenEhr.Application.Sdt;
 /// would let the payloads together pass the aggregate, and the transport's version count (500 by default) leaves each
 /// payload 134,217 bytes of output at its most.
 /// </remarks>
-public sealed class SdtFormatOptionsFactory(SdtSettings settings)
+public sealed class SdtFormatOptionsFactory(SdtSettings settings, TimeProvider workClock)
 {
     /// <summary>
     /// The most payloads one attempt may share its aggregate budget between: with more, a payload's node share would round
@@ -37,6 +39,28 @@ public sealed class SdtFormatOptionsFactory(SdtSettings settings)
     private const int AggregateMaxOutputBytes = 64 * 1024 * 1024;
 
     private readonly SdtSettings _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+    private readonly TimeProvider _workClock = workClock ?? throw new ArgumentNullException(nameof(workClock));
+
+    /// <summary>
+    /// Creates a factory whose operations measure the elapsed-time limit on <see cref="TimeProvider.System"/>: the
+    /// constructor of earlier releases, kept for callers that construct the factory themselves.
+    /// </summary>
+    public SdtFormatOptionsFactory(SdtSettings settings)
+        : this(settings, TimeProvider.System)
+    {
+    }
+
+    /// <summary>
+    /// Creates the options of one web template generation: the operator's <see cref="SdtSettings.MaxElapsedTime"/> measured
+    /// on the host's clock, and the request's token; every other limit is the generator's default.
+    /// </summary>
+    /// <param name="cancellationToken">The request's token, observed on every charge of the generation.</param>
+    public WebTemplateOptions CreateWebTemplate(CancellationToken cancellationToken) => new()
+    {
+        MaxElapsedTime = _settings.MaxElapsedTime,
+        WorkClock = _workClock,
+        CancellationToken = cancellationToken,
+    };
 
     /// <summary>Creates the options of one read or write.</summary>
     /// <param name="capturedUtc">The instant the attempt captured; the options' clock reads it, as UTC, every time.</param>
@@ -51,6 +75,8 @@ public sealed class SdtFormatOptionsFactory(SdtSettings settings)
         {
             Clock = new FixedTimeProvider(capturedUtc),
             TerminologyRows = _settings.TerminologyRows,
+            MaxElapsedTime = _settings.MaxElapsedTime,
+            WorkClock = _workClock,
             MaxWorkUnits = Math.Min(defaults.MaxWorkUnits, AggregateMaxWorkUnits / payloadCount),
             MaxNodes = Math.Min(defaults.MaxNodes, AggregateMaxNodes / payloadCount),
             MaxTextCharacters = Math.Min(defaults.MaxTextCharacters, AggregateMaxTextCharacters / payloadCount),

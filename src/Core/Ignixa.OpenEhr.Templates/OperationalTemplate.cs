@@ -13,6 +13,11 @@ namespace Ignixa.OpenEhr.Templates;
 /// </summary>
 public sealed partial class OperationalTemplate
 {
+    // The terms of the template's own and component ontologies by archetype id, language and code, built once with the
+    // template: in document order (own ontology, then components), the first definition of a key wins, as a scan in that
+    // order would find it, even one without text. Read-only once built, so lookups are thread-safe.
+    private readonly Dictionary<(string ArchetypeId, string Language, string Code), ArchetypeTerm> _terms;
+
     internal OperationalTemplate(
         string templateId,
         string concept,
@@ -31,7 +36,9 @@ public sealed partial class OperationalTemplate
         ComponentOntologies = componentOntologies;
         Issues = issues;
         DefaultValues = defaultValues;
+        _terms = IndexTerms(ontology, componentOntologies);
     }
+
 
     /// <summary>Gets the template id (<c>template_id/value</c>).</summary>
     public string TemplateId { get; }
@@ -113,7 +120,9 @@ public sealed partial class OperationalTemplate
     /// <summary>
     /// Returns the text of a term defined by the archetype at <paramref name="root"/>. The root's own term
     /// definitions are used for the template language; otherwise the template ontology and then the
-    /// component ontologies for the root's archetype id are searched for <paramref name="language"/>.
+    /// component ontologies for the root's archetype id are searched for <paramref name="language"/>, and the first that
+    /// defines the code answers. The ontologies are indexed when the template is built, so a lookup costs the same
+    /// however many component ontologies there are.
     /// </summary>
     /// <param name="root">The archetype root whose terms to search.</param>
     /// <param name="code">The at-code, such as <c>at0004</c>.</param>
@@ -130,10 +139,30 @@ public sealed partial class OperationalTemplate
             return own.Text;
         }
 
-        return new[] { Ontology }.Concat(ComponentOntologies)
-            .Where(ontology => ontology?.ArchetypeId == root.ArchetypeId)
-            .Select(ontology => ontology!.TermDefinitions.GetValueOrDefault(language)?.GetValueOrDefault(code))
-            .FirstOrDefault(term => term is not null)?.Text;
+        return _terms.TryGetValue((root.ArchetypeId, language, code), out var term) ? term.Text : null;
+    }
+
+    private static Dictionary<(string ArchetypeId, string Language, string Code), ArchetypeTerm> IndexTerms(
+        ArchetypeOntology? ontology, IReadOnlyList<ArchetypeOntology> componentOntologies)
+    {
+        var terms = new Dictionary<(string, string, string), ArchetypeTerm>();
+        foreach (var source in componentOntologies.Prepend(ontology))
+        {
+            if (source is null)
+            {
+                continue;
+            }
+
+            foreach (var (language, definitions) in source.TermDefinitions)
+            {
+                foreach (var (code, term) in definitions)
+                {
+                    terms.TryAdd((source.ArchetypeId, language, code), term);
+                }
+            }
+        }
+
+        return terms;
     }
 
     // References use the same restricted grammar, but retain the builder's historical support

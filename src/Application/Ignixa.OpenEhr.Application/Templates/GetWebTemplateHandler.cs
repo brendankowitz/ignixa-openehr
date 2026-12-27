@@ -21,13 +21,14 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// template that no longer parses (<see cref="StoredTemplateUnparseableException"/>, a server fault), propagate as they
 /// do for every catalog lookup.
 /// </summary>
-public sealed class GetWebTemplateHandler(TemplateCatalog catalog)
+public sealed class GetWebTemplateHandler(TemplateCatalog catalog, SdtFormatOptionsFactory sdtOptions)
     : IRequestHandler<GetWebTemplateQuery, OpenEhrResult<WebTemplateDocument>>
 {
     /// <summary>The message of the <see cref="OpenEhrProblem.Unprocessable"/> for a template that has no web template.</summary>
     internal const string NotExpressible = "The template cannot be expressed as a web template.";
 
     private readonly TemplateCatalog _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
+    private readonly SdtFormatOptionsFactory _sdtOptions = sdtOptions ?? throw new ArgumentNullException(nameof(sdtOptions));
 
     public async Task<OpenEhrResult<WebTemplateDocument>> HandleAsync(GetWebTemplateQuery request, CancellationToken cancellationToken)
     {
@@ -40,12 +41,13 @@ public sealed class GetWebTemplateHandler(TemplateCatalog catalog)
             return new OpenEhrProblem.NotFound(GetTemplateHandler.NoSuchTemplate);
         }
 
-        // Generation and serialization are synchronous and take no token: it is checked between and after them, so that a
-        // request canceled meanwhile is never answered with a document, nor with a problem its cancellation caused.
+        // Generation observes the request's token at every charge; serialization is synchronous and takes no token. The
+        // token is also checked between and after them, so that a request canceled meanwhile is never answered with a
+        // document, nor with a problem its cancellation caused.
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            WebTemplate webTemplate = WebTemplateGenerator.Generate(template.Template);
+            WebTemplate webTemplate = WebTemplateGenerator.Generate(template.Template, _sdtOptions.CreateWebTemplate(cancellationToken));
             cancellationToken.ThrowIfCancellationRequested();
             using var utf8 = new MemoryStream();
             WebTemplateJson.Serialize(webTemplate, utf8);

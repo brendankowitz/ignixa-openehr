@@ -41,7 +41,7 @@ internal static class WebTemplatePaths
     /// longer than <see cref="ArchetypePath.MaxLength"/> is refused with <c>path-limit</c> before anything is built: its
     /// length is counted first, escapes included, and counting stops once it is past the limit. A predicate that
     /// <see cref="ArchetypePath"/> would not read back as the node id alone is then refused with <c>invalid-node-id</c>
-    /// at the attribute's path. An accepted path, at most <see cref="ArchetypePath.MaxLength"/> long, is built and charged as text.
+    /// at the attribute's path. An accepted path, at most <see cref="ArchetypePath.MaxLength"/> long, is charged as text, then built.
     /// </summary>
     public static WebTemplatePath Child(WebTemplatePath parent, string attribute, string? predicate, string? name, WebTemplateGenerationContext context)
     {
@@ -56,26 +56,42 @@ internal static class WebTemplatePaths
             throw WebTemplateGenerationContext.Refusal(Location(parent.Text, attribute), WebTemplateIssueCodes.InvalidNodeId, WebTemplateIssueCodes.InvalidNodeIdMessage);
         }
 
+        // The path's text is reserved before it is built; a refusal builds only the part of it its issue keeps.
+        if (!context.TryChargeTextLength(length))
+        {
+            throw WebTemplateGenerationContext.Refusal(
+                Build(parent.Text, attribute, predicate, name, LocationLength), WebTemplateIssueCodes.TextLimit, WebTemplateIssueCodes.TextLimitMessage);
+        }
+
         var path = Build(parent.Text, attribute, predicate, name, (int)length);
-        context.ChargeText(path, path);
-        var nameFree = name is null && !parent.HasNames
-            ? path
-            : Build(parent.NameFree, attribute, predicate, name: null, (int)Length(parent.NameFree, attribute, predicate, name: null));
-        return new WebTemplatePath(path, nameFree);
+        if (name is null && !parent.HasNames)
+        {
+            return new WebTemplatePath(path, path);
+        }
+
+        // The name-free form is a copy of its own, not generated text: its work is paid before it is built.
+        var nameFreeLength = Length(parent.NameFree, attribute, predicate, name: null);
+        context.ChargeWork(1 + (int)(nameFreeLength / 1024), path);
+        return new WebTemplatePath(path, Build(parent.NameFree, attribute, predicate, name: null, (int)nameFreeLength));
     }
 
     /// <summary>
     /// Returns <paramref name="parent"/> extended by <paramref name="attribute"/> and, when given, <c>[predicate]</c>: the
     /// start of the aqlPath of a node not yet built. Past <see cref="ArchetypePath.MaxLength"/> it is refused with
     /// <c>path-limit</c> before anything is built, as <see cref="Child"/> would refuse every path built on it. It is not
-    /// charged as text: only what <see cref="Child"/> builds is generated.
+    /// generated text, but it copies the ancestor path every sibling shares (R40e C003): the copy is paid as work, one unit
+    /// and one per whole KiB, before it is built, and a refusal is located at <paramref name="parent"/>.
     /// </summary>
-    public static string Prefix(string parent, string attribute, string? predicate)
+    public static string Prefix(string parent, string attribute, string? predicate, WebTemplateGenerationContext context)
     {
         var length = Length(parent, attribute, predicate, name: null);
-        return length > ArchetypePath.MaxLength
-            ? throw PathLimit(parent, attribute, predicate, name: null)
-            : Build(parent, attribute, predicate, name: null, (int)length);
+        if (length > ArchetypePath.MaxLength)
+        {
+            throw PathLimit(parent, attribute, predicate, name: null);
+        }
+
+        context.ChargeWork(1 + (int)(length / 1024), parent);
+        return Build(parent, attribute, predicate, name: null, (int)length);
     }
 
     /// <summary>

@@ -15,7 +15,8 @@ namespace Ignixa.OpenEhr.Sdt.Examples;
 /// The example dates, times and date times: the frozen clock in UTC, written to the components the template's pattern
 /// allows (required and optional components are written, forbidden ones and everything finer are left out, fractional
 /// seconds never), with <c>Z</c> where a zone is mandatory or a date time has a time, and moved into the template's range
-/// when the clock lies outside it (an exclusive end moves one unit of the finest written component inward). A time and
+/// when the clock lies outside it (an exclusive end moves one unit of the finest written component inward); a value so
+/// chosen is returned only when the template validator admits it, else the candidates below are checked. A time and
 /// its range bounds are compared as times of day on one fixed date, the bounds normalized to UTC; a bound whose
 /// normalization crosses midnight is not compared (the template validator does not compare it either). A pattern this
 /// cannot read refuses <c>unsatisfiable-constraint</c>. When no value of the written components is known to lie in the
@@ -104,9 +105,12 @@ internal static class ExampleTemporals
                 }
             }
 
-            if (candidate is { } chosen && Within(chosen, lower, range.LowerIncluded, upper, range.UpperIncluded))
+            // The coarse comparison only proposes the value: the validator's charged check decides it (M1-F86). A range it does
+            // not compare (one zoned and one unzoned bound) admits nothing, and the candidates below are tried instead.
+            if (candidate is { } chosen && Within(chosen, lower, range.LowerIncluded, upper, range.UpperIncluded)
+                && Format(chosen, written, zoned) is var proposed && Admits(constraint, proposed, ledger))
             {
-                return Format(chosen, written, zoned);
+                return proposed;
             }
         }
 

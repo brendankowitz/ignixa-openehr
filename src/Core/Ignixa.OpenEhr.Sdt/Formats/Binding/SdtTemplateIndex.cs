@@ -22,6 +22,7 @@ internal sealed class SdtTemplateIndex
     private readonly SdtContext _context;
     private readonly SdtRootAdmission _roots;
     private readonly Dictionary<WebTemplateNode, Dictionary<string, int>> _positions = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<WebTemplateNode, Dictionary<WebTemplateNode, int>> _nodePositions = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<WebTemplateNode, Dictionary<string, WebTemplateNode>> _attributeChildren = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<WebTemplateNode, (WebTemplateRouteStep? Step, bool IsAmbiguous)> _histories = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<WebTemplateNode, Dictionary<string, List<WebTemplateNode>>> _sameBase = new(ReferenceEqualityComparer.Instance);
@@ -55,8 +56,22 @@ internal sealed class SdtTemplateIndex
         return Positions(parent, ordinal).TryGetValue(id, out int position) ? parent.Children[position] : null;
     }
 
-    /// <summary>Returns the position of <paramref name="child"/> among <paramref name="parent"/>'s children, the order children stage in.</summary>
-    public int PositionOf(WebTemplateNode parent, WebTemplateNode child, int ordinal) => Positions(parent, ordinal)[child.Id];
+    /// <summary>
+    /// Returns the position of <paramref name="child"/> among <paramref name="parent"/>'s children, the order children
+    /// stage in. Children are placed by reference, never by hashing the child's id, which an <c>_</c> spelling may reach
+    /// however long the template generated it: the lookup is built with the id lookup when the parent has one, else on
+    /// its own for one unit per child, once per parent.
+    /// </summary>
+    public int PositionOf(WebTemplateNode parent, WebTemplateNode child, int ordinal)
+    {
+        if (!_nodePositions.TryGetValue(parent, out Dictionary<WebTemplateNode, int>? positions))
+        {
+            _context.Ledger.ChargeWork(parent.Children.Count, ordinal);
+            positions = NodePositions(parent);
+        }
+
+        return positions[child];
+    }
 
     /// <summary>
     /// Returns the child the template generates for RM attribute <paramref name="attribute"/> of <paramref name="parent"/>
@@ -174,8 +189,26 @@ internal sealed class SdtTemplateIndex
             }
 
             _positions.Add(parent, positions);
+
+            // Paid with the id lookup above: one more pass over the same children.
+            if (!_nodePositions.ContainsKey(parent))
+            {
+                NodePositions(parent);
+            }
         }
 
+        return positions;
+    }
+
+    private Dictionary<WebTemplateNode, int> NodePositions(WebTemplateNode parent)
+    {
+        var positions = new Dictionary<WebTemplateNode, int>(parent.Children.Count, ReferenceEqualityComparer.Instance);
+        for (int position = 0; position < parent.Children.Count; position++)
+        {
+            positions.Add(parent.Children[position], position);
+        }
+
+        _nodePositions.Add(parent, positions);
         return positions;
     }
 
@@ -194,7 +227,10 @@ internal sealed class SdtTemplateIndex
 
                 _context.Ledger.ChargeText(childName.Length, ordinal);
                 string baseId = WebTemplateIds.FromName(childName);
-                if (IsGeneratedFrom(child.Id, baseId))
+
+                // The alias is the base id and '2', a key part of at most SdtIdentifiers.MaxLength: a longer base can never
+                // be looked up, so it is neither compared nor hashed.
+                if (baseId.Length < SdtIdentifiers.MaxLength && IsGeneratedFrom(child.Id, baseId))
                 {
                     (groups.TryGetValue(baseId, out List<WebTemplateNode>? group) ? group : groups[baseId] = []).Add(child);
                 }

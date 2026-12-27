@@ -107,6 +107,9 @@ internal sealed class SdtFragmentRoutes(SdtRouteMatch match, OperationalTemplate
 
         TemplateNode? owner = Owner(frame.Step);
         var routed = new HashSet<string>(StringComparer.Ordinal);
+
+        // Grouping hashes every route's attribute, collapsed frames' included, populated or not: paid first (R40e C005).
+        ledger.ChargeWork(frame.Routes.Count);
         foreach (IGrouping<string, (WebTemplateNode Node, int Step)> group in frame.Routes.GroupBy(route => route.Node.Route[route.Step].Attribute, StringComparer.Ordinal))
         {
             if (info.FindAttribute(group.Key) is not { } attribute)
@@ -225,9 +228,17 @@ internal sealed class SdtFragmentRoutes(SdtRouteMatch match, OperationalTemplate
         return false;
     }
 
-    /// <summary>The routes of <paramref name="node"/>'s children, each from its first step; none below an element.</summary>
-    private static List<(WebTemplateNode Node, int Step)> Routes(WebTemplateNode node) =>
-        node.Kind == WebTemplateNodeKind.ElementValue ? [] : [.. node.Children.Select(child => (child, 0))];
+    /// <summary>The routes of <paramref name="node"/>'s children, each from its first step, paid before they are projected; none below an element.</summary>
+    private List<(WebTemplateNode Node, int Step)> Routes(WebTemplateNode node)
+    {
+        if (node.Kind == WebTemplateNodeKind.ElementValue)
+        {
+            return [];
+        }
+
+        ledger.ChargeWork(node.Children.Count);
+        return [.. node.Children.Select(child => (child, 0))];
+    }
 
     /// <summary>The constraint of the object <paramref name="step"/> reaches, or <see langword="null"/> (open) for a synthetic attribute.</summary>
     private TemplateNode? Owner(WebTemplateRouteStep step) =>
