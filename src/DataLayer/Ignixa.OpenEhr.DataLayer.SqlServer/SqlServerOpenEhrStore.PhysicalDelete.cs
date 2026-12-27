@@ -29,7 +29,7 @@ public sealed partial class SqlServerOpenEhrStore
         """;
 
     // The plan: what goes, by key. A source is a resource the purge may erase, owned when data that stays still names it.
-    // The tables end with the session, or when the pooled connection is next used.
+    // The tables are dropped before the transaction commits, and by its rollback otherwise; see DropPurgePlanAsync.
     private const string CreatePurgePlanSql =
         """
         CREATE TABLE #PurgeObject (ObjectUid uniqueidentifier NOT NULL PRIMARY KEY, Kind tinyint NOT NULL);
@@ -46,6 +46,15 @@ public sealed partial class SqlServerOpenEhrStore
             LogicalIdHash      AS CAST(HASHBYTES('SHA2_256', LogicalId) AS binary(32)) PERSISTED NOT NULL,
             Owned              bit NOT NULL DEFAULT 0
         );
+        """;
+
+    private const string DropPurgePlanSql =
+        """
+        DROP TABLE IF EXISTS #PurgeSource;
+        DROP TABLE IF EXISTS #PurgeReceipt;
+        DROP TABLE IF EXISTS #PurgeAssociation;
+        DROP TABLE IF EXISTS #PurgeContribution;
+        DROP TABLE IF EXISTS #PurgeObject;
         """;
 
     private const string PurgeEhrExistsSql = "SELECT 1 FROM dbo.Ehr WHERE TenantId = @tenantId AND EhrId = @ehrId;";
@@ -368,7 +377,12 @@ public sealed partial class SqlServerOpenEhrStore
 
         return await RunInWriteTransactionAsync(
             tenantId,
-            (transaction, ct) => PurgeLockedAsync(new PurgeScope(transaction, tenantId, target), audit, maxRows, ct),
+            async (transaction, ct) =>
+            {
+                PurgeResult result = await PurgeLockedAsync(new PurgeScope(transaction, tenantId, target), audit, maxRows, ct);
+                await DropPurgePlanAsync(transaction, ct);
+                return result;
+            },
             cancellationToken);
     }
 
@@ -439,6 +453,16 @@ public sealed partial class SqlServerOpenEhrStore
         await InsertTombstoneAsync(scope, tombstone, keyId, counts.VersionedObjects, cancellationToken);
         await DeletePurgedRowsAsync(scope, counts, cancellationToken);
         return new PurgeResult.Purged(tombstone, counts);
+    }
+
+    // The plan's tables are created inside the write transaction, so a purge that ends in an error or a cancellation
+    // rolls them back with the rest. One that returns commits, and a table created in a committed transaction would stay
+    // with the pooled connection, holding the ids it planned to erase, until the pool next resets the session. So it
+    // drops them before it commits: if the drop fails, the purge fails and the rollback leaves no table either.
+    private static async Task DropPurgePlanAsync(SqlTransaction transaction, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(DropPurgePlanSql, transaction.Connection, transaction);
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     // Without a parameter, so the batch runs in the session itself: SQL Server runs a parameterised one as a procedure,

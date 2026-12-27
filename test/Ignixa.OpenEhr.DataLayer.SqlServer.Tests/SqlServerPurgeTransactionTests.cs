@@ -80,7 +80,7 @@ public sealed class SqlServerPurgeTransactionTests(SqlServerTestDatabases databa
 
         foreach ((string table, string action) in writes)
         {
-            await using (await TriggerAsync(database, table, action, "THROW 50001, N'Injected fault.', 1;"))
+            await using (await database.TriggerAsync(table, action, "THROW 50001, N'Injected fault.', 1;"))
             {
                 SqlException fault = await Should.ThrowAsync<SqlException>(() => database.PurgeAsync(target), table);
                 fault.Number.ShouldBe(50001, table);
@@ -116,8 +116,8 @@ public sealed class SqlServerPurgeTransactionTests(SqlServerTestDatabases databa
         foreach ((string table, string action) in planned)
         {
             // One more row changed, which the statement's count includes.
-            await using (await TriggerAsync(
-                database, table, action, "UPDATE dbo.TemplateAuthorityLease SET Generation = Generation + 1;"))
+            await using (await database.TriggerAsync(
+                table, action, "UPDATE dbo.TemplateAuthorityLease SET Generation = Generation + 1;"))
             {
                 InvalidOperationException mismatch = await Should.ThrowAsync<InvalidOperationException>(
                     () => database.PurgeAsync(target), table);
@@ -139,8 +139,8 @@ public sealed class SqlServerPurgeTransactionTests(SqlServerTestDatabases databa
         SortedDictionary<string, IReadOnlyList<string>> before = await database.SnapshotAsync();
 
         // The EHR row goes last, so by then the other purge holds its locks on every table it changes.
-        await using IAsyncDisposable trigger = await TriggerAsync(
-            database, "Ehr", "DELETE", "IF EXISTS (SELECT 1 FROM deleted WHERE TenantId = 2) WAITFOR DELAY '00:01:00';");
+        await using IAsyncDisposable trigger = await database.TriggerAsync(
+                    "Ehr", "DELETE", "IF EXISTS (SELECT 1 FROM deleted WHERE TenantId = 2) WAITFOR DELAY '00:01:00';");
         using var cancelOther = new CancellationTokenSource();
         Task<PurgeResult> other = database.Store.PurgeAsync(OtherTenant, target, Audit, int.MaxValue, cancelOther.Token);
         await WaitUntilAsync(database, WaitingInTriggerSql);
@@ -247,13 +247,6 @@ public sealed class SqlServerPurgeTransactionTests(SqlServerTestDatabases databa
 
     private static bool IsOtherTenants(string row) => row.Contains("\"TenantId\":2,", StringComparison.Ordinal);
 
-    // The table, event and body are the literals above.
-    private static async Task<IAsyncDisposable> TriggerAsync(PurgeTestDatabase database, string table, string action, string body)
-    {
-        await TestSql.ExecuteAsync(database.Database, $"CREATE TRIGGER dbo.PurgeProbe ON dbo.[{table}] AFTER {action} AS {body}");
-        return new DroppedTrigger(database.Database);
-    }
-
     // A cancelled command ends as SqlClient reports it, in every write of this store.
     private static async Task ShouldEndCancelledAsync(Task<PurgeResult> purge)
     {
@@ -271,10 +264,5 @@ public sealed class SqlServerPurgeTransactionTests(SqlServerTestDatabases databa
         {
             await Task.Delay(20, deadline.Token);
         }
-    }
-
-    private sealed class DroppedTrigger(string database) : IAsyncDisposable
-    {
-        public async ValueTask DisposeAsync() => await TestSql.ExecuteAsync(database, "DROP TRIGGER dbo.PurgeProbe;");
     }
 }
