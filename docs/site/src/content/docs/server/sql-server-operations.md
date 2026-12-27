@@ -6,6 +6,10 @@ description: Upgrade the SQL Server schema, check readiness, and roll back safel
 Use [Configuration](/ignixa-openehr/server/configuration/#storage) to select SQL Server and configure the connection.
 For features that depend on the storage provider, see the [capability matrix](/ignixa-openehr/server/overview/#storage-providers).
 
+Before upgrading the server against an existing database, grant the runtime principal `SELECT` on
+`dbo.SchemaVersion`. For a new database, grant it once the deployment creates the ledger and before putting the
+host in rotation. This read permission is required even when a separate deployment principal applies all migrations.
+
 ## Upgrade to schema 0006
 
 Migration `0006` adds stored query definitions, item tags, template lifecycle and reference tracking, and the
@@ -71,11 +75,36 @@ it for an erasure request. Database purges do not erase copies outside the live 
 
 ## Readiness and standby
 
-Only one host is active per database, even when serving multiple tenants. A standby is live (`/health/live`) but
-not ready: `/health/ready` and API requests return `503` with `Retry-After` while it cannot take authority. The new
-holder admits traffic only after acquiring authority, reconciling template protection, and completing FHIR Connect
-bootstrap for configured tenants. An unclean stop can delay takeover until the previous holder's recorded deadline.
-Use readiness, not liveness, to route traffic.
+After the process starts listening, it probes `dbo.SchemaVersion` using the runtime principal. It retries until the
+ledger records the version required by the running binary (the latest migration embedded in that binary). A newer
+ledger is accepted only if it also records the required version. Each probe attempt has a five-second deadline;
+after an unsuccessful attempt the host waits a second before retrying. The probe never applies migrations. If
+startup deployment is enabled, it runs before the probe. Health requests report the last probe result without
+querying SQL Server.
+
+Only one host is active per database, even when serving multiple tenants. After the schema probe succeeds, the host
+must acquire authority, reconcile template protection, and complete FHIR Connect bootstrap for configured tenants
+before it admits traffic. An unclean stop can delay takeover until the previous holder's recorded deadline.
+
+- **Ready:** `/health/ready` returns `200` with the plain-text body `Healthy`.
+- **Not ready:** `/health/ready` returns `503`, `Retry-After: 1` and `Content-Type: application/json; charset=utf-8`.
+  The body has exactly three fields: `code` is `503`, `errors` is an empty array, and `message` is one of the fixed
+  strings below. API requests blocked by the same gate always get the generic message.
+
+| State | Readiness `message` |
+| --- | --- |
+| Before a probe result, or after success while the host is not admitting traffic (including standby) | `SQL storage is not ready.` |
+| Missing ledger | `SQL storage is not ready: the schema ledger dbo.SchemaVersion does not exist.` |
+| Empty ledger | `SQL storage is not ready: the schema ledger dbo.SchemaVersion is empty.` |
+| Ledger older than required | `SQL storage is not ready: the schema is older than this server requires.` |
+| Newer ledger missing the required version | `SQL storage is not ready: the schema ledger dbo.SchemaVersion does not record the version this server requires.` |
+| Ledger unreadable | `SQL storage is not ready: the schema ledger dbo.SchemaVersion cannot be read; the runtime login needs SELECT on it.` |
+| Database unreachable or probe timed out | `SQL storage is not ready: the database is unreachable.` |
+
+The first successful probe ends schema checking for that process. Readiness is not a continuous schema check:
+the probe does not detect later downgrades or ledger changes while the process runs. Losing authority stops the
+host. A restarted host probes again before admitting traffic.
+`/health/live` remains independent of SQL readiness. Use readiness, not liveness, to route traffic.
 
 ## Roll back
 

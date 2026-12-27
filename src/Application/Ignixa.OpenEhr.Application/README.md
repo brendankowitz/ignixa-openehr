@@ -702,11 +702,11 @@ until every COMPOSITION version naming it is physically deleted. The store decid
 **Protected (FHIR Connect bootstrap).** A template the tenant's FHIR Connect bootstrap depends on (every OPT of the
 tenant's bootstrap files the installed engine was built over, mapped or not, and every one a running reload has just
 provisioned or found unchanged, from the moment the reload stores it) cannot be replaced or deleted by any path while it
-is a dependency: an upload of different text, `ReplaceTemplateCommand` and `DeleteTemplateCommand` answer 409
-with the same texts as for a referenced template, and the stored template and the installed engine are kept, so the
-operator's reload keeps working. An upload of the stored text still succeeds unchanged (201) under the default
-`ReplaceUnreferenced` policy, whether or not the storage can replace templates (`Reject` refuses it, 409, as for any taken
-id). The bootstrap holds this
+is a dependency: an upload of different text (under `ReplaceUnreferenced`), `ReplaceTemplateCommand` and
+`DeleteTemplateCommand` answer 409 with the same texts as for a referenced template, and the stored template and the
+installed engine are kept, so the operator's reload keeps working. An upload of the stored text is 409 under the default
+`Reject` policy, as for any taken id; under the opt-in `ReplaceUnreferenced` it succeeds unchanged (201), whether or not
+the storage can replace templates. The bootstrap holds this
 as owner `fhir-connect` of `ITemplateLifecycle.ProtectAsync`, and each reload holds what it provisions as a pending owner
 of its own until it has published or given up (`ITemplateLifecycle.ProvisionAsync`), which the store checks in the same
 lock or transaction as the references. The 409 texts name stored compositions, but `Referenced` covers both reasons, a
@@ -717,18 +717,20 @@ template a stored composition uses stays refused whatever the bootstrap does; us
 
 **Re-upload.** An upload of a template id the tenant already has follows `TemplateUploadOptions.Reupload`
 (`TemplateReuploadPolicy`), bound at Web startup from `OpenEhr:Application:TemplateUpload:Reupload`.
-The default, `ReplaceUnreferenced`: the stored text uploaded again (ordinal-equal) succeeds
+The default, `Reject`: every upload of a taken id is refused (409), identical text included, and the stored template is
+kept, as the ITS-REST 1.1.0 ADL 1.4 template upload answers 409 when a template with the same `template_id` already
+exists. `ReplaceUnreferenced` is an opt-in that deviates from it, for intentional replacement of unreferenced templates:
+the stored text uploaded again (ordinal-equal) succeeds
 and changes nothing, answering the stored template's metadata (its first `created_timestamp`); different text replaces
 the template through `ITemplateLifecycle.ReplaceAsync` when the storage can (below), no stored composition uses it and
 the FHIR Connect bootstrap does not depend on it, answering the new metadata; a template deleted between the add and the replacement is added again, once. When the
 storage can replace templates, the whole decision is the store's, atomic: `ReplaceAsync` answers `Unchanged` (the stored
 record, nothing written) for the stored text before it checks references, so concurrent uploads of one new text write it
-once and all answer the first's metadata, even after a composition was committed against it. `Reject` is the
-v0.1 behaviour: every upload of a taken id is refused. The route never answers 501. Why the default replaces: the
-openEHR conformance suite (CNF) expects 201 for an identical re-upload (NE-013, 33 tests; NE-010 `has_composition` and
-`has_contribution`) and for a different, unreferenced OPT under an existing id (NE-010 `validate_opt` "Removed Optional
-Elements"). The CNF `upload_opt-valid_opt_twice_conflict` suite expects 409 for an identical re-upload, which ITS-REST
-lists only as an optional response; it now fails, and the conformance owner records it as an upstream exception.
+once and all answer the first's metadata, even after a composition was committed against it. The route never answers 501.
+The openEHR conformance suite (CNF) expects 201 for some identical re-uploads (NE-013, 33 tests; NE-010 `has_composition`
+and `has_contribution`) and for a different, unreferenced OPT under an existing id (NE-010 `validate_opt` "Removed Optional
+Elements"); the default answers 409 to them, as those named exceptions record. The CNF
+`upload_opt-valid_opt_twice_conflict` suite expects the 409.
 
 | Upload of a taken template id | Problem | HTTP | Text |
 | --- | --- | --- | --- |

@@ -93,6 +93,23 @@ Constraints it cannot evaluate (a code reference in an unrecognized form, negate
 constrained keyed containers, and some uniqueness and temporal comparisons) produce an `unsupported-constraint` issue
 rather than passing.
 
+### String and slot patterns
+
+Authors can use a pattern of up to 4,096 UTF-16 code units. It must be a valid standalone .NET regular expression
+and support whole-value matching under the .NET nonbacktracking engine. The validator checks those conditions when
+it reaches a value, not when the OPT is uploaded: an overlong, invalid or unsupported pattern produces an
+`unsupported-constraint` finding.
+
+Each match has a one-second timeout. Each validation attempt also has a cumulative ten-second allowance for pattern
+lookup, construction, cache waits and matching, separate from the validator's work-unit limits. A standalone
+validation starts with its own allowance; validations that share a batch budget (such as compositions in one
+contribution attempt) share the allowance. Other validation work and I/O do not count toward it.
+
+The time limits are cooperative, not a wall-clock deadline for the request. A running match or synchronous pattern
+construction can cross the cumulative limit before the validator checks elapsed time again. A timeout or exhausted
+allowance refuses the validation rather than reporting a mismatch, so even a valid value can be refused if it is
+too costly to check. Keep patterns simple and test them against representative values before provisioning a template.
+
 ### Code references
 
 A `C_CODE_REFERENCE` is a `CCodePhrase` whose `ReferenceSetUri` is set. The parser reads its text once into

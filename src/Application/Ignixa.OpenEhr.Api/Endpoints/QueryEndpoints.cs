@@ -32,15 +32,15 @@ internal static class QueryEndpoints
     private const string QuerySegment = "query";
     private const string AqlSegment = "aql";
 
-    /// <summary>Maps GET and POST for ad-hoc and stored execution; every answer is <c>no-store</c>.</summary>
+    /// <summary>Maps GET and POST for ad-hoc and stored execution.</summary>
     public static void MapQueryEndpoints(this RouteGroupBuilder group)
     {
         string route = $"/{QuerySegment}/{AqlSegment}";
         string storedRoute = $"/{QuerySegment}/{{name}}/{{version?}}";
         foreach (string pattern in new[] { route, storedRoute })
         {
-            group.MapGet(pattern, ExecuteGetAsync).WithOpenEhrMediaTypes([], [Json]).WithMetadata(OpenEhrNoStoreMetadata.Instance);
-            group.MapPost(pattern, ExecutePostAsync).WithOpenEhrMediaTypes([Json], [Json]).WithMetadata(OpenEhrNoStoreMetadata.Instance);
+            group.MapGet(pattern, ExecuteGetAsync).WithOpenEhrMediaTypes([], [Json]);
+            group.MapPost(pattern, ExecutePostAsync).WithOpenEhrMediaTypes([Json], [Json]);
         }
     }
 

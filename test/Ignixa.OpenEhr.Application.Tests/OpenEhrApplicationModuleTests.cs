@@ -71,13 +71,13 @@ public sealed class OpenEhrApplicationModuleTests
         guardrails.ShouldBeSameAs(container.Resolve<AqlGuardrailOptions>());
         upload.ShouldBeSameAs(container.Resolve<TemplateUploadOptions>());
         (guardrails.DefaultFetch, guardrails.MaxFetch, guardrails.MaxLimit).ShouldBe((null, null, null));
-        upload.Reupload.ShouldBe(TemplateReuploadPolicy.ReplaceUnreferenced);
+        upload.Reupload.ShouldBe(TemplateReuploadPolicy.Reject);
     }
 
     [Fact]
     public async Task GivenTheHostsOwnUploadOptions_WhenATakenTemplateIdIsUploadedAgain_ThenTheHostsPolicyApplies()
     {
-        using IContainer container = BuilderWith(new TemplateUploadOptions { Reupload = TemplateReuploadPolicy.Reject }).Build();
+        using IContainer container = BuilderWith(new TemplateUploadOptions { Reupload = TemplateReuploadPolicy.ReplaceUnreferenced }).Build();
         IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>> upload =
             container.Resolve<IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>>>();
         string opt = DataLayer.TestSupport.OpenEhrTestRm.TemplateOptXml();
@@ -85,7 +85,7 @@ public sealed class OpenEhrApplicationModuleTests
 
         OpenEhrResult<TemplateView> again = await upload.HandleAsync(new UploadTemplateCommand(new TenantId(1), opt), CancellationToken.None);
 
-        again.Problem.ShouldBe(new OpenEhrProblem.AlreadyExists("A template with this template id already exists in the tenant."));
+        again.IsSuccess.ShouldBeTrue();
     }
 
     [Fact]
