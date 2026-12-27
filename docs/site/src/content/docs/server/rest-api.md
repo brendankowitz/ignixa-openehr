@@ -487,10 +487,10 @@ A `200` is `application/json; charset=utf-8`:
 
 ### Whole objects in SQL Server AQL
 
-`SELECT` can return a whole COMPOSITION, contained LOCATABLE, EHR_STATUS or FOLDER, or a supported single
-object-valued path such as `c/context`. The EHR attributes `e/ehr_id`, `e/system_id`, `e/time_created` and
-`e/ehr_status` can also be selected whole. `e/ehr_status` returns the current status document, not a reference.
-The current EHR_STATUS decides whether the EHR is queryable even when selecting historical versions.
+`SELECT` can return a whole COMPOSITION, contained LOCATABLE, EHR_STATUS or FOLDER. It also supports single
+object-valued paths within EHR_STATUS and FOLDER, and the whole EHR attributes `e/ehr_id`, `e/system_id`,
+`e/time_created` and `e/ehr_status`. `e/ehr_status` returns the current status document, not a reference. The
+current EHR_STATUS decides whether the EHR is queryable even when selecting historical versions.
 
 `CONTAINS` accepts abstract classes such as `ENTRY`, `CARE_ENTRY`, `EVENT` and `CONTENT_ITEM`, matching their
 concrete stored descendants. `LOCATABLE` directly under `EHR` or `VERSION` is not supported. Whole documents and
@@ -498,8 +498,12 @@ contained objects use the selected version's stored canonical JSON, including th
 need not use the spelling in the original request. See [Whole objects](/ignixa-openehr/reference/sqlserver/#whole-objects).
 
 `COUNT(c)` counts bound compositions. A query can select an object and order by a scalar path such as `c/name/value`.
-SQL Server does not select a whole EHR, VERSION, VERSIONED_OBJECT or repeated attribute. On an object-valued
+SQL Server does not select a whole EHR, VERSION, VERSIONED_OBJECT or repeated attribute. On a whole-object
 operand it refuses `DISTINCT`, `ORDER BY`, comparisons, `MIN`, `MAX`, `SUM`, `AVG` and scalar functions.
+
+Structured values under composition nodes, such as `c/context` or a DV_QUANTITY, can also be selected as JSON.
+They keep their existing query rules and are not subject to the whole-object restrictions above. For ordering,
+use a scalar path.
 
 ### AQL limits
 
@@ -526,8 +530,8 @@ enforces them independently; they are not cluster-wide.
 | `MaxJoinUnits` | 128 | Estimated containment and path joins. |
 | `MaxProjectedPaths` | 32 | SELECT columns plus ORDER BY paths. |
 | `MaxPredicateTerms` | 64 | Predicate terms, Boolean nodes and `MATCHES` values included. |
-| `MaxRows` | 1,000 | Rows one execution returns. |
-| `MaxResultBytes` | 8,388,608 | Bytes of returned values one execution reads. A whole object counts as the UTF-8 byte length of its JSON text plus 64 bytes. This is a materialization budget, not the size of the HTTP response. |
+| `MaxRows` | 1000 | Rows one execution returns. |
+| `MaxResultBytes` | 8388608 | Bytes of returned values one execution reads. A whole object counts as the UTF-8 byte length of its JSON text plus 64 bytes. Other JSON objects and arrays, including structured values under composition nodes, count as 16 bytes per character of JSON text. This is a materialization budget, not the size of the HTTP response. |
 | `CommandTimeout` | `00:00:30` | SQL command timeout, rounded up to whole seconds. The admission wait, compilation and opening the connection come before the command, so it is not an end-to-end deadline. |
 
 The executor refuses an over-limit result rather than truncating it. The 400 `errors` item for a result above
