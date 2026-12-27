@@ -12,6 +12,7 @@ using Ignixa.OpenEhr.Api.Errors;
 using Ignixa.OpenEhr.Api.Headers;
 using Ignixa.OpenEhr.Api.Tenancy;
 using Ignixa.OpenEhr.Application;
+using Ignixa.OpenEhr.Application.Sdt;
 using Ignixa.OpenEhr.Application.Templates;
 using Medino;
 using Microsoft.AspNetCore.Builder;
@@ -19,6 +20,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 
 namespace Ignixa.OpenEhr.Api.Endpoints;
 
@@ -36,13 +38,17 @@ internal static class DefinitionEndpoints
     private const string Json = "application/json";
 
     private static readonly string[] TemplatesSegments = ["definition", "template", "adl1.4"];
+    private static readonly string[] TemplateRepresentations = [Xml, OpenEhrMediaTypes.WebTemplate];
 
     /// <summary>Maps upload, list and get under <c>/definition/template/adl1.4</c>.</summary>
     public static void MapDefinitionEndpoints(this RouteGroupBuilder group)
     {
         group.MapPost(TemplatesRoute, UploadTemplateAsync).WithOpenEhrMediaTypes([Xml], [Xml, Json]);
         group.MapGet(TemplatesRoute, ListTemplatesAsync).WithOpenEhrMediaTypes([], [Json]);
-        group.MapGet($"{TemplatesRoute}/{{{TemplateIdRouteKey}}}", GetTemplateAsync).WithOpenEhrMediaTypes([], [Xml]);
+        group.MapGet($"{TemplatesRoute}/{{{TemplateIdRouteKey}}}", GetTemplateAsync).WithOpenEhrMediaTypes([], TemplateRepresentations);
+        group.MapGet($"{TemplatesRoute}/{{{TemplateIdRouteKey}}}/example", GetTemplateExampleAsync)
+            .WithMetadata(OpenEhrNoStoreMetadata.Instance)
+            .WithOpenEhrMediaTypes([], OpenEhrSdtContent.Representations);
     }
 
     // POST: 201 with a Location; the body follows Prefer (none, the template id as JSON, or the OPT as XML).
@@ -109,6 +115,7 @@ internal static class DefinitionEndpoints
     // unreadable here (400) until it is raised again. The message names the bound, never the id.
     private static async Task<IResult> GetTemplateAsync(
         [FromRoute(Name = TemplateIdRouteKey)] string templateId,
+        HttpContext context,
         TenantContext tenant,
         IMediator mediator,
         [FromServices] OpenEhrApplicationOptions applicationOptions,
@@ -117,6 +124,19 @@ internal static class DefinitionEndpoints
         if (ValidateTemplateIdLength(templateId, applicationOptions) is { } error)
         {
             return error;
+        }
+
+        if (OpenEhrAccept.Select(context.Request, TemplateRepresentations) == OpenEhrMediaTypes.WebTemplate)
+        {
+            OpenEhrResult<WebTemplateDocument> webTemplate = await mediator.SendAsync(
+                new GetWebTemplateQuery(tenant.TenantId, templateId), cancellationToken);
+            if (!webTemplate.IsSuccess)
+            {
+                return OpenEhrProblemResults.ToResult(webTemplate.Problem, OpenEhrProblemContext.None);
+            }
+
+            OpenEhrSdtWarnings.Set(context.Response, webTemplate.Value.Warnings);
+            return new OpenEhrBytesResult(webTemplate.Value.Content, webTemplate.Value.MediaType, StatusCodes.Status200OK);
         }
 
         OpenEhrResult<TemplateDocument> result = await mediator.SendAsync(new GetTemplateQuery(tenant.TenantId, templateId), cancellationToken);
@@ -128,6 +148,45 @@ internal static class DefinitionEndpoints
         EncodedTemplate encoded = TemplateXmlEncoding.Encode(result.Value.OptXml);
 
         return new OpenEhrBytesResult(encoded.Bytes, encoded.ContentType, StatusCodes.Status200OK);
+    }
+
+    private static async Task<IResult> GetTemplateExampleAsync(
+        [FromRoute(Name = TemplateIdRouteKey)] string templateId,
+        HttpContext context,
+        TenantContext tenant,
+        IMediator mediator,
+        [FromServices] OpenEhrApplicationOptions applicationOptions,
+        CancellationToken cancellationToken)
+    {
+        if (ValidateTemplateIdLength(templateId, applicationOptions) is { } error)
+        {
+            return error;
+        }
+
+        StringValues type = context.Request.Query["type"];
+        StringValues detailLevel = context.Request.Query["detail_level"];
+        if (type.Count > 1 || detailLevel.Count > 1)
+        {
+            return OpenEhrProblemResults.ToResult(
+                new OpenEhrProblem.Invalid(["type and detail_level must each occur at most once."]),
+                OpenEhrProblemContext.None);
+        }
+
+        OpenEhrResult<TemplateExampleDocument> result = await mediator.SendAsync(
+            new GetTemplateExampleQuery(
+                tenant.TenantId,
+                templateId,
+                type.Count == 0 ? null : type[0],
+                detailLevel.Count == 0 ? null : detailLevel[0],
+                OpenEhrSdtContent.SelectOutput(context)),
+            cancellationToken);
+        if (!result.IsSuccess)
+        {
+            return OpenEhrProblemResults.ToResult(result.Problem, OpenEhrProblemContext.None);
+        }
+
+        OpenEhrSdtWarnings.Set(context.Response, result.Value.Warnings);
+        return OpenEhrSdtContent.Result(result.Value.Document, StatusCodes.Status200OK);
     }
 
     internal static IResult? ValidateTemplateIdLength(string templateId, OpenEhrApplicationOptions options)

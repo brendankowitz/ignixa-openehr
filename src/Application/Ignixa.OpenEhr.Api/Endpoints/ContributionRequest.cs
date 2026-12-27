@@ -9,6 +9,7 @@ using System.Text.Json;
 using Ignixa.OpenEhr.Api.Content;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.Contributions;
+using Ignixa.OpenEhr.Application.Sdt;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Serialization;
 
@@ -97,6 +98,22 @@ internal sealed partial class ContributionRequest
     /// (<c>versions has more than N items.</c>, N the server's bound) whatever else the body holds.
     /// </remarks>
     public static OpenEhrResult<ContributionRequest> Parse(ReadOnlyMemory<byte> body, int maxVersions)
+        => ParseEnvelope<ContributionRequest>(body, maxVersions, static (reader, root) => reader.Contribution<Locatable, ContributionVersionInput, ContributionRequest>(
+            root, reader.Rm<Locatable>, static (data, preceding, audit) => new ContributionVersionInput(data, preceding, audit),
+            static (uid, versions, audit) => new ContributionRequest(uid, versions, audit)));
+
+    public static OpenEhrResult<Simplified> ParseSdt(
+        ReadOnlyMemory<byte> body, int maxVersions, string templateId, SdtShape shape) =>
+        ParseEnvelope<Simplified>(body, maxVersions, (reader, root) => reader.Contribution<SdtBody, SdtContributionVersion, Simplified>(
+            root, (data, _) => new SdtBody(templateId, shape, JsonMarshal.GetRawUtf8Value(data).ToArray()),
+            static (data, preceding, audit) => new SdtContributionVersion(data, preceding, audit),
+            static (uid, versions, audit) => new Simplified(uid, versions, audit)));
+
+    public sealed record Simplified(Guid? Uid, IReadOnlyList<SdtContributionVersion> Versions, AuditInput Audit);
+
+    private static OpenEhrResult<T> ParseEnvelope<T>(
+        ReadOnlyMemory<byte> body, int maxVersions, Func<Reader, JsonElement, T?> read)
+        where T : class
     {
         if (HasMoreVersionsThan(body.Span, maxVersions))
         {
@@ -116,7 +133,7 @@ internal sealed partial class ContributionRequest
         using (document)
         {
             var reader = new Reader();
-            ContributionRequest? request = reader.Contribution(document.RootElement);
+            T? request = read(reader, document.RootElement);
 
             return reader.Problem is { } problem ? problem : request!;
         }
@@ -251,7 +268,14 @@ internal sealed partial class ContributionRequest
     {
         public OpenEhrProblem? Problem { get; private set; }
 
-        public ContributionRequest? Contribution(JsonElement root)
+        public TRequest? Contribution<TData, TVersion, TRequest>(
+            JsonElement root,
+            Func<JsonElement, string, TData?> readData,
+            Func<TData?, ObjectVersionId?, AuditInput, TVersion> createVersion,
+            Func<Guid?, IReadOnlyList<TVersion>, AuditInput, TRequest> createRequest)
+            where TData : class
+            where TVersion : class
+            where TRequest : class
         {
             if (Attributes(root, "$", ContributionTypes, ContributionAttributes) is not { } attributes)
             {
@@ -281,7 +305,7 @@ internal sealed partial class ContributionRequest
                 return null;
             }
 
-            if (Versions(versionsElement) is not { } versions)
+            if (Versions(versionsElement, readData, createVersion) is not { } versions)
             {
                 return null;
             }
@@ -292,10 +316,13 @@ internal sealed partial class ContributionRequest
                 return null;
             }
 
-            return Audit(auditElement, "$.audit", "audit") is { } audit ? new ContributionRequest(uid, versions, audit) : null;
+            return Audit(auditElement, "$.audit", "audit") is { } audit ? createRequest(uid, versions, audit) : null;
         }
 
-        private List<ContributionVersionInput>? Versions(JsonElement element)
+        private List<TVersion>? Versions<TData, TVersion>(
+            JsonElement element, Func<JsonElement, string, TData?> readData, Func<TData?, ObjectVersionId?, AuditInput, TVersion> createVersion)
+            where TData : class
+            where TVersion : class
         {
             if (element.ValueKind != JsonValueKind.Array)
             {
@@ -303,10 +330,10 @@ internal sealed partial class ContributionRequest
                 return null;
             }
 
-            List<ContributionVersionInput> versions = new(element.GetArrayLength());
+            List<TVersion> versions = new(element.GetArrayLength());
             foreach (JsonElement version in element.EnumerateArray())
             {
-                if (Version(version, versions.Count) is not { } input)
+                if (Version(version, versions.Count, readData, createVersion) is not { } input)
                 {
                     return null;
                 }
@@ -317,7 +344,10 @@ internal sealed partial class ContributionRequest
             return versions;
         }
 
-        private ContributionVersionInput? Version(JsonElement element, int index)
+        private TVersion? Version<TData, TVersion>(
+            JsonElement element, int index, Func<JsonElement, string, TData?> readData, Func<TData?, ObjectVersionId?, AuditInput, TVersion> createVersion)
+            where TData : class
+            where TVersion : class
         {
             string path = string.Create(CultureInfo.InvariantCulture, $"$.versions[{index}]");
             string field = string.Create(CultureInfo.InvariantCulture, $"versions[{index}]");
@@ -356,10 +386,14 @@ internal sealed partial class ContributionRequest
 
             ObjectVersionId? precedingVersionUid = null;
             DvCodedText? lifecycleState = null;
-            Locatable? data = null;
             if (!Optional(attributes, "preceding_version_uid", path, ref precedingVersionUid)
-                || !Optional(attributes, "lifecycle_state", path, ref lifecycleState)
-                || !Optional(attributes, "data", path, ref data))
+                || !Optional(attributes, "lifecycle_state", path, ref lifecycleState))
+            {
+                return null;
+            }
+
+            TData? data = null;
+            if (attributes.TryGetValue("data", out JsonElement payload) && (data = readData(payload, $"{path}.data")) is null)
             {
                 return null;
             }
@@ -375,7 +409,7 @@ internal sealed partial class ContributionRequest
                 audit = commitAuditInput;
             }
 
-            return new ContributionVersionInput(data, precedingVersionUid, audit with { LifecycleState = lifecycleState });
+            return createVersion(data, precedingVersionUid, audit with { LifecycleState = lifecycleState });
         }
 
         private AuditInput? Audit(JsonElement element, string path, string field)
@@ -555,7 +589,7 @@ internal sealed partial class ContributionRequest
             return true;
         }
 
-        private T? Rm<T>(JsonElement element, string path)
+        internal T? Rm<T>(JsonElement element, string path)
             where T : class
         {
             try

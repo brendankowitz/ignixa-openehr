@@ -170,6 +170,27 @@ selects the format of a request body; `Accept` selects the response representati
 with JSON as the default. Unsupported request media types are 415 and unacceptable response media types are 406.
 `DELETE` does not check `Accept`, because its 204 has no body.
 
+COMPOSITION POST and PUT also take FLAT (`application/openehr.wt.flat+json`) or STRUCTURED
+(`application/openehr.wt.structured+json`) input. With simplified input, `return=representation` can return any of the
+four formats by `Accept`. With canonical input, a write only returns canonical JSON or XML: a simplified-only `Accept`
+with `return=representation` gets a 406 before the write. To obtain simplified output after a canonical write, GET the
+composition with the desired `Accept`. `return=minimal` does not negotiate a response body.
+
+For simplified COMPOSITION or CONTRIBUTION writes, supply exactly one `openehr-template-id` value. The deprecated
+`openEHR-TEMPLATE_ID` alias is also accepted. Multiple values, both names, or a comma in either value give the same
+400. Because a proxy can join repeated values with commas, a stored template id containing a comma cannot be selected
+for FLAT or STRUCTURED writes; use canonical JSON or XML instead. Neither `format` nor `templateId`
+selects a format or template in the query string. A simplified CONTRIBUTION uses the standard JSON envelope, with each
+`versions[i].data` a simplified COMPOSITION and no `data` for deletions. CONTRIBUTION POST representations and GET
+contain only version references and return canonical JSON for a simplified `Accept`.
+
+The non-standard `OpenEhr-Sdt-Warnings` header may appear on successful simplified writes, FLAT or STRUCTURED
+composition GET 200 responses, Web Template reads, and generated examples. It contains at most 14 `code=count`
+pairs and is omitted when there are no warnings. Canonical composition reads and deleted composition 204 reads omit
+it. Deployments that exchange text-only context terms such as EHRbase
+participation modes must configure operator-owned `OpenEhr:Application:Sdt:TerminologyRows`. The server does not bundle
+those terms.
+
 - **Route identifiers.** `ehr_id`, a versioned object uid and a `contribution_uid` must be a canonical hyphenated UUID
   (8-4-4-4-12 hexadecimal digits, nothing around it); a version uid must be an `OBJECT_VERSION_ID`. Anything else is
   400, naming the parameter.
@@ -458,7 +479,7 @@ concrete `type/subtype` without wildcards or parameters, or mapping the endpoint
 
 | Check | Rule | Failure |
 | --- | --- | --- |
-| `Accept` | A request without `Accept` is acceptable. Otherwise some produced type must be accepted with `q` greater than 0. For each produced type, the most specific matching range (`type/subtype`, then `type/*`, then `*/*`) decides its quality, as RFC 9110 section 12.5.1 describes. | 406 |
+| `Accept` | When negotiating a representation, a request without `Accept` is acceptable. Otherwise some produced type must be accepted with `q` greater than 0. COMPOSITION POST and PUT negotiate a representation only with `Prefer: return=representation`; `return=minimal` does not check `Accept`, and `return=identifier` checks that JSON is acceptable. For each produced type, the most specific matching range (`type/subtype`, then `type/*`, then `*/*`) decides its quality, as RFC 9110 section 12.5.1 describes. | 406 |
 | `Content-Type` | When the request can carry a body, its content type must be one the endpoint consumes. | 415 |
 
 Media type parameters (such as `charset`) are ignored, and type names compare case-insensitively. The 406 and 415

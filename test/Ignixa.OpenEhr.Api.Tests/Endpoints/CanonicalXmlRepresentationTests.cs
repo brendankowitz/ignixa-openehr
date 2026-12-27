@@ -527,7 +527,8 @@ public sealed class CanonicalXmlRepresentationTests
         xml.StatusCode.ShouldBe(HttpStatusCode.Created, await xml.Content.ReadAsStringAsync());
         using JsonDocument identifier = await xml.ReadJsonAsync();
         identifier.RootElement.GetProperty("uid").GetString().ShouldBe(xml.ETagUid());
-        (await text.ShouldBeOpenEhrErrorAsync(415)).ShouldBe("The request content type is not supported; this resource consumes application/json, application/xml.");
+        (await text.ShouldBeOpenEhrErrorAsync(415)).ShouldBe(
+            "The request content type is not supported; this resource consumes application/json, application/xml, application/openehr.wt.flat+json, application/openehr.wt.structured+json.");
     }
 
     [Fact]
@@ -799,7 +800,8 @@ public sealed class CanonicalXmlRepresentationTests
         using HttpResponseMessage unsupported = await SendAsync(
             client, "POST", arranged.Uri("ehr/{ehr}/contribution"), Body("contribution"), "text/plain");
 
-        (await notAcceptable.ShouldBeOpenEhrErrorAsync(406)).ShouldBe(NotAcceptable);
+        (await notAcceptable.ShouldBeOpenEhrErrorAsync(406)).ShouldBe(
+            "The requested media type is not supported; this resource produces application/json, application/xml.");
         notAcceptable.Headers.Vary.ShouldBe(["Accept"]);
         await unsupported.ShouldBeOpenEhrErrorAsync(415);
         unsupported.Headers.Vary.ShouldBe(["Accept"]);

@@ -11,6 +11,7 @@ using Ignixa.OpenEhr.Api.Headers;
 using Ignixa.OpenEhr.Api.Tenancy;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.Compositions;
+using Ignixa.OpenEhr.Application.Sdt;
 using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Rm;
@@ -43,9 +44,13 @@ internal static class CompositionEndpoints
         string compositions = $"/ehr/{{{EhrRouteParameters.EhrId}}}/{CompositionSegment}";
         string composition = $"{compositions}/{{{EhrRouteParameters.UidBasedId}}}";
         string versioned = $"/ehr/{{{EhrRouteParameters.EhrId}}}/versioned_composition/{{{EhrRouteParameters.VersionedObjectUid}}}";
-        group.MapPost(compositions, CreateCompositionAsync).WithOpenEhrMediaTypes([Json, Xml], [Json, Xml]);
-        group.MapGet(composition, GetCompositionAsync).WithOpenEhrMediaTypes([], [Json, Xml]);
-        group.MapPut(composition, UpdateCompositionAsync).WithOpenEhrMediaTypes([Json, Xml], [Json, Xml]);
+        var writeMediaTypes = new OpenEhrMediaTypesMetadata(OpenEhrSdtContent.Representations, OpenEhrSdtContent.Representations)
+        {
+            AcceptOnlyForReturnRepresentation = true,
+        };
+        group.MapPost(compositions, CreateCompositionAsync).WithMetadata(writeMediaTypes);
+        group.MapGet(composition, GetCompositionAsync).WithOpenEhrMediaTypes([], OpenEhrSdtContent.Representations);
+        group.MapPut(composition, UpdateCompositionAsync).WithMetadata(writeMediaTypes);
         // A DELETE's 204 has no body and the spec gives it no Accept parameter: Accept is not checked there.
         group.MapDelete(composition, DeleteCompositionAsync).WithOpenEhrNoRepresentation([]);
         group.MapGet(versioned, GetVersionedCompositionAsync).WithOpenEhrMediaTypes([], [Json, Xml]);
@@ -61,6 +66,7 @@ internal static class CompositionEndpoints
         TenantContext tenant,
         IMediator mediator,
         IOptions<OpenEhrApiOptions> options,
+        [FromServices] OpenEhrApplicationOptions applicationOptions,
         CancellationToken cancellationToken)
     {
         if (OpenEhrRmContent.IdentifierNotAcceptable(context.Request) is { } notAcceptable)
@@ -78,6 +84,27 @@ internal static class CompositionEndpoints
         if (!audit.IsSuccess)
         {
             return Problem(audit.Problem);
+        }
+
+        if (OpenEhrSdtContent.InputShape(context.Request) is SdtShape shape)
+        {
+            OpenEhrResult<string> templateId = OpenEhrTemplateId.From(context.Request, applicationOptions);
+            if (!templateId.IsSuccess)
+            {
+                return Problem(templateId.Problem);
+            }
+
+            var body = new SdtBody(templateId.Value, shape,
+                await OpenEhrJsonContent.ReadBodyAsync(context.Request, options.Value, cancellationToken));
+            OpenEhrResult<FormattedCompositionView> formatted = await mediator.SendAsync(
+                new CreateFormattedCompositionCommand(tenant.TenantId, ehrId.Value, body, audit.Value, WriteOutput(context)),
+                cancellationToken);
+            return formatted.IsSuccess ? WrittenFormatted(context, ehrId.Value, formatted.Value, created: true) : Problem(formatted.Problem);
+        }
+
+        if (CanonicalWriteNotAcceptable(context.Request) is { } unsupported)
+        {
+            return unsupported;
         }
 
         OpenEhrResult<Composition> content = await OpenEhrRmContent.ReadAsync<Composition>(context.Request, options.Value, cancellationToken);
@@ -119,6 +146,28 @@ internal static class CompositionEndpoints
             return Problem(OpenEhrVersionAtTime.Invalid);
         }
 
+        CompositionOutput output = OpenEhrSdtContent.SelectOutput(context);
+        if (output is CompositionOutput.Flat or CompositionOutput.Structured)
+        {
+            OpenEhrResult<SdtCompositionView> formatted = await mediator.SendAsync(
+                new GetSdtCompositionQuery(tenant.TenantId, ehrId.Value, uid.Value, atTime, output), cancellationToken);
+            if (!formatted.IsSuccess)
+            {
+                return Problem(formatted.Problem);
+            }
+
+            if (formatted.Value.Version.IsDeleted)
+            {
+                return TypedResults.NoContent();
+            }
+
+            VersionResults.SetVersionHeaders(context.Response, formatted.Value.Version);
+            OpenEhrSdtWarnings.Set(context.Response, formatted.Value.Warnings);
+            return OpenEhrSdtContent.Result(
+                formatted.Value.Document ?? throw new InvalidOperationException("The selected composition has no document."),
+                StatusCodes.Status200OK);
+        }
+
         OpenEhrResult<VersionView> result = await mediator.SendAsync(
             new GetCompositionQuery(tenant.TenantId, ehrId.Value, uid.Value, atTime), cancellationToken);
         if (!result.IsSuccess)
@@ -139,6 +188,7 @@ internal static class CompositionEndpoints
         TenantContext tenant,
         IMediator mediator,
         IOptions<OpenEhrApiOptions> options,
+        [FromServices] OpenEhrApplicationOptions applicationOptions,
         CancellationToken cancellationToken)
     {
         if (OpenEhrRmContent.IdentifierNotAcceptable(context.Request) is { } notAcceptable)
@@ -168,6 +218,29 @@ internal static class CompositionEndpoints
         if (!audit.IsSuccess)
         {
             return Problem(audit.Problem);
+        }
+
+        if (OpenEhrSdtContent.InputShape(context.Request) is SdtShape shape)
+        {
+            OpenEhrResult<string> templateId = OpenEhrTemplateId.From(context.Request, applicationOptions);
+            if (!templateId.IsSuccess)
+            {
+                return Problem(templateId.Problem);
+            }
+
+            var body = new SdtBody(templateId.Value, shape,
+                await OpenEhrJsonContent.ReadBodyAsync(context.Request, options.Value, cancellationToken));
+            OpenEhrResult<FormattedCompositionView> formatted = await mediator.SendAsync(
+                new UpdateFormattedCompositionCommand(tenant.TenantId, ehrId.Value, versionedObjectUid.Value,
+                    precedingVersionUid.Value, body, audit.Value, WriteOutput(context)),
+                cancellationToken);
+            return formatted.IsSuccess ? WrittenFormatted(context, ehrId.Value, formatted.Value, created: false)
+                : OpenEhrProblemResults.ToResult(formatted.Problem, OpenEhrProblemContext.IfMatchUpdate);
+        }
+
+        if (CanonicalWriteNotAcceptable(context.Request) is { } unsupported)
+        {
+            return unsupported;
         }
 
         OpenEhrResult<Composition> content = await OpenEhrRmContent.ReadAsync<Composition>(context.Request, options.Value, cancellationToken);
@@ -330,6 +403,31 @@ internal static class CompositionEndpoints
     private static IResult Written(HttpContext context, Guid ehrId, VersionView version, bool created) =>
         VersionResults.Written(
             context, OpenEhrPrefer.From(context.Request), version, created, "ehr", ehrId.ToString("D"), CompositionSegment, version.Uid.ToString());
+
+    private static IResult WrittenFormatted(HttpContext context, Guid ehrId, FormattedCompositionView result, bool created)
+    {
+        OpenEhrSdtWarnings.Set(context.Response, result.Warnings);
+        OpenEhrPrefer prefer = OpenEhrPrefer.From(context.Request);
+        if (prefer.Return != OpenEhrReturnPreference.Representation)
+        {
+            return Written(context, ehrId, result.Version, created);
+        }
+
+        CompositionDocument document = result.Document ?? throw new InvalidOperationException("The committed composition has no document.");
+        VersionResults.SetVersionHeaders(context.Response, result.Version);
+        context.Response.Headers.Location = OpenEhrLocation.For(context, "ehr", ehrId.ToString("D"), CompositionSegment, result.Version.Uid.ToString());
+        prefer.SetPreferenceApplied(context.Response);
+        return OpenEhrSdtContent.Result(document, created ? StatusCodes.Status201Created : StatusCodes.Status200OK);
+    }
+
+    private static CompositionOutput WriteOutput(HttpContext context) =>
+        OpenEhrPrefer.From(context.Request).Return == OpenEhrReturnPreference.Representation
+            ? OpenEhrSdtContent.SelectOutput(context)
+            : new CompositionOutput.None();
+
+    private static OpenEhrErrorResult? CanonicalWriteNotAcceptable(HttpRequest request) =>
+        OpenEhrPrefer.From(request).Return == OpenEhrReturnPreference.Representation
+        && OpenEhrRmContent.Representation(request) is null ? OpenEhrRmContent.NotAcceptable() : null;
 
     private static OpenEhrResult<Target> ReadTarget(string ehrIdText, string versionedObjectUidText)
     {

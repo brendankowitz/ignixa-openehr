@@ -7,6 +7,7 @@ using System.Globalization;
 using Ignixa.OpenEhr.Api.Errors;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.FhirSync;
+using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.DataLayer.SqlServer;
 using Medino;
 
@@ -215,7 +216,15 @@ internal sealed partial class FhirSyncHostedService(
 
     private void LogFailure(int tenantId, Exception exception)
     {
-        if (ExceptionDescription.InvolvesDatabase(exception))
+        bool involvesDatabase = ExceptionDescription.InvolvesDatabase(exception);
+        if (ExceptionDescription.Find<StoredTemplateUnparseableException>(exception) is { } templateFailure)
+        {
+            string diagnostics = involvesDatabase
+                ? $"Database error numbers: {ExceptionDescription.DatabaseErrorNumbers(exception, databaseErrors)}."
+                : $"Stack frames:{ExceptionDescription.StackFrames(exception)}";
+            StoredTemplateFailure(logger, tenantId, templateFailure.TemplateId, ExceptionDescription.TypeNames(exception), diagnostics);
+        }
+        else if (involvesDatabase)
         {
             DatabaseFailure(
                 logger, tenantId, ExceptionDescription.TypeNames(exception), ExceptionDescription.DatabaseErrorNumbers(exception, databaseErrors));
@@ -264,6 +273,12 @@ internal sealed partial class FhirSyncHostedService(
         Level = LogLevel.Error,
         Message = "The FHIR sync run of tenant {TenantId} failed; it tries again after its interval. Exception types: {ExceptionTypes}. Stack frames:{StackFrames}")]
     private static partial void Failure(ILogger logger, int tenantId, string exceptionTypes, string stackFrames);
+
+    [LoggerMessage(
+        EventId = 3,
+        Level = LogLevel.Error,
+        Message = "The FHIR sync run of tenant {TenantId} failed; it tries again after its interval. Template id: {TemplateId}. Exception types: {ExceptionTypes}. {Diagnostics}")]
+    private static partial void StoredTemplateFailure(ILogger logger, int tenantId, string templateId, string exceptionTypes, string diagnostics);
 
     [LoggerMessage(
         EventId = 4,

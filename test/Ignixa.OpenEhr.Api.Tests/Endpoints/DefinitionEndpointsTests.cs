@@ -297,15 +297,21 @@ public sealed class DefinitionEndpointsTests
         (await response.ShouldBeOpenEhrErrorAsync(404)).ShouldBe("The tenant has no template with this template id.");
     }
 
-    [Fact]
-    public async Task GivenAReadThatOnlyAcceptsJson_WhenRead_Then406AsWebTemplatesAreNotServed()
+    [Theory]
+    [InlineData("application/openehr.wt+json", "application/openehr.wt+json")]
+    [InlineData("application/xml;q=0.2, application/openehr.wt+json;q=0.8", "application/openehr.wt+json")]
+    [InlineData("application/openehr.wt+json;q=0, */*", "application/xml")]
+    public async Task GivenAWebTemplateAcceptRange_WhenRead_ThenThePreferredRepresentationIsReturned(string accept, string expected)
     {
         await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
         using HttpClient client = factory.CreateClient();
         using HttpResponseMessage upload = await client.UploadAsync("/openehr/v1", Templates.Bytes(Evaluation));
 
-        using HttpResponseMessage response = await client.GetTemplateAsync("/openehr/v1", Templates.MinimalEvaluationId, accept: "application/openehr.wt+json");
+        upload.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using HttpResponseMessage response = await client.GetTemplateAsync("/openehr/v1", Templates.MinimalEvaluationId, accept: accept);
 
-        await response.ShouldBeOpenEhrErrorAsync(406);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.ShouldBe(expected);
+        response.Headers.Vary.ShouldContain("Accept");
     }
 }

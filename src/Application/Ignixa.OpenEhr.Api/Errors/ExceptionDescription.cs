@@ -29,6 +29,10 @@ public static class ExceptionDescription
     /// <summary>Whether a <see cref="DbException"/> is anywhere in the chain of <paramref name="exception"/>.</summary>
     public static bool InvolvesDatabase(Exception exception) => Chain(exception).OfType<DbException>().Any();
 
+    /// <summary>Finds the first exception of the requested type in breadth-first order, if present.</summary>
+    public static TException? Find<TException>(Exception exception) where TException : Exception =>
+        Chain(exception).OfType<TException>().FirstOrDefault();
+
     /// <summary>The full type names of the chain of <paramref name="exception"/>, outermost first, comma-separated.</summary>
     public static string TypeNames(Exception exception) =>
         string.Join(", ", Chain(exception).Select(link => link.GetType().FullName));
