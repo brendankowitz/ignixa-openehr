@@ -11,8 +11,9 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 
 /// <summary>
 /// The route parameters of the EHR API and how they are read. An identifier the Application takes typed (a UUID or an
-/// OBJECT_VERSION_ID) is parsed here, so malformed text is <see cref="OpenEhrProblem.Invalid"/> (400) with a fixed message
-/// naming the parameter, never its value. A UUID has one spelling, its canonical <c>8-4-4-4-12</c> layout of ASCII
+/// OBJECT_VERSION_ID) is parsed here, so malformed text normally yields <see cref="OpenEhrProblem.Invalid"/> (400) with a
+/// fixed message naming the parameter, never its value. See <see cref="VersionedEhrId"/> for the versioned-read exception.
+/// A UUID has one spelling, its canonical <c>8-4-4-4-12</c> layout of ASCII
 /// hexadecimal digits (see <see cref="Uuid"/>), checked character by character before <see cref="Guid"/> reads it, since
 /// <see cref="Guid.TryParseExact(string, string, out Guid)"/> alone also accepts <c>0x</c> prefixes and signs within its
 /// groups. <c>uid_based_id</c> on a composition read is either form, so it is passed on as text and the Application reads
@@ -34,6 +35,10 @@ internal static class EhrRouteParameters
     /// </summary>
     public static OpenEhrResult<Guid> Uuid(string value, string name) =>
         TryParseUuid(value, out Guid uuid) ? uuid : new OpenEhrProblem.Invalid([$"{name} is not a UUID."]);
+
+    // The ITS-REST 1.1.0 versioned EHR_STATUS and COMPOSITION reads list 404 for an unknown EHR and no 400 for ehr_id.
+    public static OpenEhrResult<Guid> VersionedEhrId(string value) =>
+        TryParseUuid(value, out Guid ehrId) ? ehrId : new OpenEhrProblem.EhrNotFound(Guid.Empty);
 
     /// <summary>Whether <paramref name="value"/> is a UUID in exactly its canonical hyphenated form (see <see cref="Uuid"/>).</summary>
     public static bool TryParseUuid([NotNullWhen(true)] string? value, out Guid uuid)

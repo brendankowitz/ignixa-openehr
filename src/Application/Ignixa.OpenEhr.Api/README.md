@@ -478,8 +478,9 @@ EHR_STATUS body on an EHR create still gets the default status). See [Problem ma
 - **Route identifiers.** `ehr_id`, a versioned object uid (`PUT` composition, `versioned_composition`) and a
   `contribution_uid` must be a UUID in its canonical hyphenated form with nothing around it: 8-4-4-4-12 ASCII
   hexadecimal digits (either case) and nothing else, so no braces, no `0x` prefix or sign within a group, and no
-  surrounding whitespace (`%20` before or after it is refused too); else 400, naming the parameter. On the four
-  `versioned_ehr_status` GETs, a malformed `ehr_id` instead returns 404 (see [Deviations](#deviations-from-the-specification)).
+  surrounding whitespace (`%20` before or after it is refused too); else 400, naming the parameter. On the
+  `versioned_ehr_status` and `versioned_composition` GETs, a malformed `ehr_id` instead returns 404 (see
+  [Deviations](#deviations-from-the-specification)).
   A version uid
   (`ehr_status/{version_uid}`, `version/{version_uid}`, `DELETE`) must be an OBJECT_VERSION_ID (else 400).
   `uid_based_id` on the composition read is passed on as text for the Application to read as either form, but first
@@ -1365,13 +1366,13 @@ parses client XML answers the client's errors itself (template upload: the Appli
   identifier"), for every EHR API write but a composition `DELETE` (always 204, no body): the EHR id for an EHR create,
   the contribution uid for a contribution commit, the new version uid otherwise (EHR_STATUS update, composition create
   and update).
-- A malformed `ehr_id`, versioned object uid, version uid or `contribution_uid` is 400, also on reads whose spec lists
-  only 200 and 404: it is a malformed request URL, which the spec's 400 covers. The one exception is the four versioned
-  EHR_STATUS reads, `GET /ehr/{ehr_id}/versioned_ehr_status`, `.../versioned_ehr_status/revision_history`,
-  `.../versioned_ehr_status/version` and `.../versioned_ehr_status/version/{version_uid}`: their spec responses have
-  no 400 for `ehr_id`, so an `ehr_id` that cannot name an EHR returns 404, addressing the behavior recorded as NE-008.
-  Every other route, the EHR_STATUS ones (`.../ehr_status`, update included) and the versioned COMPOSITION reads
-  among them, answers 400 for it. A malformed `version_uid` on these reads is still 400.
+- A malformed `ehr_id` normally returns 400. For the four versioned EHR_STATUS GETs (`.../versioned_ehr_status`)
+  and the four versioned COMPOSITION GETs (`.../versioned_composition/{versioned_object_uid}`), an `ehr_id` that
+  cannot name an EHR instead returns the fixed EHR-not-found 404, as for a well-formed but unknown EHR id (NE-008
+  for EHR_STATUS). This applies to metadata, revision history, version at time and version by id. The pinned ITS-REST
+  1.1.0 EHR OpenAPI document defines 404 for a missing EHR and no 400 for `ehr_id` on these reads. A malformed
+  versioned object uid, version uid or `contribution_uid` still returns 400, as does a malformed `version_at_time`
+  where it is read, even on routes whose OpenAPI response list omits 400.
 - Standalone [item-tag routes](#item-tags) are supported, but RM reads and writes do not integrate the
   `openehr-item-tag` or `openehr-version-item-tag` headers; those request headers are ignored.
 - `POST /ehr/{ehr_id}/contribution`: a version's `signature` and non-empty `attestations` are refused (400) rather
