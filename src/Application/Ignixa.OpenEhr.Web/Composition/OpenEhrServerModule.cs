@@ -122,6 +122,7 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
             builder.RegisterType<SqlServerSchemaDeploymentService>().As<IHostedService>().SingleInstance();
         }
 
+        builder.RegisterInstance<SqlSchemaProbe>(cancellationToken => SchemaProbe.ProbeAsync(sqlServer.ConnectionString, cancellationToken));
         builder.RegisterType<SqlServerRcsiDiagnosticService>().As<IHostedService>().SingleInstance();
         builder.RegisterType<FhirConnectBootstrapService>().AsSelf().SingleInstance();
         builder.RegisterType<FhirSyncHostedService>().AsSelf().SingleInstance();
@@ -135,9 +136,12 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
 
     // SQL-only lifecycle: optional schema deployment remains opt-in deploy-or-fail in StartingAsync. Only the
     // coordinator starts automatically; bootstrap and sync run behind it and are not ordinary hosted SQL services.
+    // After ApplicationStarted it first probes the schema ledger (read-only; the host never deploys by default) and
+    // takes no authority, and runs no bootstrap or sync, until the ledger records the required version.
     internal sealed partial class SqlAuthorityService(
         SqlTemplateAuthority authority,
         SqlServerOpenEhrStore store,
+        SqlSchemaProbe schemaProbe,
         IOptions<OpenEhrTenancyOptions> tenancy,
         ITenantRegistry tenants,
         FhirIntegrationSettings integration,
@@ -146,6 +150,7 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
         IHostApplicationLifetime lifetime,
         ILogger<SqlAuthorityService> logger) : BackgroundService
     {
+        private const string GenericNotReady = "SQL storage is not ready.";
         private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
         private static readonly TimeSpan AttemptDeadline = TimeSpan.FromSeconds(5);
         private readonly Lock _admissionGate = new();
@@ -154,6 +159,13 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
         private bool _closing;
         private int _admitted;
         private int _lossShutdownStarted;
+        private volatile string _notReadyReason = GenericNotReady;
+
+        /// <summary>
+        /// The fixed text <c>/health/ready</c> returns while the host is not admitting requests. It is chosen from the
+        /// last schema probe and cached, so no health request does SQL I/O, and it never carries server error text.
+        /// </summary>
+        internal string NotReadyReason => _notReadyReason;
 
         internal bool TryAdmit()
         {
@@ -218,6 +230,7 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
                 using CancellationTokenRegistration onStarted = lifetime.ApplicationStarted.Register(() => started.TrySetResult());
                 await started.Task.WaitAsync(cancellationToken);
 
+                await AwaitCompatibleSchemaAsync(cancellationToken);
                 await AcquireAsync(cancellationToken);
                 stopOnLoss = StopOnLossAsync(running);
                 monitor = MonitorAsync(running);
@@ -285,6 +298,85 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
                 }
             }
         }
+
+        // Probes until the ledger records the required version. Each attempt is bounded like an acquisition attempt, and
+        // the state is logged and cached only when it changes, so a long wait neither floods the log nor reads SQL per
+        // health request. A compatible ledger is probed once: the host does not re-check per request or on a timer.
+        private async Task AwaitCompatibleSchemaAsync(CancellationToken cancellationToken)
+        {
+            SchemaProbeStatus? reported = null;
+            while (true)
+            {
+                using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                attempt.CancelAfter(AttemptDeadline);
+                SchemaProbeResult result;
+                try
+                {
+                    result = await schemaProbe(attempt.Token);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    result = new SchemaProbeResult(SchemaProbeStatus.Unavailable, SchemaDeployer.LatestVersion, null);
+                }
+
+                if (result.Status == SchemaProbeStatus.Compatible)
+                {
+                    if (result.IsNewer)
+                    {
+                        SchemaNewer(logger, result.LedgerVersion ?? 0, result.RequiredVersion);
+                    }
+
+                    _notReadyReason = GenericNotReady;
+                    return;
+                }
+
+                _notReadyReason = ReasonFor(result.Status);
+                if (reported != result.Status)
+                {
+                    ReportSchema(result);
+                    reported = result.Status;
+                }
+
+                await Task.Delay(PollInterval, cancellationToken);
+            }
+        }
+
+        private void ReportSchema(SchemaProbeResult result)
+        {
+            switch (result.Status)
+            {
+                case SchemaProbeStatus.LedgerMissing:
+                    SchemaLedgerMissing(logger);
+                    break;
+                case SchemaProbeStatus.LedgerEmpty:
+                    SchemaLedgerEmpty(logger);
+                    break;
+                case SchemaProbeStatus.LedgerTooOld:
+                    SchemaTooOld(logger, result.LedgerVersion ?? 0, result.RequiredVersion);
+                    break;
+                case SchemaProbeStatus.LedgerLacksRequiredVersion:
+                    SchemaLacksRequired(logger, result.LedgerVersion ?? 0, result.RequiredVersion);
+                    break;
+                case SchemaProbeStatus.Unreadable:
+                    SchemaUnreadable(logger);
+                    break;
+                default:
+                    SchemaUnavailable(logger);
+                    break;
+            }
+        }
+
+        private static string ReasonFor(SchemaProbeStatus status) => status switch
+        {
+            SchemaProbeStatus.LedgerMissing => "SQL storage is not ready: the schema ledger dbo.SchemaVersion does not exist.",
+            SchemaProbeStatus.LedgerEmpty => "SQL storage is not ready: the schema ledger dbo.SchemaVersion is empty.",
+            SchemaProbeStatus.LedgerTooOld => "SQL storage is not ready: the schema is older than this server requires.",
+            SchemaProbeStatus.LedgerLacksRequiredVersion =>
+                "SQL storage is not ready: the schema ledger dbo.SchemaVersion does not record the version this server requires.",
+            SchemaProbeStatus.Unreadable =>
+                "SQL storage is not ready: the schema ledger dbo.SchemaVersion cannot be read; the runtime login needs SELECT on it.",
+            _ => "SQL storage is not ready: the database is unreachable.",
+        };
 
         private async Task AcquireAsync(CancellationToken cancellationToken)
         {
@@ -446,6 +538,33 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
 
         [LoggerMessage(Level = LogLevel.Warning, Message = "SQL template authority held by another instance.")]
         private static partial void AuthorityHeld(ILogger logger);
+
+        [LoggerMessage(Level = LogLevel.Warning, Message = "SQL schema probe could not reach the database; it will retry.")]
+        private static partial void SchemaUnavailable(ILogger logger);
+
+        [LoggerMessage(Level = LogLevel.Warning,
+            Message = "SQL schema ledger dbo.SchemaVersion does not exist; deploy the schema out of band; the probe will retry.")]
+        private static partial void SchemaLedgerMissing(ILogger logger);
+
+        [LoggerMessage(Level = LogLevel.Warning,
+            Message = "SQL schema ledger dbo.SchemaVersion is empty; deploy the schema out of band; the probe will retry.")]
+        private static partial void SchemaLedgerEmpty(ILogger logger);
+
+        [LoggerMessage(Level = LogLevel.Warning,
+            Message = "SQL schema is at version {LedgerVersion}, older than the required version {RequiredVersion}; upgrade it out of band; the probe will retry.")]
+        private static partial void SchemaTooOld(ILogger logger, int ledgerVersion, int requiredVersion);
+
+        [LoggerMessage(Level = LogLevel.Warning,
+            Message = "SQL schema ledger dbo.SchemaVersion is at version {LedgerVersion} but does not record the required version {RequiredVersion}; reconcile the schema out of band; the probe will retry.")]
+        private static partial void SchemaLacksRequired(ILogger logger, int ledgerVersion, int requiredVersion);
+
+        [LoggerMessage(Level = LogLevel.Warning,
+            Message = "SQL schema ledger dbo.SchemaVersion cannot be read; grant the runtime login SELECT on it; the probe will retry.")]
+        private static partial void SchemaUnreadable(ILogger logger);
+
+        [LoggerMessage(Level = LogLevel.Information,
+            Message = "SQL schema is at version {LedgerVersion}, newer than the required version {RequiredVersion}; it is accepted because the required version is present.")]
+        private static partial void SchemaNewer(ILogger logger, int ledgerVersion, int requiredVersion);
 
         [LoggerMessage(Level = LogLevel.Warning, Message = "SQL template authority is unavailable; acquisition will retry.")]
         private static partial void AuthorityUnavailable(ILogger logger);

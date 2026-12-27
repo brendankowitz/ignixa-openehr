@@ -1,5 +1,11 @@
 # Ignixa openEHR Web host
 
+## SQL Server readiness
+
+With `OpenEhr:Storage:Provider` set to `SqlServer`, the host is live (`/health/live` returns 200) as soon as it starts, and `/health/ready` returns 503 with `Retry-After: 1` until the database schema is compatible with this binary and the template authority, protection reconciliation, and FHIR Connect bootstrap have succeeded. After `ApplicationStarted` the host runs a read-only schema probe (one 5 second attempt, retried every second) before it takes the authority or bootstraps anything. By default (`ApplySchemaOnStartup: false`) the host never writes the schema; deploy it out of band and the same host becomes ready without a restart. With `ApplySchemaOnStartup: true` the deployment still runs first, during startup, and a failure stops the host. `/health/ready` reports a fixed reason: database unreachable, ledger missing, ledger empty, schema older than required, ledger lacking the required version (it records only newer versions), or ledger unreadable (the runtime login needs `SELECT` on `dbo.SchemaVersion`). API requests receive the generic "SQL storage is not ready." The reason is cached, so a health request does no SQL I/O. The in-memory provider is unaffected. See the SQL Server data layer README for the probe and the grant.
+
+A runtime login that holds permissions per object needs one new grant for the probe: `GRANT SELECT ON OBJECT::dbo.SchemaVersion TO [runtime_role];`. Without it the host stays live but not ready ("ledger unreadable").
+
 ## Physical delete and purge keys
 
 The Web host reads `OpenEhr:PurgeKeys` once, at startup. Omit the entire section to

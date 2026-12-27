@@ -29,7 +29,7 @@ public sealed partial class SqlServerOpenEhrStore
         """;
 
     // The plan: what goes, by key. A source is a resource the purge may erase, owned when data that stays still names it.
-    // The tables end with the session, or when the pooled connection is next used.
+    // The tables are dropped before the transaction commits, and by its rollback otherwise; see DropPurgePlanAsync.
     private const string CreatePurgePlanSql =
         """
         CREATE TABLE #PurgeObject (ObjectUid uniqueidentifier NOT NULL PRIMARY KEY, Kind tinyint NOT NULL);
@@ -46,6 +46,15 @@ public sealed partial class SqlServerOpenEhrStore
             LogicalIdHash      AS CAST(HASHBYTES('SHA2_256', LogicalId) AS binary(32)) PERSISTED NOT NULL,
             Owned              bit NOT NULL DEFAULT 0
         );
+        """;
+
+    private const string DropPurgePlanSql =
+        """
+        DROP TABLE IF EXISTS #PurgeSource;
+        DROP TABLE IF EXISTS #PurgeReceipt;
+        DROP TABLE IF EXISTS #PurgeAssociation;
+        DROP TABLE IF EXISTS #PurgeContribution;
+        DROP TABLE IF EXISTS #PurgeObject;
         """;
 
     private const string PurgeEhrExistsSql = "SELECT 1 FROM dbo.Ehr WHERE TenantId = @tenantId AND EhrId = @ehrId;";
@@ -140,12 +149,14 @@ public sealed partial class SqlServerOpenEhrStore
             c.LogicalId, DATALENGTH(c.LogicalId);
         """;
 
+    private const string UnreadableStatusMessage = "A stored EHR_STATUS cannot be read, so the purge cannot tell which sources it erases.";
+
     private const string SelectPurgeStatusesSql =
         """
         SELECT v.DataJson
         FROM #PurgeObject AS o
         INNER JOIN dbo.ObjectVersion AS v ON v.TenantId = @tenantId AND v.EhrId = @ehrId AND v.ObjectUid = o.ObjectUid
-        WHERE o.Kind = 2 AND v.DataJson IS NOT NULL;
+        WHERE o.Kind = 2;
         """;
 
     private const string InsertPurgeSourceSql =
@@ -355,8 +366,8 @@ public sealed partial class SqlServerOpenEhrStore
     /// <remarks>
     /// It runs in one transaction under the tenant's write lock: the audit is written and everything planned goes, or
     /// nothing changes. Like every ordinary write it waits for the lock up to the command timeout, and it never takes
-    /// the template authority. A stored EHR_STATUS that cannot be read fails the purge of its EHR, whose former subjects
-    /// it may name.
+    /// the template authority. A stored EHR_STATUS that cannot be read, or that has no document, fails the purge of its
+    /// EHR, whose former subjects it may name.
     /// </remarks>
     public async Task<PurgeResult> PurgeAsync(
         TenantId tenantId, PurgeTarget target, PurgeAudit audit, int maxRows, CancellationToken cancellationToken)
@@ -368,7 +379,12 @@ public sealed partial class SqlServerOpenEhrStore
 
         return await RunInWriteTransactionAsync(
             tenantId,
-            (transaction, ct) => PurgeLockedAsync(new PurgeScope(transaction, tenantId, target), audit, maxRows, ct),
+            async (transaction, ct) =>
+            {
+                PurgeResult result = await PurgeLockedAsync(new PurgeScope(transaction, tenantId, target), audit, maxRows, ct);
+                await DropPurgePlanAsync(transaction, ct);
+                return result;
+            },
             cancellationToken);
     }
 
@@ -441,6 +457,16 @@ public sealed partial class SqlServerOpenEhrStore
         return new PurgeResult.Purged(tombstone, counts);
     }
 
+    // The plan's tables are created inside the write transaction, so a purge that ends in an error or a cancellation
+    // rolls them back with the rest. One that returns commits, and a table created in a committed transaction would stay
+    // with the pooled connection, holding the ids it planned to erase, until the pool next resets the session. So it
+    // drops them before it commits: if the drop fails, the purge fails and the rollback leaves no table either.
+    private static async Task DropPurgePlanAsync(SqlTransaction transaction, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(DropPurgePlanSql, transaction.Connection, transaction);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     // Without a parameter, so the batch runs in the session itself: SQL Server runs a parameterised one as a procedure,
     // and drops the temporary tables it created when it returns.
     private static async Task CreatePurgePlanAsync(SqlTransaction transaction, CancellationToken cancellationToken)
@@ -453,15 +479,21 @@ public sealed partial class SqlServerOpenEhrStore
     private static async Task StagePatientSourcesAsync(PurgeScope scope, CancellationToken cancellationToken)
     {
         List<SourceResourceKey?> patients = await scope.ReadAsync(
-            SelectPurgeStatusesSql, static reader => ReadPatientSource(reader.GetString(0)), cancellationToken);
+            SelectPurgeStatusesSql, static reader => ReadPatientSource(reader.IsDBNull(0) ? null : reader.GetString(0)), cancellationToken);
         foreach (SourceResourceKey patient in patients.OfType<SourceResourceKey>().Distinct())
         {
             await scope.ExecuteAsync(InsertPurgeSourceSql, cancellationToken, ResourceKeyParameters(patient));
         }
     }
 
-    private static SourceResourceKey? ReadPatientSource(string statusJson)
+    private static SourceResourceKey? ReadPatientSource(string? statusJson)
     {
+        // An EHR_STATUS version is never deleted, so a missing document is damage, as an unparsable one is.
+        if (statusJson is null)
+        {
+            throw new InvalidOperationException(UnreadableStatusMessage);
+        }
+
         EhrStatus status;
         try
         {
@@ -470,7 +502,7 @@ public sealed partial class SqlServerOpenEhrStore
         catch (OpenEhrJsonException)
         {
             // Do not expose parser details from stored data, not even as an inner exception.
-            throw new InvalidOperationException("A stored EHR_STATUS cannot be read, so the purge cannot tell which sources it erases.");
+            throw new InvalidOperationException(UnreadableStatusMessage);
         }
 
         return SubjectLinkIdentity.TryFromEhrStatus(status, out SubjectLinkIdentity? link) ? link?.FhirPatientSource : null;

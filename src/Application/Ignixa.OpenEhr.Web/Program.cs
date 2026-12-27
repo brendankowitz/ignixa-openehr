@@ -98,7 +98,11 @@ if (app.Services.GetService<OpenEhrServerModule.SqlAuthorityService>() is { } sq
         }
 
         await OpenEhrProblemResults.ToResult(
-            new OpenEhrProblem.ServiceUnavailable("SQL storage is not ready."), OpenEhrProblemContext.None).ExecuteAsync(context);
+            new OpenEhrProblem.ServiceUnavailable(
+                context.Request.Path.Equals("/health/ready", StringComparison.OrdinalIgnoreCase)
+                    ? sqlAuthority.NotReadyReason
+                    : "SQL storage is not ready."),
+            OpenEhrProblemContext.None).ExecuteAsync(context);
     });
 }
 

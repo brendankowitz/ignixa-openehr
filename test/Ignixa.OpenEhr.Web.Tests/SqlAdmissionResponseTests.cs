@@ -31,6 +31,7 @@ public sealed class SqlAdmissionResponseTests
                 builder.Register(context => new SqlServerOpenEhrStore(context.Resolve<SqlTemplateAuthority>(), () => { })).SingleInstance();
                 builder.RegisterType<FhirConnectBootstrapService>().SingleInstance();
                 builder.RegisterType<FhirSyncHostedService>().SingleInstance();
+                builder.RegisterInstance<SqlSchemaProbe>(_ => throw new InvalidOperationException("The gate is not started, so it must not probe."));
                 builder.RegisterType<OpenEhrServerModule.SqlAuthorityService>().SingleInstance();
             });
         using HttpClient client = factory.CreateClient();

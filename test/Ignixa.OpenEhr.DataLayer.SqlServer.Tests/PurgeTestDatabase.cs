@@ -47,9 +47,12 @@ internal sealed class PurgeTestDatabase
 
     public static SourceResourceKey PatientSource(string id) => new(TestWrites.SourceEndpoint, "Patient", id);
 
-    /// <summary>Creates another store over the same database with <paramref name="keys"/>.</summary>
-    public SqlServerOpenEhrStore CreateStore(IPurgeKeyProvider keys) =>
-        new(_ => Database, new HmacSourceKeyDigester(keys), new StoppedClock());
+    /// <summary>
+    /// Creates another store over the same database with <paramref name="keys"/>, connecting with
+    /// <paramref name="connectionString"/> if given.
+    /// </summary>
+    public SqlServerOpenEhrStore CreateStore(IPurgeKeyProvider keys, string? connectionString = null) =>
+        new(_ => connectionString ?? Database, new HmacSourceKeyDigester(keys), new StoppedClock());
 
     public Task<PurgeResult> PurgeAsync(PurgeTarget target, TenantId? tenantId = null, int maxRows = int.MaxValue) =>
         Store.PurgeAsync(tenantId ?? Tenant, target, Audit, maxRows, CancellationToken.None);
@@ -207,6 +210,16 @@ internal sealed class PurgeTestDatabase
         }
     }
 
+    /// <summary>
+    /// Installs a trigger on <paramref name="table"/> for <paramref name="action"/> (<c>INSERT</c> or <c>DELETE</c>) that
+    /// runs <paramref name="body"/>, and returns what drops it. The table, event and body are constant SQL.
+    /// </summary>
+    public async Task<IAsyncDisposable> TriggerAsync(string table, string action, string body)
+    {
+        await TestSql.ExecuteAsync(Database, $"CREATE TRIGGER dbo.PurgeProbe ON dbo.[{table}] AFTER {action} AS {body}");
+        return new DroppedTrigger(Database);
+    }
+
     private async Task TagAsync(TenantId tenantId, Guid ehrId, ItemTagTarget target, params string[] keys) =>
         (await ((IItemTagStore)Store).ReplaceAsync(
             tenantId, ehrId, target, [.. keys.Select(key => new ItemTag(key, "value", null))], CancellationToken.None))
@@ -223,5 +236,10 @@ internal sealed class PurgeTestDatabase
     private sealed class StoppedClock : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => DeletedAt.AddTicks(9);
+    }
+
+    private sealed class DroppedTrigger(string database) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync() => await TestSql.ExecuteAsync(database, "DROP TRIGGER dbo.PurgeProbe;");
     }
 }
