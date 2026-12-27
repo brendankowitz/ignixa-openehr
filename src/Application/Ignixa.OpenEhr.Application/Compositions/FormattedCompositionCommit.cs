@@ -171,6 +171,7 @@ internal sealed class FormattedCompositionCommit(
                     return null;
                 },
                 label: null,
+                contentLabel: null,
                 cancellationToken),
             afterRefusedCommit: null,
             cancellationToken);

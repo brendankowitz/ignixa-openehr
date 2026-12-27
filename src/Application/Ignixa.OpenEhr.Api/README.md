@@ -769,8 +769,9 @@ Every error above is the Api's, found while reading the body: one error, naming 
 (`versions[0].signature is not supported.`), 400 `The request is not valid.`. A body that reads is then judged by the
 Application (`CommitContributionHandler`) in the phases below; the first phase that fails is the answer and nothing
 is committed. An error the Application reports about one version starts with its label and a colon
-(`versions[i]: `); errors about the contribution as a whole (its uid, its audit, a template limit) and every error
-found against the store carry no version label.
+(`versions[i]: `); errors about the contribution as a whole (its uid, its audit, a template limit) carry no version
+label, and nor does any error found against the store (phase 5) except the labelled invariant findings of a composition
+update (below).
 
 1. **No versions.** `"versions": []` is 400 `The request is not valid.` with the one error
    `A contribution needs at least one version.`.
@@ -815,7 +816,7 @@ found against the store carry no version label.
    read from the EHR, so it wins over every later error, the EHR's absence included; and when the commit then fails for
    any reason and the uid has been used since (a replay racing the request it replays), the answer is the same 409
    rather than the commit's failure.
-5. **The store**, one error alone and unlabelled, the first that fails: the EHR (404 `The EHR was not found.`), its
+5. **The store**, one error alone and unlabelled except for the one case below, the first that fails: the EHR (404 `The EHR was not found.`), its
    modifiability when a version writes a COMPOSITION or the directory (409; a contribution that only updates the
    EHR_STATUS is accepted), then each update or delete in version order: a delete without `data` whose preceding
    version is the directory, on storage without directory support (501
@@ -827,7 +828,14 @@ found against the store carry no version label.
    a delete of a deleted composition or directory (400 `The request is not valid.` with the one error
    `The composition is already deleted.` or `The directory is already deleted.`), and a preceding version numbered the
    last a version can have (400 `The request is not valid.` with the one error
-   `The preceding version is the last version a versioned object can have; no version can follow it.`). After these,
+   `The preceding version is the last version a versioned object can have; no version can follow it.`). A composition
+   update that changes its versioned object's archetype or persistence is refused, judged against the latest version
+   with content of the object, with the content message `The request content is not acceptable openEHR content.` as 400
+   here. This is the one store-phase failure that is labelled: the first failing version returns one or both findings,
+   in this order, each as `versions[i]: The composition's archetype differs from that of its latest version with content: an update keeps the archetype.`
+   or `versions[i]: The composition's category differs in persistence from that of its latest version with content: an update keeps a composition persistent, or keeps it not persistent.`;
+   every other store-phase error stays unlabelled and alone.
+   After these,
    when a delete without `data` proved to delete the directory and another version also changes it, 400 with
    `versions: a contribution can change the EHR's directory only once.`. Then the creates, in version order: a FOLDER
    create in an EHR that already has a directory, a deleted one included (409

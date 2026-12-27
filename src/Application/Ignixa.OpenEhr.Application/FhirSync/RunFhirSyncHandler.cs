@@ -161,7 +161,11 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// a subject the job does not read) is recorded with
 /// <see cref="IIngestionStore.RecordFailureAsync"/> with a fixed sentence
 /// chosen by the kind of failure (never a problem's or the engine's text) and the tenant's
-/// <see cref="FhirSyncTenant.MaxAttempts"/>; it does not stop the run. An entry with a foreign <c>fullUrl</c> (not the
+/// <see cref="FhirSyncTenant.MaxAttempts"/>; it does not stop the run. A refusal under the VERSIONED_COMPOSITION invariants
+/// (an update whose COMPOSITION has another root archetype, or a category of the other persistence, than the version it
+/// follows) is recorded with its own fixed sentence, <see cref="ArchetypeChangedError"/> or
+/// <see cref="PersistenceChangedError"/>, rather than <see cref="RefusedError"/>, and retried as any failure: correcting
+/// the mapping lets a later attempt commit. An entry with a foreign <c>fullUrl</c> (not the
 /// source's URL of its resource) fails before anything else is decided for it and touches no receipt: its key names a
 /// version of this source it may not be, so recording on that receipt could spend the real version's attempts (failing
 /// it for good before it is read) or replace its error. It is never replayed, skipped (in
@@ -243,6 +247,11 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     public const string ForeignFullUrlError = "The history entry's fullUrl is not the FHIR source's URL of its resource.";
     public const string UnorderedError = FhirSourceCommitter.UnorderedSourceVersion;
     public const string NoSourceVersionError = FhirSourceCommitter.NoStoredSourceVersion;
+
+    // The committer's VERSIONED_COMPOSITION refusals (VersionedCompositionRules), each recorded with its own fixed text, so
+    // the failed receipts listing names the rule rather than the generic refusal.
+    public const string ArchetypeChangedError = VersionedCompositionRules.ArchetypeChanged;
+    public const string PersistenceChangedError = VersionedCompositionRules.PersistenceChanged;
 
     private const string PatientType = "Patient";
 
@@ -354,6 +363,12 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         // The committer's ordering refusals (FhirSourceCommitter's remarks), each with its fixed text.
         OpenEhrProblem.VersionConflict { Message: UnorderedError } => Step.Fail(UnorderedError),
         OpenEhrProblem.VersionConflict { Message: NoSourceVersionError } => Step.Fail(NoSourceVersionError),
+
+        // The update breaks a VERSIONED_COMPOSITION invariant against the version it follows: the first rule it breaks
+        // (the committer lists them in a fixed order). Retryable as every refusal: correcting the mapping (or the stored
+        // composition) lets a later attempt commit it.
+        OpenEhrProblem.Unprocessable { Errors: [ArchetypeChangedError, ..] } => Step.Fail(ArchetypeChangedError),
+        OpenEhrProblem.Unprocessable { Errors: [PersistenceChangedError, ..] } => Step.Fail(PersistenceChangedError),
         OpenEhrProblem.Unprocessable => Step.Fail(RefusedError),
 
         // The store refused an erased source (or its Patient): terminal, nothing to record (FhirSyncItemOutcome.Purged).

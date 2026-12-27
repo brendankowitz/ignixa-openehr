@@ -133,6 +133,8 @@ internal sealed class ContributionCommit(
     /// <paramref name="labelPlanningErrors"/>, the <see cref="OpenEhrProblem.Invalid"/> the committer's planning finds for one
     /// version (its target already deleted, for example) is labelled with that version too (see
     /// <see cref="ContributionCommitter"/>); without it those errors keep the canonical contribution's unlabelled messages.
+    /// A content refusal planning finds against the store (an update that breaks a VERSIONED_COMPOSITION invariant,
+    /// <see cref="VersionedCompositionRules"/>) is labelled with its version either way, as the template findings are.
     /// </summary>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public async Task<OpenEhrResult<ContributionView>> CommitAsync(
@@ -158,7 +160,7 @@ internal sealed class ContributionCommit(
             Label,
             () => ReplayedAsync(tenantId, contributionUid, cancellationToken),
             (plans, revisions) => _committer.AttemptAsync(
-                tenantId, systemId, ehrId, contributionUid, audit, plans, revisions, beforeSubmit: null, planningLabel, cancellationToken),
+                tenantId, systemId, ehrId, contributionUid, audit, plans, revisions, beforeSubmit: null, planningLabel, contentLabel: Label, cancellationToken),
             () => ReplayedAsync(tenantId, contributionUid, cancellationToken),
             cancellationToken);
         return committed.Map(c => ContributionView.From(c.Record));
