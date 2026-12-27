@@ -206,6 +206,37 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
     }
 
     [SqlServerFact]
+    public async Task GivenAProbeIsStillInSql_WhenItsCallerCancels_ThenTheNextCallerCannotUseTheSession()
+    {
+        string database = await StoreSeedRows.DeployAsync(databases);
+        using var holder = new SqlTemplateAuthority(database, "fhir-connect:pending:", "fhir-connect", default);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+        (await holder.TryAcquireAsync(deadline.Token)).ShouldBeTrue();
+
+        await using var blocker = new SqlConnection(database);
+        await blocker.OpenAsync(deadline.Token);
+        await using var transaction = (SqlTransaction)await blocker.BeginTransactionAsync(deadline.Token);
+        await using var command = blocker.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT CONVERT(int, @@SPID) FROM dbo.TemplateAuthorityLease WITH (XLOCK, HOLDLOCK) WHERE LeaseId = 1;";
+        int blockingSession = (int)(await command.ExecuteScalarAsync(deadline.Token))!;
+        Task<int> first = holder.RunAsync<int>(static (_, _) => throw new InvalidOperationException("Unexpected work."), caller.Token);
+        await WaitForBlockedRequestAsync(database, blockingSession, deadline.Token);
+        await caller.CancelAsync();
+        await Should.ThrowAsync<OperationCanceledException>(() => first.WaitAsync(TimeSpan.FromSeconds(2), deadline.Token));
+
+        Task<int> second = holder.RunAsync<int>(static (_, _) => throw new InvalidOperationException("Unexpected work."), deadline.Token);
+        await Should.ThrowAsync<TemplateLifecycleContentionException>(() => second);
+        await WaitForBlockedRequestAsync(database, blockingSession, deadline.Token);
+
+        await transaction.RollbackAsync(deadline.Token);
+        (await holder.RunAsync(static (_, _) => Task.FromResult(42), deadline.Token)).ShouldBe(42);
+        holder.IsHeld.ShouldBeTrue();
+        holder.TakeRecoveryDiagnostic().ShouldBeNull();
+    }
+
+    [SqlServerFact]
     public async Task GivenTheMonitorFencedTheHolderWhileWorkWasInFlight_WhenTheWorkResumes_ThenItRollsBack()
     {
         string database = await StoreSeedRows.DeployAsync(databases);
@@ -257,17 +288,13 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
             .ShouldBe(1);
     }
 
-    [SqlServerTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task GivenAnIssuedRenewal_WhenItsConfirmationMissesADeadline_ThenTheOldCutoffStaysInForce(bool attemptTimesOutFirst)
+    [SqlServerFact]
+    public async Task GivenAnIssuedRenewal_WhenItsConfirmationMissesTheCutoff_ThenTheHolderCannotRevive()
     {
         string database = await StoreSeedRows.DeployAsync(databases);
-        int lifetime = attemptTimesOutFirst ? 14 : 8;
         using var holder = new SqlTemplateAuthority(
-            database, "fhir-connect:pending:", "fhir-connect", default, new SqlTemplateLeaseOptions(lifetime, 1, 2));
+            database, "fhir-connect:pending:", "fhir-connect", default, new SqlTemplateLeaseOptions(8, 1, 2));
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        using var stopRetry = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
         (await holder.TryAcquireAsync(default)).ShouldBeTrue();
         long acquired = Stopwatch.GetTimestamp();
         DateTime originalExpiry = await TestSql.ScalarAsync<DateTime>(database, ExpirySql);
@@ -281,8 +308,7 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
         int blockingSession = Convert.ToInt32(await command.ExecuteScalarAsync(deadline.Token), System.Globalization.CultureInfo.InvariantCulture);
 
         await Task.Delay(TimeSpan.FromSeconds(1), deadline.Token);
-        long issued = Stopwatch.GetTimestamp();
-        Task renewal = holder.RenewAsync(stopRetry.Token);
+        Task renewal = holder.RenewAsync(deadline.Token);
         await WaitForBlockedRequestAsync(database, blockingSession, deadline.Token);
 
         // Let SQL complete successfully, but hold the real publication gate until after the old local cutoff.
@@ -310,18 +336,10 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
 
             Stopwatch.GetElapsedTime(acquired).ShouldBeLessThan(TimeSpan.FromSeconds(6));
             renewal.IsCompleted.ShouldBeFalse();
-            TimeSpan untilPublication = attemptTimesOutFirst
-                ? TimeSpan.FromSeconds(5.1) - Stopwatch.GetElapsedTime(issued)
-                : TimeSpan.FromSeconds(6.1) - Stopwatch.GetElapsedTime(acquired);
+            TimeSpan untilPublication = TimeSpan.FromSeconds(6.1) - Stopwatch.GetElapsedTime(acquired);
             if (untilPublication > TimeSpan.Zero)
             {
                 await Task.Delay(untilPublication, deadline.Token);
-            }
-
-            if (attemptTimesOutFirst)
-            {
-                // Stop retries, not the issued command: it uses its own five-second attempt budget.
-                await stopRetry.CancelAsync();
             }
         }
         finally
@@ -330,17 +348,7 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
             await blockPublication;
         }
 
-        if (attemptTimesOutFirst)
-        {
-            await Should.ThrowAsync<OperationCanceledException>(() => renewal.WaitAsync(deadline.Token));
-            holder.IsHeld.ShouldBeTrue();
-            await holder.WatchExpiryAsync(deadline.Token);
-            Stopwatch.GetElapsedTime(acquired).ShouldBeLessThan(TimeSpan.FromSeconds(12.8));
-        }
-        else
-        {
-            await renewal.WaitAsync(deadline.Token);
-        }
+        await renewal.WaitAsync(deadline.Token);
         // No subsequent lease read is allowed to be what first fences the old holder.
         holder.Lost.IsCompletedSuccessfully.ShouldBeTrue();
         holder.IsHeld.ShouldBeFalse();

@@ -150,6 +150,34 @@ public sealed class SqlTemplateLeaseHostTests : IAsyncLifetime
     }
 
     [SqlServerFact]
+    public async Task GivenRenewalIsBlocked_WhenTheHostStops_ThenItDoesNotWaitForTheProbeOrClearTheLease()
+    {
+        await DeployAsync();
+        await using WebFactory factory = Lease(Host(), 30, 1, 2);
+        using HttpClient client = factory.CreateClient();
+        await WaitForStatusAsync(factory, client, HttpStatusCode.OK, Deadline);
+
+        using var deadline = new CancellationTokenSource(Deadline);
+        await using var blocker = new SqlConnection(ConnectionString());
+        await blocker.OpenAsync(deadline.Token);
+        await using var transaction = (SqlTransaction)await blocker.BeginTransactionAsync(deadline.Token);
+        await StallLeaseRenewalAsync(transaction, deadline.Token);
+
+        while (await ScalarAsync<int>(
+            "SELECT COUNT(*) FROM sys.dm_exec_requests WHERE database_id = DB_ID() AND blocking_session_id > 0;") == 0)
+        {
+            await Task.Delay(50, deadline.Token);
+        }
+
+        var service = factory.Services.GetRequiredService<OpenEhrServerModule.SqlAuthorityService>();
+        await service.StopAsync(deadline.Token).WaitAsync(TimeSpan.FromSeconds(3), deadline.Token);
+        await factory.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3), deadline.Token);
+        await transaction.RollbackAsync(deadline.Token);
+
+        (await ScalarAsync<int>("SELECT COUNT(*) FROM dbo.TemplateAuthorityLease WHERE OwnerId IS NOT NULL;")).ShouldBe(1);
+    }
+
+    [SqlServerFact]
     public async Task GivenAShorterStandbyConfiguration_WhenTheHolderDies_ThenTakeoverUsesThePersistedHolderDeadline()
     {
         await DeployAsync();

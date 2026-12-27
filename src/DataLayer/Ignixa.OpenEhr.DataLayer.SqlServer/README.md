@@ -310,16 +310,23 @@ and `UPDATE` on `dbo.TemplateAuthorityLease` in addition to the template store's
 Under `OpenEhr:Storage:SqlServer:Lease`, `LifetimeSeconds` (`L`, default 30), `RenewalIntervalSeconds` (`R`, default 5),
 and `SafetyMarginSeconds` (default 5) are positive whole seconds. `L` is 4–300 seconds, `R < L / 3`, and the margin
 is at least `R` and leaves more than two renewal intervals before the cutoff. `W` is the SQL connection string's
-positive `Command Timeout` (30 seconds by default); `0` (unbounded) is not accepted. Each command on the dedicated
-authority connection is capped at `min(W, L - margin - R - 1)` seconds (individual commands may use a lower timeout).
+positive `Command Timeout` (30 seconds by default); `0` (unbounded) is not accepted. Acquisition and authority-bound
+transaction commands on the dedicated connection are capped at `min(W, L - margin - R - 1)` seconds (individual commands
+may use a lower timeout). Verification and renewal commands instead use the old local cutoff as their SQL cancellation
+deadline, with no shorter driver timeout.
 Ordinary writers still use `W`, and the takeover deadline calculation uses the original `W`. The holder renews every `R` on
 the verified session. The local cutoff is `L - margin` from the process's **monotonic renewal-start** timestamp,
 published only after confirmed renewal; it does not depend on comparing the host's wall clock to SQL Server's.
-An inconclusive probe on an open session is retried within the old window, with bounded attempts and a pause outside
-the session gate. Readiness and ordinary traffic remain admitted until the cutoff: a standby cannot claim the durable
+An inconclusive SQL probe on an open session can recover within the old window. A five-second wait budget bounds
+callers, not the SQL probe: cancelling the command early can break the original connection if SQL Server cannot
+acknowledge cancellation. The outstanding probe retains the session gate until its result or failure is observed.
+Completed, inconclusive SQL probes can be retried after a pause outside the gate. A shutdown with an outstanding
+probe leaves the durable lease in place rather than waiting for SQL to acknowledge cancellation or clearing the lease.
+Readiness and ordinary traffic remain admitted until the cutoff: a standby cannot claim the durable
 lease during that window. Authority-bound work requires a fresh positive probe before starting its transaction. An
 ambiguous renewal may extend the SQL row, but cannot extend the local window without a timely confirmation.
-A missing session lock, mismatched or expired lease row, closed or broken session, or reaching the local cutoff
+A missing session lock, mismatched or expired lease row, closed or broken session, unexpected non-SQL verification
+failure, or reaching the local cutoff
 closes admission and signals application stopping, including sync cancellation. Loss and recovery logs carry fixed
 reason and stage codes, SQL error numbers if available, renewal age and attempt count; no SQL exception text.
 On loss, `ProbeStage` identifies the in-flight or last unsuccessful verification attempt, or `none` if unavailable.

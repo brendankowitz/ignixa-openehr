@@ -482,7 +482,7 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
                 return;
             }
 
-            if (authority.TakeRecoveryDiagnostic() is not { } recovery)
+            if (!authority.IsHeld || authority.TakeRecoveryDiagnostic() is not { } recovery)
             {
                 Volatile.Write(ref _recoveryLogPending, 0);
                 return;
@@ -492,8 +492,11 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
             {
                 try
                 {
-                    ReportSafely(log => AuthorityRecovered(
-                        log, recovery.Reason, recovery.Stage, recovery.SqlErrors, recovery.RenewalAge.TotalMilliseconds, recovery.Attempts));
+                    if (authority.IsHeld)
+                    {
+                        ReportSafely(log => AuthorityRecovered(
+                            log, recovery.Reason, recovery.Stage, recovery.SqlErrors, recovery.RenewalAge.TotalMilliseconds, recovery.Attempts));
+                    }
                 }
                 finally
                 {
