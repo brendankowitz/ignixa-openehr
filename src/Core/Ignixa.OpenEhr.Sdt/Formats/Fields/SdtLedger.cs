@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Templates;
+
 namespace Ignixa.OpenEhr.Sdt.Formats.Fields;
 
 /// <summary>
@@ -19,6 +21,8 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Fields;
 internal sealed class SdtLedger
 {
     private readonly WorkDeadline _deadline;
+    private readonly TemplateValidationWorkBudget _patternBudget;
+    private readonly CancellationToken _operationToken;
 
     /// <summary>Starts the budget of one operation, reading its start time from <see cref="SdtFormatOptions.WorkClock"/>.</summary>
     /// <param name="options">The limits, clock and the options token.</param>
@@ -26,7 +30,10 @@ internal sealed class SdtLedger
     public SdtLedger(SdtFormatOptions options, CancellationToken cancellationToken = default)
     {
         Options = options;
+        _operationToken = cancellationToken;
         _deadline = new WorkDeadline(options.WorkClock, options.MaxElapsedTime, options.CancellationToken, cancellationToken);
+        // Only the pattern-time meter is used here; the SDT ledger still owns all work units.
+        _patternBudget = new TemplateValidationWorkBudget(1, options.WorkClock, _deadline.RemainingAt);
     }
 
     /// <summary>Gets the options whose limits this ledger enforces.</summary>
@@ -139,6 +146,34 @@ internal sealed class SdtLedger
     /// </summary>
     /// <exception cref="OperationCanceledException">A token is canceled.</exception>
     public void ThrowIfCanceled() => _deadline.ThrowIfCanceled();
+
+    /// <summary>Runs a constraint check against the operation's shared pattern allowance.</summary>
+    public T CheckPattern<T>(Func<TemplateValidationWorkBudget, CancellationToken, T> check)
+    {
+        Poll();
+        CancellationToken optionsToken = Options.CancellationToken;
+        // A cache wait must be interruptible by either token, but callers see the original token, not the link.
+        using var linked = _operationToken.CanBeCanceled && optionsToken.CanBeCanceled && _operationToken != optionsToken
+            ? CancellationTokenSource.CreateLinkedTokenSource(_operationToken, optionsToken)
+            : null;
+        CancellationToken token = linked?.Token ?? (_operationToken.CanBeCanceled ? _operationToken : optionsToken);
+        try
+        {
+            T result = check(_patternBudget, token);
+            Poll();
+            return result;
+        }
+        catch (TemplateValidationWorkBudget.PatternLimitExceededException)
+        {
+            ThrowIfCanceled();
+            throw Expired();
+        }
+        catch (OperationCanceledException) when (linked is not null)
+        {
+            ThrowIfCanceled();
+            throw;
+        }
+    }
 
     /// <summary>A refusal for exceeding the limit <paramref name="code"/>, at the document root.</summary>
     public static SdtRefusalException Exceeded(string code, int? ordinal, SdtSpan? span = null) =>

@@ -9,6 +9,7 @@ namespace Ignixa.OpenEhr.Templates;
 /// <remarks>Use one instance per batch. Do not share it between concurrent calls.</remarks>
 public sealed class TemplateValidationWorkBudget
 {
+    private readonly Func<long, TimeSpan>? _remainingOperationTime;
     private TimeSpan _remainingPatternTime = TimeSpan.FromSeconds(10);
     private int _remaining;
 
@@ -18,11 +19,13 @@ public sealed class TemplateValidationWorkBudget
     {
     }
 
-    internal TemplateValidationWorkBudget(int maxWorkUnits, TimeProvider patternClock)
+    // An outer operation may narrow the window for each pattern step, using timestamps from the same clock.
+    internal TemplateValidationWorkBudget(int maxWorkUnits, TimeProvider patternClock, Func<long, TimeSpan>? remainingOperationTime = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxWorkUnits);
         _remaining = maxWorkUnits;
         PatternClock = patternClock;
+        _remainingOperationTime = remainingOperationTime;
     }
 
     internal TimeProvider PatternClock { get; }
@@ -49,20 +52,34 @@ public sealed class TemplateValidationWorkBudget
         }
 
         var start = PatternClock.GetTimestamp();
+        var remaining = _remainingPatternTime;
+        if (_remainingOperationTime is { } operationTime)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var outerRemaining = operationTime(start);
+            remaining = outerRemaining < remaining ? outerRemaining : remaining;
+            if (remaining <= TimeSpan.Zero)
+            {
+                throw new PatternLimitExceededException();
+            }
+        }
+
         T result;
+        long end;
         try
         {
-            result = operation(_remainingPatternTime);
+            result = operation(remaining);
         }
         finally
         {
-            var elapsed = PatternClock.GetElapsedTime(start);
+            end = PatternClock.GetTimestamp();
+            var elapsed = PatternClock.GetElapsedTime(start, end);
             _remainingPatternTime -= elapsed;
             observeElapsed?.Invoke(elapsed);
             cancellationToken.ThrowIfCancellationRequested();
         }
 
-        if (_remainingPatternTime <= TimeSpan.Zero)
+        if (_remainingPatternTime <= TimeSpan.Zero || _remainingOperationTime?.Invoke(end) <= TimeSpan.Zero)
         {
             throw new PatternLimitExceededException();
         }
