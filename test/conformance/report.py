@@ -401,9 +401,12 @@ def matches_signature(test: CollectedTest, exception: NamedException) -> bool:
         or _failure_message(test.message) == DIFF_MESSAGE
         or any(line.strip() == DIFF_MESSAGE for keyword in test.keywords for line in keyword.message.splitlines())
     ):
+        # A grouped Robot test may fail several assertions; the signature's count says how many, and each one
+        # must carry its own proof of this exception.
+        count = exception.signatures[test.id].count if exception.signatures else 1
         if (
-            test.status != "FAIL" or test.suite_setup_failed or len(test.keywords) != 1
-            or test.keywords[0].proved_exception != exception.id
+            test.status != "FAIL" or test.suite_setup_failed or len(test.keywords) != count
+            or any(keyword.proved_exception != exception.id for keyword in test.keywords)
         ):
             return False
     if exception.signatures is None:
