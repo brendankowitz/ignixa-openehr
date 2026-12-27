@@ -17,7 +17,6 @@ public sealed class SimplifiedFormatE2ETests
 {
     private const string Flat = "application/openehr.wt.flat+json";
     private const string OpenEhrBase = "tenant/1/openehr/v1/";
-    private const string RootUidKey = "nesting/_uid";
 
     [E2EFact]
     public async Task GivenCommittedComposition_WhenReadAsFlatAndCommittedBackAsFlat_ThenTheCopyPreservesFlatFieldsAndCanonicalComposerName()
@@ -31,14 +30,15 @@ public sealed class SimplifiedFormatE2ETests
 
         JsonObject original = await GetFlatAsync(ehrId, originalUid, timeout.Token);
         // The copy gets a new composition UID; nested UIDs are still part of the round trip.
-        original.Remove(RootUidKey);
+        string rootUidKey = E2EData.TemplateId + "/_uid";
+        original.Remove(rootUidKey).ShouldBeTrue();
         string copyUid = await PostFlatAsync(ehrId, original, timeout.Token);
         JsonObject copy = await GetFlatAsync(ehrId, copyUid, timeout.Token);
         OpenEhrResponse<Composition?> canonical = await E2EStack.Client(E2EStack.TenantOne)
             .GetCompositionAsync(ehrId, copyUid, cancellationToken: timeout.Token);
 
         copyUid.ShouldNotBe(originalUid);
-        copy.Remove(RootUidKey);
+        copy.Remove(rootUidKey).ShouldBeTrue();
         Entries(copy).ShouldBe(Entries(original));
         canonical.StatusCode.ShouldBe(HttpStatusCode.OK);
         canonical.Value.ShouldNotBeNull().Composer.ShouldBeOfType<PartyIdentified>().Name.ShouldBe(composerName);
