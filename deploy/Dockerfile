@@ -35,6 +35,7 @@ COPY src/Core/Ignixa.OpenEhr.Fhir.DataTypes/Ignixa.OpenEhr.Fhir.DataTypes.csproj
 COPY src/Core/Ignixa.OpenEhr.FhirConnect/Ignixa.OpenEhr.FhirConnect.csproj src/Core/Ignixa.OpenEhr.FhirConnect/
 COPY src/Core/Ignixa.OpenEhr.Paths/Ignixa.OpenEhr.Paths.csproj src/Core/Ignixa.OpenEhr.Paths/
 COPY src/Core/Ignixa.OpenEhr.Rm/Ignixa.OpenEhr.Rm.csproj src/Core/Ignixa.OpenEhr.Rm/
+COPY src/Core/Ignixa.OpenEhr.Sdt/Ignixa.OpenEhr.Sdt.csproj src/Core/Ignixa.OpenEhr.Sdt/
 COPY src/Core/Ignixa.OpenEhr.Serialization/Ignixa.OpenEhr.Serialization.csproj src/Core/Ignixa.OpenEhr.Serialization/
 COPY src/Core/Ignixa.OpenEhr.Templates/Ignixa.OpenEhr.Templates.csproj src/Core/Ignixa.OpenEhr.Templates/
 RUN dotnet restore src/Application/Ignixa.OpenEhr.Web/Ignixa.OpenEhr.Web.csproj --source "${NUGET_SOURCE}"
