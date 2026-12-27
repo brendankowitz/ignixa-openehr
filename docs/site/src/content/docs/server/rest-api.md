@@ -8,6 +8,8 @@ The v0.1 target is the [openEHR REST API](https://specifications.openehr.org/rel
 COMPOSITION and CONTRIBUTION, and ad-hoc AQL when it is enabled. This page summarizes them; the
 [Api reference](/ignixa-openehr/reference/api/) has every status code, message and rule.
 
+For a first request, follow the [FLAT write and read walkthrough](#walkthrough-write-flat-and-read-it-in-two-formats).
+
 Every route lives under a base route:
 
 | Base route | When |
@@ -155,12 +157,29 @@ Templates are provisioned per tenant as OPT 1.4 XML and parsed with
 `GET /definition/template/adl1.4/{template_id}/example` generates a composition without a UID and does not store it.
 Only `type=input` and `detail_level=required` are supported, and they are the defaults when omitted. Repeated,
 unrecognized or unsupported selectors return 400. A 200 defaults to canonical JSON; `Accept` can select canonical
-XML, FLAT or STRUCTURED. Responses carry `Cache-Control: no-store`, and negotiated responses vary by `Accept`.
+XML, FLAT or STRUCTURED. Responses from the route carry `Cache-Control: no-store`, and negotiated responses vary
+by `Accept`. A `503` from the SQL readiness gate can precede the route and omit `Cache-Control: no-store`.
 
 An unacceptable `Accept` is 406 before the selector values are validated. An unknown template is 404. If the
 example cannot be constructed or validated, including when a required term cannot be resolved from the template
 or [configured terminology](/ignixa-openehr/server/configuration/#simplified-data-formats), the response is 400.
 If it cannot be represented in the requested format, the response is 406.
+
+No terminology is bundled. Some templates return 400 with `unresolved-term` until you configure a display for
+a required code. For example, the OPT in the walkthrough below needs the English display for composition
+category `433`. Add this row under `OpenEhr:Application:Sdt:TerminologyRows` in your host configuration and restart:
+
+```json
+{
+  "Group": "composition category",
+  "Language": "en",
+  "Code": "433",
+  "Display": "event"
+}
+```
+
+The walkthrough's example request returned 400 without the row and 200 with it. Use the row appropriate to your
+template's required term and language; the row above is not a general terminology fallback.
 
 ## EHR API
 
@@ -293,7 +312,7 @@ template header where required.
 | --- | --- | --- |
 | Direct COMPOSITION GET (latest, at time, or by version UID) | No body; no template header needed. | Canonical JSON (default), XML, FLAT or STRUCTURED. A simplified read uses the tenant's current Web Template for the selected version's template ID. A deleted version remains 204 with no body. |
 | COMPOSITION POST and PUT | Canonical JSON or XML, or FLAT or STRUCTURED selected by `Content-Type`. | With `Prefer: return=representation`, a simplified input can return any of the four formats independently of the input format; canonical input can return only canonical JSON or XML. To get simplified output after a canonical write, read it back with GET. |
-| CONTRIBUTION POST | Canonical JSON or XML, or a JSON NewContribution envelope under the selected FLAT or STRUCTURED `Content-Type`. Only each `versions[i].data` payload changes shape: all payloads must be simplified compositions of the same shape and template; deletion entries omit `data`. | With `return=representation`, the response contains version references, not the version data. If a simplified `Accept` is selected, the response is canonical JSON (`application/json`), not 406. |
+| CONTRIBUTION POST | Canonical JSON or XML, or a JSON NewContribution envelope under the selected FLAT or STRUCTURED `Content-Type`. Simplified contributions change only compositions: all `versions[i].data` payloads use the same shape and template, and deletion entries omit `data`. | With `return=representation`, the response contains version references, not the version data. If a simplified `Accept` is selected, the response is canonical JSON (`application/json`), not 406. |
 | CONTRIBUTION GET | No body. | Same representation rule as CONTRIBUTION POST: canonical JSON (default) or XML, with canonical JSON for a selected FLAT or STRUCTURED `Accept`. |
 
 Writes retain their canonical success statuses, versioning and headers: create and contribution commit are 201;
@@ -336,6 +355,73 @@ Successful simplified writes can carry the header even for minimal or identifier
 warnings across their payloads but count warnings from the shared Web Template only once; a retry reports only
 the successful attempt. Successful simplified composition reads, Web Template reads and template examples can also
 carry the header.
+
+### Walkthrough: write FLAT and read it in two formats
+
+Start the [InMemory LocalDemo host](/ignixa-openehr/getting-started/) with the terminology row above. These commands
+use a POSIX shell from the repository root. On Windows, run them in Git Bash. LocalDemo needs no token; do not
+use that authentication mode in production.
+
+```sh
+host=http://localhost:5141
+api="$host/openehr/v1"
+flat=application/openehr.wt.flat+json
+template=minimal_evaluation.en.v1
+```
+
+1. Upload the small OPT from the repository's test fixtures, create an EHR, and download a FLAT body for this
+   template. The upload and EHR creation each return `201 Created`. The download returns `200 OK` with the
+   FLAT media type; it generates data but does not store a composition.
+
+   ```sh
+   curl -fsS -i -H 'Content-Type: application/xml' \
+     --data-binary @vendor/openehr-cnf-templates/valid_templates/minimal/minimal_evaluation.opt \
+     "$api/definition/template/adl1.4"
+   curl -fsS -i -X POST "$api/ehr"
+   curl -fsS -H "Accept: $flat" -o flat.json \
+     "$api/definition/template/adl1.4/$template/example"
+   ```
+
+2. Set `ehr_path` to the **EHR creation response's** `Location`. Post the downloaded bytes unchanged, with
+   the FLAT `Content-Type` and the exact template ID. The default minimal response is `201 Created` with no
+   body, a `Location` for the new composition version, and a weak `ETag`.
+
+   ```sh
+   ehr_path='/openehr/v1/ehr/<ehr-id>'
+   curl -fsS -i -H "Content-Type: $flat" -H "openehr-template-id: $template" \
+     --data-binary @flat.json "$host$ehr_path/composition"
+   ```
+
+3. Set `composition_path` to the **composition creation response's** `Location` (including the version UID).
+   Change only `Accept` to read the same stored version in each representation; no template header is needed
+   on either read.
+
+   ```sh
+   composition_path='/openehr/v1/ehr/<ehr-id>/composition/<version-uid>'
+   curl -fsS -i -H "Accept: $flat" "$host$composition_path"
+   curl -fsS -i -H 'Accept: application/json' "$host$composition_path"
+   ```
+
+Both reads returned `200 OK` with the same weak `ETag`. The response excerpts below omit other fields and replace
+the generated version UID with `<version-uid>`. FLAT (`application/openehr.wt.flat+json`) uses template paths as
+keys:
+
+```json
+{
+  "minimal_evaluation.en.v1/composer|name": "Example composer",
+  "minimal_evaluation.en.v1/_uid": "<version-uid>"
+}
+```
+
+Canonical JSON (`application/json; charset=utf-8`) uses RM objects:
+
+```json
+{
+  "_type": "COMPOSITION",
+  "uid": { "_type": "OBJECT_VERSION_ID", "value": "<version-uid>" },
+  "composer": { "_type": "PARTY_IDENTIFIED", "name": "Example composer" }
+}
+```
 
 ## AQL queries
 
@@ -496,7 +582,7 @@ gives the reasons.
 
 | Area | Deviation |
 | --- | --- |
-| Representations | Canonical JSON and XML remain supported on applicable RM routes. [Simplified formats](#simplified-formats) apply only on the documented routes; contribution responses still contain only version references, and use canonical JSON when negotiated as FLAT or STRUCTURED. |
+| Representations | Canonical COMPOSITION writes cannot directly return FLAT or STRUCTURED; use a subsequent GET. Contributions use canonical JSON when negotiated as FLAT or STRUCTURED. See [Simplified formats](#simplified-formats). |
 | Template list | The optional `template_id`, `concept`, `version`, `offset` and `fetch` parameters are ignored, and every stored template is returned, not only the latest version of each. |
 | EHR resource | `ehr_access` is omitted: the server has no EHR_ACCESS. |
 | EHR resource `ehr_status` | Opt-in `Api:Compatibility:EmbedEhrStatusInEhr`: off by default; it embeds the current EHR_STATUS where the spec has an OBJECT_REF, for the openEHR CNF conformance (Robot) suite. Spec clients leave it off. |
