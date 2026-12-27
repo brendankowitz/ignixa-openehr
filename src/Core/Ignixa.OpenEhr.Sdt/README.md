@@ -298,7 +298,10 @@ Constraints an input cannot express are never dropped silently; each one is a wa
   however many references share the transition, for one unit.
 - Term binding keys are hashed only once charged: besides its unit, a binding costs one more per KiB of its code
   when its archetype's bindings are indexed by code, and per KiB of its terminology when it is read, and looking a
-  code up costs one per KiB of the code. Keys shorter than 1 KiB add nothing. Likewise a `DV_DURATION` pattern costs
+  code up costs one per KiB of the code. Keys shorter than 1 KiB add nothing. A term lookup is one unit per language
+  whatever the code: a code longer than 256 units (a quantity's units, which the parser does not bound, are looked up
+  as term codes for their `localizedLabels`) matches no term, as every term code is a capped identifier, so it is a
+  miss without being hashed. Likewise a `DV_DURATION` pattern costs
   one unit per whole KiB before it is normalized into the fields it names, an object's RM type name one unit per
   whole KiB each time the generator takes the object (it is normalized once and its registry resolution kept, so no
   later question about the type scans it again, and the switch that chooses a value's inputs never hashes a name

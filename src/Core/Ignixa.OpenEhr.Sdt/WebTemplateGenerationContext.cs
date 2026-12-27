@@ -83,6 +83,12 @@ internal sealed class WebTemplateGenerationContext
     /// <summary>Gets the deepest nesting level entered so far.</summary>
     public int DepthReached { get; private set; }
 
+    /// <summary>
+    /// Gets the code units of the codes <see cref="FindTerm"/> has hashed into a term dictionary so far, which its one
+    /// work unit per lookup must bound; read by the tests.
+    /// </summary>
+    internal long TermCodeUnitsHashed { get; private set; }
+
     /// <summary>Gets what the generation has used of each limit so far.</summary>
     public WebTemplateUsage Usage => new(NodesUsed, WorkUsed, TextUsed, DepthReached);
 
@@ -181,17 +187,35 @@ internal sealed class WebTemplateGenerationContext
     /// <summary>
     /// Looks up <paramref name="code"/> in the terms of <paramref name="owner"/> for <paramref name="language"/>, for one
     /// work unit: the root's own term definitions serve the default language, then the template and component
-    /// ontologies whose archetype id is the owner's. Text is never borrowed from another language or archetype.
+    /// ontologies whose archetype id is the owner's. Text is never borrowed from another language or archetype. Every
+    /// term code is an identifier the OPT parser caps at <see cref="ConstraintReader.MaxIdentifierLength"/>, so a longer
+    /// code (a quantity's units are lexical text, not capped) matches none and is a miss without being hashed: the one
+    /// work unit a lookup costs does not pay for hashing a code of any length.
     /// </summary>
     public ArchetypeTerm? FindTerm(CArchetypeRoot owner, string code, string language, string path)
     {
         ChargeWork(1, path);
-        if (language == DefaultLanguage && owner.TermDefinitions.TryGetValue(code, out var own))
+        if (code.Length > ConstraintReader.MaxIdentifierLength)
         {
-            return own;
+            return null;
         }
 
-        return _ontologyTerms.TryGetValue((owner.ArchetypeId, language), out var terms) ? terms.GetValueOrDefault(code) : null;
+        if (language == DefaultLanguage)
+        {
+            TermCodeUnitsHashed += code.Length;
+            if (owner.TermDefinitions.TryGetValue(code, out var own))
+            {
+                return own;
+            }
+        }
+
+        if (!_ontologyTerms.TryGetValue((owner.ArchetypeId, language), out var terms))
+        {
+            return null;
+        }
+
+        TermCodeUnitsHashed += code.Length;
+        return terms.GetValueOrDefault(code);
     }
 
     /// <summary>Looks <paramref name="code"/> up in every language and charges the localized maps as generated text.</summary>
