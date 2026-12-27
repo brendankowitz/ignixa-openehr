@@ -494,7 +494,8 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
             var diagnostic = await lossLog.Entered.Task.WaitAsync(Deadline);
             await Task.WhenAll(sourceCanceled.Task, stopping.Task).WaitAsync(TimeSpan.FromSeconds(5));
             lossLog.Calls.ShouldBe(1);
-            diagnostic.Message.ShouldBe("SQL template authority was lost; admission is closed and the host is stopping.");
+            diagnostic.Message.ShouldStartWith("SQL template authority was lost; admission is closed and the host is stopping.");
+            diagnostic.Message.ShouldContain("Reason=session-unavailable Stage=renew");
             diagnostic.Exception.ShouldBeNull();
         }
         finally

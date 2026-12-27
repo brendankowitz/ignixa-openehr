@@ -6,6 +6,7 @@
 using System.Data;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using Ignixa.OpenEhr.Domain.Templates;
 using Microsoft.Data.SqlClient;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
@@ -13,13 +14,14 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// <summary>Single-incarnation database authority for a hosted SQL template store.</summary>
 /// <remarks>
 /// The async gate owns all use of the nonpooled session. The only lock order is this gate, then a transaction-owned
-/// tenant lock. A timeout verifying authority (including waiting for the gate) is terminal, not permission to reconnect.
+/// tenant lock. Uncertainty does not extend the local lease window and is not permission to reconnect.
 /// </remarks>
 public sealed partial class SqlTemplateAuthority : IDisposable
 {
     private const string Resource = "Ignixa.OpenEhr.TemplateAuthority";
     private const string NotHeld = "SQL template authority is not available.";
     private static readonly TimeSpan VerificationDeadline = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan RetryPause = TimeSpan.FromSeconds(1);
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Lock _leaseClock = new();
@@ -63,12 +65,12 @@ public sealed partial class SqlTemplateAuthority : IDisposable
     }
 
     /// <summary>True only between acquisition and loss or shutdown.</summary>
-    public bool IsHeld => RemainingLease() > TimeSpan.Zero && !_stopping.IsCancellationRequested;
+    public bool IsHeld => RemainingLease("admission") > TimeSpan.Zero && !_stopping.IsCancellationRequested;
 
     /// <summary>Gets the cadence for renewing the held lease.</summary>
     public TimeSpan RenewalInterval => TimeSpan.FromSeconds(_lease.RenewalIntervalSeconds);
 
-    /// <summary>Completes on the first observed loss or uncertainty, not on normal shutdown.</summary>
+    /// <summary>Completes on definite loss or expiry of the local lease window, not on normal shutdown.</summary>
     public Task Lost => _lost.Task;
 
     internal string ConnectionString { get; }
@@ -147,25 +149,72 @@ public sealed partial class SqlTemplateAuthority : IDisposable
     }
 
     /// <summary>Probes the owning session even when the host is idle.</summary>
-    public async Task CheckAsync(CancellationToken cancellationToken)
+    public Task CheckAsync(CancellationToken cancellationToken) => VerifyUntilResolvedAsync("check", renew: false, cancellationToken);
+
+    private async Task VerifyUntilResolvedAsync(string stage, bool renew, CancellationToken cancellationToken)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stopping);
-        deadline.CancelAfter(VerificationDeadline);
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stopping);
+        while (RemainingLease() > TimeSpan.Zero && !stopping.IsCancellationRequested)
+        {
+            if (await VerifyAttemptAsync(stage, renew, stopping.Token))
+            {
+                return;
+            }
+
+            TimeSpan remaining = RemainingLease();
+            if (remaining <= TimeSpan.Zero || stopping.IsCancellationRequested)
+            {
+                return;
+            }
+
+            await Task.Delay(remaining < RetryPause ? remaining : RetryPause, stopping.Token);
+        }
+    }
+
+    private async Task<bool> VerifyAttemptAsync(string stage, bool renew, CancellationToken cancellationToken)
+    {
+        long started = Stopwatch.GetTimestamp();
+        TimeSpan budget = AttemptBudget();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(budget);
+        bool entered = false;
+        Interlocked.Increment(ref _activeVerifications);
         try
         {
             await _gate.WaitAsync(deadline.Token);
-            try
+            entered = true;
+            if (RemainingLease() <= TimeSpan.Zero)
             {
-                await VerifyAsync(deadline.Token);
+                return true;
             }
-            finally
+
+            if (!renew)
+            {
+                return await ProbeAsync(stage, renew: false, deadline.Token);
+            }
+
+            // Shutdown can stop waiting for the gate, but must not abandon an issued renewal.
+            cancellationToken.ThrowIfCancellationRequested();
+            TimeSpan available = budget - Stopwatch.GetElapsedTime(started);
+            if (available <= TimeSpan.Zero)
+            {
+                throw new TimeoutException(NotHeld);
+            }
+
+            using var renewal = new CancellationTokenSource(available);
+            return await ProbeAsync(stage, renew: true, renewal.Token);
+        }
+        catch (Exception exception) when (IsVerificationFailure(exception))
+        {
+            return ObserveVerificationFailure(stage, entered, exception, cancellationToken);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _activeVerifications);
+            if (entered)
             {
                 _gate.Release();
             }
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !_stopping.IsCancellationRequested)
-        {
-            MarkLost();
         }
     }
 
@@ -185,11 +234,28 @@ public sealed partial class SqlTemplateAuthority : IDisposable
     {
         RequireHeld();
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stopping);
-        await _gate.WaitAsync(operation.Token);
+        using var verification = VerificationBudget(operation.Token);
+        bool entered = false;
         try
         {
-            await VerifyWithDeadlineAsync();
+            try
+            {
+                await _gate.WaitAsync(verification.Token);
+                entered = true;
+                if (IsHeld)
+                {
+                    await ProbeAsync("check", renew: false, verification.Token);
+                }
+            }
+            catch (Exception exception) when (IsVerificationFailure(exception))
+            {
+                ObserveVerificationFailure("check", entered, exception, operation.Token);
+                operation.Token.ThrowIfCancellationRequested();
+                RequireHeld();
+                throw new TemplateLifecycleContentionException();
+            }
 
+            operation.Token.ThrowIfCancellationRequested();
             RequireHeld();
 
             try
@@ -200,13 +266,16 @@ public sealed partial class SqlTemplateAuthority : IDisposable
             {
                 // Transaction/command failure is not itself proof the session was lost. Probe after transaction disposal,
                 // using a deadline independent of the request, before permitting any subsequent work on the session.
-                await VerifyWithDeadlineAsync();
+                await VerifyAfterWorkFailureAsync();
                 throw;
             }
         }
         finally
         {
-            _gate.Release();
+            if (entered)
+            {
+                _gate.Release();
+            }
         }
     }
 
@@ -231,44 +300,73 @@ public sealed partial class SqlTemplateAuthority : IDisposable
         return command;
     }
 
-    private async Task VerifyWithDeadlineAsync()
+    private CancellationTokenSource VerificationBudget(CancellationToken cancellationToken)
     {
-        using var probe = CancellationTokenSource.CreateLinkedTokenSource(_stopping);
-        probe.CancelAfter(VerificationDeadline);
-        await VerifyAsync(probe.Token);
+        var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(AttemptBudget());
+        return deadline;
     }
 
-    private async Task VerifyAsync(CancellationToken cancellationToken)
+    private TimeSpan AttemptBudget() => TimeSpan.FromTicks(Math.Clamp(RemainingLease().Ticks, 0, VerificationDeadline.Ticks));
+
+    /// <summary>Recognizes bounded SQL contention already retried by template reconciliation.</summary>
+    public static bool IsVerificationContention(Exception exception) =>
+        exception is OperationCanceledException or TimeoutException or SqlException { Number: -2 or 1205 or 1222 };
+
+    private static bool IsVerificationFailure(Exception exception) =>
+        IsOperationFailure(exception) && exception is not ObjectDisposedException;
+
+    private async Task VerifyAfterWorkFailureAsync()
     {
         if (!IsHeld)
         {
             return;
         }
 
+        using var probe = VerificationBudget(_stopping);
         try
         {
-            if (await OwnsSessionLockAsync(_session!, cancellationToken))
+            await ProbeAsync("check", renew: false, probe.Token);
+        }
+        catch (Exception exception) when (IsVerificationFailure(exception))
+        {
+            if (!_stopping.IsCancellationRequested)
             {
-                return;
+                ObserveVerificationFailure("check", entered: true, exception, CancellationToken.None);
             }
         }
-        catch (Exception exception) when (IsOperationFailure(exception))
-        {
-            // A broken session, a failed probe, or a timed-out probe are all uncertainty.
-        }
-
-        MarkLost();
     }
 
-    private void MarkLost()
+    private bool ObserveVerificationFailure(string stage, bool entered, Exception exception, CancellationToken cancellationToken)
     {
+        if (entered && _session is { State: ConnectionState.Closed or ConnectionState.Broken })
+        {
+            MarkLost("session-unavailable", stage, SqlNumbers(exception));
+            return true;
+        }
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
+        // An unclassified SQL error does not prove ownership was lost; it also cannot authorize work.
+        if (!IsVerificationContention(exception) && exception is not SqlException)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(exception);
+        }
+
         lock (_leaseClock)
         {
-            if (_held == 1)
+            if (RemainingLeaseUnderLock(stage) <= TimeSpan.Zero)
             {
-                Volatile.Write(ref _held, 2);
-                _lost.TrySetResult();
+                return true;
             }
+
+            _uncertainty = new VerificationDiagnostic(
+                IsVerificationContention(exception) ? "verification-timeout-or-contention" : "sql-error-unclassified",
+                stage, stage, SqlNumbers(exception), Stopwatch.GetElapsedTime(_lastRenewalStarted), (_uncertainty?.Attempts ?? 0) + 1);
+            return false;
         }
     }
 

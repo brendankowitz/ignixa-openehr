@@ -299,8 +299,8 @@ is not configured. All hosted protection, provisioning, and release operations u
 taking its async gate before acquiring the ordinary transaction-owned tenant lock with zero wait.
 Reconciliation also uses zero tenant-lock wait: it yields on contention rather than postponing
 renewal and retries classified transient failures only while the same lease remains valid; it never admits traffic
-in between. For reload, only tenant lock return codes `-1` and `-3` signal typed contention, which the Application
-maps to 503 with `Retry-After: 1`. Before publication the prior engine stays; after publication a blocked narrowing
+in between. For reload, tenant lock return codes `-1` and `-3` and an inconclusive authority probe signal typed
+contention, which the Application maps to 503 with `Retry-After: 1`. Before publication the prior engine stays; after publication a blocked narrowing
 leaves the new engine (or its confirmed removal) in effect with wider protection retained until a reload settles it.
 An ended reload's pending-owner release instead uses the deferred cleanup described below. Each authority-bound
 transaction checks the durable owner, generation, and server expiry inside the
@@ -315,8 +315,15 @@ authority connection is capped at `min(W, L - margin - R - 1)` seconds (individu
 Ordinary writers still use `W`, and the takeover deadline calculation uses the original `W`. The holder renews every `R` on
 the verified session. The local cutoff is `L - margin` from the process's **monotonic renewal-start** timestamp,
 published only after confirmed renewal; it does not depend on comparing the host's wall clock to SQL Server's.
-Failed or ambiguous renewal or reaching the local cutoff closes admission and signals application stopping, including
-sync cancellation. A host that has held authority never reconnects or reacquires. An ended reload's failed release is
+An inconclusive probe on an open session is retried within the old window, with bounded attempts and a pause outside
+the session gate. Readiness and ordinary traffic remain admitted until the cutoff: a standby cannot claim the durable
+lease during that window. Authority-bound work requires a fresh positive probe before starting its transaction. An
+ambiguous renewal may extend the SQL row, but cannot extend the local window without a timely confirmation.
+A missing session lock, mismatched or expired lease row, closed or broken session, or reaching the local cutoff
+closes admission and signals application stopping, including sync cancellation. Loss and recovery logs carry fixed
+reason and stage codes, SQL error numbers if available, renewal age and attempt count; no SQL exception text.
+On loss, `ProbeStage` identifies the in-flight or last unsuccessful verification attempt, or `none` if unavailable.
+A host that has held authority never reconnects or reacquires. An ended reload's failed release is
 reported and keeps protection until its exact release succeeds or a replacement host reconciles it. Live processing
 does not sweep the pending namespace.
 

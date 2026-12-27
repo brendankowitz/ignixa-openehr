@@ -169,10 +169,48 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
     }
 
     [SqlServerFact]
-    public async Task GivenTheMonitorFencedTheHolderWhileWorkWasInFlight_WhenTheWorkResumes_ThenItRollsBack()
+    public async Task GivenTheLeaseRowIsStalled_WhenCheckingAuthority_ThenTheHolderRemainsLiveAndRetries()
     {
         string database = await StoreSeedRows.DeployAsync(databases);
         using var holder = new SqlTemplateAuthority(database, "fhir-connect:pending:", "fhir-connect", default);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        (await holder.TryAcquireAsync(deadline.Token)).ShouldBeTrue();
+
+        await using var blocker = new SqlConnection(database);
+        await blocker.OpenAsync(deadline.Token);
+        await using var transaction = (SqlTransaction)await blocker.BeginTransactionAsync(deadline.Token);
+        await using var command = blocker.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT @@SPID FROM dbo.TemplateAuthorityLease WITH (XLOCK, HOLDLOCK) WHERE LeaseId = 1;";
+        await command.ExecuteScalarAsync(deadline.Token);
+
+        Task check = holder.CheckAsync(deadline.Token);
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(6), deadline.Token);
+            holder.IsHeld.ShouldBeTrue();
+            holder.Lost.IsCompleted.ShouldBeFalse();
+            check.IsCompleted.ShouldBeFalse();
+        }
+        finally
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+        }
+
+        await check.WaitAsync(deadline.Token);
+        holder.IsHeld.ShouldBeTrue();
+        var recovery = holder.TakeRecoveryDiagnostic().ShouldNotBeNull();
+        recovery.Stage.ShouldBe("check");
+        recovery.Attempts.ShouldBeGreaterThanOrEqualTo(1);
+        holder.TakeRecoveryDiagnostic().ShouldBeNull();
+    }
+
+    [SqlServerFact]
+    public async Task GivenTheMonitorFencedTheHolderWhileWorkWasInFlight_WhenTheWorkResumes_ThenItRollsBack()
+    {
+        string database = await StoreSeedRows.DeployAsync(databases);
+        using var holder = new SqlTemplateAuthority(
+            database, "fhir-connect:pending:", "fhir-connect", default);
         var store = new SqlServerOpenEhrStore(holder, static () => { });
         (await holder.TryAcquireAsync(default)).ShouldBeTrue();
         await store.ReconcileTemplateProtectionAsync(new Dictionary<TenantId, bool> { [Tenant] = true }, default);
@@ -194,7 +232,15 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
         try
         {
             await WaitForBlockedRequestAsync(database, blockingSession, deadline.Token);
-            await holder.CheckAsync(deadline.Token);
+            var clock = (Lock)typeof(SqlTemplateAuthority).GetField("_leaseClock", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(holder)!;
+            lock (clock)
+            {
+                typeof(SqlTemplateAuthority).GetField("_lastRenewalStarted", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .SetValue(holder, Stopwatch.GetTimestamp() - (26 * Stopwatch.Frequency));
+            }
+
+            await holder.WatchExpiryAsync(deadline.Token);
             holder.Lost.IsCompletedSuccessfully.ShouldBeTrue();
             provision.IsCompleted.ShouldBeFalse();
         }
@@ -211,13 +257,17 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
             .ShouldBe(1);
     }
 
-    [SqlServerFact]
-    public async Task GivenAnIssuedRenewal_WhenItsConfirmationCrossesTheOldLocalCutoff_ThenItCannotReviveTheHolder()
+    [SqlServerTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenAnIssuedRenewal_WhenItsConfirmationMissesADeadline_ThenTheOldCutoffStaysInForce(bool attemptTimesOutFirst)
     {
         string database = await StoreSeedRows.DeployAsync(databases);
+        int lifetime = attemptTimesOutFirst ? 14 : 8;
         using var holder = new SqlTemplateAuthority(
-            database, "fhir-connect:pending:", "fhir-connect", default, new SqlTemplateLeaseOptions(8, 1, 2));
+            database, "fhir-connect:pending:", "fhir-connect", default, new SqlTemplateLeaseOptions(lifetime, 1, 2));
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var stopRetry = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
         (await holder.TryAcquireAsync(default)).ShouldBeTrue();
         long acquired = Stopwatch.GetTimestamp();
         DateTime originalExpiry = await TestSql.ScalarAsync<DateTime>(database, ExpirySql);
@@ -231,7 +281,8 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
         int blockingSession = Convert.ToInt32(await command.ExecuteScalarAsync(deadline.Token), System.Globalization.CultureInfo.InvariantCulture);
 
         await Task.Delay(TimeSpan.FromSeconds(1), deadline.Token);
-        Task renewal = holder.RenewAsync(deadline.Token);
+        long issued = Stopwatch.GetTimestamp();
+        Task renewal = holder.RenewAsync(stopRetry.Token);
         await WaitForBlockedRequestAsync(database, blockingSession, deadline.Token);
 
         // Let SQL complete successfully, but hold the real publication gate until after the old local cutoff.
@@ -259,10 +310,18 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
 
             Stopwatch.GetElapsedTime(acquired).ShouldBeLessThan(TimeSpan.FromSeconds(6));
             renewal.IsCompleted.ShouldBeFalse();
-            TimeSpan untilCutoff = TimeSpan.FromSeconds(6.1) - Stopwatch.GetElapsedTime(acquired);
-            if (untilCutoff > TimeSpan.Zero)
+            TimeSpan untilPublication = attemptTimesOutFirst
+                ? TimeSpan.FromSeconds(5.1) - Stopwatch.GetElapsedTime(issued)
+                : TimeSpan.FromSeconds(6.1) - Stopwatch.GetElapsedTime(acquired);
+            if (untilPublication > TimeSpan.Zero)
             {
-                await Task.Delay(untilCutoff, deadline.Token);
+                await Task.Delay(untilPublication, deadline.Token);
+            }
+
+            if (attemptTimesOutFirst)
+            {
+                // Stop retries, not the issued command: it uses its own five-second attempt budget.
+                await stopRetry.CancelAsync();
             }
         }
         finally
@@ -271,10 +330,21 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
             await blockPublication;
         }
 
-        await renewal.WaitAsync(deadline.Token);
+        if (attemptTimesOutFirst)
+        {
+            await Should.ThrowAsync<OperationCanceledException>(() => renewal.WaitAsync(deadline.Token));
+            holder.IsHeld.ShouldBeTrue();
+            await holder.WatchExpiryAsync(deadline.Token);
+            Stopwatch.GetElapsedTime(acquired).ShouldBeLessThan(TimeSpan.FromSeconds(12.8));
+        }
+        else
+        {
+            await renewal.WaitAsync(deadline.Token);
+        }
         // No subsequent lease read is allowed to be what first fences the old holder.
         holder.Lost.IsCompletedSuccessfully.ShouldBeTrue();
         holder.IsHeld.ShouldBeFalse();
+        holder.LossDiagnostic.ShouldNotBeNull().Reason.ShouldBe("local-cutoff");
         DateTime confirmedExpiry = await TestSql.ScalarAsync<DateTime>(database, ExpirySql);
         await holder.RenewAsync(deadline.Token);
         (await holder.TryReleaseDrainedAsync(deadline.Token)).ShouldBeFalse();
