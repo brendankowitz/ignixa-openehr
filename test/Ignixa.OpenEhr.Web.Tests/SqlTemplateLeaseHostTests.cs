@@ -193,6 +193,8 @@ public sealed class SqlTemplateLeaseHostTests : IAsyncLifetime
         failure.Message.ShouldContain("IsHeld=False, Lost=False");
         failure.Message.ShouldContain("generation=1, owner present=True");
         failure.Message.ShouldMatch(@"Event -?\d+: SQL template authority held by another instance\.");
+        OperationCanceledException cause = failure.InnerException.ShouldBeOfType<OperationCanceledException>();
+        cause.StackTrace.ShouldNotBeNull().ShouldContain(nameof(WaitForStatusAsync));
     }
 
     public Task InitializeAsync() => Task.CompletedTask;

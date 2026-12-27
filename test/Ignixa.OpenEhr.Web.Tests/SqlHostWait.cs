@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using Ignixa.OpenEhr.DataLayer.SqlServer;
 using Ignixa.OpenEhr.Web.Composition;
 using Microsoft.Data.SqlClient;
@@ -64,15 +65,18 @@ internal static class SqlHostWait
             throw new InvalidOperationException(
                 $"SQL host wait failed ({exception.GetType().Name}). {host}\n{stack}\n"
                 + $"Authority: {authorityState}. Lease: {lease}.\n"
-                + $"Recent authority events:\n{(events.Length == 0 ? "(none)" : events)}");
+                + $"Recent authority events:\n{(events.Length == 0 ? "(none)" : events)}",
+                exception);
         }
     }
 
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "A best-effort diagnostic snapshot must never replace the original test failure.")]
     private static async Task<string> ReadLeaseAsync(string connectionString)
     {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
         try
         {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
             await using var connection = new SqlConnection(connectionString);
             await connection.OpenAsync(deadline.Token);
             await using SqlCommand command = connection.CreateCommand();
@@ -87,7 +91,7 @@ internal static class SqlHostWait
                 ? $"generation={reader.GetInt64(0)}, owner present={reader.GetBoolean(1)}, unexpired={reader.GetBoolean(2)}"
                 : "no row";
         }
-        catch (Exception exception) when (exception is SqlException or OperationCanceledException or InvalidOperationException)
+        catch (Exception exception)
         {
             return $"snapshot unavailable ({exception.GetType().Name})";
         }
