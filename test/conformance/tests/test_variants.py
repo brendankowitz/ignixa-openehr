@@ -254,7 +254,9 @@ def test_given_a_variant_when_reported_then_its_entry_carries_the_cnf_from_its_r
 
     assert cli("--report-only", primary, "--variant", variant) == 0
     report = cli.written[0]
-    assert report["variants"][0]["cnf"] == json.loads((variant / "run.json").read_text(encoding="utf-8"))["cnf"]
+    metadata_cnf = json.loads((variant / "run.json").read_text(encoding="utf-8"))["cnf"]
+    assert "overlays" in metadata_cnf
+    assert report["variants"][0]["cnf"] == {key: value for key, value in metadata_cnf.items() if key != "overlays"}
     assert report["variants"][0]["cnf"] == report["cnf"]
 
 

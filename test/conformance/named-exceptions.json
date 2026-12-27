@@ -16,6 +16,14 @@
         "I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-existing_subject_id.robot::Check has EHR with existing EHR by subject_id",
         "I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-non_existing_ehr_id.robot::Check has EHR with non existing EHR by ehr_id",
         "I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-non_existing_subject_id.robot::Check has EHR with non-existing EHR by subject_id"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Fail",
+          "status": "FAIL",
+          "message": "Placeholder - no impact on CI!",
+          "context": "THIS IS JUST A PLACEHOLDER!"
+        }
       ]
     },
     {
@@ -29,6 +37,23 @@
         "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-025 - Create new EHR (POST /ehr invalid subject variants)",
         "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-031 - Create new EHR providing an ehr_id (PUT /ehr/ehr_id invalid variants)",
         "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-050 - Create new EHR providing an ehr_id (invalid ehr_status)"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "REST.Integer",
+          "status": "FAIL",
+          "message": "201 is not one of \\[400\\]",
+          "context": "check response (invalid)",
+          "count": 4
+        },
+        {
+          "keyword": "REST.Integer",
+          "status": "FAIL",
+          "message": "201 is not one of \\[400\\]",
+          "tests": [
+            "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-050 - Create new EHR providing an ehr_id (invalid ehr_status)"
+          ]
+        }
       ]
     },
     {
@@ -50,6 +75,25 @@
         "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-034 - Create new EHR providing an ehr_id (Prefer header: minimal)",
         "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-003 - Create new EHR (XML, Prefer header: minimal)",
         "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-035 - Create new EHR providing an ehr_id (XML, Prefer header: minimal)"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "REST.Integer",
+          "status": "FAIL",
+          "message": "201 is not one of \\[204\\]",
+          "context": "validate POST response - 204 no content"
+        },
+        {
+          "keyword": "REST.Integer",
+          "status": "FAIL",
+          "message": "201 is not one of \\[204\\]",
+          "context": "validate PUT response - 204 no content",
+          "tests": [
+            "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-033 - Create new EHR providing an ehr_id (without Prefer header)",
+            "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-034 - Create new EHR providing an ehr_id (Prefer header: minimal)",
+            "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-035 - Create new EHR providing an ehr_id (XML, Prefer header: minimal)"
+          ]
+        }
       ]
     },
     {
@@ -73,6 +117,13 @@
       "tests": [
         "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-007 - Create new EHR (invalid ehr_status)",
         "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-039 - Create new EHR providing an ehr_id (invalid ehr_status)"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "REST.Integer",
+          "status": "FAIL",
+          "message": "201 is not one of \\[400\\]"
+        }
       ]
     },
     {
@@ -87,17 +138,33 @@
         "I_EHR_STATUS/clear_ehr_queryable/I_EHR_STATUS.clear_ehr_queryable-bad_ehr.robot::Clear EHR queryable of non existent EHR (with body)",
         "I_EHR_STATUS/set_ehr_modifiable/I_EHR_STATUS.set_ehr_modifiable-bad_ehr.robot::Set EHR queryable of non existing EHR",
         "I_EHR_STATUS/set_ehr_queryable/I_EHR_STATUS.set_ehr_queryable-bad_ehr.robot::Set EHR queryable of non existing EHR"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "REST.Integer",
+          "status": "FAIL",
+          "message": "400 is not one of \\[404\\]",
+          "context": "update ehr_status of fake EHR (with body)"
+        }
       ]
     },
     {
       "id": "NE-010",
       "title": "Upstream test re-uploads a template id within one suite file",
       "category": "upstream-defect",
-      "reason": "Test `Removed Optional Elements` uploads removed_optional_elements/minimal_action_removed_language.opt (I_DEFINITION_ADL14.validate_opt-valid_opt.robot:102-107), whose template_id `minimal_action.en.v1` the test `Minimal` of the same suite file already uploaded to the tenant from minimal/minimal_action.opt (lines 57-62), and asserts 201. ITS-REST 1.1 requires 409 Conflict when a template with the same template_id already exists; the server (TemplateUpload:Reupload=Reject) answers 409. The upload is the test's own assertion and its last step, so no step is left NOT RUN (unlike NE-013).",
+      "reason": "Test `Removed Optional Elements` uploads removed_optional_elements/minimal_action_removed_language.opt (I_DEFINITION_ADL14.validate_opt-valid_opt.robot:102-107), whose template_id `minimal_action.en.v1` the test `Minimal` of the same suite file already uploaded to the tenant from minimal/minimal_action.opt (lines 57-62), and asserts 201. ITS-REST 1.1 requires 409 Conflict for a duplicate template_id; the canonical profile pins Reject and returns that required status. The upload is the test's own assertion and its last step, so no step is left NOT RUN (unlike NE-013).",
       "reference": "https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/definition.html#tag/ADL1.4/operation/definition_template_adl1.4_upload; https://github.com/openEHR/specifications-ITS-REST/blob/9d25ea783f790512e05f908ef743626b4f7e8d2c/computable/OAS/definition-validation.openapi.yaml#L4245-L4247; https://github.com/openEHR/specifications-CNF/blob/239dfb4ed2c634ca713aee95df074604a6f5ab56/tests/platform/robot/I_DEFINITION_ADL14/validate_opt/I_DEFINITION_ADL14.validate_opt-valid_opt.robot#L57-L62; https://github.com/openEHR/specifications-CNF/blob/239dfb4ed2c634ca713aee95df074604a6f5ab56/tests/platform/robot/I_DEFINITION_ADL14/validate_opt/I_DEFINITION_ADL14.validate_opt-valid_opt.robot#L102-L107",
       "approval": "approved",
       "tests": [
         "I_DEFINITION_ADL14/validate_opt/I_DEFINITION_ADL14.validate_opt-valid_opt.robot::Removed Optional Elements"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "409 != 201",
+          "context": "server's response indicates that OPT is valid"
+        }
       ]
     },
     {
@@ -120,13 +187,20 @@
         "I_DEFINITION_ADL14/get_opt/I_DEFINITION_ADL14.get_opt-retrieve_latest_version.robot::Retrieve Versioned OPT",
         "I_DEFINITION_ADL14/get_opt/I_DEFINITION_ADL14.get_opt-retrieve_specific_version.robot::Retrieve Versioned OPT",
         "I_DEFINITION_ADL14/upload_opt/I_DEFINITION_ADL14.upload_opt-valid_opt_twice_no_conflict.robot::All Types"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Pass Execution",
+          "status": "PASS",
+          "message": "NOT APPLICABLE FOR ADL 1\\.4"
+        }
       ]
     },
     {
       "id": "NE-013",
       "title": "Upstream test re-uploads a template id in a precondition; later steps not executed",
       "category": "upstream-defect",
-      "reason": "Each test's precondition uploads a template whose template_id an earlier test in the same suite file already uploaded to its tenant, and asserts 201 (for example has_composition.robot lines 32 and 43 both upload minimal/minimal_observation.opt; commit_contribution-valid_composition.robot lines 53 and 64 both upload minimal/minimal_evaluation.opt). ITS-REST 1.1 requires 409 Conflict when a template with the same template_id already exists; the server (TemplateUpload:Reupload=Reject) answers 409 and Robot aborts the test there, so the remaining steps never ran (verified on SqlServer with AQL enabled, run 1227T132053). The complete ordered list of steps that did not run, per test, is in test/conformance/evidence/ne-013-not-run.json; every run and every --report-only checks it against the Robot output.",
+      "reason": "Each test's precondition uploads a template whose template_id an earlier test in the same suite file already uploaded to its tenant, and asserts 201 (for example has_composition.robot lines 32 and 43 both upload minimal/minimal_observation.opt; commit_contribution-valid_composition.robot lines 53 and 64 both upload minimal/minimal_evaluation.opt). ITS-REST 1.1 requires 409 Conflict for a duplicate template_id. The canonical profile pins Reject, so Robot aborts at the required 409 rather than proceeding to the remaining steps. For each matching failure, the runner checks the complete ordered list of steps that did not run against test/conformance/evidence/ne-013-not-run.json.",
       "reference": "https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/definition.html#tag/ADL1.4/operation/definition_template_adl1.4_upload; https://github.com/openEHR/specifications-ITS-REST/blob/9d25ea783f790512e05f908ef743626b4f7e8d2c/computable/OAS/definition-validation.openapi.yaml#L4245-L4247; https://github.com/openEHR/specifications-CNF/blob/239dfb4ed2c634ca713aee95df074604a6f5ab56/tests/platform/robot/I_EHR_COMPOSITION/has_composition/I_EHR_COMPOSITION.has_composition.robot#L32-L43; https://github.com/openEHR/specifications-CNF/blob/239dfb4ed2c634ca713aee95df074604a6f5ab56/tests/platform/robot/I_EHR_CONTRIBUTION/commit_contribution/I_EHR_CONTRIBUTION.commit_contribution-valid_composition.robot#L53-L64",
       "evidence": "test/conformance/evidence/ne-013-not-run.json",
       "approval": "approved",
@@ -166,6 +240,14 @@
         "I_EHR_COMPOSITION/get_versioned_composition/C.6__D)_Get_Versioned_COMPOSITION_By_Version.robot::5. Get Versioned Composition Of Existing EHR With 2 Versions by Version UID Invalid Version UID (JSON)",
         "I_EHR_COMPOSITION/has_composition/I_EHR_COMPOSITION.has_composition.robot::Main flow has existing COMPOSITION and works without accept header",
         "I_EHR_CONTRIBUTION/commit_contribution/I_EHR_CONTRIBUTION.commit_contribution-valid_composition.robot::Main flow: successfully commit CONTRIBUTION with single valid VERSION<COMPOSITION> withtout accept header"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "409 != 201",
+          "context": "server accepted OPT"
+        }
       ]
     },
     {
@@ -183,6 +265,42 @@
         "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-invalid_persistent.robot::Alternative flow 4 create new invalid persistent COMPOSITION TDD",
         "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-persistent.robot::Alternative flow 1 create new persistent COMPOSITION FLAT",
         "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-persistent.robot::Alternative flow 1 create new persistent COMPOSITION TDD"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "406 != 422",
+          "context": "check status_code of commit composition",
+          "tests": [
+            "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-event_bad_opt.robot::Alternative flow 5 create new event COMPOSITION referenced opt doesnt exist TDD"
+          ]
+        },
+        {
+          "keyword": "R.Post On Session",
+          "status": "FAIL",
+          "message": "ConnectionError: HTTPConnectionPool\\(host='ecis-not-supported\\.invalid', port=80\\): Max retries exceeded with url: /ehrbase/rest/ecis/v1/composition\\?format=FLAT&ehrId=[0-9a-fA-F-]{36}&templateId=\\S+ \\(Caused by NameResolutionError.*",
+          "context": "commit composition"
+        },
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "406 != 400",
+          "context": "check status_code of commit composition",
+          "tests": [
+            "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-invalid_event.robot::Alternative flow 3 create new invalid event COMPOSITION TDD",
+            "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-invalid_persistent.robot::Alternative flow 4 create new invalid persistent COMPOSITION TDD"
+          ]
+        },
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "406 != 201",
+          "context": "check the successful result of commit composition",
+          "tests": [
+            "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-persistent.robot::Alternative flow 1 create new persistent COMPOSITION TDD"
+          ]
+        }
       ]
     },
     {
@@ -197,6 +315,23 @@
         "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-persistent.robot::Alternative flow 1 create new persistent COMPOSITION CANONICAL_JSON",
         "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-persistent.robot::Alternative flow 1 create new persistent COMPOSITION CANONICAL_XML",
         "I_EHR_COMPOSITION/delete_composition/I_EHR_COMPOSITION.delete_composition-persistent.robot::Alternative flow 1 delete persistent COMPOSITION"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Equal",
+          "status": "FAIL",
+          "message": "/\"(?P<uid>[0-9a-fA-F-]{36}::[^\\s:]+::\\d+) != (?P=uid)",
+          "context": "check the successful result of commit composition"
+        },
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "400 != 204",
+          "context": "get deleted composition",
+          "tests": [
+            "I_EHR_COMPOSITION/delete_composition/I_EHR_COMPOSITION.delete_composition-persistent.robot::Alternative flow 1 delete persistent COMPOSITION"
+          ]
+        }
       ]
     },
     {
@@ -214,6 +349,59 @@
         "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-same_opt_twice.robot::Alternative flow 2 create persistent COMPOSITION for the same opt twice STRUCTURED",
         "I_EHR_CONTRIBUTION/commit_contribution/I_EHR_CONTRIBUTION.commit_contribution-two_commits_second_invalid.robot::Alternative flow 7: commit CONTRIBUTIONS for versioning, but second commit contains errors",
         "I_EHR_CONTRIBUTION/list_contributions/I_EHR_CONTRIBUTION.list_contributions-empty.robot::Alternative flow 1: get CONTRIBUTIONS of existing EHR with no CONTRIBUTIONS"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "201 != 400",
+          "context": "check status_code of commit composition"
+        },
+        {
+          "keyword": "R.Post On Session",
+          "status": "FAIL",
+          "message": "ConnectionError: HTTPConnectionPool\\(host='ecis-not-supported\\.invalid', port=80\\): Max retries exceeded with url: /ehrbase/rest/ecis/v1/composition\\?format=FLAT&ehrId=[0-9a-fA-F-]{36}&templateId=\\S+ \\(Caused by NameResolutionError.*",
+          "context": "commit composition",
+          "tests": [
+            "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-same_opt_twice.robot::Alternative flow 2 create persistent COMPOSITION for the same opt twice FLAT"
+          ]
+        },
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "406 != 201",
+          "context": "check status_code of commit composition",
+          "tests": [
+            "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-same_opt_twice.robot::Alternative flow 2 create persistent COMPOSITION for the same opt twice TDD"
+          ]
+        },
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "422 != 201",
+          "context": "check status_code of commit composition",
+          "tests": [
+            "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-same_opt_twice.robot::Alternative flow 2 create persistent COMPOSITION for the same opt twice STRUCTURED"
+          ]
+        },
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "201 != 400",
+          "context": "check response: is negative indicating errors in committed data",
+          "tests": [
+            "I_EHR_CONTRIBUTION/commit_contribution/I_EHR_CONTRIBUTION.commit_contribution-two_commits_second_invalid.robot::Alternative flow 7: commit CONTRIBUTIONS for versioning, but second commit contains errors"
+          ]
+        },
+        {
+          "keyword": "BuiltIn.Length Should Be",
+          "status": "FAIL",
+          "message": "Variable '\\$\\{versions\\}' not found\\.",
+          "context": "check response: is positive with list of 0 contribution(s)",
+          "tests": [
+            "I_EHR_CONTRIBUTION/list_contributions/I_EHR_CONTRIBUTION.list_contributions-empty.robot::Alternative flow 1: get CONTRIBUTIONS of existing EHR with no CONTRIBUTIONS"
+          ]
+        }
       ]
     },
     {
@@ -227,6 +415,21 @@
         "I_EHR_STATUS/get_versioned_ehr_status/C.6__B)_Get_Versioned_EHR_STATUS_Revision_History.robot::1. Get Revision History of Versioned Status Of Existing EHR (JSON)",
         "I_EHR_STATUS/get_versioned_ehr_status/C.6__B)_Get_Versioned_EHR_STATUS_Revision_History.robot::2. Get Revision History of Versioned Status Of Existing EHR With Two Status Versions (JSON)",
         "I_EHR_STATUS/get_versioned_ehr_status/C.6__B)_Get_Versioned_EHR_STATUS_Revision_History.robot::3. Get Correct Ordered Revision History of Versioned Status Of Existing EHR With Two Status Versions (JSON)"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Equal As Integers",
+          "status": "FAIL",
+          "message": "2 != 1",
+          "tests": [
+            "I_EHR_STATUS/get_versioned_ehr_status/C.6__B)_Get_Versioned_EHR_STATUS_Revision_History.robot::1. Get Revision History of Versioned Status Of Existing EHR (JSON)"
+          ]
+        },
+        {
+          "keyword": "Collections.Get From List",
+          "status": "FAIL",
+          "message": "KeyError: 0"
+        }
       ]
     },
     {
@@ -250,6 +453,14 @@
       "tests": [
         "I_EHR_CONTRIBUTION/commit_contribution/I_EHR_CONTRIBUTION.commit_contribution-minimal_ehr_status.robot::Main flow: successfully commit CONTRIBUTION with single valid VERSION<EHR_STATUS> to modify",
         "I_EHR_CONTRIBUTION/commit_contribution/I_EHR_CONTRIBUTION.commit_contribution-valid_directory.robot::Main flow: successfully commit CONTRIBUTION with single valid VERSION<FOLDER> to modify"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "400 != 201",
+          "context": "check response: is positive - contribution has new version"
+        }
       ]
     },
     {
@@ -289,6 +500,32 @@
         "I_EHR_COMPOSITION/get_versioned_composition/C.6__D)_Get_Versioned_COMPOSITION_By_Version.robot::1. Get Versioned Composition Of Existing EHR by Version UID (JSON)",
         "I_EHR_COMPOSITION/has_composition/I_EHR_COMPOSITION.has_composition.robot::Main flow has existing COMPOSITION (JSON)",
         "I_EHR_COMPOSITION/update_composition/I_EHR_COMPOSITION.update_composition-event.robot::Main flow update an existing event COMPOSITION"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "422 != 201",
+          "context": "check the successful result of commit composition",
+          "tests": [
+            "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-event.robot::Main flow create new event COMPOSITION CANONICAL_XML"
+          ]
+        },
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "422 != 404",
+          "context": "check status_code of commit composition",
+          "tests": [
+            "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-event_bad_ehr.robot::Alternative flow 6 create new event COMPOSITION EHR doesnt exist CANONICAL_XML"
+          ]
+        },
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "422 != 201",
+          "context": "commit composition (JSON)"
+        }
       ]
     },
     {

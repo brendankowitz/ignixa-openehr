@@ -1,6 +1,7 @@
 """run.json: everything about a run that the report needs, persisted at run time so --report-only reproduces it."""
 
 import json
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -8,7 +9,15 @@ import pytest
 from errors import ConformanceError
 from report import ReportInput, assemble_report
 from report_helpers import collected, report_input
-from run_metadata import build_run_metadata, load_run_metadata, report_input_from_metadata
+from run_dir_helpers import CORE_CONFIG, CORE_OVERLAYS
+from run_metadata import build_run_metadata as build_metadata, load_run_metadata, report_input_from_metadata
+
+build_run_metadata = partial(build_metadata, overlays=CORE_OVERLAYS)
+
+
+@pytest.fixture(autouse=True)
+def canonical_profile(monkeypatch):
+    monkeypatch.setattr("runner._canonical_inputs", lambda _: CORE_CONFIG)
 
 CHECKS = [
     {"id": "tenant-zero-unreachable", "status": "PASS", "detail": "ok"},
@@ -20,7 +29,7 @@ INVENTORIES = {"I_EHR_SERVICE": [SERVICE_TEST], "I_EHR_STATUS": ["I_EHR_STATUS/b
 
 def full_input() -> ReportInput:
     return report_input(
-        compatibility={"Api:Compatibility:X": "true"},
+        compatibility=CORE_CONFIG["compatibility"],
         storage="SqlServer",
         adaptations=[
             {"id": "RA-3", "description": "d", "firstTenantId": 7001, "leafFiles": 3},
@@ -51,7 +60,7 @@ def test_given_metadata_when_the_report_is_built_then_it_needs_nothing_but_metad
     report = assemble_report(report_input_from_metadata(meta, results), [])
 
     assert report["server"]["storage"] == "SqlServer"
-    assert report["server"]["compatibility"] == {"Api:Compatibility:X": "true"}
+    assert report["server"]["compatibility"] == CORE_CONFIG["compatibility"]
     assert report["runner"]["adaptations"][1]["files"] == ["I_DEF/a.robot"]
     assert report["runner"]["python"] == "3.12.10" and report["runner"]["robotFramework"] == "6.1.1"
     assert report["cnf"]["commit"] == "239dfb4ed2c634ca713aee95df074604a6f5ab56"

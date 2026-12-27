@@ -7,6 +7,7 @@ import platform
 import shutil
 import subprocess
 from collections import Counter
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -51,6 +52,39 @@ REPO_ROOT = CONFORMANCE_DIR.parent.parent
 RUN_METADATA = "run.json"
 EXIT_OK, EXIT_TEST_FAILURES = 0, 1
 _TOP_MESSAGES = 5
+_CANONICAL_CONFIG = {"CORE": "conformance.json", "STANDARD": "standard.json"}
+
+
+def _canonical_inputs(profile: str) -> dict:
+    filename = _CANONICAL_CONFIG.get(profile)
+    if filename is None:
+        raise ConformanceError(f"No committed canonical configuration for profile {profile!r}.")
+    return json.loads(_git("show", f"HEAD:test/conformance/{filename}"))
+
+
+def _matches_canonical(canonical: dict, vendor_root: object, overlays: object, compatibility: object) -> bool:
+    return (
+        vendor_root == canonical["vendorRoot"]
+        and overlays == canonical["overlays"]
+        and compatibility == canonical["compatibility"]
+    )
+
+
+def _check_stage(config: RunnerConfig, metadata: dict) -> None:
+    profile = metadata["cnf"]["profile"]
+    if profile != config.profile:
+        raise ConformanceError(f"Stage profile {profile!r} does not match reporting profile {config.profile!r}.")
+    if config.supplementary:
+        return
+    if metadata.get("supplementary"):
+        raise ConformanceError("A supplementary stage requires a supplementary reporting configuration.")
+    if "overlays" not in metadata["cnf"]:
+        raise ConformanceError("Stage lacks overlay provenance; re-run the suite for official evidence.")
+    if not _matches_canonical(
+        _canonical_inputs(profile), metadata["cnf"].get("vendorPath"),
+        metadata["cnf"]["overlays"], metadata["server"].get("compatibility"),
+    ):
+        raise ConformanceError("Stage inputs differ from the committed profile; use a supplementary reporting configuration.")
 
 
 def execute(args: argparse.Namespace) -> int:
@@ -75,7 +109,7 @@ def execute(args: argparse.Namespace) -> int:
         raise ConformanceError("Supplementary output filenames must start with conformance-supplementary-.")
     exceptions = load_named_exceptions(REPO_ROOT / config.named_exceptions)
     if args.write_evidence:
-        return _write_evidence(Path(args.report_only).resolve(), args.write_evidence, exceptions)
+        return _write_evidence(config, Path(args.report_only).resolve(), args.write_evidence, exceptions)
     if args.report_only:
         stage = Path(args.report_only).resolve()
     else:
@@ -103,11 +137,16 @@ def _failed(result: dict) -> bool:
 
 
 def _effective_config(args: argparse.Namespace) -> RunnerConfig:
-    return apply_overrides(
+    config = apply_overrides(
         load_config(Path(args.config)),
         port=args.port, storage=args.storage, compatibility=parse_compat_overrides(args.compat),
         aql_enabled=True if args.enable_aql else None,
     )
+    if not config.supplementary and not _matches_canonical(
+        _canonical_inputs(config.profile), config.vendor_root, list(config.overlays), config.compatibility
+    ):
+        config = replace(config, supplementary=True)
+    return config
 
 
 def _select_suites(config: RunnerConfig, requested: list[str] | None) -> list[str]:
@@ -171,7 +210,7 @@ def _run(config: RunnerConfig, suites_in_run: set[str], args: argparse.Namespace
     )
     checks.append(check_tenant_isolation(expected, observation))
     inp = _run_input(config, shim_plan, checks, suites_in_run, len(tenants), first_id, _read_lines(stage / "prerun.log"))
-    metadata = build_run_metadata(inp, first_id, len(tenants), args.loglevel, inventories)
+    metadata = build_run_metadata(inp, first_id, len(tenants), args.loglevel, inventories, overlays=config.overlays)
     if config.supplementary:
         metadata["supplementary"] = True
     (stage / RUN_METADATA).write_text(
@@ -262,14 +301,12 @@ def _sqlserver_connection(config: RunnerConfig, variable_name: str) -> str | Non
 
 
 def _build_report(config: RunnerConfig, metadata: dict, stage: Path, exceptions: list[NamedException]) -> dict:
-    """The report from run.json and the Robot results. Only named exceptions and the suite list come from now.
+    """Build the report from run.json and Robot results after validating eligibility against the committed profile.
 
-    Every recorded suite must have an output.xml whose test ids are exactly the inventory recorded in run.json at run
-    time (so it works after robot/ is deleted), and every named exception with evidence must match the run's NOT RUN
-    steps; anything else is not evidence (exit 2), checked before any report is written.
+    Each recorded test inventory must match output.xml exactly, even after robot/ is deleted. For each named exception
+    claimed by a result, any registered NOT RUN evidence must also match before the report can be written.
     """
-    if metadata.get("supplementary") and not config.supplementary:
-        raise ConformanceError("A supplementary stage requires a supplementary reporting configuration.")
+    _check_stage(config, metadata)
     suites = _collect_suites(metadata, stage)
     report = assemble_report(
         report_input_from_metadata(metadata, suites),
@@ -297,7 +334,7 @@ def _collect_suites(metadata: dict, stage: Path) -> list[tuple[str, str, list[Co
     return suites
 
 
-def _write_evidence(stage: Path, exception_id: str, exceptions: list[NamedException]) -> int:
+def _write_evidence(config: RunnerConfig, stage: Path, exception_id: str, exceptions: list[NamedException]) -> int:
     """--write-evidence: regenerate one exception's NOT RUN evidence file from a validated run; no report."""
     exception = next((e for e in exceptions if e.id == exception_id), None)
     if exception is None:
@@ -305,8 +342,7 @@ def _write_evidence(stage: Path, exception_id: str, exceptions: list[NamedExcept
     if exception.evidence is None:
         raise ConformanceError(f"--write-evidence: named exception {exception_id} has no 'evidence' path.")
     metadata = load_run_metadata(stage / RUN_METADATA)
-    if metadata.get("supplementary"):
-        raise ConformanceError("Supplementary results cannot establish official NOT RUN evidence.")
+    _check_stage(config, metadata)
     suites = _collect_suites(metadata, stage)
     document = not_run_evidence(exception, {test.id: test for _, _, tests in suites for test in tests})
     write_not_run_evidence(REPO_ROOT / exception.evidence, document)

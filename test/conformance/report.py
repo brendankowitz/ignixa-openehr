@@ -1,8 +1,7 @@
 """Conformance report: reads Robot output.xml files and the named exceptions, writes the JSON and Markdown reports.
 
-Outcome rules: PASS -> pass (a named exception listing it is stale); a PASS whose body executed `Pass Execution` (a
-vacuous pass) -> skip when listed, else fail; FAIL -> named-exception when listed, else fail; SKIP -> skip when listed,
-else fail. Nothing is skipped silently.
+Real passes stay passes (a named exception listing one is stale). A FAIL, SKIP, or vacuous PASS is covered only by an
+approved exception whose signature matches, if one is required. Nothing is skipped silently.
 """
 
 import json
@@ -13,7 +12,7 @@ from pathlib import Path
 
 from errors import ConformanceError
 from named_exceptions import NamedException, check_tests_exist
-from robot_results import load_execution_result, not_run_steps, passed_through_pass_execution, relative_source
+from robot_results import KeywordEvidence, keyword_evidence, load_execution_result, not_run_steps, passed_through_pass_execution, relative_source
 
 SCHEMA_VERSION = "1.0"
 MAX_MESSAGE_LENGTH = 300
@@ -76,6 +75,8 @@ class CollectedTest:
     message: str
     vacuous: bool  # passed through `Pass Execution` in its body (see robot_results.passed_through_pass_execution)
     not_run: tuple[str, ...] = ()  # keywords recorded as NOT RUN, in execution order (robot_results.not_run_steps)
+    suite_setup_failed: bool = False
+    keywords: tuple[KeywordEvidence, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -179,7 +180,7 @@ def collect_tests(output_xml: Path, robot_root: Path, vendor_robot_path: str) ->
     result = load_execution_result(output_xml)
     root = robot_root.resolve()
     collected: list[CollectedTest] = []
-    _collect(result.suite, root, vendor_robot_path, collected)
+    _collect(result.suite, root, vendor_robot_path, collected, {})
     return collected
 
 
@@ -332,9 +333,13 @@ def write_reports(report: dict, json_path: Path, markdown_path: Path) -> None:
         path.write_text(text, encoding="utf-8", newline="\n")
 
 
-def _collect(suite, root: Path, vendor_robot_path: str, collected: list[CollectedTest]) -> None:
+def _collect(
+    suite, root: Path, vendor_robot_path: str, collected: list[CollectedTest],
+    setup_failures: dict[str, tuple[KeywordEvidence, ...]],
+) -> None:
     for test in suite.tests:
         relative = relative_source(test.parent, root)
+        suite_setup_failed, keywords = keyword_evidence(test, setup_failures)
         collected.append(
             CollectedTest(
                 id=f"{relative}::{test.name}",
@@ -345,10 +350,12 @@ def _collect(suite, root: Path, vendor_robot_path: str, collected: list[Collecte
                 message=_failure_message(test.message),
                 vacuous=test.status == "PASS" and passed_through_pass_execution(test),
                 not_run=tuple(not_run_steps(test)),
+                suite_setup_failed=suite_setup_failed,
+                keywords=keywords,
             )
         )
     for child in suite.suites:
-        _collect(child, root, vendor_robot_path, collected)
+        _collect(child, root, vendor_robot_path, collected, setup_failures)
 
 
 def _failure_message(message: str) -> str:
@@ -362,6 +369,9 @@ def _suite_entry(
     entries = []
     for test in tests:
         exception = owner.get(test.id)
+        real_pass = test.status == "PASS" and not test.vacuous
+        if exception is not None and not real_pass and not matches_signature(test, exception):
+            exception = None
         outcome, is_stale = classify_outcome(test.status, exception is not None, test.vacuous)
         if is_stale and exception is not None:
             stale.setdefault(exception.id, []).append(test.id)
@@ -378,6 +388,24 @@ def _suite_entry(
             }
         )
     return {"id": suite_id, "title": title, "summary": _summarise(entries), "tests": entries}
+
+
+def matches_signature(test: CollectedTest, exception: NamedException) -> bool:
+    if exception.signatures is None:
+        return True  # Single-test exceptions may omit a signature.
+    signature = exception.signatures[test.id]
+    return (
+        test.status == signature.status
+        and test.suite_setup_failed == signature.suite_setup
+        and len(test.keywords) == signature.count
+        and all(
+            keyword.keyword == signature.keyword
+            and keyword.status == signature.status
+            and (signature.context is None or signature.context in keyword.parents)
+            and signature.message.fullmatch(_failure_message(keyword.message))
+            for keyword in test.keywords
+        )
+    )
 
 
 def _summarise(entries: list[dict]) -> dict:

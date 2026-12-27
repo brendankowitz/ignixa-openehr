@@ -286,10 +286,13 @@ def test_given_a_key_that_only_starts_with_the_aql_letters_when_applied_then_it_
     assert result.compatibility == {"Api:AqlCompat:X": "1"}
 
 
-def test_given_the_shipped_configuration_when_loaded_then_it_enables_the_embed_ehr_status_compatibility_setting():
+def test_given_the_shipped_configuration_when_loaded_then_it_embeds_ehr_status_and_pins_duplicate_template_rejection():
     shipped = load_config(Path(__file__).resolve().parent.parent / "conformance.json")
 
-    assert shipped.compatibility == {"Api:Compatibility:EmbedEhrStatusInEhr": "true"}
+    assert shipped.compatibility == {
+        "Api:Compatibility:EmbedEhrStatusInEhr": "true",
+        "Application:TemplateUpload:Reupload": "Reject",
+    }
     env = build_server_environment(shipped, tenant_ids=[1], sqlserver_connection=None)
     assert env["OpenEhr__Api__Compatibility__EmbedEhrStatusInEhr"] == "true"
 

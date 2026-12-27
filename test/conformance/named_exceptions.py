@@ -1,6 +1,7 @@
 """Named exceptions: reviewed, documented reasons why specific conformance tests are allowed to fail."""
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,6 +17,16 @@ _WILDCARDS = ("*", "?")
 
 
 @dataclass(frozen=True)
+class FailureSignature:
+    keyword: str
+    status: str
+    message: re.Pattern[str]
+    context: str | None
+    count: int
+    suite_setup: bool
+
+
+@dataclass(frozen=True)
 class NamedException:
     id: str
     title: str
@@ -26,6 +37,7 @@ class NamedException:
     tests: tuple[str, ...]
     # Repo-relative path of a NOT RUN evidence file ({test id: [steps not run]}), checked against every run.
     evidence: str | None = None
+    signatures: dict[str, FailureSignature] | None = None
 
     @property
     def approved(self) -> bool:
@@ -105,6 +117,7 @@ def _parse_entry(entry: object, index: int) -> NamedException:
     approval = _required_text(entry, "approval", label)
     if approval not in APPROVALS:
         raise ConformanceError(f"Named exception {label}: unknown approval {approval!r}.")
+    tests = _parse_tests(entry.get("tests"), label, allow_empty=category == "sut-configuration")
     return NamedException(
         id=exception_id,
         title=_required_text(entry, "title", label),
@@ -112,9 +125,51 @@ def _parse_entry(entry: object, index: int) -> NamedException:
         reason=_required_text(entry, "reason", label),
         reference=_required_text(entry, "reference", label),
         approval=approval,
-        tests=_parse_tests(entry.get("tests"), label, allow_empty=category == "sut-configuration"),
+        tests=tests,
         evidence=_parse_evidence(entry, label),
+        signatures=_parse_signatures(entry.get("failureSignatures"), tests, label),
     )
+
+
+def _parse_signatures(value: object, tests: tuple[str, ...], label: str) -> dict[str, FailureSignature] | None:
+    if value is None and len(tests) <= 1:
+        return None
+    if not isinstance(value, list) or not value:
+        raise ConformanceError(f"Named exception {label}: expected non-empty 'failureSignatures'.")
+    explicit: dict[str, FailureSignature] = {}
+    fallback = None
+    for entry in value:
+        if not isinstance(entry, dict):
+            raise ConformanceError(f"Named exception {label}: each failure signature must be an object.")
+        status = _required_text(entry, "status", label)
+        keyword = _required_text(entry, "keyword", label)
+        # A reviewed vacuous PASS is a skip, not a failure waiver (NE-012).
+        if status != "FAIL" and (status, keyword) != ("PASS", "BuiltIn.Pass Execution"):
+            raise ConformanceError(f"Named exception {label}: invalid failure signature status or keyword.")
+        try:
+            pattern = re.compile(_required_text(entry, "message", label))
+        except re.error as error:
+            raise ConformanceError(f"Named exception {label}: invalid failure message pattern: {error}.") from error
+        count, suite_setup = entry.get("count", 1), entry.get("suiteSetup", False)
+        if type(count) is not int or count < 1 or type(suite_setup) is not bool or (suite_setup and status != "FAIL"):
+            raise ConformanceError(f"Named exception {label}: invalid failure signature count or suiteSetup.")
+        context = _required_text(entry, "context", label) if "context" in entry else None
+        signature = FailureSignature(keyword, status, pattern, context, count, suite_setup)
+        if "tests" not in entry:
+            if fallback is not None:
+                raise ConformanceError(f"Named exception {label}: duplicate default failure signature.")
+            fallback = signature
+            continue
+        for test_id in _parse_tests(entry["tests"], label, allow_empty=False):
+            if test_id not in tests or test_id in explicit:
+                raise ConformanceError(f"Named exception {label}: unexpected or duplicate signature test {test_id!r}.")
+            explicit[test_id] = signature
+    missing = set(tests) - explicit.keys()
+    if (missing and fallback is None) or (not missing and fallback is not None):
+        raise ConformanceError(f"Named exception {label}: failure signatures must cover exactly its tests.")
+    if fallback is not None:
+        explicit.update(dict.fromkeys(sorted(missing), fallback))
+    return explicit
 
 
 def _parse_evidence(entry: dict, label: str) -> str | None:

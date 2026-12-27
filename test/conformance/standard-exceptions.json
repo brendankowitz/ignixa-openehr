@@ -16,6 +16,14 @@
         "I_DEFINITION_QUERY/store_query/I_DEFINITION_QUERY.valid_query-invalid.robot::TODO: implement me!",
         "I_DEFINITION_QUERY/store_query/I_DEFINITION_QUERY.valid_query-valid.robot::TODO: implement me!",
         "I_QUERY_SERVICE/execute_stored_query/I_QUERY_SERVICE.execute_stored_query-loaded_db.robot::TODO: implement me!"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Fail",
+          "status": "FAIL",
+          "message": "Placeholder - no impact on CI!",
+          "context": "THIS IS JUST A PLACEHOLDER!"
+        }
       ]
     },
     {
@@ -50,6 +58,14 @@
       "tests": [
         "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::A-107 Execute Ad-Hoc Query - Get EHR(s)",
         "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::D-312 Execute Ad-HOc Query - Get Data"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "REST.Integer",
+          "status": "FAIL",
+          "message": "400 is not one of \\[200\\]",
+          "context": "POST /query/aql (REST)"
+        }
       ]
     },
     {
@@ -62,6 +78,23 @@
       "tests": [
         "I_EHR_DIRECTORY/delete_directory/I_EHR_DIRECTORY.delete_directory-empty_ehr.robot::Main flow: delete directory on empty EHR",
         "I_EHR_DIRECTORY/update_directory/I_EHR_DIRECTORY.update_directory-empty_ehr.robot::Alternative flow 1: update directory on empty EHR"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "404 != 412",
+          "context": "validate DELETE response - 412 precondition failed"
+        },
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "404 != 412",
+          "context": "validate PUT response - 412 precondition failed",
+          "tests": [
+            "I_EHR_DIRECTORY/update_directory/I_EHR_DIRECTORY.update_directory-empty_ehr.robot::Alternative flow 1: update directory on empty EHR"
+          ]
+        }
       ]
     },
     {
@@ -75,6 +108,23 @@
         "I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-ehr_with_directory_empty_time.robot::Alternative flow 3: get directory at time on EHR with directory with empty time",
         "I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-ehr_with_directory_versions_empty_time.robot::Alternative flow 5: get directory at time on EHR with directory with multiple versions with empty time",
         "I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-empty_ehr_empty_time.robot::Alternative flow 1: get directory at time on empty EHR with empty time"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "400 != 200",
+          "context": "validate GET-version@time response - 200 retrieved"
+        },
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "400 != 404",
+          "context": "validate GET-version@time response - 404 unknown folder-version@time",
+          "tests": [
+            "I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-empty_ehr_empty_time.robot::Alternative flow 1: get directory at time on empty EHR with empty time"
+          ]
+        }
       ]
     },
     {
@@ -88,6 +138,14 @@
         "I_EHR_DIRECTORY/create_directory/I_EHR_DIRECTORY.create_directory-ehr_with_directory.robot::Alternative flow 1: create directory on EHR with directory",
         "I_EHR_DIRECTORY/create_directory/I_EHR_DIRECTORY.create_directory-empty_ehr.robot::Main flow: create directory on empty EHR",
         "I_EHR_DIRECTORY/get_directory_at_version/I_EHR_DIRECTORY.get_directory_at_version-directory_with_two_versions.robot::Alternative flow 1: get directory at version from existent EHR that has two versions of directory"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "Collections.Dictionary Should Contain Item",
+          "status": "FAIL",
+          "message": "Value of dictionary key \\'ETag\\' does not match: W/\"(?P<uid>[0-9a-fA-F-]{36}::[^\\s:]+::\\d+)\" != \"(?P=uid)\"",
+          "context": "validate POST response - 201 created directory"
+        }
       ]
     },
     {
@@ -106,6 +164,14 @@
         "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-07 - has path on EHR with given folder structure",
         "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-08 - has path on EHR with given folder structure",
         "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-10 - has path with special characters"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "Collections.Dictionary Should Contain Key",
+          "status": "FAIL",
+          "message": "Dictionary does not contain key 'uid'\\.",
+          "context": "validate GET-@version response - 200 retrieved"
+        }
       ]
     },
     {
@@ -118,6 +184,14 @@
       "tests": [
         "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::D-500 Execute Ad-HOc Query - Get Data",
         "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::D-501 Execute Ad-HOc Query - Get Data"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Empty",
+          "status": "FAIL",
+          "message": "DIFF DETECTED!",
+          "context": "check response (LOADED DB): returns correct content"
+        }
       ]
     },
     {
@@ -201,6 +275,24 @@
         "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-503 Execute Ad-HOc Query - Get Data",
         "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-504 Execute Ad-HOc Query - Get archetype_details",
         "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::Query For Not-Existing Composition Should Return Empty Result"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "REST.Integer",
+          "status": "FAIL",
+          "message": "422 is not one of \\[201\\]",
+          "context": "Commit Compo",
+          "tests": [
+            "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::AQL LOADED DB SMOKE TEST - Preconditions"
+          ]
+        },
+        {
+          "keyword": "REST.Integer",
+          "status": "FAIL",
+          "message": "422 is not one of \\[201\\]",
+          "context": "Commit Compo",
+          "suiteSetup": true
+        }
       ]
     }
   ]
