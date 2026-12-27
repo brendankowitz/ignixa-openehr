@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { assertLinear } from './assert-linear.mjs';
 import { describe, it } from 'node:test';
 import { cssUrls, preprocessCss } from './css-urls.mjs';
 
@@ -158,23 +159,22 @@ describe('cssUrls', () => {
 
   // Every token is consumed once, so a scan is linear: no input makes it restart inside a token it has begun.
   it('reads 200k characters of adversarial CSS in linear time', () => {
-    const size = 200_000;
     const inputs = {
-      'unmatched url(': 'url('.repeat(size / 4),
-      'url( then spaces': 'url( '.repeat(size / 5),
-      'unclosed quoted url(': 'url("'.repeat(size / 5),
-      'one long whitespace run': `url(${' '.repeat(size)}x`,
-      'escaped parens in a bad url': `url(a ${'\\)'.repeat(size / 2)}`,
-      'deep hex escapes': `\\75 rl(${'\\75 '.repeat(size / 4)}`,
-      'backslashes': '\\'.repeat(size),
-      'unclosed comments': '/*url('.repeat(size / 6),
-      'nested open functions and strings': 'image-set("a" src(('.repeat(size / 20),
+      'unmatched url(': (size) => 'url('.repeat(size / 4),
+      'url( then spaces': (size) => 'url( '.repeat(size / 5),
+      'unclosed quoted url(': (size) => 'url("'.repeat(size / 5),
+      'one long whitespace run': (size) => `url(${' '.repeat(size)}x`,
+      'escaped parens in a bad url': (size) => `url(a ${'\\)'.repeat(size / 2)}`,
+      'deep hex escapes': (size) => `\\75 rl(${'\\75 '.repeat(size / 4)}`,
+      'backslashes': (size) => '\\'.repeat(size),
+      'unclosed comments': (size) => '/*url('.repeat(size / 6),
+      'nested open functions and strings': (size) => 'image-set("a" src(('.repeat(size / 20),
     };
-    for (const [name, css] of Object.entries(inputs)) {
-      const started = performance.now();
-      cssUrls(css);
-      const took = performance.now() - started;
-      assert.ok(took < 1000, `${name}: took ${Math.round(took)} ms`);
+    for (const [name, makeCss] of Object.entries(inputs)) {
+      assertLinear((size) => {
+        const css = makeCss(size);
+        return () => cssUrls(css);
+      }, 200_000, name);
     }
   });
 });
