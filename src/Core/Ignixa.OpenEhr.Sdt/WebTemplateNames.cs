@@ -120,7 +120,8 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
     /// Returns the names an explicit name constraint allows (a <c>DV_TEXT</c> name with a string list, or a
     /// <c>DV_CODED_TEXT</c> name with local codes), distinct and in template order; or <see langword="null"/> when none
     /// is listed. A name constraint of another form is not represented. Every listed name or code costs one work unit
-    /// before it is looked up or compared with the names already kept, so a repeated one is charged too; all of it, like
+    /// before it is looked up or compared with the names already kept, and one more per whole KiB of the spelling compared,
+    /// so a repeated one is charged too; all of it, like
     /// reading the constraint's shape, is charged at the <c>name</c> attribute's path.
     /// </summary>
     private List<WebTemplateName?>? Explicit(TemplateNode node, string path)
@@ -153,7 +154,9 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
                 context.ChargeWork(1, namePath);
                 if (rmType == "DV_TEXT")
                 {
-                    // A listed text is its own name, so a repeated one is dropped before its localized map is built.
+                    // A listed text is its own name, so a repeated one is dropped before its localized map is built. Every
+                    // attempt hashes the spelling, a duplicate's too: its width is paid first (R40e C009).
+                    context.ChargeWork(KeyWork(entry), namePath);
                     if (seen.Add(entry))
                     {
                         names.Add(new WebTemplateName(entry, new[] { context.Entry(context.DefaultLanguage, entry, namePath) }.ToReadOnlyMap()));
@@ -163,6 +166,7 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
                 }
 
                 var name = Default(context.Localize(node.Archetype, entry, namePath), entry, namePath) with { Code = entry };
+                context.ChargeWork(KeyWork(name.Text), namePath);
                 if (seen.Add(name.Text))
                 {
                     names.Add(name);
