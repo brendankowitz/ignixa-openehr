@@ -22,6 +22,7 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
     [
         "CompositionTemplateReference",
         "Contribution",
+        "ContributionSource",
         "Ehr",
         "IngestionAssociation",
         "IngestionCheckpoint",
@@ -31,6 +32,9 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
         "NumericFact",
         "NumericPath",
         "ObjectVersion",
+        "PurgeDigest",
+        "PurgedObject",
+        "PurgeTombstone",
         "StoredQuery",
         "SubjectLink",
         "Template",
@@ -91,6 +95,7 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
         [
             "CompositionTemplateReference->ObjectVersion",
             "Contribution->Ehr",
+            "ContributionSource->Contribution",
             "IngestionAssociation->VersionedObject",
             "IngestionReceipt->Contribution",
             "ItemTag->ObjectVersion",
@@ -102,6 +107,8 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
             "NumericFact->NumericPath",
             "ObjectVersion->Contribution",
             "ObjectVersion->VersionedObject",
+            "PurgeDigest->PurgeTombstone",
+            "PurgedObject->PurgeTombstone",
             "SubjectLink->Ehr",
             "TemplateProtection->Template",
             "VersionedObject->Ehr",
@@ -146,6 +153,9 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
         [
             "CompositionTemplateReference.TemplateId Latin1_General_100_BIN2",
             "Contribution.AuditJson Latin1_General_100_BIN2",
+            "ContributionSource.LogicalId Latin1_General_100_BIN2",
+            "ContributionSource.ResourceType Latin1_General_100_BIN2",
+            "ContributionSource.SourceEndpoint Latin1_General_100_BIN2",
             "Ehr.SystemId Latin1_General_100_BIN2",
             "IngestionAssociation.LogicalId Latin1_General_100_BIN2",
             "IngestionAssociation.ResourceType Latin1_General_100_BIN2",
@@ -170,6 +180,8 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
             "ObjectVersion.LifecycleState Latin1_General_100_BIN2",
             "ObjectVersion.PrecedingVersionUid Latin1_General_100_BIN2",
             "ObjectVersion.VersionUid Latin1_General_100_BIN2",
+            "PurgeDigest.KeyId Latin1_General_100_BIN2",
+            "PurgeTombstone.ActorId Latin1_General_100_BIN2",
             "SchemaVersion.Name Latin1_General_100_BIN2",
             "StoredQuery.Q Latin1_General_100_BIN2",
             "StoredQuery.QualifiedName Latin1_General_100_BIN2",
@@ -217,6 +229,62 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
     }
 
     [SqlServerFact]
+    public async Task GivenDeployedSchema_WhenInspectingPhysicalDeleteAccessPaths_ThenEachHasItsLookupShape()
+    {
+        string database = await DeployedDatabaseAsync();
+
+        IReadOnlyList<string> indexes = await TestSql.StringsAsync(
+            database,
+            """
+            SELECT CONCAT(
+                OBJECT_NAME(i.object_id) COLLATE DATABASE_DEFAULT, N'.', i.name COLLATE DATABASE_DEFAULT, N'|', CONVERT(int, i.is_unique), N'|',
+                (SELECT STRING_AGG(COL_NAME(ic.object_id, ic.column_id) COLLATE DATABASE_DEFAULT, N',') WITHIN GROUP (ORDER BY ic.key_ordinal)
+                 FROM sys.index_columns AS ic
+                 WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.key_ordinal > 0),
+                N'|', i.filter_definition COLLATE DATABASE_DEFAULT)
+            FROM sys.indexes AS i
+            WHERE i.object_id IN (
+                    OBJECT_ID(N'dbo.PurgeTombstone'), OBJECT_ID(N'dbo.PurgedObject'), OBJECT_ID(N'dbo.PurgeDigest'), OBJECT_ID(N'dbo.ContributionSource'))
+                OR i.name IN (N'IX_IngestionReceipt_Contribution', N'IX_IngestionAssociation_VersionedObject')
+            ORDER BY 1;
+            """);
+
+        indexes.ShouldBe(
+        [
+            "ContributionSource.IX_ContributionSource_Key|0|TenantId,SourceEndpointHash,ResourceTypeHash,LogicalIdHash|",
+            "ContributionSource.PK_ContributionSource|1|TenantId,EhrId,ContributionUid|",
+            "IngestionAssociation.IX_IngestionAssociation_VersionedObject|0|TenantId,EhrId,VersionedObjectUid|",
+            "IngestionReceipt.IX_IngestionReceipt_Contribution|0|TenantId,ContributionUid|",
+            "PurgeDigest.IX_PurgeDigest_Lookup|0|TenantId,Kind,KeyId,Digest|",
+            "PurgeDigest.PK_PurgeDigest|1|TenantId,TombstoneId,Kind,KeyId,Digest|",
+            "PurgedObject.PK_PurgedObject|1|TenantId,ObjectUid|",
+            "PurgeTombstone.PK_PurgeTombstone|1|TenantId,TombstoneId|",
+            "PurgeTombstone.UX_PurgeTombstone_Composition|1|TenantId,CompositionUid|([CompositionUid] IS NOT NULL)",
+            "PurgeTombstone.UX_PurgeTombstone_Ehr|1|TenantId,EhrId|([CompositionUid] IS NULL)",
+        ]);
+    }
+
+    // The audit outlives the data it describes, so it references only itself, and it holds no source key, only digests.
+    [SqlServerFact]
+    public async Task GivenDeployedSchema_WhenInspectingTheAuditTables_ThenNoColumnCanHoldASourceKeyOrClinicalText()
+    {
+        string database = await DeployedDatabaseAsync();
+
+        IReadOnlyList<string> columns = await TestSql.StringsAsync(
+            database,
+            """
+            SELECT CONCAT(OBJECT_NAME(c.object_id) COLLATE DATABASE_DEFAULT, N'.', c.name COLLATE DATABASE_DEFAULT, N' ',
+                TYPE_NAME(c.user_type_id) COLLATE DATABASE_DEFAULT, N'(', c.max_length, N')')
+            FROM sys.columns AS c
+            WHERE c.object_id IN (OBJECT_ID(N'dbo.PurgeTombstone'), OBJECT_ID(N'dbo.PurgedObject'), OBJECT_ID(N'dbo.PurgeDigest'))
+                AND TYPE_NAME(c.user_type_id) IN (N'nvarchar', N'varchar', N'nchar', N'char', N'varbinary', N'binary', N'xml')
+            ORDER BY 1;
+            """);
+
+        columns.ShouldBe(["PurgeDigest.Digest binary(32)", "PurgeDigest.KeyId nvarchar(128)", "PurgeTombstone.ActorId nvarchar(512)"]);
+    }
+
+    [SqlServerFact]
     public async Task GivenDeployedSchema_WhenInspectingNumericFactCoverage_ThenItIsANotNullBitDefaultingToIncomplete()
     {
         string database = await DeployedDatabaseAsync();
@@ -256,6 +324,7 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
             "Ehr.TimeCreated datetime2(7)",
             "IngestionCheckpoint.CheckpointTime datetime2(7)",
             "ObjectVersion.TimeCommitted datetime2(7)",
+            "PurgeTombstone.DeletedAt datetime2(7)",
             "SchemaVersion.AppliedAtUtc datetime2(7)",
             "StoredQuery.Saved datetime2(7)",
             "Template.CreatedTimestamp datetime2(7)",

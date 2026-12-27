@@ -54,14 +54,14 @@ public sealed class StorageCompositionTests
 
     // The application finds both capabilities by type on the ports it injects, not in the container.
     [Fact]
-    public async Task GivenTheSqlServerProvider_WhenHostStarts_ThenItsPortsServeDirectoriesButNotPhysicalDeletion()
+    public async Task GivenTheSqlServerProvider_WhenHostStarts_ThenItsPortsServeDirectoriesAndPhysicalDeletion()
     {
         await using WebFactory factory = SqlServer();
 
         factory.Services.GetRequiredService<IVersionedObjectStore>().ShouldBeAssignableTo<IFolderStore>();
         IOpenEhrUnitOfWork unitOfWork = factory.Services.GetRequiredService<IOpenEhrUnitOfWork>();
         unitOfWork.ShouldBeAssignableTo<IFolderStore>();
-        unitOfWork.ShouldNotBeAssignableTo<IPhysicalDelete>();
+        unitOfWork.ShouldBeAssignableTo<IPhysicalDelete>().ShouldBeSameAs(factory.Services.GetRequiredService<IIngestionStore>());
     }
 
     [Fact]

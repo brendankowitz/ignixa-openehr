@@ -103,7 +103,11 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
         builder.Register(context =>
             {
                 var logger = context.Resolve<ILogger<SqlAuthorityService>>();
-                return new SqlServerOpenEhrStore(context.Resolve<SqlTemplateAuthority>(), () => PendingReleaseFailed(logger));
+                return new SqlServerOpenEhrStore(
+                    context.Resolve<SqlTemplateAuthority>(),
+                    () => PendingReleaseFailed(logger),
+                    context.Resolve<ISourceKeyDigester>(),
+                    context.Resolve<TimeProvider>());
             })
             .AsSelf()
             .AsImplementedInterfaces()
