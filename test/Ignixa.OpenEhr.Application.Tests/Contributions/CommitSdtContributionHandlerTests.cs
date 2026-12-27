@@ -739,18 +739,29 @@ public sealed class CommitSdtContributionHandlerTests
     private static AuditInput Costly(int length) => CostlyAudit(length) with { ChangeType = ApplicationHarness.ChangeType(Creation).ChangeType };
 
     // The answer to creations of bodies with the costly audit, and the bytes its handling allocates on this thread beyond the
-    // same creations with only a change type.
+    // same creations with only a change type: the least of several interleaved pairs of measurements. Which code the JIT runs
+    // changes at moments no test controls (tiered PGO briefly runs instrumented methods that allocate where the final code
+    // does not, about 24 bytes per version here), and such a change inflates only the pair it lands in. An audit resolved
+    // before the refusal costs every costly run, so it shows in every pair.
     private async Task<(OpenEhrResult<SdtContributionView> Result, long Extra)> ExtraAllocationOfAuditsAsync(EhrView ehr, SdtBody[] bodies, AuditInput costly)
     {
+        const int Pairs = 5;
         CommitSdtContributionHandler handler = Handler();
         AuditInput plain = ApplicationHarness.ChangeType(Creation);
         CommitSdtContributionCommand withPlain = Command(ehr, SdtShape.Flat, [.. bodies.Select(body => new SdtContributionVersion(body, null, plain))]);
         CommitSdtContributionCommand withCostly = Command(ehr, SdtShape.Flat, [.. bodies.Select(body => new SdtContributionVersion(body, null, costly))]);
         _ = await handler.HandleAsync(withPlain, CancellationToken.None);
 
-        (_, long plainBytes) = await AllocatedAsync(() => handler.HandleAsync(withPlain, CancellationToken.None));
-        (OpenEhrResult<SdtContributionView> result, long costlyBytes) = await AllocatedAsync(() => handler.HandleAsync(withCostly, CancellationToken.None));
-        return (result, costlyBytes - plainBytes);
+        OpenEhrResult<SdtContributionView>? result = null;
+        long least = long.MaxValue;
+        for (int pair = 0; pair < Pairs; pair++)
+        {
+            (_, long plainBytes) = await AllocatedAsync(() => handler.HandleAsync(withPlain, CancellationToken.None));
+            (result, long costlyBytes) = await AllocatedAsync(() => handler.HandleAsync(withCostly, CancellationToken.None));
+            least = Math.Min(least, costlyBytes - plainBytes);
+        }
+
+        return (result!, least);
     }
 
     private static CommitSdtContributionCommand Command(EhrView ehr, SdtShape shape, params SdtContributionVersion[] versions) =>
