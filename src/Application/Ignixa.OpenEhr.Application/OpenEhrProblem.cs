@@ -689,6 +689,14 @@ public abstract record OpenEhrProblem
     public sealed record NotSupported(string Message) : OpenEhrProblem;
 
     /// <summary>
+    /// The server cannot produce the representation the request asked for: a FLAT or STRUCTURED write of the
+    /// composition a simplified-format <c>POST</c> or <c>PUT</c> would commit is refused by the format, or its canonical
+    /// XML cannot carry it. It is decided before the commit, so nothing was committed. HTTP 406;
+    /// <paramref name="Message"/> is a fixed sentence.
+    /// </summary>
+    public sealed record NotAcceptable(string Message) : OpenEhrProblem;
+
+    /// <summary>
     /// The server cannot serve the request now for a transient reason, such as the AQL endpoints when the store refuses
     /// to admit another query; the same request may succeed later. HTTP 503 on every endpoint.
     /// </summary>

@@ -4,7 +4,8 @@ Generates the openEHR web template (`application/openehr.wt+json`) from a parsed
 (ADR 2612, contract C-SDT@1 part 1). The web template describes, for every field of a composition, a
 simple id, the archetype path, the occurrence limits, localized names and the inputs a form needs. This
 package contains the generator and the JSON writer, and the FLAT and STRUCTURED data formats that use the web
-template ids and paths (C-SDT@1 part 2, see [FLAT and STRUCTURED compositions](#flat-and-structured-compositions)).
+template ids and paths (C-SDT@1 part 2, see [FLAT and STRUCTURED compositions](#flat-and-structured-compositions)),
+and the generator of a template's required example composition (C-SDT@1, additive, see [Examples](#examples)).
 
 ```csharp
 using var stream = File.OpenRead("blood_pressure.opt");
@@ -284,12 +285,21 @@ Constraints an input cannot express are never dropped silently; each one is a wa
   indexing the template defaults by path when generation starts, one per default plus one per character of its
   differential path and RM attribute name; one per default examined at each node on its path (a default
   that cannot be mapped is still charged at every matching node); one per KiB of default value XML, plus one, for
-  each default once; and for an action's `careflow_step`, one per listed step, one per current state code of each transition
-  and one per current state given to each step, so a long step list times a long state list is refused rather
-  than built.
+  each default once; and for an action's `careflow_step`, one per listed step; for collecting each transition's current
+  states, once per transition constraint (references to one transition share it), one per `defining_code` attribute
+  and per object of it, before its objects are visited, and one per current state code; and one per current state
+  given to each step, each of these codes also one per whole KiB of it before it is hashed (a code has no length
+  bound of its own), so a long step list times a long state list is refused rather
+  than built. An attribute of a transition that is no part is reported once per name and visited once per action
+  however many references share the transition, for one unit.
 - Term binding keys are hashed only once charged: besides its unit, a binding costs one more per KiB of its code
   when its archetype's bindings are indexed by code, and per KiB of its terminology when it is read, and looking a
-  code up costs one per KiB of the code. Keys shorter than 1 KiB add nothing.
+  code up costs one per KiB of the code. Keys shorter than 1 KiB add nothing. Likewise a `DV_DURATION` pattern costs
+  one unit per whole KiB before it is normalized into the fields it names, an object's RM type name one unit per
+  whole KiB each time the generator takes the object (it is normalized once and its registry resolution kept, so no
+  later question about the type scans it again, and the switch that chooses a value's inputs never hashes a name
+  longer than any registered one), and an attribute of a value constraint that the inputs do not read one
+  unit per whole KiB of its name, besides its own, before it is reported once per name.
 - An explicit `name` constraint is charged at its `name` path: one unit for the `name` attribute and one per object
   of it, as for any attribute; for each such object, one unit per attribute and object of its `value` (text) or
   `defining_code` (coded text), each charged before it is inspected. Reading stops at a second object, which leaves
@@ -314,7 +324,10 @@ Constraints an input cannot express are never dropped silently; each one is a wa
   refused with `output-limit` as soon as the next write would exceed it, and the stream overload copies the
   document to the stream only when it is complete.
 
-The template parser has its own limits (see the Templates README); they are separate from these.
+The template parser has its own limits (see the Templates README); they are separate from these. Among them, every
+`rm_type_name` and `rm_attribute_name` is at most 256 characters as written, so no web template, FLAT or STRUCTURED
+read or write, or example ever reads a longer type or attribute name: a template with one is refused when it is
+parsed, before any of them runs, and each later lookup, normalization or hash of such a name is a small constant cost.
 
 ## Diagnostics
 
@@ -392,7 +405,9 @@ key.Expression?.Accept(myVisitor, state);                                      /
 
 **Media types.** FLAT is `application/openehr.wt.flat+json` and STRUCTURED `application/openehr.wt.structured+json`
 (ITS-REST Simplified Formats). This package does no content negotiation and defines no constants for them: the API
-layer maps a media type (or EHRbase's `format=FLAT|STRUCTURED` query form) to one of the two formats.
+layer maps a media type to one of the two formats. Simplified formats are selected only by the `Content-Type` and `Accept`
+media types: ITS-REST 1.1.0 defines no `format` parameter, and EHRbase's `format=` exists only on its ECIS URL and is not
+supported.
 
 ### Contract
 
@@ -574,7 +589,15 @@ reader's limits.
 
 Work is charged before it is done: one unit per property, item, token, segment, suffix, template step, lookup,
 occurrence, attribute, default target, term row, issue and emitted field, plus one per KiB of every text or byte scan,
-hash, comparison or copy. Sizes are checked on borrowed spans before a key or value is decoded or copied; an index is
+hash, comparison or copy. Looking a key up in a template list (a context short form among a list's codes or labels,
+a value's code among its listed codes) and looking the composition's language up in a listed value's localized labels,
+a node's localized names or an archetype's terms each charge one more unit per whole KiB of the key before it is hashed,
+so the language, which only `MaxValueBytes` bounds, is paid each time a lookup hashes it; it is compared with the
+template's default language once per read, and a coded value whose display is given and whose terminology is derived
+looks no label up. Telling same-id siblings apart by name (writing, or checking a fragment) compares an element's name
+with every sibling's; each comparison of names of equal length is charged one more unit per whole KiB of the name
+before it is made.
+Sizes are checked on borrowed spans before a key or value is decoded or copied; an index is
 checked before it is accumulated. A canonical fragment (`|raw`, whole-occurrence, value or `_archetype_details`) is
 walked once before it is decoded: one unit per JSON value and one node per JSON object, the most RM objects the
 canonical reader can allocate for it (its root included, which is then not charged again as a built object), so a
@@ -643,6 +666,238 @@ library ever reaches an issue or a write exception.
   `assumed-terminology` warning, as context defaults are.
 * **Sibling alias, both root prefixes, `_instruction_details`**: see `sdt-second-id`, `sdt-root` and
   `sdt-instruction-details` under Divergences.
+
+## Examples
+
+`TemplateExampleGenerator` (namespace `Ignixa.OpenEhr.Sdt.Examples`) generates a template's required example: the one
+composition ITS-REST 1.1.0 calls `type=input`, `detail_level=required`, "a minimal composition including only mandatory
+data points ... expected to be committable without adjustment". The other types and detail levels are not generated.
+
+```csharp
+SdtReadResult example = TemplateExampleGenerator.Generate(webTemplate, options, cancellationToken);
+if (example.IsSuccess) { Composition composition = example.Composition; }   // else example.Issues[0] is the refusal
+```
+
+**Contract.** The result is the same as a read: the composition and its warnings, or exactly one error and no
+composition. The web template must be one this package generated (it keeps its source OPT). The composition is a fresh
+graph with no `uid`; run `RmValidator.Validate` and `TemplateValidator.Validate` against the source OPT before using it,
+as for any read. Null arguments are programmer errors; cancellation is observed between occurrences and between
+pipeline stages and throws `OperationCanceledException`. Stateless and thread-safe.
+
+**No second builder.** Generation plans typed fields, parsed key expressions (`FlatCompositionKey`,
+`FlatContextKey`) with their values, and feeds them to the reader's own `SdtStagingDriver`, `SdtContextResolver` and
+`SdtMaterializer` (ADR 2613 Amendment 1). No key is spelled and parsed, no grammar or RM builder is added, and every
+rule of a read (identity, context, history times, mandatory attributes) applies to the example unchanged. The traversal
+context is immutable (`ExamplePath`, a persistent list of key segments); all mutable state is the call's: its ledger,
+its planned fields and its per-occurrence plans.
+
+### What an example holds
+
+Each structural occurrence is planned from the web template routes (`UseSite`/`Effective`, collapsed levels included),
+the source OPT and the RM metadata, not from the visible `min` alone (`ExampleOccurrence`):
+
+* Presence comes first. The occurrence is present; a collapsed level (an observation's history, its lone event, an
+  item structure) is present only when its attribute requires a member (OPT existence or cardinality, RM mandatory).
+  A child's own minimum applies within a present level and never makes an optional level occur: an optional protocol
+  whose element is required within it is left out.
+* Within a present level, a child occurs its own minimum times, as dense repeats (`:0`, `:1`, ...) in template order.
+  The nodes one object generates under several listed names share that object's occurrences: the minimum goes to the
+  first name.
+* Then, from the occurrence down through every present level, each attribute the OPT (existence, cardinality) or the
+  RM (mandatory, its own cardinality) requires gets members until it has enough: the first member in template order
+  with room is repeated up to its maximum, then the next; a required collapsed level is made present with its own
+  minima, else with a member of its first attribute it requires (an optional descendant listed before that attribute,
+  such as a history's summary before its required events, is never entered for it), else, when it requires nothing,
+  its first feasible descendant. A required level is never left empty, since an empty level has no field
+  to be read from.
+* An element takes its first value choice that has an example; a merged coded text takes its first listed code, else
+  free text through `|other` that meets the text branch's own OPT constraint (see Text). A child chosen only to meet a
+  requirement that turns out to have no example is excluded
+  and the occurrence is planned again with the next candidate; a child that occurs for its own minimum has no
+  alternative, so its refusal is the example's.
+* Optional and prohibited branches are left out. Minima whose sum exceeds the attribute's cardinality, or a requirement
+  no remaining member meets, is refused (`unsatisfiable-constraint`).
+* A level that must hold an archetype slot (a filler the template does not name), or a mandatory RM attribute that
+  nothing in the web template and no reading rule supplies, is refused (`unsupported-branch`); no filler is invented.
+* A required locatable none of whose children is required (a section whose items are all optional) is written with its
+  own derived name (`_name`, the name its node already implies), so that reading keeps it.
+* The context (`ctx/`) gives the root language (the template's default language, or the first the composition's
+  `language` lists), the territory (`US`, or the first listed), a synthetic composer (`Example composer`) and, only
+  when an event context, observation or action takes a time, the one frozen instant. Reading then supplies, as for any
+  read, the entries' language, `UTF-8` encoding and `PARTY_SELF` subject, the event context's start time (its setting
+  is chosen as below), history origins and event times (origin plus the template's minimum offset), action times and an
+  activity's action archetype id. An event composition (`433`) gets its event context.
+
+### Values
+
+`ExampleValues` chooses each value from the node's inputs and the source constraint of its value branch, charging the
+work and text before the value is built:
+
+* **Legal defaults first**: an assumed value or template default where one exists and its constraint admits it, as the
+  template validator reads that constraint (a count's list and range, a boolean's valid values, a date, time, date time
+  or duration's lexical form, pattern, zone and range, a text's list and pattern, a code's or ordinal's list, a quantity's
+  unit rows); otherwise the value is chosen as below, as if there were no default. A date, time or date time takes its
+  template-level default (the OPT's `constraints`) first, then its assumed value; an unconstrained one takes a default
+  that is ISO 8601 text of its type. The check is charged by the text it reads.
+* **Coded values** (`ExampleTerms`): the first listed code that has a display, the display from the template's label in
+  the composition's language (for openEHR codes, the label the web template's rubric provider gave), else the caller's
+  `TerminologyRows` row for that code, else the setting `238` / `other care` that Simplified Formats 6.16 states. An
+  openEHR group the template leaves unlisted (category, setting, ISM current state) takes the caller's rows of that
+  group and language in ordinal code order. Code, display and terminology always come from one source; a code without a
+  display is `unresolved-term`, and a coded text that lists nothing (an unlisted value set) is `missing-evidence`.
+* **Setting**: a listed setting is a coded value as above. An unlisted one is chosen the same way, from the caller's
+  `setting` rows in the composition's language, ordinally first code, and given to reading as `ctx/setting`, which
+  resolves it through the same rows. The built-in pair `238` / `other care` (Simplified Formats 6.16) is used only when
+  the caller has no `setting` row in that language, or as the display of a listed `238` that has no label or row.
+* **Ordinals**: the first row with a label, its code, label and ordinal together.
+* **Quantities**: the template's assumed quantity when it is legal for a row (its units, a magnitude in the row's
+  range, and a precision the row admits on whose grid the magnitude lies); else the first unit row with a
+  representable value, its magnitude and precision solved together: every precision the row admits from 0 to 15
+  decimal places (exclusive ends kept), then `-1` (unlimited), is tried, and the value nearest to zero wins at the
+  fewest places that reach it (`[0.11..0.12]` with precision `0..2` is `0.11` at precision 2). It is written with the
+  row's units, that precision (only where the row constrains it) and units system. A quantity without unit rows is
+  `missing-evidence`; rows none of whose admitted precisions has a grid point whose double is in range are
+  `unsatisfiable-constraint`.
+* **Numbers** (`ExampleNumbers`): the representable value nearest to zero inside the range, computed in decimal on the
+  grid of the precision, or of 6 decimal places when there is none (so `[0.5..2]` is `0.5`, not `1`); grid points are
+  found by directed rounding at the grid's places, never by scaling a bound, so a large bound cannot overflow. An
+  exclusive end that falls on the grid steps one grid unit inward (`(0.1..10]` at precision 2 is `0.11`). Decimal only
+  finds candidates: membership is decided against a real end's own double, comparing the double the RM stores for a
+  candidate, so an end with no decimal form (finer than decimal's 28 places, such as `-1e-30`, or beyond its range,
+  such as `1e300`) still bounds a range, and `[-1e-30..1]` or `[-1e300..1e300]` is `0`. A grid point that rounds back
+  onto an excluded end (one step of `1e-15` above an exclusive `1e12`) is replaced by the first grid point at or past
+  the next double (`1000000000000.0001`). Beyond decimal's range every finite double is a whole number on every grid:
+  the nearest end itself, or the next double inward for an exclusive end, is taken only if both bounds admit it.
+  A range with no finite double inside at that grid has no value there. The written number reads back as the same
+  double. Counts are whole numbers: a listed count is its first listed value within its range, in list order, and a
+  list none of whose values is in range is `unsatisfiable-constraint`. A proportion's denominator is never zero.
+* **Booleans**: the default where its constraint admits it, else the only valid value, else `true`; a `C_BOOLEAN`
+  neither of whose values is valid (which the web template cannot tell from both, as it lists neither) is
+  `unsatisfiable-constraint`.
+* **Dates and times** (`ExampleTemporals`): `SdtFormatOptions.Clock` in UTC, written to the components the pattern
+  allows (required and optional ones; forbidden ones and everything finer left out; no fractional seconds), with `Z`
+  where a zone is mandatory or a date time has a time, and moved into the range when the clock lies outside it, an
+  exclusive end stepping one unit of the finest written component inward. A time and its bounds are compared as times
+  of day on one fixed date (bounds normalized to UTC; a bound whose normalization crosses midnight is not compared,
+  as the template validator does not compare it). When no value of the written components is known to lie in the
+  range (none does, a step leaves the representable range, or a bound is finer than a `DateTime` tick or a leap
+  second), the clock's value, each inclusive bound as written and a value just inside each exclusive bound (one
+  fractional digit finer: `23:59:59` exclusive gives `23:59:59.1`) are checked by the template validator (each check
+  charged), and when none passes the example is `unsatisfiable-constraint` only where the validator's own comparison
+  shows the bounds admit nothing between them, else `missing-evidence`; a bound longer than
+  64 characters is `missing-evidence` unscanned. A duration is the first of a fixed set of at most eight
+  candidates, built from the constraint in this order, that the validator's check admits (each check charged): the
+  assumed value; each inclusive range end; one step of the finest unit the pattern allows inside each exclusive end;
+  each end re-expressed in that unit, rounded inward (`PT1H` is `PT60M` under `PTM`); zero in that unit (a
+  `C_DURATION` has no list). This is not a solver: when no candidate passes, the example is `missing-evidence`, and
+  `unsatisfiable-constraint` only where that is shown, for ends the validator's own (exact) comparison shows admit no
+  value between them, or a pattern that cannot be read; ends are never compared folded into a `decimal`, which cannot
+  tell apart ends that differ beyond its precision. An end whose nominal seconds, or one step inside it, pass a
+  `decimal`'s range derives no candidate (it is still checked as written), and a check the validator cannot make (a
+  year-0000 range end) admits nothing and proves nothing, so neither throws. An unconstrained duration is `PT0S`.
+* **Text**: one selector for ordinary text and for the `|other` text of a merged coded text: the legal default (listed,
+  or the list is empty or open, and admitted by the pattern, matched as the template validator matches it), else the
+  first listed value the pattern admits, else the fixed synthetic text `Example text` (an identifier's
+  `example-identifier`) where neither a closed list nor the pattern forbids it; otherwise `unsatisfiable-constraint`.
+  Ordinary text is constrained by its input (its list, `list_open`, pattern and default, a template default included);
+  `|other`, whose input carries no constraint, by the text branch's OPT constraint. A pattern admits a text as the
+  template validator decides it: only if the pattern compiles on its own, then wrapped as a whole-string match; one that
+  compiles only inside the wrapper (`a)(b`) admits no text, so such a text is `unsatisfiable-constraint`. Each match is
+  charged two scans of the pattern and one of the text, but a pattern is compiled (on its own, then wrapped) once per
+  generation and the outcome kept, however many texts it is matched against. An explicit
+  empty pattern, which the web template does not write, is kept from the source `C_STRING`: the validator admits only
+  the empty text against it, so no other text is chosen. URIs, media types and formalisms are fixed synthetic values (`https://example.org/example`,
+  `text/plain`), and a required party other than the composer is named `Example party`.
+* Types a read takes only as a fragment (`DV_STATE`, `DV_SCALE`, ...) are `unsupported-branch`.
+
+### Limits and refusals
+
+Each limit is the lesser of the example cap and the caller's `SdtFormatOptions`, for the whole call (planning,
+staging, context and materialization share one ledger). Repeats are charged before they are expanded, alternatives
+before they are scanned and values before they are built, so a minimum of a million repeats is refused at the node cap
+without allocating per repeat. An occurrence's plan is charged by its number of children before its arrays are
+allocated, and again by its width before each replan (after a filler is excluded) clears them and its children are
+rescanned; finding a group's next feasible name charges each name it passes, and a level's archetype slots are charged
+per object when first examined, while levels, attributes and group totals are kept so that no other plan step scans.
+Finding a default in a code or text list (a coded text's, an ordinal's or a code phrase's code, the root language and
+territory, a text), or the row of an assumed quantity's units, charges each entry it visits, and each comparison of two
+strings of equal length one unit per started KiB, before it is made (strings of different lengths differ without being
+read). Each duration range end is charged the same way before it is read, once, for the candidates, each
+lookup of a code's label by the composition's language one unit per started KiB of the language, and choosing a value
+one unit per started KiB of its RM type's name, which the choice is dispatched on. Resolving a template's RM type name
+in the RM registry (which strips whitespace from it and hashes it) is charged one unit per started KiB of the name, once
+per resolution: once per occurrence planned, per child's owner and per collapsed level, each resolved type reused for
+every rule asked of it; deciding whether a node is a structure costs two such units (the structural set, then the
+registry). An unlisted group's value is chosen from the
+caller's terminology rows, which are not length-bounded, in one pass without sorting: each row's language comparison,
+its code's lookup and its comparison with the ordinally first code so far are charged by what they read (a comparison
+one unit per started KiB of the shorter code). Finding a value's primitive constraint charges each attribute and
+object its scan visits. An ordinal's code and an empty locatable's coded name code are charged
+as text with the label or name they are queued with. Reading the planned fields indexes a listed coded input's or an
+ordinal's codes once, each charged one unit and one more per whole KiB of the code before it is hashed. The encoded values are written (a
+string in 256-character segments) into a buffer whose hard allocation bound is the encoded cap plus 8 KiB: a request
+for room past it is refused `output-limit` before anything is allocated. Separately, the JSON writer's largest single
+request is 4,608 bytes (a 256-character segment, up to 6 escaped characters each for a `\uXXXX` escape, 3 bytes
+reserved for each), so every request is granted while the bytes written are at or below the cap. The cap itself is
+exact, checked after each segment, escaped text included, so one large value is refused before the buffer grows to its
+size. The template parser reads at most 64 nested constraint objects, so the depth cap admits the deepest template it
+reads.
+
+| Cap (`TemplateExampleGenerator`) | Value | Code |
+|---|---|---|
+| `MaxDepth` | 64 | `depth-limit` |
+| `MaxNodes` | 10,000 planned occurrences, staged and materialized objects | `node-limit` |
+| `MaxTextCharacters` | 1 Mi UTF-16 units | `text-limit` |
+| `MaxWorkUnits` | 1,000,000 | `work-limit` |
+| `MaxEncodedBytes` | 10 MiB of encoded field values (`MaxOutputBytes`); also the bound a host renders the example within | `output-limit` |
+
+`Examples/TemplateExampleLimitTests` pins each limit at its measured need and one below, the caps against higher caller
+limits, the allocation of minima of one and two million repeats, of 4,000 and 8,000 children under a small work cap,
+and of one 200,000- and 400,000-character value under a 4 KiB encoded cap (each also at its need and one below), the
+work of 100 and 200 listed names that each fail as a filler (quadratic, as its replans' rescans are), and
+values of escaped characters (`é` and `<`, six bytes each, and a tab, two) at exactly their encoded need and one below.
+
+Refusals are at `/` with a fixed message and never quote the template (an aqlPath would quote its node ids). This
+holds for a refusal of the reading pipeline the planned fields go through too: its own path (an RM path, or a key built
+from the web template's ids, which come from the template's terms) is not reported.
+
+| Code | When |
+|---|---|
+| `missing-evidence` | A required value has no admissible choice: an unlisted code, a quantity without unit rows. |
+| `unsatisfiable-constraint` | A required value or count cannot meet its constraint: a pattern, an empty range, minima beyond a cardinality. |
+| `unsupported-branch` | A required branch has no example form: a slot that must be filled, a fragment-only type, a mandatory attribute with no route. |
+| `unresolved-term` | A required code has no display in the template's labels or the caller's rows. |
+| `unsupported-template` | No source OPT, a reserved root id, or parser warnings the template validator reports against every composition. |
+| any read refusal or limit code | Reading the planned fields refused them (for example `missing-required` for a name no term derives). |
+
+**Terminology prerequisite.** The composition's category and an unlisted ISM state need a display from the web
+template's rubric provider or the caller's terminology rows; without either, the example is `unresolved-term`, never a
+guessed display. An unlisted setting does not: when the caller has no `setting` row in the composition's language, it is
+the built-in pair `238` / `other care` (Simplified Formats 6.16). A host therefore supplies the same operator rows it
+reads with (see Terminology rows).
+
+### Corpus
+
+`Examples/TemplateExampleCorpusTests` generates the example of all 39 templates of the corpus (the 32 CNF
+`valid_templates` OPTs, the two openFHIR fixtures and the five authored templates that generate a web template), with
+an operator's rows in the corpus languages: **35 are generated, 4 refused**. Every generated example has no
+`RmValidator` or `TemplateValidator` finding against its source OPT, no warning and no `uid`, and reads back to the same
+canonical composition from its FLAT and STRUCTURED writes and through canonical JSON and XML. The refusals are pinned:
+
+| Template | Code | Why |
+|---|---|---|
+| `removed_optional_elements/minimal_action_removed_language.opt` | `missing-required` | It declares no language and its terms carry none, so no composition name can be derived. |
+| `validation/cardinality_of_section.opt` | `unsatisfiable-constraint` | The content admits one member, but its sections require at least 1, 1, 3 and 3. |
+| `validation/clinical_content_validation.opt` | `unsupported-template` | A constraint outside any attribute, which the validator reports against every composition. |
+| `openfhir/KDS_Laborbericht.opt` | `unsatisfiable-constraint` | The observation's mandatory history has one event, which requires a coded text naming a FHIR value set with no listed code; without that event the history has no member. (Its optional `other_context` is left out.) |
+
+The two remaining authored templates are invalid and have no web template, so their example is refused at that stage,
+before generation (`WebTemplateGenerationException`); both are pinned too:
+
+| Template | Web template code | Why |
+|---|---|---|
+| `TestData/unresolved_reference.opt` | `unresolved-reference` | An internal reference names a path no object of the template has. |
+| `TestData/cyclic_reference.opt` | `depth-limit` | An internal reference reaches its own ancestor, so its expansion never ends before the depth limit. |
 
 ## Divergences
 

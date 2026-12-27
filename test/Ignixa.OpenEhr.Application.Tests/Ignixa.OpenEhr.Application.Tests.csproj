@@ -37,6 +37,15 @@
     <None Include="../../vendor/openehr-cnf-compositions/contributions/valid/minimal/folder.contribution.*.json" LinkBase="cnf/contributions" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- The EHRbase 2.39.0 composition readbacks (canonical, FLAT, STRUCTURED) of stack A and stack C with their summaries and
+       the template upload logs (vendor/ehrbase-oracle, evidence for the Sdt acceptance round trips), under ehrbase-oracle/. -->
+  <ItemGroup>
+    <None Include="../../vendor/ehrbase-oracle/captures/templates/uploads.json" Link="ehrbase-oracle/templates/uploads.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../vendor/ehrbase-oracle/captures/compositions/summary.json;../../vendor/ehrbase-oracle/captures/compositions/*/canonical.json;../../vendor/ehrbase-oracle/captures/compositions/*/flat.json;../../vendor/ehrbase-oracle/captures/compositions/*/structured.json" LinkBase="ehrbase-oracle/compositions" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../vendor/ehrbase-oracle/captures/variants/uploads.json" Link="ehrbase-oracle/variants/uploads.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../vendor/ehrbase-oracle/captures/variants/compositions/summary.json;../../vendor/ehrbase-oracle/captures/variants/compositions/*/canonical.json;../../vendor/ehrbase-oracle/captures/variants/compositions/*/flat.json;../../vendor/ehrbase-oracle/captures/variants/compositions/*/structured.json" LinkBase="ehrbase-oracle/variants/compositions" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <!-- The FHIR Connect blood pressure slice (the vendored OPT and the ported mappings), copied under fhirconnect/ in the
        test output in the layout of a tenant's bootstrap folder. -->
   <ItemGroup>

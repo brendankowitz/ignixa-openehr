@@ -19,7 +19,10 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// the template as it is stored now: a retry whose check fails answers those findings (422), and one whose commit finds a
 /// template changed again answers <see cref="OpenEhrProblem.AlreadyExists"/> with
 /// <see cref="ContributionCommitter.TemplateChangedMessage"/> (409). Every other answer of the store is mapped by
-/// <see cref="ContributionCommitter.Map"/>. Holds no state beyond its dependencies.
+/// <see cref="ContributionCommitter.Map"/>. Each attempt owns its <see cref="TemplatePins"/>: a caller whose plans depend
+/// on a template (a simplified-format body is decoded with its web template) prepares them per attempt with those pins,
+/// so the decode, the check and the revisions stated to the store all use one template text. Holds no state beyond its
+/// dependencies.
 /// </summary>
 internal sealed class TemplateCheckedCommit(
     TemplateCatalog templates, ITenantCodeMembershipRegistry codeMemberships, OpenEhrApplicationOptions options)
@@ -29,6 +32,7 @@ internal sealed class TemplateCheckedCommit(
 
     private readonly TemplateCatalog _templates = templates ?? throw new ArgumentNullException(nameof(templates));
     private readonly TemplateGate _gate = new(templates, codeMemberships, options);
+    private readonly int _maxTemplatesPerCommand = options.TemplateValidationMaxTemplatesPerCommand;
 
     /// <summary>
     /// Checks <paramref name="plans"/> against their templates (labelled by <paramref name="label"/>, see
@@ -58,7 +62,7 @@ internal sealed class TemplateCheckedCommit(
     /// </param>
     /// <param name="cancellationToken">The token to cancel the command.</param>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
-    public async Task<OpenEhrResult<CommittedContribution>> CommitAsync(
+    public Task<OpenEhrResult<CommittedContribution>> CommitAsync(
         TenantId tenantId,
         string systemId,
         IReadOnlyList<VersionPlan> plans,
@@ -68,10 +72,56 @@ internal sealed class TemplateCheckedCommit(
         Func<Task<OpenEhrProblem?>>? afterRefusedCommit,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(plans);
+        ArgumentNullException.ThrowIfNull(commit);
+        return CommitAsync(
+            tenantId,
+            systemId,
+            _ => Task.FromResult(new OpenEhrResult<IReadOnlyList<VersionPlan>>(plans)),
+            label,
+            beforeCommit,
+            (_, revisions) => commit(revisions),
+            afterRefusedCommit,
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// As the overload over fixed plans, but each attempt first runs <paramref name="prepare"/> with that attempt's own
+    /// <see cref="TemplatePins"/>, which returns the attempt's plans or the command's answer as it stands (no check and
+    /// no commit). The template check validates the plans against exactly the templates <paramref name="prepare"/>
+    /// pinned (an id it pinned is never looked up again, whatever the catalog publishes meanwhile), and
+    /// <paramref name="commit"/> gets the attempt's plans with the revisions the check validated against. A retry
+    /// prepares again with new pins, after the eviction and <paramref name="afterRefusedCommit"/>, so a replay answer
+    /// still wins over everything the new preparation finds; the plans of the earlier attempt are not used again.
+    /// </summary>
+    /// <param name="prepare">
+    /// Prepares one attempt's plans with its pins, in request order; run once per attempt. A problem it returns is the
+    /// command's answer, with no retry.
+    /// </param>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    public async Task<OpenEhrResult<CommittedContribution>> CommitAsync(
+        TenantId tenantId,
+        string systemId,
+        Func<TemplatePins, Task<OpenEhrResult<IReadOnlyList<VersionPlan>>>> prepare,
+        Func<int, string>? label,
+        Func<Task<OpenEhrProblem?>>? beforeCommit,
+        Func<IReadOnlyList<VersionPlan>, IReadOnlyDictionary<string, TemplateRevision>, Task<OpenEhrResult<ContributionAttempt>>> commit,
+        Func<Task<OpenEhrProblem?>>? afterRefusedCommit,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(prepare);
         ArgumentNullException.ThrowIfNull(commit);
         for (int attempt = 1; ; attempt++)
         {
-            TemplateCheck check = await _gate.CheckAsync(tenantId, systemId, plans, label, cancellationToken);
+            var pins = new TemplatePins(_templates, tenantId, _maxTemplatesPerCommand);
+            OpenEhrResult<IReadOnlyList<VersionPlan>> prepared = await prepare(pins);
+            if (!prepared.IsSuccess)
+            {
+                return prepared.Problem;
+            }
+
+            IReadOnlyList<VersionPlan> plans = prepared.Value;
+            TemplateCheck check = await _gate.CheckAsync(pins, systemId, plans, label, cancellationToken);
             if (check.Findings.Count > 0)
             {
                 return new OpenEhrProblem.Unprocessable(check.Findings);
@@ -82,7 +132,7 @@ internal sealed class TemplateCheckedCommit(
                 return confirmed;
             }
 
-            OpenEhrResult<ContributionAttempt> attempted = await commit(check.Revisions);
+            OpenEhrResult<ContributionAttempt> attempted = await commit(plans, check.Revisions);
             if (!attempted.IsSuccess)
             {
                 return await RunAsync(afterRefusedCommit) ?? attempted.Problem;

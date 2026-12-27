@@ -178,7 +178,99 @@ public class WebTemplateGeneratorBudgetTests
         AssertWorkBoundary(longKeys, need);
     }
 
+    [Fact]
+    public void GivenManyReferencesToOneTransitionWithUnreadAttributes_WhenGenerated_ThenEachAttributeIsVisitedOnceForAllOfThem()
+    {
+        var state = OptXml.CodePhrase("openehr", "532");
+        int PerEightReferences(int unread) => Work(SharedTransition(16, state, unread)) - Work(SharedTransition(8, state, unread));
+
+        // The references share one constraint, whose attributes the web template does not represent: each is reported once
+        // per name, and visited once whatever the number of references, so its unread attributes add no work per reference.
+        (PerEightReferences(32) - PerEightReferences(0)).ShouldBe(0);
+        AssertWorkBoundary(SharedTransition(16, state, 32), Work(SharedTransition(16, state, 32)));
+    }
+
+    [Fact]
+    public void GivenACurrentStateOfManyCodePhrasesWithoutCodes_WhenTheStatesOfManyReferencesToItsTransitionAreCollected_ThenEachObjectIsChargedOnce()
+    {
+        static string Empty(int count) => string.Concat(Enumerable.Repeat(OptXml.CodePhrase("openehr"), count));
+
+        // The careflow step's own work: the template with the step, less the template without it.
+        int Careflow(int references, int phrases) => Work(SharedTransition(references, Empty(phrases))) - Work(SharedTransition(references, Empty(phrases), careflow: false));
+
+        // Collecting the step's current states visits every object of the state's defining_code, though none lists a code,
+        // one unit each; and once for the transition's constraint, which the references share.
+        (Careflow(8, 64) - Careflow(8, 1)).ShouldBe(63);
+        ((Careflow(16, 64) - Careflow(8, 64)) - (Careflow(16, 1) - Careflow(8, 1))).ShouldBe(0);
+        AssertWorkBoundary(SharedTransition(16, Empty(64)), Work(SharedTransition(16, Empty(64))));
+    }
+
+    [Fact]
+    public void GivenAStateCodeOfManyKiBInATransitionManyReferencesShare_WhenItIsGivenToTheCareflowStep_ThenEachHashOfItIsChargedByItsLength()
+    {
+        const int kib = 8;
+        static string Code(int length) => OptXml.CodePhrase("openehr", new string('5', length));
+
+        // The careflow step's own work: the template with the step, less the template without it.
+        int Careflow(int references, int length) => Work(SharedTransition(references, Code(length))) - Work(SharedTransition(references, Code(length), careflow: false));
+
+        // Every transition that lists the step gives it its states, each code hashed to keep it once: eight more references
+        // hash the long code eight more times, each charged one more unit per whole KiB of it.
+        ((Careflow(16, kib * 1024) - Careflow(8, kib * 1024)) - (Careflow(16, 4) - Careflow(8, 4))).ShouldBe(8 * kib);
+        AssertWorkBoundary(SharedTransition(16, Code(kib * 1024)), Work(SharedTransition(16, Code(kib * 1024))));
+    }
+
+    [Fact]
+    public void GivenADurationPatternOfManyKiB_WhenGenerated_ThenNormalizingItIsChargedOneUnitPerKiB()
+    {
+        const int kib = 8;
+        var shortPattern = DurationPattern("PYMWDTHMS");
+        var longPattern = DurationPattern("PT" + new string('s', (kib * 1024) - 2));
+
+        var need = Work(longPattern);
+
+        // The pattern is upper-cased and split into its date and time designators, then scanned once per field.
+        (need - Work(shortPattern)).ShouldBe(kib);
+        AssertWorkBoundary(longPattern, need);
+    }
+
     private static WebTemplateUsage Usage(string file) => WebTemplateTrees.Generate(file).Usage;
+
+    /// <summary>
+    /// An action whose <c>ism_transition</c> holds the transition <c>at0002</c>, then <paramref name="references"/> internal
+    /// references to it, which share its constraint. Its current state's <c>defining_code</c> holds <paramref name="states"/>
+    /// (code phrases); with <paramref name="careflow"/> it has the local careflow step <c>at0003</c>, and it constrains
+    /// <paramref name="unread"/> further attributes the web template does not represent.
+    /// </summary>
+    private static OperationalTemplate SharedTransition(int references, string states, int unread = 0, bool careflow = true)
+    {
+        var others = string.Concat(Enumerable.Range(0, unread).Select(index => OptXml.Single("unread" + index.ToString(System.Globalization.CultureInfo.InvariantCulture), string.Empty)));
+        var transition = OptXml.Complex(
+            "ISM_TRANSITION",
+            "at0002",
+            OptXml.Single("current_state", OptXml.Complex("DV_CODED_TEXT", string.Empty, OptXml.Single("defining_code", states, 1, 1), lower: 1), lower: 1, upper: 1)
+            + (careflow ? OptXml.Single("careflow_step", OptXml.CodedText("local", "at0003")) : string.Empty)
+            + others);
+        var copies = string.Concat(Enumerable.Range(0, references).Select(index => OptXml.Reference("ISM_TRANSITION", $"at1{index:D3}", "/ism_transition[at0002]")));
+        return OptFixtures.Parse(OptXml.Composition(OptXml.Root(
+            "ACTION",
+            "openEHR-EHR-ACTION.sdt_inline.v1",
+            OptXml.Single("ism_transition", transition + copies, lower: 1, upper: 1),
+            OptXml.Term("at0000", "Inline action") + OptXml.Term("at0002", "First") + OptXml.Term("at0003", "Planned"))));
+    }
+
+    /// <summary>The inline cluster with one element whose duration value has the pattern <paramref name="pattern"/>.</summary>
+    private static OperationalTemplate DurationPattern(string pattern) =>
+        OptFixtures.Parse(OptXml.Template(
+            OptXml.Complex(
+                "ELEMENT",
+                "at0001",
+                OptXml.Single("value", OptXml.Complex(
+                    "DV_DURATION",
+                    string.Empty,
+                    OptXml.Single("value", $"""<children xsi:type="C_PRIMITIVE_OBJECT"><rm_type_name>DURATION</rm_type_name>{OptXml.Occurrences(1, 1)}<node_id /><item xsi:type="C_DURATION"><pattern>{pattern}</pattern></item></children>""", 1, 1),
+                    lower: 1))),
+            OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Duration")));
 
     /// <summary>The inline cluster with one element, whose code and the unmatched code <paramref name="unmatched"/> are bound in <paramref name="terminology"/>.</summary>
     private static OperationalTemplate Bound(string terminology, string unmatched) =>

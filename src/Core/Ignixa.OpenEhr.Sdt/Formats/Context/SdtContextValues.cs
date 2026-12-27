@@ -67,14 +67,14 @@ internal sealed class SdtContextValues
     public List<Link>? Links { get; private init; }
 
     /// <summary>Decodes every supplied family; <paramref name="settingNode"/> is the template's setting node, if any, whose codes a setting resolves against.</summary>
-    public static SdtContextValues Read(SdtContextFields fields, SdtValueScope scope, WebTemplateNode? settingNode, string defaultLanguage)
+    public static SdtContextValues Read(SdtContextFields fields, SdtValueScope scope, WebTemplateNode? settingNode, bool inDefaultLanguage)
     {
         bool self = fields.Flag("composer_self", scope) ?? false;
         string? text = fields.Text("setting", scope);
         bool settingAssumed = false;
         DvCodedText? setting = text is null
             ? null
-            : SdtContextTerms.Resolve(text, settingNode, SdtContextTerms.SettingGroup, SdtContextTerms.OtherCare, scope, defaultLanguage, out settingAssumed)
+            : SdtContextTerms.Resolve(text, settingNode, SdtContextTerms.SettingGroup, SdtContextTerms.OtherCare, scope, inDefaultLanguage, out settingAssumed)
                 ?? throw Unresolved(fields.Ordinal("setting"));
         return new SdtContextValues
         {

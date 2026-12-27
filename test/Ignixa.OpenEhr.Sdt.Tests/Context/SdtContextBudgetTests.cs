@@ -80,6 +80,60 @@ public class SdtContextBudgetTests
         return flat.Append('}').ToString();
     }
 
+    /// <summary>
+    /// Stages <paramref name="flat"/> against <paramref name="template"/> and resolves its context only, without creating
+    /// any default, under <paramref name="maxWorkUnits"/> when given.
+    /// </summary>
+    private static (SdtLedger Ledger, SdtIssue? Issue) Resolved(WebTemplate template, string flat, int? maxWorkUnits = null)
+    {
+        var options = new SdtFormatOptions { Clock = new CountingClock(ContextHarness.Now) };
+        options = maxWorkUnits is { } limit ? options with { MaxWorkUnits = limit } : options;
+        using JsonDocument document = JsonDocument.Parse(flat);
+        SdtStagingResult staged = SdtStaging.Flat(document.RootElement, template, options);
+        staged.Issue.ShouldBeNull();
+        try
+        {
+            SdtContextResolver.Resolve(staged.Document!, staged.Ledger);
+            return (staged.Ledger, null);
+        }
+        catch (SdtRefusalException refusal)
+        {
+            return (staged.Ledger, refusal.Issue);
+        }
+    }
+
+    /// <summary>
+    /// A composition whose context's setting lists <paramref name="count"/> openEHR codes (<c>c0</c>, <c>c1</c>, ...), each
+    /// labelled in English only (<c>sc0</c>, <c>sc1</c>, ...).
+    /// </summary>
+    private static WebTemplate Settings(int count)
+    {
+        string[] codes = [.. Enumerable.Range(0, count).Select(index => "c" + index.ToString(CultureInfo.InvariantCulture))];
+        var rubrics = new FakeRubrics([("433", "en", "event"), .. codes.Select(code => (code, "en", "s" + code))]);
+        string context = OptXml.Single("context", OptXml.Complex("EVENT_CONTEXT", string.Empty, OptXml.Single("setting", OptXml.CodedText("openehr", codes), 1, 1)), 0, 1);
+        string category = OptXml.Single("category", OptXml.CodedText("openehr", "433"), 1, 1);
+        return WebTemplateGenerator.Generate(
+            OptFixtures.Parse(OptXml.Template(OptXml.Element("at0001"), OptXml.Term("at0000", "Box") + OptXml.Term("at0001", "One"), category + context)),
+            new WebTemplateOptions { OpenEhrTermRubrics = rubrics });
+    }
+
+    /// <summary>A document in <paramref name="language"/> whose <c>ctx/setting</c> is neither a listed code nor a label.</summary>
+    private static string SettingDocument(string language) =>
+        $$"""{ "ctx/language": "{{language}}", "ctx/territory": "US", "ctx/composer_name": "A", "ctx/setting": "none", "sdt_inline.v1/box/one": "a" }""";
+
+    /// <summary>A document of <paramref name="actions"/> actions, none with its own current state, and <c>ctx/action_ism_transition_current_state</c> <paramref name="state"/>.</summary>
+    private static string StateDocument(int actions, string state)
+    {
+        var flat = new StringBuilder($$"""{ "ctx/language": "en", "ctx/territory": "US", "ctx/composer_name": "A", "ctx/time": "{{SdtContextCompositionTests.Time}}", "ctx/action_ism_transition_current_state": "{{state}}" """);
+        for (int index = 0; index < actions; index++)
+        {
+            string action = "minimal_action.en.v1/minimal:" + index.ToString(CultureInfo.InvariantCulture);
+            flat.Append(CultureInfo.InvariantCulture, $$""", "{{action}}/multimedia": "u", "{{action}}/multimedia|mediatype": "text/plain", "{{action}}/multimedia|size": 1 """);
+        }
+
+        return flat.Append('}').ToString();
+    }
+
     /// <summary>The bytes this thread allocates resolving <paramref name="flat"/>'s context, staged beforehand and outside the measurement.</summary>
     private static long ResolveAllocation(string flat)
     {
@@ -208,6 +262,45 @@ public class SdtContextBudgetTests
         (warm.Code, single.Code, doubled.Code).ShouldBe(("work-limit", "work-limit", "work-limit"));
         long decoded = (Identifiers(4000).Length - Identifiers(2000).Length) * sizeof(char);
         (doubledBytes - singleBytes).ShouldBeLessThan(2 * decoded, $"n: {singleBytes} B, 2n: {doubledBytes} B, decoded growth {decoded} B");
+    }
+
+    [Fact]
+    public void GivenALongLanguageAndASettingOfManyLabelledCodes_WhenTheSettingIsLookedUpByDisplay_ThenHashingTheLanguageForEveryCodeIsCharged()
+    {
+        // A setting that is no listed code is looked up among the codes' labels in the composition's language: building that
+        // index looks the language up in every code's localized labels, which hashes it once per code even when no code has
+        // a label in it.
+        const int Length = 64 * 1024;
+        string language = new('x', Length);
+        long Work(int codes, string text) => Resolved(Settings(codes), SettingDocument(text)).Ledger.Work;
+
+        long extra = (Work(16, language) - Work(8, language)) - (Work(16, "xy") - Work(8, "xy"));
+
+        extra.ShouldBeGreaterThanOrEqualTo(8 * (Length / 1024));
+        (SdtLedger ledger, SdtIssue? issue) = Resolved(Settings(16), SettingDocument(language));
+        issue.ShouldNotBeNull().Code.ShouldBe("unresolved-term");
+        Resolved(Settings(16), SettingDocument(language), (int)ledger.Work).Issue.ShouldNotBeNull().Code.ShouldBe("unresolved-term");
+        Resolved(Settings(16), SettingDocument(language), (int)ledger.Work - 1).Issue.ShouldNotBeNull().Code.ShouldBe("work-limit");
+    }
+
+    [Fact]
+    public void GivenALongCurrentStateDisplayAndManyActions_WhenEachActionResolvesIt_ThenHashingItPerActionIsCharged()
+    {
+        // ctx/action_ism_transition_current_state is resolved against the state list of each action that takes it: each
+        // resolution looks the text up among the listed codes, then among their labels, hashing it twice per action.
+        const int Length = 64 * 1024;
+        string display = "completed " + new string('x', Length);
+        WebTemplate action = WebTemplateTrees.Generate(OptFixtures.MinimalAction, new WebTemplateOptions { OpenEhrTermRubrics = new FakeRubrics(("433", "en", "event"), ("532", "en", display)) });
+        WebTemplate shortAction = WebTemplateTrees.Generate(OptFixtures.MinimalAction, new WebTemplateOptions { OpenEhrTermRubrics = new FakeRubrics(("433", "en", "event"), ("532", "en", "completed")) });
+        long Work(WebTemplate template, int actions, string state) => Resolved(template, StateDocument(actions, state)).Ledger.Work;
+
+        long extra = (Work(action, 16, display) - Work(action, 8, display)) - (Work(shortAction, 16, "completed") - Work(shortAction, 8, "completed"));
+
+        extra.ShouldBeGreaterThanOrEqualTo(8 * 2 * (Length / 1024));
+        (SdtLedger ledger, SdtIssue? issue) = Resolved(action, StateDocument(16, display));
+        issue.ShouldBeNull();
+        Resolved(action, StateDocument(16, display), (int)ledger.Work).Issue.ShouldBeNull();
+        Resolved(action, StateDocument(16, display), (int)ledger.Work - 1).Issue.ShouldNotBeNull().Code.ShouldBe("work-limit");
     }
 
     [Fact]

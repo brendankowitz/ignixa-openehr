@@ -24,6 +24,13 @@ internal static class ConstraintReader
     /// </summary>
     public const int MaxNestingDepth = 64;
 
+    /// <summary>
+    /// The longest <c>rm_type_name</c> or <c>rm_attribute_name</c> accepted, in UTF-16 code units as written, surrounding
+    /// whitespace included. The valid CNF corpus's longest is 25 (<c>DV_INTERVAL&lt;DV_DATE_TIME&gt;</c>); the bound keeps
+    /// every later lookup, normalization or hash of a name a small constant cost.
+    /// </summary>
+    public const int MaxNameLength = 256;
+
     private static readonly OptShape ObjectShape = new(["rm_type_name", "occurrences", "node_id"]);
 
     // ITS-XML T_COMPLEX_OBJECT under the template's constraints: a C_COMPLEX_OBJECT plus an optional default_value.
@@ -243,9 +250,50 @@ internal static class ConstraintReader
     {
         var nodeId = element.RequiredText("node_id").Trim();
         return (
-            ShareName(element.Element, element.RequiredText("rm_type_name").Trim()),
+            ReadName(element, "rm_type_name"),
             nodeId.Length == 0 ? null : ShareName(element.Element, nodeId),
             PrimitiveReader.ReadInterval(element.Required("occurrences"), OptElement.ToInt32));
+    }
+
+    /// <summary>
+    /// Reads the RM type or attribute name in <paramref name="field"/>, refusing one longer than
+    /// <see cref="MaxNameLength"/> as written before it is trimmed, copied or hashed: the length is summed from the
+    /// element's text nodes, as <see cref="XElement.Value"/> would concatenate (and so copy) them.
+    /// </summary>
+    internal static string ReadName(OptElement element, string field)
+    {
+        var name = element.Required(field);
+        var length = 0L;
+        foreach (var node in name.Nodes())
+        {
+            length += node is XText text ? text.Value.Length : 0;
+        }
+
+        CheckNameLength(name, field, length);
+        return ShareName(element.Element, OptElement.Text(name).Trim());
+    }
+
+    /// <summary>
+    /// Resolves the <c>xsi:type</c> of a template <c>default_value</c>, the RM type name of the value, refusing one longer
+    /// than <see cref="MaxNameLength"/> as written, at the attribute, before it is trimmed, split or resolved.
+    /// </summary>
+    internal static string ReadDefaultValueType(XElement value)
+    {
+        if (XsiType.FindAttribute(value) is { } type)
+        {
+            CheckNameLength(type, "xsi:type", type.Value.Length);
+        }
+
+        return XsiType.Resolve(value);
+    }
+
+    // The reason is fixed text: it never quotes the name, which may be arbitrarily long.
+    private static void CheckNameLength(XObject at, string field, long length)
+    {
+        if (length > MaxNameLength)
+        {
+            throw OptElement.Error(at, $"'{field}' exceeds the maximum length of {MaxNameLength} characters");
+        }
     }
 
     private static string ShareName(XElement element, string name)
@@ -452,7 +500,7 @@ internal static class ConstraintReader
 
         var attribute = new OptElement(element, multiple ? MultipleAttributeShape : SingleAttributeShape);
         return new CAttribute(
-            ShareName(element, attribute.RequiredText("rm_attribute_name").Trim()),
+            ReadName(attribute, "rm_attribute_name"),
             PrimitiveReader.ReadInterval(attribute.Required("existence"), OptElement.ToInt32),
             multiple ? ReadCardinality(attribute.Required("cardinality")) : null,
             attribute.Optional("match_negated") is { } negated ? OptElement.ToBoolean(negated) : null,
