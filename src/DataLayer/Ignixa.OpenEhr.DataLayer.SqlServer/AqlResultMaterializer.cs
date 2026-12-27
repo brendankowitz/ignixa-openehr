@@ -9,6 +9,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
+using Ignixa.OpenEhr.Domain.Aql;
 using Microsoft.Data.SqlClient;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
@@ -20,7 +21,8 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// The reader must be opened with <see cref="System.Data.CommandBehavior.SequentialAccess"/>: text columns are then
 /// streamed in bounded chunks and never buffered whole, and every row's columns are read once, in order. A text
 /// value is read only as far as the remaining byte budget allows, so a value far above the cap costs at most the
-/// cap, never its own size. Strings are charged at two bytes per char. A JSON value is charged at
+/// cap, never its own size. Strings are charged at two bytes per char. A whole object is kept as its UTF-8 text and
+/// charged that size plus <see cref="AqlJsonObjectBuffer.ObjectOverhead"/>. Any other JSON object or array is charged at
 /// <see cref="JsonBytesPerChar"/> bytes per char of its text before it is parsed: each token is at least one char
 /// and a parsed document spends 12 bytes of database row on it, plus the copy of the text.
 /// </remarks>
@@ -36,6 +38,9 @@ internal static class AqlResultMaterializer
 
     // Match canonical storage's nesting limit without relaxing the result byte budget.
     private static readonly JsonDocumentOptions StoredJsonOptions = new() { MaxDepth = 256 };
+
+    // The type code of a whole object, constant in the compiled query.
+    private const int CanonicalObject = 5;
 
     // JSON type codes reported by OPENJSON.
     private const int JsonString = 1;
@@ -102,13 +107,36 @@ internal static class AqlResultMaterializer
                 return (ReadTotal(reader, projection, ordinal, budget), ordinal + 4);
             case AqlProjectionKind.Literal:
                 return (await ReadLiteralAsync(reader, ordinal, budget, cancellationToken).ConfigureAwait(false), ordinal + 1);
+            case AqlProjectionKind.CanonicalObject:
+                using (AqlJsonObjectBuffer? json = await ReadObjectTextAsync(reader, ordinal, budget, cancellationToken).ConfigureAwait(false))
+                {
+                    int code = await ReadTypeAsync(reader, ordinal + 1, cancellationToken).ConfigureAwait(false);
+                    return (ToCanonicalObject(json, code, budget), ordinal + 2);
+                }
+
             default:
                 string? text = await ReadTextAsync(reader, ordinal, budget, cancellationToken).ConfigureAwait(false);
-                int type = await reader.IsDBNullAsync(ordinal + 1, cancellationToken).ConfigureAwait(false)
-                    ? 0
-                    : Convert.ToInt32(reader.GetValue(ordinal + 1), CultureInfo.InvariantCulture);
+                int type = await ReadTypeAsync(reader, ordinal + 1, cancellationToken).ConfigureAwait(false);
                 return (ToValue(text, type, budget), ordinal + 2);
         }
+    }
+
+    private static async Task<int> ReadTypeAsync(SqlDataReader reader, int ordinal, CancellationToken cancellationToken) =>
+        await reader.IsDBNullAsync(ordinal, cancellationToken).ConfigureAwait(false)
+            ? 0
+            : Convert.ToInt32(reader.GetValue(ordinal), CultureInfo.InvariantCulture);
+
+    private static async Task<AqlJsonObjectBuffer?> ReadObjectTextAsync(
+        SqlDataReader reader, int ordinal, AqlResultBudget budget, CancellationToken cancellationToken)
+    {
+        if (await reader.IsDBNullAsync(ordinal, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        // Disposed before the type code is read: sequential access allows one open column at a time.
+        using TextReader source = reader.GetTextReader(ordinal);
+        return await AqlJsonObjectBuffer.ReadAsync(source, budget, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -186,6 +214,17 @@ internal static class AqlResultMaterializer
 
         throw new InvalidDataException($"The database returned a literal of the unexpected type {type.Name}.");
     }
+
+    /// <summary>
+    /// The whole object of a cell: null for type code 0, its charged text for 5. Anything else is corrupt stored data,
+    /// which is a fault and never a missing value.
+    /// </summary>
+    internal static AqlJsonObject? ToCanonicalObject(AqlJsonObjectBuffer? text, int type, AqlResultBudget budget) => (type, text) switch
+    {
+        (0, _) => null,
+        (CanonicalObject, not null) => text.ToObject(budget),
+        _ => throw new InvalidDataException("The database returned a whole object without its text or with an unexpected type code."),
+    };
 
     private static object? ToValue(string? text, int type, AqlResultBudget budget)
     {

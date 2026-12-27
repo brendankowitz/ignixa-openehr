@@ -72,6 +72,14 @@ The fact key does not prove the number of matching COMPOSITION ancestors. The st
 
 `SqlServerAqlOptions` controls the result row cap (1,000 by default), result byte cap (8 MiB by default), and command timeout (30 seconds by default). REST paging slices the AQL `LIMIT`/`OFFSET` window. Exceeding a cap returns `NotSupported` with `IsResultLimit` rather than silently truncating the result. A compile-time refusal about a feature sets `Feature`; `IsFeaturePublic` is set only when a supported feature was applied to a whole object, and the caller may then be told its name. Cancellation and SQL failures propagate to the caller.
 
+A whole object (`SELECT c`, `SELECT o`) is returned as an `AqlJsonObject`: the stored canonical text as UTF-8, checked to be one JSON object of at most 256 levels and never parsed into a document. Text that is not one, or a type code that does not fit it, is corrupt stored data: it throws `InvalidDataException`, whose message holds none of the text, and no rows are returned. Its memory:
+
+- **Retained:** its UTF-8 size plus 64 bytes, charged for every occurrence before the copy is allocated, so at most the byte cap for the whole result. 100 objects of 30 KB take 3 MiB, and one of 4 MiB takes 4 MiB.
+- **Transient:** one cell at a time is staged in a pooled buffer that doubles as it grows, beside an 8 KB read chunk. At the default cap, growing it was measured at 12 MiB for an 8 MiB object. Copying it out then holds the 8 MiB buffer and the 8 MiB of results, so one query peaks at about 16 MiB. The array pool may keep the buffer afterwards.
+- **Response:** the serialized body is buffered as well; see F109 in the [Api README](../../Application/Ignixa.OpenEhr.Api/README.md).
+
+The project's own client reads a RESULT_SET with the default JSON depth of 64, three of which are the result set's, so it cannot read an object nested deeper than 61 levels. It also refuses an escaped unpaired surrogate such as `"\ud800"`.
+
 Separate from output bounds, the SQL compiler checks static shape budgets on every AST before lowering or resolving a connection:
 
 | Positive option | Default | Charged work |

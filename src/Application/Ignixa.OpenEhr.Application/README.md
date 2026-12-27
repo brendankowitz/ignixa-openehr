@@ -57,8 +57,10 @@ SQL Server executor allows it when a supported feature is applied to a whole obj
 neither slices nor truncates. The SQL Server executor's row and byte limits are configurable
 (`SqlServerAqlOptions.MaxRows`, default 1,000, the most rows one execution returns; and `SqlServerAqlOptions.MaxResultBytes`,
 default 8 MiB, the most bytes of returned values it reads). The byte budget measures the materialised cell values (strings
-as UTF-16 (2 bytes per char), numbers as 16 bytes, a COUNT as 8, a boolean as 1, an object or array as 16 bytes per char
-of its JSON text), not the serialised RESULT_SET. It is a materialisation budget, not only the sum of the returned
+as UTF-16 (2 bytes per char), numbers as 16 bytes, a COUNT as 8, a boolean as 1, a whole object such as
+`SELECT c` as the UTF-8 size of its text plus 64 bytes, and any other object or array as 16 bytes per char of its JSON
+text), not the serialised RESULT_SET. So 100 compositions of 30 KB, or one of 4 MiB, fit the default.
+It is a materialisation budget, not only the sum of the returned
 cells: a `MIN` or `MAX` also charges its encoded comparison keys, at 2 bytes per character as they are read and before
 they are decoded (the text key includes its terminator and escapes, the date-time key its timestamp prefix; a numeric
 result adds its 16 bytes after them), so such a query can be refused although its returned cell fits the per-cell sizes above.
@@ -70,7 +72,10 @@ by truncating it.
 the query gave none), `offset` when the request gave one, and `resultsize`, the number of rows written), `q` (the
 query as submitted), `columns` (`name`, and `path` unless the column is an aggregate) and
 `rows`. Cells are written as JSON null, strings (temporal values are strings), booleans, exact numbers and JSON values;
-any other CLR type is a programmer error and throws. The optional meta `_executed_aql` (the query after parameter
+any other CLR type is a programmer error and throws. A whole object (`AqlJsonObject`) is written as its stored text,
+unchanged: number lexemes, escapes, whitespace, member order and duplicate names. It was validated when it was created, so
+it is not parsed again.
+The optional meta `_executed_aql` (the query after parameter
 replacement) is omitted: the submitted text is not it, and parameter values are never expanded into the response. The meta `_href` and `_schema_version` are the Api's to add, since
 it knows the request URL. `name` (the qualified name) is written at the top level, before `q`, as the ITS-REST Query API
 places it, only for the result of a stored query (`AqlResultSet.Name`, set by `ExecuteStoredQuery`; ad-hoc results have

@@ -314,7 +314,7 @@ smaller LIMIT or fetch.`), never truncated.
 | `MaxProjectedPaths` | 32 | SELECT columns plus ORDER BY paths (positive). |
 | `MaxPredicateTerms` | 64 | Predicate terms, Boolean nodes and MATCHES values included (positive). |
 | `MaxRows` | 1000 | Rows one execution returns; a larger fetch, or a larger result without one, is not supported (positive, below 2147483647). |
-| `MaxResultBytes` | 8388608 | Bytes of returned values one execution reads (positive). |
+| `MaxResultBytes` | 8388608 | Bytes of returned values one execution reads (positive). A whole object, such as `SELECT c`, counts as its UTF-8 text plus 64 bytes. |
 | `CommandTimeout` | `00:00:30` | SQL command timeout, rounded up to whole seconds (positive, at most 2147483647 seconds). |
 
 ## Routes and tenants
@@ -1429,5 +1429,9 @@ parses client XML answers the client's errors itself (template upload: the Appli
   `OpenEhr:Storage:SqlServer:Aql:MaxResultBytes` (the rows and their serialized JSON) at once, bounded by the server's
   connection and request limits rather than by the AQL settings. Kestrel's minimum response data rate (by default 240
   bytes per second after a 5 second grace period) drops a reader that stalls, not one that reads just above it. Keep
-  `MaxResultBytes` modest and bound connections at the server or a reverse proxy. Streaming the RESULT_SET, or holding
+  `MaxResultBytes` modest and bound connections at the server or a reverse proxy. For whole objects the buffers were
+  measured at the default 8 MiB: 1.07 times the body for 100 objects of 30 KB, and about twice the body for objects just
+  over 32 KB, of 64 KB, of 128 KB and of 4 MiB, because a raw value needs one contiguous span and the pool rents powers of
+  two. Objects just over 64 KB alternating with tiny cells can reach about three times (an estimate). With its rows, such
+  a response therefore holds about 24 MiB until it is sent, and up to about 32 MiB. Streaming the RESULT_SET, or holding
   admission until it is written, is future work; no code addresses this yet.
