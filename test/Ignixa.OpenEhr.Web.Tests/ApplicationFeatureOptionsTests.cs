@@ -39,7 +39,7 @@ public sealed class ApplicationFeatureOptionsTests
     public Task GivenEveryTemplateUploadOptionIsConfigured_WhenHostStarts_ThenTheContainerUsesTheBoundOptions() =>
         CheckConfiguredOptions<TemplateUploadOptions>("TemplateUpload", new Dictionary<string, (string Text, object Expected)>
         {
-            ["Reupload"] = ("reject", TemplateReuploadPolicy.Reject),
+            ["Reupload"] = ("replaceunreferenced", TemplateReuploadPolicy.ReplaceUnreferenced),
         });
 
     [Fact]
@@ -117,7 +117,7 @@ public sealed class ApplicationFeatureOptionsTests
         aql.DefaultFetch.ShouldBeNull();
         aql.MaxFetch.ShouldBeNull();
         aql.MaxLimit.ShouldBeNull();
-        factory.Services.GetRequiredService<TemplateUploadOptions>().Reupload.ShouldBe(TemplateReuploadPolicy.ReplaceUnreferenced);
+        factory.Services.GetRequiredService<TemplateUploadOptions>().Reupload.ShouldBe(TemplateReuploadPolicy.Reject);
         DirectoryGuardrailOptions directory = factory.Services.GetRequiredService<DirectoryGuardrailOptions>();
         directory.MaxDepth.ShouldBe(32);
         directory.MaxItemsPerFolder.ShouldBe(1000);

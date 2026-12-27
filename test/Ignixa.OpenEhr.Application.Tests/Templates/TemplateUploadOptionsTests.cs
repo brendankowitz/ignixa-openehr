@@ -10,9 +10,9 @@ namespace Ignixa.OpenEhr.Application.Tests.Templates;
 public sealed class TemplateUploadOptionsTests
 {
     [Fact]
-    public void GivenNewOptions_WhenReadingTheReuploadPolicy_ThenItReplacesUnreferencedTemplates()
+    public void GivenNewOptions_WhenReadingTheReuploadPolicy_ThenItRejectsTakenTemplateIds()
     {
-        new TemplateUploadOptions().Reupload.ShouldBe(TemplateReuploadPolicy.ReplaceUnreferenced);
+        new TemplateUploadOptions().Reupload.ShouldBe(TemplateReuploadPolicy.Reject);
     }
 
     [Theory]
@@ -24,8 +24,8 @@ public sealed class TemplateUploadOptionsTests
         var options = new TemplateUploadOptions();
 
         Should.Throw<ArgumentOutOfRangeException>(() => options.Reupload = (TemplateReuploadPolicy)value);
-        options.Reupload.ShouldBe(TemplateReuploadPolicy.ReplaceUnreferenced);
-        options.Reupload = TemplateReuploadPolicy.Reject;
         options.Reupload.ShouldBe(TemplateReuploadPolicy.Reject);
+        options.Reupload = TemplateReuploadPolicy.ReplaceUnreferenced;
+        options.Reupload.ShouldBe(TemplateReuploadPolicy.ReplaceUnreferenced);
     }
 }

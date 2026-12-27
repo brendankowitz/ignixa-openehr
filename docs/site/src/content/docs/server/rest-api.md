@@ -135,10 +135,11 @@ Templates are provisioned per tenant as OPT 1.4 XML and parsed with
 - **Upload** (`POST`, `application/xml`) answers 201 with a `Location` and no `ETag`. The body follows `Prefer`: none
   (`return=minimal`, the default), `{"template_id": "..."}` (`return=identifier`) or the OPT (`return=representation`).
   It is 400 for a body that is not a valid OPT or cannot be decoded, 413 over `OpenEhr:Api:MaxTemplateUploadBytes`,
-  and 415 for another content type. With the default `OpenEhr:Application:TemplateUpload:Reupload` policy
-  (`ReplaceUnreferenced`), re-uploading identical OPT text returns 201 without changing the stored template; different
-  text replaces an unreferenced, unprotected template when storage supports replacement. A conflicting re-upload
-  returns 409, including when a different OPT cannot replace the stored template or `Reject` disallows any re-upload.
+  and 415 for another content type. An upload of a `template_id` the tenant already has returns 409, identical text
+  included, as the ITS-REST 1.1.0 ADL 1.4 template upload does. Setting
+  `OpenEhr:Application:TemplateUpload:Reupload` to `ReplaceUnreferenced` opts in to a deviation from it: identical OPT
+  text returns 201 without changing the stored template, and different text replaces an unreferenced, unprotected
+  template when storage supports replacement (otherwise 409).
   Use the tenant-admin routes above for explicit replacement or deletion.
 - **Encoding.** An upload is decoded strictly (byte order mark, then the `charset` of `Content-Type`, then the XML
   declaration, then UTF-8) and stored exactly. A read serves it in the encoding its XML declaration names, so the

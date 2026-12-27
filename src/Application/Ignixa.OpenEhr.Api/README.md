@@ -396,7 +396,9 @@ These are Ignixa extensions, not openEHR ITS-REST template lifecycle routes. [AD
 limits replacement and deletion to unreferenced templates; [EHRbase Admin REST](https://docs.ehrbase.org/docs/EHRbase/Explore/Admin-REST)
 is precedent for exposing template management as an admin operation, not a compatibility guarantee.
 Both methods require tenant access and the `OpenEhrAdmin` policy.
-Under `ReplaceUnreferenced`, ordinary POST re-upload is intentionally not admin-gated, as described in ADR 2613.
+Under the opt-in `ReplaceUnreferenced` policy, ordinary POST re-upload is intentionally not admin-gated, as described in
+ADR 2613. The policy deviates from ITS-REST 1.1.0, whose ADL 1.4 template upload answers 409 when a template with the
+same `template_id` already exists; the default, `Reject`, does that.
 
 | Endpoint | Answer |
 | --- | --- |
