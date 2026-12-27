@@ -183,32 +183,13 @@ template's required term and language; the row above is not a general terminolog
 
 ## EHR API
 
-Supported EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION routes negotiate canonical JSON or canonical XML; see the
-[simplified format rules](#simplified-formats) for additional media types. `Content-Type`
+Supported EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION routes negotiate canonical JSON or canonical XML. `Content-Type`
 selects the format of a request body; `Accept` selects the response representation where both formats are available,
 with JSON as the default. Unsupported request media types are 415 and unacceptable response media types are 406.
 `DELETE` does not check `Accept`, because its 204 has no body.
 
-COMPOSITION POST and PUT also take FLAT (`application/openehr.wt.flat+json`) or STRUCTURED
-(`application/openehr.wt.structured+json`) input. With simplified input, `return=representation` can return any of the
-four formats by `Accept`. With canonical input, a write only returns canonical JSON or XML: a simplified-only `Accept`
-with `return=representation` gets a 406 before the write. To obtain simplified output after a canonical write, GET the
-composition with the desired `Accept`. `return=minimal` does not negotiate a response body.
-
-For simplified COMPOSITION or CONTRIBUTION writes, supply exactly one `openehr-template-id` value. The deprecated
-`openEHR-TEMPLATE_ID` alias is also accepted. Multiple values, both names, or a comma in either value give the same
-400. Because a proxy can join repeated values with commas, a stored template id containing a comma cannot be selected
-for FLAT or STRUCTURED writes; use canonical JSON or XML instead. Neither `format` nor `templateId`
-selects a format or template in the query string. A simplified CONTRIBUTION uses the standard JSON envelope, with each
-`versions[i].data` a simplified COMPOSITION and no `data` for deletions. CONTRIBUTION POST representations and GET
-contain only version references and return canonical JSON for a simplified `Accept`.
-
-The non-standard `OpenEhr-Sdt-Warnings` header may appear on successful simplified writes, FLAT or STRUCTURED
-composition GET 200 responses, Web Template reads, and generated examples. It contains at most 14 `code=count`
-pairs and is omitted when there are no warnings. Canonical composition reads and deleted composition 204 reads omit
-it. Deployments that exchange text-only context terms such as EHRbase
-participation modes must configure operator-owned `OpenEhr:Application:Sdt:TerminologyRows`. The server does not bundle
-those terms.
+See [Simplified formats](#simplified-formats) for FLAT and STRUCTURED media types, template selection, contribution
+payloads, warnings and terminology.
 
 - **Route identifiers.** `ehr_id`, a versioned object uid and a `contribution_uid` must be a canonical hyphenated UUID
   (8-4-4-4-12 hexadecimal digits, nothing around it); a version uid must be an `OBJECT_VERSION_ID`. Anything else is
@@ -311,12 +292,12 @@ template header where required.
 | Resource | Input | Output |
 | --- | --- | --- |
 | Direct COMPOSITION GET (latest, at time, or by version UID) | No body; no template header needed. | Canonical JSON (default), XML, FLAT or STRUCTURED. A simplified read uses the tenant's current Web Template for the selected version's template ID. A deleted version remains 204 with no body. |
-| COMPOSITION POST and PUT | Canonical JSON or XML, or FLAT or STRUCTURED selected by `Content-Type`. | With `Prefer: return=representation`, a simplified input can return any of the four formats independently of the input format; canonical input can return only canonical JSON or XML. To get simplified output after a canonical write, read it back with GET. |
+| COMPOSITION POST and PUT | Canonical JSON or XML, or FLAT or STRUCTURED selected by `Content-Type`. | With `Prefer: return=representation`, a simplified input can return any of the four formats independently of the input format. With canonical input, a simplified-only `Accept` returns 406 before the write; read it back with GET to get a simplified representation. |
 | CONTRIBUTION POST | Canonical JSON or XML, or a JSON NewContribution envelope under the selected FLAT or STRUCTURED `Content-Type`. Simplified contributions change only compositions: all `versions[i].data` payloads use the same shape and template, and deletion entries omit `data`. | With `return=representation`, the response contains version references, not the version data. If a simplified `Accept` is selected, the response is canonical JSON (`application/json`), not 406. |
 | CONTRIBUTION GET | No body. | Same representation rule as CONTRIBUTION POST: canonical JSON (default) or XML, with canonical JSON for a selected FLAT or STRUCTURED `Accept`. |
 
 Writes retain their canonical success statuses, versioning and headers: create and contribution commit are 201;
-composition update is 204 for minimal and 200 for identifier or representation. Minimal is the default and does not
+composition update is 204 for minimal and 200 for identifier or representation. `Prefer: return=minimal` is the default and does not
 negotiate a body; identifier remains JSON. Ordinary input and negotiation rules still apply: unsupported input
 media types are 415, and a 406 on a write means nothing was committed, whether negotiation failed or the requested
 representation could not be rendered. A malformed simplified body (including an invalid envelope or shape) is
@@ -340,10 +321,11 @@ exactly, case included. An ID that fails the template upload path rules or excee
 `OpenEhr:Application:TemplateIdMaxUtf8Bytes` (256 UTF-8 bytes by default) returns 400. An unknown ID or a template
 that cannot be expressed as a Web Template is 422 for a composition write and 400 for a contribution.
 
-Send non-ASCII header values as UTF-8; the shipped host rejects invalid UTF-8 with 400 before API dispatch. Some
-clients cannot send non-ASCII header values by default, and proxies may change them or join repeated values with
-commas. HTTP also strips leading and trailing spaces from header values. Use canonical JSON or XML if the ID
-contains a comma, starts or ends with a space, or otherwise cannot be sent intact.
+The comma check treats a single value containing a comma like repeated values joined by a proxy. Use canonical
+JSON or XML to select a stored ID containing a comma. Send non-ASCII header values as UTF-8; the shipped host
+rejects invalid UTF-8 with 400 before API dispatch. Some clients cannot send non-ASCII header values by default,
+and proxies may change them. HTTP also strips leading and trailing spaces from header values. Use canonical JSON
+or XML if the ID starts or ends with a space or otherwise cannot be sent intact.
 
 ### Simplified format warnings
 
@@ -355,6 +337,9 @@ Successful simplified writes can carry the header even for minimal or identifier
 warnings across their payloads but count warnings from the shared Web Template only once; a retry reports only
 the successful attempt. Successful simplified composition reads, Web Template reads and template examples can also
 carry the header.
+
+To exchange text-only context terms such as EHRbase participation modes, configure
+[`OpenEhr:Application:Sdt:TerminologyRows`](/ignixa-openehr/server/configuration/#simplified-data-formats).
 
 ### Walkthrough: write FLAT and read it in two formats
 
