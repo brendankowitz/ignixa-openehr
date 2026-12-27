@@ -78,7 +78,7 @@ public sealed class SqlServerAqlExecutorStructuredOrderingTests(SqlServerTestDat
         await ShouldFollowAsync(database, path + "/value", ["missing", "a", "b", "c", "d"]);
     }
 
-    /// <summary>A DV_COUNT is only ever reached through a polymorphic value, so its magnitude is what a query sorts by.</summary>
+    /// <summary>A DV_COUNT is only ever reached through a value of several possible types, so a query sorts by its magnitude explicitly.</summary>
     [SqlServerFact]
     public async Task GivenCountsAndAMissingValueAcrossTwoEhrs_WhenOrdering_ThenTheMagnitudeIsNumericAndTheWholeValueIsRefused()
     {
@@ -163,6 +163,156 @@ public sealed class SqlServerAqlExecutorStructuredOrderingTests(SqlServerTestDat
         RowsOf(await QueryAsync(database, "SELECT COUNT(DISTINCT e/time_created) FROM EHR e")).ShouldBe([[2L]]);
     }
 
+    /// <summary>
+    /// Every query over paths where some RM types hold a primitive and others an object: a stored object has no order
+    /// among the primitives, so it refuses the sort wherever it would have been placed and whichever page is asked for.
+    /// </summary>
+    [SqlServerTheory]
+    [InlineData("/value")]
+    [InlineData("/accuracy")]
+    public async Task GivenAMatchedObjectAmongPrimitives_WhenOrdering_ThenEveryPageOfTheSortIsRefused(string attribute)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        bool isValue = attribute == "/value";
+        await NewEhrWithAsync(
+            store,
+            new TenantId(1),
+            Holding("b", isValue ? Text("at0004", "Item", "b") : Accurate(2)),
+            Holding("a", isValue ? Text("at0004", "Item", "a") : Accurate(1)),
+            Holding("missing"));
+        await NewEhrWithAsync(store, new TenantId(1), Holding("object", isValue ? State() : AccurateDate()));
+        string path = ItemValue + attribute;
+
+        foreach (string direction in new[] { "", " DESC" })
+        {
+            string order = FromBp + " ORDER BY " + path + direction;
+            foreach (string aql in new[]
+            {
+                "SELECT c/name/value" + order,
+                "SELECT c/name/value" + order + " LIMIT 1",
+                "SELECT c/name/value" + order + " LIMIT 1 OFFSET 1",
+                "SELECT c/name/value" + order + " LIMIT 1 OFFSET 50",
+                "SELECT TOP 1 c/name/value" + order,
+                "SELECT TOP 1 BACKWARD c/name/value" + order,
+                "SELECT c/name/value" + FromBp + " ORDER BY c/name/value, " + path + direction + " LIMIT 1",
+                "SELECT DISTINCT " + path + order + " LIMIT 1",
+                "SELECT DISTINCT " + path + order + " LIMIT 1 OFFSET 50",
+                "SELECT DISTINCT TOP 1 BACKWARD " + path + order,
+                "SELECT DISTINCT c/name/value, " + path + FromBp + " ORDER BY c/name/value, " + path + direction + " LIMIT 1",
+            })
+            {
+                await ShouldRefuseAsync(database, aql, AqlFeature.OrderBy);
+            }
+        }
+
+        // Nothing asked for the order of the path in these, so its stored values are still answered.
+        RowsOf(await QueryAsync(database, "SELECT " + path + FromBp)).Count.ShouldBe(4);
+        RowsOf(await QueryAsync(database, "SELECT DISTINCT " + path + FromBp)).Count.ShouldBe(4);
+        RowsOf(await QueryAsync(database, "SELECT DISTINCT c/name/value, " + path + FromBp + " ORDER BY c/name/value"))
+            .Select(r => r[0]).ShouldBe(["a", "b", "missing", "object"]);
+        RowsOf(await QueryAsync(database, "SELECT COUNT(" + path + "), COUNT(DISTINCT " + path + ")" + FromBp)).ShouldBe([[3L, 3L]]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenObjectsOutsideTheMatchedRows_WhenOrderingAMixedPath_ThenTheyNeitherRefuseNorMoveARow()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        Guid ehrId = await NewEhrWithAsync(
+            store,
+            new TenantId(1),
+            Holding("b", Text("at0004", "Item", "b"), Quantity("at0005", "Kept", 1)),
+            Holding("null", Text("at0004", "Item", "zq-null"), Quantity("at0005", "Kept", 1)),
+            Holding("c", Text("at0004", "Item", "c"), Quantity("at0005", "Kept", 1)),
+            Holding("missing", Quantity("at0005", "Kept", 1)));
+        await TestSql.ExecuteAsync(
+            database, "UPDATE dbo.Node SET JsonFragment = REPLACE(JsonFragment, N'\"value\":\"zq-null\"', N'\"value\":null');");
+
+        // Another tenant's object, and one that a later version replaced.
+        await NewEhrWithAsync(store, new TenantId(2), Holding("theirs", State()));
+        var replaced = Guid.NewGuid();
+        await CommitAsync(store, new TenantId(1), ehrId, replaced, Holding("a", State()));
+        await CommitAsync(
+            store, new TenantId(1), ehrId, replaced, Holding("a", Text("at0004", "Item", "a"), Quantity("at0005", "Kept", 1)), trunk: 2);
+
+        string path = ItemValue + "/value";
+        string[] expected = ["missing", "null", "a", "b", "c"];
+        await ShouldFollowAsync(database, path, expected);
+
+        // Then objects the query excludes: by the composition, by a sibling item, by the EHR, and by the sorted value.
+        await NewEhrWithAsync(
+            store,
+            new TenantId(1),
+            [.. Enumerable.Range(0, 20).Select(_ => Holding("object", State(), Quantity("at0005", "Dropped", 2)))]);
+        foreach (string where in new[]
+        {
+            " WHERE c/name/value != 'object'",
+            " WHERE o/" + ItemPath("at0005") + "/value/magnitude = 1",
+            " WHERE e/ehr_id/value = '" + ehrId + "'",
+        })
+        {
+            await ShouldFollowAsync(database, path, expected, where);
+            string distinct = "SELECT DISTINCT " + path + FromBp + where + " ORDER BY " + path;
+            RowsOf(await QueryAsync(database, distinct)).Select(r => r[0]).ShouldBe([null, null, "a", "b", "c"]);
+            RowsOf(await QueryAsync(database, distinct + " DESC LIMIT 2")).Select(r => r[0]).ShouldBe(["c", "b"]);
+        }
+
+        (await NamesAsync(database, "SELECT c/name/value" + FromBp + " WHERE " + path + " >= 'a' ORDER BY " + path + " DESC")).ShouldBe(["c", "b", "a"]);
+        await ShouldRefuseAsync(database, "SELECT c/name/value" + FromBp + " ORDER BY " + path + " LIMIT 1", AqlFeature.OrderBy);
+    }
+
+    /// <summary>An object has no place among the primitives, so it cannot be assumed not to be the extremum.</summary>
+    [SqlServerFact]
+    public async Task GivenAMatchedObjectAmongPrimitives_WhenAggregating_ThenItIsRefusedUnlessTheQueryExcludesIt()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(
+            store,
+            new TenantId(1),
+            Holding("a", Text("at0004", "Item", "a")),
+            Holding("z", Text("at0004", "Item", "~")),
+            Holding("object", State()));
+        await NewEhrWithAsync(store, new TenantId(2), Holding("one", Accurate(1)), Holding("two", Accurate(2)), Holding("object", AccurateDate()));
+
+        foreach ((int tenant, string attribute, string function, object expected) in new (int, string, string, object)[]
+        {
+            (1, "/value", "MIN", "a"),
+            (1, "/value", "MAX", "~"),
+            (2, "/accuracy", "MIN", 1m),
+            (2, "/accuracy", "MAX", 2m),
+            (2, "/accuracy", "SUM", 3m),
+            (2, "/accuracy", "AVG", 1.5m),
+        })
+        {
+            string aql = "SELECT " + function + "(" + ItemValue + attribute + ")" + FromBp;
+            Task<AqlExecutionResult> RunAsync(string text) => new SqlServerAqlExecutor(_ => database)
+                .ExecuteAsync(new TenantId(tenant), Parse(text), new Dictionary<string, object?>(), null, null, CancellationToken.None);
+
+            string reason = (await RunAsync(aql)).ShouldBeOfType<AqlExecutionResult.NotSupported>(aql).Reason;
+            reason.ShouldContain("objects");
+            reason.ShouldNotContain("zq-secret");
+            RowsOf(await RunAsync(aql + " WHERE c/name/value != 'object'")).ShouldBe([[expected]]);
+        }
+    }
+
+    /// <summary>A condition on such a path keeps matching primitives only; the object is not a match and not a refusal.</summary>
+    [SqlServerFact]
+    public async Task GivenAStoredObjectAmongPrimitives_WhenFiltering_ThenOnlyPrimitivesMatch()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(store, new TenantId(1), Holding("a", Text("at0004", "Item", "a")), Holding("b", Text("at0004", "Item", "b")), Holding("object", State()));
+        string path = ItemValue + "/value";
+
+        foreach ((string condition, string[] expected) in new (string, string[])[]
+        {
+            (path + " = 'a'", ["a"]),
+            (path + " LIKE '*'", ["a", "b"]),
+            (path + " matches {'a', 'zq-secret'}", ["a"]),
+        })
+        {
+            (await NamesAsync(database, "SELECT c/name/value" + FromBp + " WHERE " + condition + " ORDER BY c/name/value")).ShouldBe(expected, condition);
+        }
+    }
+
     /// <summary>A structured operand is refused before any row is read, so no stored value decides the answer.</summary>
     [SqlServerFact]
     public async Task GivenAWholeStructuredOperand_WhenQuerying_ThenThePublicRefusalNamesTheFeatureAndNotTheLiteral()
@@ -178,18 +328,18 @@ public sealed class SqlServerAqlExecutorStructuredOrderingTests(SqlServerTestDat
     }
 
     /// <summary>Checks both directions and every form of row limit against the whole <paramref name="ascending"/> order.</summary>
-    private static async Task ShouldFollowAsync(string database, string path, string[] ascending)
+    private static async Task ShouldFollowAsync(string database, string path, string[] ascending, string where = "")
     {
         string[] descending = [.. ascending.Reverse()];
-        string select = "SELECT c/name/value" + FromBp + " ORDER BY " + path;
+        string select = "SELECT c/name/value" + FromBp + where + " ORDER BY " + path;
 
         foreach ((string direction, string[] expected) in new[] { (" ASC", ascending), (" DESC", descending) })
         {
             (await NamesAsync(database, select + direction)).ShouldBe(expected);
             (await NamesAsync(database, select + direction + " LIMIT 2")).ShouldBe(expected[..2]);
             (await NamesAsync(database, select + direction + " LIMIT 2 OFFSET 2")).ShouldBe(expected[2..4]);
-            (await NamesAsync(database, "SELECT TOP 2 c/name/value" + FromBp + " ORDER BY " + path + direction)).ShouldBe(expected[..2]);
-            (await NamesAsync(database, "SELECT TOP 2 BACKWARD c/name/value" + FromBp + " ORDER BY " + path + direction))
+            (await NamesAsync(database, "SELECT TOP 2 c/name/value" + FromBp + where + " ORDER BY " + path + direction)).ShouldBe(expected[..2]);
+            (await NamesAsync(database, "SELECT TOP 2 BACKWARD c/name/value" + FromBp + where + " ORDER BY " + path + direction))
                 .ShouldBe(expected[^2..], ignoreOrder: true);
 
             var paged = new List<string>();
@@ -245,4 +395,25 @@ public sealed class SqlServerAqlExecutorStructuredOrderingTests(SqlServerTestDat
         Composition(name, Observation(BloodPressure, Event(null, items)));
 
     private static Element Count(long magnitude) => ElementOf("at0004", "Count", new DvCount { Magnitude = magnitude });
+
+    /// <summary>A DV_STATE, whose <c>value</c> is a whole DV_CODED_TEXT where a DV_TEXT has a string.</summary>
+    private static Element State() => ElementOf(
+        "at0004",
+        "Item",
+        new DvState
+        {
+            Value = new DvCodedText
+            {
+                Value = "zq-secret",
+                DefiningCode = new CodePhrase { TerminologyId = new TerminologyId { Value = "local" }, CodeString = "at0100" },
+            },
+            IsTerminal = false,
+        });
+
+    private static Element Accurate(double accuracy) =>
+        ElementOf("at0004", "Item", new DvQuantity { Magnitude = 9, Units = "mm[Hg]", Accuracy = accuracy });
+
+    /// <summary>A DV_DATE, whose <c>accuracy</c> is a whole DV_DURATION where a DV_QUANTITY has a number.</summary>
+    private static Element AccurateDate() =>
+        ElementOf("at0004", "Item", new DvDate { Value = "2026-01-01", Accuracy = new DvDuration { Value = "P1D" } });
 }

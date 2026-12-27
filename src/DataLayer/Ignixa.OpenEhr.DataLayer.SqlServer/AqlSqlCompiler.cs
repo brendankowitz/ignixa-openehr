@@ -59,7 +59,9 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// selected, counted and tested for existence, as the canonical JSON its version stored; it is never compared, ordered
 /// on, made distinct or otherwise aggregated, because its JSON text is not its value. A structured value that is not a
 /// LOCATABLE, such as a DV_QUANTITY, has the same uses, and is also made distinct by its stored JSON; ORDER BY one sorts
-/// by the scalar the RM orders its type by (<see cref="AqlRmPathType.OrderScalar"/>) and is refused when it has none. A
+/// by the scalar the RM orders its type by (<see cref="AqlRmPathType.OrderScalar"/>) and is refused when it has none.
+/// ORDER BY a path that only the stored value types (<see cref="AqlRmPathType.IsAmbiguous"/>) sorts its primitives, and is
+/// refused when the query matches an object or array there, whichever rows it returns; see <see cref="HoldsStructured"/>. A
 /// repeated attribute is not selected at all.
 /// </para>
 /// </remarks>
@@ -1224,6 +1226,7 @@ internal sealed partial class AqlSqlCompiler
         AqlRmPathType current = variable.Type!;
         ValueShape shape = ValueShape.Scalar;
         AqlRmPathType? structured = null;
+        bool mayBeStructured = false;
         for (int i = 0; i < segments.Length; i++)
         {
             _cancellationToken.ThrowIfCancellationRequested();
@@ -1270,6 +1273,7 @@ internal sealed partial class AqlSqlCompiler
                     tail.Add(segment.Attribute);
                     shape = multiple ? ValueShape.Bare : next.HasLocatable ? ValueShape.Object : ValueShape.Scalar;
                     structured = StructuredType(next, multiple);
+                    mayBeStructured = next.IsAmbiguous;
                 }
             }
 
@@ -1281,7 +1285,12 @@ internal sealed partial class AqlSqlCompiler
             return WholeNode(node, node == variable.Alias ? variable.Version : null);
         }
 
-        return JsonScalar(ref state, node, $"{node}.JsonFragment", tail) with { Shape = shape, Structured = structured };
+        return JsonScalar(ref state, node, $"{node}.JsonFragment", tail) with
+        {
+            Shape = shape,
+            Structured = structured,
+            MayBeStructured = mayBeStructured,
+        };
     }
 
     /// <summary>
@@ -1713,6 +1722,7 @@ internal sealed partial class AqlSqlCompiler
         bool distinct = _query.Select.Distinct;
         var orderKeys = new List<string>();
         var ordered = new HashSet<string>(StringComparer.Ordinal);
+        var guardedTypes = new List<string>();
 
         // SQL rejects an expression listed twice, so a repeated ORDER BY path or tiebreaker keeps its first direction.
         void AddOrderKey(ValueRef reference, string? direction)
@@ -1720,10 +1730,17 @@ internal sealed partial class AqlSqlCompiler
             if (ordered.Add(reference.V + "|" + reference.T))
             {
                 orderKeys.Add(direction is null ? TieBreakKey(reference) : OrderKey(reference, direction));
+                if (direction is not null && reference.MayBeStructured)
+                {
+                    guardedTypes.Add(reference.T);
+                }
             }
         }
 
-        ValueRef Distinct(int index) => new($"d.v{index}", $"d.t{index}", $"d.r{index}", ValueShape.Scalar, null);
+        ValueRef Distinct(int index) => new($"d.v{index}", $"d.t{index}", $"d.r{index}", ValueShape.Scalar, null)
+        {
+            MayBeStructured = selectedPaths[index].Reference.MayBeStructured,
+        };
 
         // A structured column is grouped by its stored JSON but sorted by a scalar read from each group, once per column.
         var groupScalars = new Dictionary<int, (ValueRef Reference, string Join)>();
@@ -1840,16 +1857,22 @@ internal sealed partial class AqlSqlCompiler
         {
             string hint = !distinct && SerialRowSelection(state) ? SerialHint : string.Empty;
             string page = Paging(ref state, skip, take);
-            return Finish(state, $"SELECT {selectList} FROM {source} ORDER BY {keys} {page}{hint}", resultColumns, projections, isAggregate: false);
+            string guard = guardedTypes.Count == 0 ? string.Empty : StructuredOrderGuard(HoldsStructured(guardedTypes)) + ", ";
+            return Finish(state, $"SELECT {selectList} FROM {source} ORDER BY {guard}{keys} {page}{hint}", resultColumns, projections, isAggregate: false);
         }
 
         // TOP n BACKWARD is the last n rows of the complete stable order, returned in that order: number the rows
         // once, keep the tail, and page within it. The executor's skip and take already slice the n-row window.
         string count = AddParameter(ref state, SqlDbType.BigInt, (long)_query.Select.Top!.Count);
         string paging = Paging(ref state, skip, take);
+
+        // ROW_NUMBER cannot order by a window aggregate, so the guard is a column of every numbered row, read outside.
+        (string held, string outerGuard) = guardedTypes.Count == 0
+            ? (string.Empty, string.Empty)
+            : ($", {HoldsStructured(guardedTypes)} AS u", StructuredOrderGuard("b.u") + ", ");
         return Finish(state,
-            $"SELECT {string.Join(", ", names)} FROM (SELECT {selectList}, ROW_NUMBER() OVER (ORDER BY {keys}) AS rn, COUNT_BIG(*) OVER () AS rc "
-            + $"FROM {source}) AS b WHERE b.rn > b.rc - {count} ORDER BY b.rn {paging}",
+            $"SELECT {string.Join(", ", names)} FROM (SELECT {selectList}, ROW_NUMBER() OVER (ORDER BY {keys}) AS rn, COUNT_BIG(*) OVER () AS rc{held} "
+            + $"FROM {source}) AS b WHERE b.rn > b.rc - {count} ORDER BY {outerGuard}b.rn {paging}",
             resultColumns,
             projections,
             isAggregate: false);
@@ -2197,6 +2220,12 @@ internal sealed partial class AqlSqlCompiler
         /// a value that may be a primitive.
         /// </summary>
         public AqlRmPathType? Structured { get; init; }
+
+        /// <summary>
+        /// True when the value may be a primitive or an object or array, which only its stored type tells. ORDER BY one is
+        /// guarded; see <see cref="HoldsStructured"/>.
+        /// </summary>
+        public bool MayBeStructured { get; init; }
     }
 
     /// <summary>A metadata path's value: a stored column, or a value inside a version row's JSON document.</summary>

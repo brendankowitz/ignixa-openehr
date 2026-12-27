@@ -211,6 +211,37 @@ public sealed class AqlSqlCompilerStructuredValueTests
     public void GivenAScalarPath_WhenOrderingComparingOrAggregating_ThenItStillCompiles(string aql) =>
         Should.NotThrow(() => Compile(aql));
 
+    /// <summary>
+    /// A sort key that may hold an object is guarded once over the whole matched set, ahead of every other key, whatever
+    /// rows the query then takes.
+    /// </summary>
+    [Theory]
+    [InlineData("SELECT c/name/value" + FromO + " ORDER BY " + Item + "/value/value", 1)]
+    [InlineData("SELECT TOP 3 c/name/value" + FromO + " ORDER BY c/name/value, " + Item + "/value/value DESC", 1)]
+    [InlineData("SELECT c/name/value" + FromO + " ORDER BY " + Item + "/value/value, " + Item + "/value/accuracy, " + Item + "/value/value DESC", 2)]
+    [InlineData("SELECT DISTINCT " + Item + "/value/value" + FromO + " ORDER BY " + Item + "/value/value", 1)]
+    [InlineData("SELECT TOP 3 BACKWARD c/name/value" + FromO + " ORDER BY " + Item + "/value/value", 1)]
+    [InlineData("SELECT DISTINCT TOP 3 BACKWARD " + Item + "/value/accuracy" + FromO + " ORDER BY " + Item + "/value/accuracy", 1)]
+    public void GivenASortKeyThatMayHoldAnObject_WhenCompiling_ThenTheMatchedSetIsGuardedBeforeTheOtherKeys(string aql, int keys)
+    {
+        string sql = Compile(aql).Sql;
+
+        sql[sql.LastIndexOf(" ORDER BY ", StringComparison.Ordinal)..].ShouldStartWith(" ORDER BY CASE WHEN ");
+        sql.ShouldContain(AqlUnsupportedValue.StructuredOrder);
+        string held = sql[sql.IndexOf("MAX(CASE WHEN ", StringComparison.Ordinal)..];
+        held[..held.IndexOf(" OVER ()", StringComparison.Ordinal)].Split(" IN (4, 5)").Length.ShouldBe(keys + 1);
+    }
+
+    /// <summary>A key that is certainly a primitive, or a tie the query did not ask to order, is not guarded.</summary>
+    [Theory]
+    [InlineData("SELECT " + Item + "/value/value" + FromO + " ORDER BY " + Item + "/value/magnitude")]
+    [InlineData("SELECT DISTINCT c/name/value, " + Item + "/value/value" + FromO + " ORDER BY c/name/value")]
+    [InlineData("SELECT DISTINCT " + Item + "/value/value" + FromO)]
+    [InlineData("SELECT TOP 3 BACKWARD " + Item + "/value/value" + FromO + " ORDER BY c/context/start_time")]
+    [InlineData("SELECT DISTINCT e/time_created FROM EHR e ORDER BY e/time_created")]
+    public void GivenNoSortKeyThatMayHoldAnObject_WhenCompiling_ThenThereIsNoGuard(string aql) =>
+        Compile(aql).Sql.ShouldNotContain(AqlUnsupportedValue.StructuredOrder);
+
     private static AqlNotSupportedException ShouldRefuse(string aql, AqlFeature feature)
     {
         AqlNotSupportedException error = Should.Throw<AqlNotSupportedException>(() => Compile(aql), aql);

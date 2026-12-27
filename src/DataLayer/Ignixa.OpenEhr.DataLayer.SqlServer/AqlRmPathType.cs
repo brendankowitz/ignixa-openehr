@@ -51,24 +51,23 @@ internal sealed class AqlRmPathType
     public bool IsObject => !IsOpen && !_mayBePrimitive && !_types.IsEmpty;
 
     /// <summary>
-    /// The attribute the RM orders the value by, when every value the path can hold is of one type that has one: the instant
-    /// of a DV_DATE_TIME or the magnitude of a DV_COUNT. Null otherwise. A DV_QUANTITY has none, because its magnitudes only
-    /// compare within one unit, and neither has a value of several possible types.
+    /// The attribute the RM orders the value by, when every value the path can hold is a DV_DATE_TIME: its instant. Null
+    /// otherwise. A DV_QUANTITY has none, because its magnitudes only compare within one unit, and neither has a value of
+    /// several possible types, which is the only way a path reaches a DV_COUNT.
     /// </summary>
-    public string? OrderScalar => IsObject && _types is [var only]
-        ? only.RmName switch
-        {
-            "DV_DATE_TIME" => "value",
-            "DV_COUNT" => "magnitude",
-            _ => null,
-        }
-        : null;
+    public string? OrderScalar => IsObject && _types is [{ RmName: "DV_DATE_TIME" }] ? "value" : null;
 
     /// <summary>
     /// True when the value, if present, is certainly a primitive. A value can be neither this nor
-    /// <see cref="IsObject"/>, when its owners disagree or nothing is known about it.
+    /// <see cref="IsObject"/>; see <see cref="IsAmbiguous"/>.
     /// </summary>
     public bool IsPrimitive => !IsOpen && _types.IsEmpty;
+
+    /// <summary>
+    /// True when only the stored value tells whether it is a primitive or an object: its owners disagree, as DV_TEXT and
+    /// DV_STATE do about <c>value</c>, or nothing is known about it.
+    /// </summary>
+    public bool IsAmbiguous => !IsPrimitive && !IsObject;
 
     /// <summary>The type of a containment variable of a concrete class: exactly its class expression's type.</summary>
     public static AqlRmPathType Of(RmTypeInfo declared) => Of([declared]);
