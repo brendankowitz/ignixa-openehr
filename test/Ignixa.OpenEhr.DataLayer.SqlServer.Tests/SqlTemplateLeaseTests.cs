@@ -294,10 +294,10 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
         string database = await StoreSeedRows.DeployAsync(databases);
         using var holder = new SqlTemplateAuthority(
             database, "fhir-connect:pending:", "fhir-connect", default, new SqlTemplateLeaseOptions(14, 1, 2));
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(22));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         (await holder.TryAcquireAsync(deadline.Token)).ShouldBeTrue();
         long acquired = Stopwatch.GetTimestamp();
-        Task expiry = holder.WatchExpiryAsync(deadline.Token);
+        Task<long> expiry = ObserveExpiryAsync();
 
         await using var blocker = new SqlConnection(database);
         await blocker.OpenAsync(deadline.Token);
@@ -333,12 +333,18 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
         holder.IsHeld.ShouldBeTrue();
         holder.TakeRecoveryDiagnostic().ShouldNotBeNull().Stage.ShouldBe("renew");
 
-        // The request started between the invocation and the DMV observation. Allow for timer and scheduler granularity.
-        TimeSpan untilLatestCutoff = TimeSpan.FromSeconds(13) - Stopwatch.GetElapsedTime(afterIssue);
-        await expiry.WaitAsync(untilLatestCutoff, deadline.Token);
-        Stopwatch.GetElapsedTime(beforeIssue).ShouldBeGreaterThanOrEqualTo(TimeSpan.FromSeconds(11.5));
-        Stopwatch.GetElapsedTime(acquired).ShouldBeGreaterThan(TimeSpan.FromSeconds(13));
+        // Issue-time expiry is at 12 seconds; confirmation-time expiry would be at least 19 seconds.
+        long expired = await expiry;
+        Stopwatch.GetElapsedTime(beforeIssue, expired).ShouldBeGreaterThanOrEqualTo(TimeSpan.FromSeconds(11.5));
+        Stopwatch.GetElapsedTime(acquired, expired).ShouldBeGreaterThan(TimeSpan.FromSeconds(13));
+        Stopwatch.GetElapsedTime(afterIssue, expired).ShouldBeLessThanOrEqualTo(TimeSpan.FromSeconds(16));
         holder.LossDiagnostic.ShouldNotBeNull().Reason.ShouldBe("local-cutoff");
+
+        async Task<long> ObserveExpiryAsync()
+        {
+            await holder.WatchExpiryAsync(deadline.Token);
+            return Stopwatch.GetTimestamp();
+        }
     }
 
     [SqlServerFact]
