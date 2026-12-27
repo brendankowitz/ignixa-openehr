@@ -290,16 +290,19 @@ The FHIR scenarios also read `IGNIXA_OPENEHR_E2E_FHIR_BASEURL` (default `http://
 If you change `FHIR_HTTP_PORT`, change the first to match. See
 [FHIR integration](../docs/guides/getting-started.md#12-fhir-integration) in the getting-started guide.
 
-The purge tests (`PurgeE2ETests`) need the [purge overlay](#purge-overlay) as well. They read
+The purge API checks (`PurgeE2ETests`) use the [purge overlay](#purge-overlay). They read
 `IGNIXA_OPENEHR_E2E_PURGE_BASEURL` (default `http://localhost:18083`) and `IGNIXA_OPENEHR_E2E_OIDC_BASEURL` (default
-`http://localhost:18082`); change them with `OPENEHR_PURGE_HTTP_PORT` and `OIDC_HTTP_PORT`. Without the overlay they are
-skipped like the rest when nothing answers there.
+`http://localhost:18082`); change them with `OPENEHR_PURGE_HTTP_PORT` and `OIDC_HTTP_PORT`. Overlay checks skip only
+when both endpoints are unreachable. A partial overlay, a failed probe, or an invalid URL fails the checks.
+The E2E tests check HTTP statuses and subsequent reads, not physical row removal or audit rows. The SQL-backed Web tests
+in [`SqlServerPurgeHostTests`](../test/Ignixa.OpenEhr.Web.Tests/ClientRoundTrip/SqlServerPurgeHostTests.cs), added in
+[#125](https://github.com/brendankowitz/ignixa-openehr/pull/125), verify row removal and the purge audit tombstone.
 
 ## Purge overlay
 
-Physical delete (`DELETE /tenant/{tenantId}/admin/ehr/{ehr_id}`) cannot run on the stack above: its `LocalDemo`
-identity has no `oid` or `sub` to attribute a purge to, so the route answers 403, and `openehr` has no purge key ring
-(without one it would answer 501). [`compose.purge.yaml`](compose.purge.yaml) adds what it needs, for development only:
+The base stack answers 403 to a purge request (`DELETE /tenant/{tenantId}/admin/ehr/{ehr_id}`) under `LocalDemo`.
+[`compose.purge.yaml`](compose.purge.yaml) adds a separate server and issuer for exercising the authorized API,
+for development only:
 
 | Service | What it is |
 | --- | --- |

@@ -9,8 +9,7 @@ namespace Ignixa.OpenEhr.E2ETests;
 
 /// <summary>
 /// The purge overlay as the purge tests see it: a bearer token from its mock issuer, a client of its openEHR server, and
-/// this run's template there. The tests own every EHR they purge: each creates its own on this server, which has its
-/// own database (<c>IgnixaOpenEhrPurge</c>), so nothing the main stack or another run holds is ever deleted.
+/// this run's template there. The tests send purge requests only for EHRs they create on the overlay server.
 /// </summary>
 internal static class E2EPurgeStack
 {

@@ -9,15 +9,14 @@ using Ignixa.OpenEhr.Rm;
 namespace Ignixa.OpenEhr.E2ETests;
 
 /// <summary>
-/// Physical delete. The stack's LocalDemo server must refuse it; the purge overlay's server, with a JwtBearer identity
-/// and a configured purge key ring, must carry it out. Every purged EHR is created by the test that purges it, on the
-/// purge server's own database.
+/// Purge API responses and subsequent reads, using only EHRs created by these tests.
+/// Physical row removal and audit records are verified separately by the SQL-backed Web tests.
 /// </summary>
 [Trait("Category", "E2E")]
 public sealed class PurgeE2ETests
 {
     [E2EFact]
-    public async Task GivenLocalDemoStack_WhenPurgeEhr_ThenIsForbiddenAndTheEhrRemains()
+    public async Task GivenLocalDemoStack_WhenPurgeEhr_ThenIsForbiddenAndGetEhrStillReturnsOk()
     {
         string ehrId = await E2EStack.CreateEhrAsync();
         OpenEhrClient client = E2EStack.Client(E2EStack.TenantOne);
@@ -36,12 +35,11 @@ public sealed class PurgeE2ETests
 
         using HttpResponseMessage ready = await E2EPurgeStack.GetRawAsync("health/ready", timeout.Token);
 
-        // Ready only once the schema is at the server's latest version and the template authority is held.
         ready.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 
     [E2EPurgeFact]
-    public async Task GivenOwnedEhrWithComposition_WhenPurgeEhr_ThenTheEhrAndItsCompositionAreGoneAndARepeatIsAlso204()
+    public async Task GivenOwnedEhrWithComposition_WhenPurgeEhr_ThenGetsReturn404AndBothPurgesReturn204()
     {
         using CancellationTokenSource timeout = E2EStack.StartScenarioTimeout();
         OpenEhrClient client = E2EPurgeStack.Client(await E2EPurgeStack.TokenAsync(timeout.Token));
@@ -61,7 +59,7 @@ public sealed class PurgeE2ETests
     }
 
     [E2EPurgeFact]
-    public async Task GivenOwnedEhrWithTwoCompositions_WhenPurgeOneComposition_ThenOnlyThatOneIsGone()
+    public async Task GivenOwnedEhrWithTwoCompositions_WhenPurgeOneComposition_ThenItsGetReturns404AndOtherReadsReturn200()
     {
         using CancellationTokenSource timeout = E2EStack.StartScenarioTimeout();
         OpenEhrClient client = E2EPurgeStack.Client(await E2EPurgeStack.TokenAsync(timeout.Token));
