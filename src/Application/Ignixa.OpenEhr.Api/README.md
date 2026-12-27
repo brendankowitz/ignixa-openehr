@@ -301,7 +301,8 @@ transaction under a database-wide lock, so concurrent deployers run one after an
 `SqlServerAqlExecutor`. Each server instance enforces these caps independently; they are not cluster-wide. An absent
 setting keeps its default; a bad value or an unknown key fails startup naming the key. Integers are invariant-culture
 digits; time spans are `[d.]hh:mm:ss[.fffffff]`. A result that would exceed a result limit is refused with 400
-(`The AQL query uses a construct, value or result size this server cannot execute.`), never truncated.
+(`The result of the AQL query is above this server's row or size limit; select fewer or smaller values, or page with a
+smaller LIMIT or fetch.`), never truncated.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -923,9 +924,10 @@ ALTER RESOURCE GOVERNOR RECONFIGURE;
 - **Answers.** 200 with the RESULT_SET; 400 (the request; a query that does not parse, named only by line and column:
   `The AQL query is not valid (line L, column C).`; `ehr_id` on a query it does not apply to; a query the store cannot
   execute: `The AQL query uses a construct, value or result size this server cannot execute.`, never the store's
-  reason. The query-scoped refusal may add `unsupportedFeature` to the error object, containing only the name of a
-  defined `AqlFeature` supplied by the executor. The current executor contract cannot report that feature, so the
-  field is omitted and the 400 body is unchanged); 404 the `ehr_id` EHR; 406 an `Accept` without JSON;
+  reason. That refusal adds `unsupportedFeature` to the error object, containing only the name of a defined
+  `AqlFeature`, when the executor marks the feature as public: a supported feature applied to a whole object, such as
+  `OrderBy` for `ORDER BY c`. For any other refusal the field is omitted. A result above the store's row or byte limit
+  has its own sentence, see [AQL limits](#aql-limits)); 404 the `ehr_id` EHR; 406 an `Accept` without JSON;
   413 and 415 (`POST`); 501 the store executes no AQL;
   503 the store did not admit the query now (`The server cannot run the query now; retry later.`, `Retry-After: 1`).
   Every request carries the route's tenant to Medino (`ExecuteAqlQuery`).
@@ -1272,7 +1274,7 @@ and what its response set allows: `IfMatchUpdate`, `DirectDelete`, `Unprocessabl
 | `Unprocessable` | 422, `errors[]` from the problem (bounded, below); 400 with the same message and `errors[]` (`UnprocessableAsBadRequest`) on `POST /ehr`, `PUT /ehr/{ehr_id}`, `PUT /ehr/{ehr_id}/ehr_status`, `POST /ehr/{ehr_id}/contribution`, and directory POST/PUT |
 | `NotSupported` | 501 |
 | `ServiceUnavailable` | 503 with `Retry-After: 1` (a short fixed back-off: the store refuses only after a brief admission wait) |
-| `AqlUnsupported` | 400, fixed `errors[]` item; `unsupportedFeature` only for a defined feature supplied by the executor |
+| `AqlUnsupported` | 400, fixed `errors[]` item; `unsupportedFeature` only for a defined feature the executor marks as public |
 
 Messages are fixed per kind, except `NotFound`, `AlreadyExists`, `VersionConflict`, `NotLatest`, `NotSupported` and
 `ServiceUnavailable`, whose handler messages never quote client values. An `Unprocessable` answered 400 keeps its own

@@ -66,7 +66,7 @@ public sealed class SqlServerAqlExecutorResultLimitTests(SqlServerTestDatabases 
 
         // first(5) + abcd(4) + second(6) + efgh(4) = 19 characters, 38 bytes.
         Values(await ExecuteAsync(database, aql, new SqlServerAqlOptions { MaxResultBytes = 38 })).ShouldBe([["first", "abcd"], ["second", "efgh"]]);
-        (await ExecuteAsync(database, aql, new SqlServerAqlOptions { MaxResultBytes = 37 })).ShouldBeOfType<AqlExecutionResult.NotSupported>();
+        (await ExecuteAsync(database, aql, new SqlServerAqlOptions { MaxResultBytes = 37 })).ShouldBeOfType<AqlExecutionResult.NotSupported>().IsResultLimit.ShouldBeTrue();
     }
 
     [SqlServerFact]

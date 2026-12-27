@@ -19,5 +19,8 @@ internal sealed class AqlNotSupportedException(string message, AqlFeature? featu
 {
     /// <summary>Gets the first unsupported feature, or <see langword="null"/> when the refusal is not about a feature.</summary>
     public AqlFeature? Feature { get; } = feature;
+
+    /// <summary>Gets a value indicating whether the result is above the configured row or byte limit.</summary>
+    public bool IsResultLimit { get; init; }
 }
 #pragma warning restore CA1064

@@ -55,13 +55,16 @@ internal static class AqlResultMaterializer
         CancellationToken cancellationToken)
     {
         var rows = new List<IReadOnlyList<object?>>();
-        var budget = new Budget(byteCap);
+        var budget = new AqlResultBudget(byteCap);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             if (rowsAreCapped && rows.Count >= rowCap)
             {
                 throw new AqlNotSupportedException(
-                    $"The result has more than {rowCap} rows, the configured limit. Add a LIMIT or a fetch no larger than {rowCap}, and page through the rest.");
+                    $"The result has more than {rowCap} rows, the configured limit. Add a LIMIT or a fetch no larger than {rowCap}, and page through the rest.")
+                {
+                    IsResultLimit = true,
+                };
             }
 
             var row = new object?[query.Projections.Count];
@@ -86,7 +89,7 @@ internal static class AqlResultMaterializer
     }
 
     private static async Task<(object? Value, int Next)> ReadValueAsync(
-        SqlDataReader reader, AqlProjection projection, int ordinal, Budget budget, CancellationToken cancellationToken)
+        SqlDataReader reader, AqlProjection projection, int ordinal, AqlResultBudget budget, CancellationToken cancellationToken)
     {
         switch (projection.Kind)
         {
@@ -112,7 +115,7 @@ internal static class AqlResultMaterializer
     /// Reads a text column in chunks, stopping with a not-supported result as soon as it holds more chars than the
     /// remaining budget can pay for at two bytes each. The returned text is not yet charged.
     /// </summary>
-    private static async Task<string?> ReadTextAsync(SqlDataReader reader, int ordinal, Budget budget, CancellationToken cancellationToken)
+    private static async Task<string?> ReadTextAsync(SqlDataReader reader, int ordinal, AqlResultBudget budget, CancellationToken cancellationToken)
     {
         if (await reader.IsDBNullAsync(ordinal, cancellationToken).ConfigureAwait(false))
         {
@@ -148,7 +151,7 @@ internal static class AqlResultMaterializer
     /// Reads a SELECT literal, typed by the parameter the compiler bound it as; the returned value is charged like
     /// a stored value of the same type.
     /// </summary>
-    private static async Task<object?> ReadLiteralAsync(SqlDataReader reader, int ordinal, Budget budget, CancellationToken cancellationToken)
+    private static async Task<object?> ReadLiteralAsync(SqlDataReader reader, int ordinal, AqlResultBudget budget, CancellationToken cancellationToken)
     {
         Type type = reader.GetFieldType(ordinal);
         if (type == typeof(string))
@@ -184,7 +187,7 @@ internal static class AqlResultMaterializer
         throw new InvalidDataException($"The database returned a literal of the unexpected type {type.Name}.");
     }
 
-    private static object? ToValue(string? text, int type, Budget budget)
+    private static object? ToValue(string? text, int type, AqlResultBudget budget)
     {
         if (text is null || type == 0)
         {
@@ -245,7 +248,7 @@ internal static class AqlResultMaterializer
     }
 
     private static async Task<object?> ReadExtremeAsync(
-        SqlDataReader reader, string function, int ordinal, Budget budget, CancellationToken cancellationToken)
+        SqlDataReader reader, string function, int ordinal, AqlResultBudget budget, CancellationToken cancellationToken)
     {
         SqlDecimal number = reader.GetSqlDecimal(ordinal);
 
@@ -288,7 +291,7 @@ internal static class AqlResultMaterializer
     /// <see cref="AqlProjectionKind.Sum"/>). The total is exact in units of 1e-18; AVG is returned only when the
     /// count divides it, so the mean never needs rounding, and either result only when it is an exact decimal.
     /// </summary>
-    private static decimal? ReadTotal(SqlDataReader reader, AqlProjection projection, int ordinal, Budget budget)
+    private static decimal? ReadTotal(SqlDataReader reader, AqlProjection projection, int ordinal, AqlResultBudget budget)
     {
         SqlDecimal integers = reader.GetSqlDecimal(ordinal);
         SqlDecimal fractions = reader.GetSqlDecimal(ordinal + 1);
@@ -342,26 +345,5 @@ internal static class AqlResultMaterializer
 
         magnitude *= BigInteger.Pow(10, TotalScale - value.Scale);
         return value.IsPositive ? magnitude : -magnitude;
-    }
-
-    /// <summary>The bytes of returned values still available under the cap.</summary>
-    private sealed class Budget(long cap)
-    {
-        private long _used;
-
-        public long Remaining => cap - _used;
-
-        public void Charge(long bytes)
-        {
-            if (bytes > Remaining)
-            {
-                throw Exceeded();
-            }
-
-            _used += bytes;
-        }
-
-        public AqlNotSupportedException Exceeded() => new(
-            $"The result is larger than {cap} bytes, the configured limit. Select fewer or smaller values, or page with LIMIT.");
     }
 }

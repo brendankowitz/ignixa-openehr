@@ -180,7 +180,9 @@ public sealed class SqlServerAqlExecutorGuardTests
             offset: offset,
             options: new SqlServerAqlOptions { MaxRows = 10 });
 
-        result.ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("10");
+        var refused = result.ShouldBeOfType<AqlExecutionResult.NotSupported>();
+        refused.Reason.ShouldContain("10");
+        refused.IsResultLimit.ShouldBeTrue();
         _resolverCalls.ShouldBe(0);
     }
 
@@ -343,7 +345,9 @@ public sealed class SqlServerAqlExecutorGuardTests
     {
         AqlExecutionResult result = await ExecuteAsync(aql, offset: offset, options: new SqlServerAqlOptions { MaxRows = 10 });
 
-        result.ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("10");
+        var refused = result.ShouldBeOfType<AqlExecutionResult.NotSupported>();
+        refused.Reason.ShouldContain("10");
+        refused.IsResultLimit.ShouldBeTrue();
         _resolverCalls.ShouldBe(0);
     }
 
