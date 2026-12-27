@@ -17,9 +17,9 @@ namespace Ignixa.OpenEhr.Web.Tests;
 /// </summary>
 /// <remarks>
 /// This is a copy of the SqlServer data layer tests' <c>SqlLoginSupport</c>, kept on purpose: sharing it through
-/// <c>Ignixa.OpenEhr.DataLayer.TestSupport</c> would make that project depend on <c>Microsoft.Data.SqlClient</c> and
-/// give this test project a new reference to it (and through it to the Aql and Serialization projects), a dependency
-/// expansion for about eighty lines. Keep the two copies in step.
+/// <c>Ignixa.OpenEhr.DataLayer.TestSupport</c> would add a <c>Microsoft.Data.SqlClient</c> dependency to that project (the
+/// Web tests already reach the assemblies transitively, so the cost is that new dependency, not a new reference to
+/// them) for about eighty lines. Keep the two copies in step.
 /// </remarks>
 internal static class SqlLoginSupport
 {
@@ -67,7 +67,9 @@ internal static class SqlLoginSupport
     /// <summary>
     /// A connection string for <paramref name="login"/> on the database <paramref name="databaseConnection"/> names, built as
     /// SQL authentication explicitly: whatever the administrative connection used (Windows, Entra ID, an access token) is
-    /// cleared so that the restricted login is the identity the server sees.
+    /// cleared so that the restricted login is the identity the server sees. Pooling is off, so closing a connection ends its
+    /// server session at once and nothing of the login outlives its consumers: <c>DROP LOGIN</c> then needs no pool cleanup,
+    /// which is asynchronous for a connection still in use and would also touch other tests' pools.
     /// </summary>
     public static string ConnectionFor(string databaseConnection, string login, string password) =>
         new SqlConnectionStringBuilder(databaseConnection)
@@ -76,5 +78,6 @@ internal static class SqlLoginSupport
             Authentication = SqlAuthenticationMethod.NotSpecified,
             UserID = login,
             Password = password,
+            Pooling = false,
         }.ConnectionString;
 }

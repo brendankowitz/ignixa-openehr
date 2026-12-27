@@ -18,19 +18,11 @@ public sealed class SchemaProbeTests(SqlServerTestDatabases databases) : IClassF
 
     // Every login is recorded the moment CREATE LOGIN succeeds, before anything else can fail, so DisposeAsync always drops it.
     private readonly List<string> _logins = [];
-    private readonly List<string> _loginConnections = [];
 
     public Task InitializeAsync() => Task.CompletedTask;
 
     public async Task DisposeAsync()
     {
-        // A pooled session of the login would make DROP LOGIN fail.
-        foreach (string connection in _loginConnections)
-        {
-            using var pooled = new SqlConnection(connection);
-            SqlConnection.ClearPool(pooled);
-        }
-
         List<Exception> failures = [];
         foreach (string login in _logins)
         {
@@ -279,8 +271,6 @@ public sealed class SchemaProbeTests(SqlServerTestDatabases databases) : IClassF
             """,
             ("@login", login),
             ("@grant", grantLedgerSelect ? 1 : 0));
-        string connection = SqlLoginSupport.ConnectionFor(database, login, password);
-        _loginConnections.Add(connection);
-        return connection;
+        return SqlLoginSupport.ConnectionFor(database, login, password);
     }
 }

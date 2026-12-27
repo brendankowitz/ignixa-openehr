@@ -209,7 +209,6 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
         }
         finally
         {
-            SqlConnection.ClearAllPools();
             await ScalarAsync(
                 """
                 DECLARE @sql nvarchar(max) = N'DROP LOGIN ' + QUOTENAME(@login) + N';';
