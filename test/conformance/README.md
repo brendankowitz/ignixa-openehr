@@ -334,13 +334,19 @@ keys relative to `OpenEhr:`. Each row's `Group` is `participation mode` and `Lan
 With terms only, inspect the POST for 422 identifying the two invalid LINK targets. The second config uses
 `.work/ne-026-robot` with just `target1` and `target2` replaced by `ehr://example/target1` and
 `ehr://example/target2`. Check the POST for 201, not necessarily a passing Robot test: it has other assertions.
+The STRUCTURED response uses the template ID `persistent_minimal.en.v1` as its root, as in the
+[published Simplified Formats example][sdt-structured]; CNF expects EHRbase's unversioned tree root `persistent_minimal`.
+The separate repeat-create test then reaches its `201 != 400` assertion: it assumes an EHR cannot store two persistent
+compositions from one template, an assumption already covered by NE-017.
 To check round-trip content independently, reissue the test's OPT upload, EHR creation and STRUCTURED POST
-against a separately started diagnostic host with the same four rows and a fresh tenant. Before stopping
-that host, GET the POST's `Location` with `Accept: application/json`: expect 200 and the four canonical
-`context.participations[].mode` code/display pairs above. The runner itself stops its host at the end of the
+against a separately started diagnostic host with the same four rows and a fresh tenant. Send
+`openehr-template-id: persistent_minimal.en.v1` on the POST. Before stopping that host, GET the POST's
+`Location` with `Accept: application/json`: expect 200, the first two mode code/display pairs above at
+`context.participations`, and the last two at `content[0].other_participations`. The runner stops its host at the end of the
 run, and the Robot test does not assert all four pairs.
 
 [rm-locatable]: https://specifications.openehr.org/releases/RM/Release-1.1.0/common.html#_locatable_class
+[sdt-structured]: https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/simplified_formats.html#_structured_format
 
 ## Named exceptions
 
@@ -442,8 +448,8 @@ two keys that differ only in case are refused too.
 python test/conformance/run_cnf.py --storage SqlServer --enable-aql
 ```
 
-The CORE report pins `Reject` explicitly so the test is reproducible even on builds whose default is
-`ReplaceUnreferenced`. [ITS-REST 1.1.0, ADL 1.4 template upload][adl14-upload] states that an existing
+The CORE and STANDARD profiles pin the shipped `Reject` policy explicitly. The
+[ITS-REST 1.1.0 OpenAPI operation for ADL 1.4 template upload][adl14-upload] specifies that an existing
 `template_id` returns 409; some upstream composition preconditions expect the opposite. Do not override this
 policy for the official counts to make those preconditions pass.
 
