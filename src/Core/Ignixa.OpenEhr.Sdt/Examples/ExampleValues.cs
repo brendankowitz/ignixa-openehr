@@ -3,9 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Text.RegularExpressions;
 using Ignixa.OpenEhr.Sdt.Formats.Fields;
 using Ignixa.OpenEhr.Sdt.Formats.Values;
 using Ignixa.OpenEhr.Templates;
@@ -38,15 +36,6 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
     private const string OtherSuffix = "other";
 
     private static readonly string[] ProportionKinds = ["ratio", "unitary", "percent", "fraction", "integer_fraction"];
-
-    // The whole-string matcher of each text pattern met so far, or null for a pattern the validator rejects (see Admits).
-    private readonly Dictionary<string, Regex?> _patterns = new(StringComparer.Ordinal);
-
-    /// <summary>Gets how many pattern compilations have started (the pattern alone, then wrapped); a test seam.</summary>
-    internal int PatternCompilations { get; private set; }
-
-    /// <summary>Gets how many pattern matches have started; a test seam.</summary>
-    internal int PatternMatches { get; private set; }
 
     /// <summary>Returns the fields of <paramref name="node"/>'s value; <paramref name="group"/> names the openEHR rows a coded value may come from.</summary>
     public IReadOnlyList<ExampleLeaf> Choose(WebTemplateNode node, string? group)
@@ -178,75 +167,14 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
     }
 
     /// <summary>
-    /// Whether the template's whole-string pattern admits <paramref name="text"/>, decided exactly as the template
-    /// validator decides it (<c>ConstraintValue.TryCompilePattern</c>, private to the Templates package, so mirrored here):
-    /// the pattern must compile on its own and then wrapped as a whole-string non-backtracking match. A pattern that
-    /// compiles only inside the wrapper (<c>a)(b</c>) admits no text, since the validator rejects every text against it.
-    /// Both compilations and the match are charged at every call, before they run; the compiled matcher (or the pattern's
-    /// rejection) is kept per pattern for the rest of the generation, so a pattern is compiled once however many texts it
-    /// is matched against. Templates keeps its own prepared matcher per <see cref="CString"/>, but a web template input
-    /// carries only the pattern's text, not the constraint it came from.
+    /// Whether validation's whole-string matcher admits the candidate. An unsupported pattern (including an
+    /// over-length one) admits no candidate, while exhaustion refuses the operation rather than trying another value.
     /// </summary>
     private bool Admits(string pattern, string text)
     {
         ledger.ChargeWork(1 + (2 * SdtLedger.ScanUnits(pattern.Length)) + SdtLedger.ScanUnits(text.Length));
 
-        // Compiling (twice) and matching are opaque and their cost follows the pattern's structure, not only its charged
-        // length: each is polled immediately before it starts (a poll cannot interrupt them), so an operation that expires
-        // during one never starts the next, whether the pattern is compiled now or its matcher is cached; and as soon as
-        // the last returns. A matcher is cached only once both compilations have completed.
-        if (!_patterns.TryGetValue(pattern, out Regex? matcher))
-        {
-            matcher = Compile(pattern);
-            _patterns.Add(pattern, matcher);
-        }
-
-        ledger.Poll();
-        bool admits = matcher is not null && Match(matcher, text);
-        ledger.Poll();
-        return admits;
-    }
-
-    /// <summary>
-    /// The whole-string matcher of <paramref name="pattern"/>, or <see langword="null"/> when the validator rejects its
-    /// syntax. Each compilation is polled immediately before it starts.
-    /// </summary>
-    private Regex? Compile(string pattern)
-    {
-        ledger.Poll();
-        if (!TryCompile(pattern, RegexOptions.CultureInvariant, out _))
-        {
-            return null;
-        }
-
-        ledger.Poll();
-        return TryCompile(@"\A(?:" + pattern + @")\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, out Regex? wrapped) ? wrapped : null;
-    }
-
-    private bool TryCompile(string pattern, RegexOptions options, [NotNullWhen(true)] out Regex? compiled)
-    {
-        PatternCompilations++;
-        try
-        {
-            compiled = new Regex(pattern, options, Regex.InfiniteMatchTimeout);
-            return true;
-        }
-        catch (ArgumentException)
-        {
-            compiled = null;
-            return false;
-        }
-        catch (NotSupportedException)
-        {
-            compiled = null;
-            return false;
-        }
-    }
-
-    private bool Match(Regex matcher, string text)
-    {
-        PatternMatches++;
-        return matcher.IsMatch(text);
+        return ledger.CheckPattern((budget, token) => ConstraintValue.MatchStringPattern(pattern, text, budget, token)) is true;
     }
 
     /// <summary>A coded text from its list or group; a merged coded and text node falls back to free text (<c>|other</c>).</summary>

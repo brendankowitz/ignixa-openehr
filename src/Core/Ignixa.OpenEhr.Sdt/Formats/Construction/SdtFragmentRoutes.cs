@@ -297,7 +297,9 @@ internal sealed class SdtFragmentRoutes(SdtRouteMatch match, OperationalTemplate
             if (node.Effective is ArchetypeSlot slot && Conforms(info, slot.RmTypeName))
             {
                 ConstraintFrame filler = Open(element, path, refuse);
-                switch (ConstraintValue.CheckSlot(slot, locatable.ArchetypeNodeId ?? string.Empty, units => ledger.ChargeWork(units, refuse.Ordinal)))
+                switch (ledger.CheckPattern((budget, token) => ConstraintValue.CheckSlot(
+                    slot, locatable.ArchetypeNodeId ?? string.Empty, units => ledger.ChargeWork(units, refuse.Ordinal),
+                    patternBudget: budget, cancellationToken: token)))
                 {
                     case null:
                         return filler;

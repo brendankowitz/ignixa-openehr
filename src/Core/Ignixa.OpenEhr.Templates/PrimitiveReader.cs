@@ -40,11 +40,6 @@ internal static partial class PrimitiveReader
         var constraint = ReadItem(item, type);
         TemporalConstraint.PrepareRange(constraint);
         TemporalConstraint.PreparePattern(constraint);
-        if (constraint is CString { Pattern: not null } text)
-        {
-            ConstraintValue.GetStringMatcher(text);
-        }
-
         return constraint;
     }
 

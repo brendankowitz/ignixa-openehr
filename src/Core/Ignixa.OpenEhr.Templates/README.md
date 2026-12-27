@@ -67,13 +67,22 @@ temporal values and structural uniqueness. Parsed lists avoid a scan: string and
 submitted text once; sorted ordinal rows pay for both symbol fields at the binary-search comparison
 ceiling. Caller-supplied lists pay text work per comparison in addition to the per-entry charge.
 Before each regex match, the validator charges one unit plus one per 64 UTF-16 code units of input
-(rounded up), for both primitive values and slot assertions. This bounds aggregate match work in
-the same work units as traversal; it is not a deadline and does not account for the matcher-specific
-constant factor.
+(rounded up), for both primitive values and slot assertions. The work-unit charge is unchanged and
+separate from a 10-second cumulative monotonic pattern allowance. That allowance covers pattern
+lookup, synchronous construction, waits for another caller's construction, and matching. It excludes
+unrelated validation work and I/O. Each standalone `Validate` starts fresh; calls sharing a
+`TemplateValidationWorkBudget` share the time allowance as well as the existing batch work-unit limit.
+Time exhaustion or a match timeout produces the fixed `WorkBudgetExceeded` refusal rather than a
+validation answer; it is neither a mismatch nor a syntax finding. Caller cancellation remains distinct.
+The 10-second limit is cooperative: cache waits are cancellable and time limited, but one synchronous
+construction (about 0.5 seconds observed, not a strict maximum) or one match (one-second regex timeout)
+may run past the allowance before elapsed time and cancellation are checked. Ordinary commits make at
+most two attempts, and FHIR source commits at most three; these are attempt limits, not wall-clock limits.
 
-Import prepares temporal component masks, range bounds and their fractional precision, whole-string
-and slot matchers, exact-membership indexes, and internal reference path segments under the parser's
-admission limits. Validation does not reparse those masks, bounds, matchers, or paths. Separately,
+Import prepares temporal component masks, range bounds and their fractional precision,
+exact-membership indexes, and internal reference path segments under the parser's admission limits.
+Validation does not reparse those masks, bounds, or paths. String and slot patterns are prepared only
+when a value reaches them. Separately,
 RM conformance uses prepared type metadata, and RM attribute lookup uses canonical registry names.
 Units, terminology identifiers, and literal exceptions use ordinal comparisons bounded by the metered submitted text.
 Assumed values are retained in the model but are not consulted by validation. Traversal still pays for
@@ -116,13 +125,28 @@ truncation from ordinary validation findings without comparing display messages.
   Slots enforce supported `archetype_id/value matches` assertions. A catch-all exclusion closes a
   specific include list but does not override it; a specific exclusion still denies a match,
   including under a catch-all inclusion. Slots cannot check the filling archetype's own definition.
-- String patterns must be valid standalone .NET regexes and supported by the nonbacktracking engine,
-  which matches in linear time in the input length for a fixed pattern. Constructs the engine cannot
-  handle, such as backreferences or lookarounds, report `unsupported-constraint`. OPT import prepares the
-  whole-string matcher (or an unsupported outcome) once per constraint. For a caller-supplied constraint,
-  concurrent first checks share one compilation. The outcome is kept only as long as the constraint is reachable.
-  Matching uses the input-length debit above rather than a wall-clock timeout, so machine load does
-  not turn a match into an unsupported result. Only `ACTIVITY.action_archetype_id`
+- String patterns must be at most 4,096 UTF-16 code units, valid as standalone .NET regexes, and supported
+  by the nonbacktracking engine when wrapped for whole-value matching. Longer text still loads as part of
+  an admitted OPT; when validation reaches a value, it reports `unsupported-constraint`, as it does for
+  malformed or unsupported patterns. Nonbacktracking construction is only a support check; the result
+  is discarded. All values use the wrapped pattern with the .NET interpreter and a one-second match
+  timeout. Matching uses a span so the cached interpreter does not retain the submitted string.
+  Concurrent requests for the same pattern text share synchronous construction on one caller. The
+  process-wide cache retains completed results (one interpreter or a deterministic unsupported outcome
+  for length-admitted patterns) under a 16 MiB byte-weight budget. Weight includes a fixed bookkeeping
+  charge, the UTF-16 key length, and same-thread allocations during interpreter construction and matching.
+  Support-check allocations are not charged; unsupported outcomes incur only the key and bookkeeping charges.
+  The cache evicts least-recently looked-up results to stay within budget and drops any result that
+  exceeds 256 KiB of its own weight, including after matching. Eviction is not a refusal and does not
+  invalidate work already using that result. Unexpected faults are not cached, and pending
+  constructions do not count toward the budget. Cumulative allocation is an accounting estimate,
+  not a measurement of retained memory or a process memory ceiling: temporary allocations are
+  charged, and in-flight work and evicted results still in use can hold additional state.
+  On .NET 10.0.16, interpreter construction for 30 distinct fixture patterns allocated 4,050 B on
+  average (9,192 B maximum). With seven benign first matches per pattern and cache bookkeeping,
+  measured weights averaged 5,481 B (11,658 B maximum), enough for about 1,439 such entries at the
+  observed maximum under 16 MiB. The two engines agreed on all 210 measured matches.
+  Only `ACTIVITY.action_archetype_id`
   also accepts the exact `C_STRING` pattern text (ordinal equality), for CNF data that stores the
   escaped pattern rather than the archetype id it matches. Any string list constraint still applies.
   List membership is ordinal (case-sensitive, empty entries count, `list_open` accepts unlisted values) on
