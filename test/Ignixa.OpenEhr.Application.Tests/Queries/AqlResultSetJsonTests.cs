@@ -109,6 +109,24 @@ public sealed class AqlResultSetJsonTests
         written.RootElement.GetProperty("q").GetString().ShouldBe(Query);
     }
 
+    // Everything here is changed by a parse or by a string writer: exponents, trailing zeros, escapes, whitespace,
+    // characters the default encoder escapes, and duplicate names.
+    [Fact]
+    public void GivenWholeObjectCells_WhenWritten_ThenTheirTextIsUnchangedBesideOtherCells()
+    {
+        const string Raw =
+            "{ \"n\":[1.50e+02,-0,1E400,0.10],\"s\":\"\\u0061\\/<\u00e9\ud83d\ude00\\ud83d\\ude00\",\"a\":1,\"a\":{\"a\":2,\"a\":3} }";
+        AqlJsonObject cell = AqlJsonObject.Create(Encoding.UTF8.GetBytes(Raw));
+        var resultSet = new AqlResultSet(
+            Query, [new AqlResultColumn("c", null), new AqlResultColumn("n", null)], [[cell, 1L], [null, cell], [cell, cell]], null, null, Created);
+
+        string written = Write(resultSet);
+
+        written.ShouldEndWith("\"rows\":[[" + Raw + ",1],[null," + Raw + "],[" + Raw + "," + Raw + "]]}");
+        using JsonDocument parsed = JsonDocument.Parse(written);
+        parsed.RootElement.GetProperty("rows")[1][1].GetRawText().ShouldBe(Raw);
+    }
+
     [Fact]
     public void GivenACellOfAnUnsupportedType_WhenWritten_ThenItThrowsNamingTheTypeButNotTheValue()
     {

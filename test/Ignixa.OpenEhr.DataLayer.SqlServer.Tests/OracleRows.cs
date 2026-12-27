@@ -6,6 +6,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Ignixa.OpenEhr.Domain.Aql;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 
@@ -115,8 +116,15 @@ internal static partial class OracleRows
         decimal d => "n:" + Normalize(d),
         double d => "n:" + Normalize(Convert.ToDecimal(d, CultureInfo.InvariantCulture)),
         JsonElement json => "j:" + CanonicalJson(json),
+        AqlJsonObject json => "j:" + CanonicalJson(Parse(json)),
         _ => throw new InvalidOperationException($"Unexpected result cell type {cell.GetType()}."),
     };
+
+    private static JsonElement Parse(AqlJsonObject json)
+    {
+        using JsonDocument document = JsonDocument.Parse(AqlTestData.TextOf(json));
+        return document.RootElement.Clone();
+    }
 
     // Dividing by 1.000...0m strips trailing zeros, so 150.0 and 150 render the same.
     private static string Normalize(decimal value) =>
@@ -141,7 +149,7 @@ internal static partial class OracleRows
             : "unzoned:" + text;
 
     private static string Render(IReadOnlyList<IReadOnlyList<object?>> rows) =>
-        string.Join('\n', rows.Select(r => "  [" + string.Join(", ", r.Select(c => c is null ? "null" : c is string s ? "\"" + s + "\"" : Convert.ToString(c, CultureInfo.InvariantCulture))) + "]"));
+        string.Join('\n', rows.Select(r => "  [" + string.Join(", ", r.Select(c => c is null ? "null" : c is string s ? "\"" + s + "\"" : c is AqlJsonObject json ? AqlTestData.TextOf(json) : Convert.ToString(c, CultureInfo.InvariantCulture))) + "]"));
 
     [GeneratedRegex(@"(Z|[+-]\d{2}:\d{2})$")]
     private static partial Regex ExplicitOffset();

@@ -14,6 +14,13 @@ internal enum AqlProjectionKind
     /// <summary>Two columns: the value text and its JSON type code (null when absent).</summary>
     Scalar,
 
+    /// <summary>
+    /// The two columns of <see cref="Scalar"/> for a whole RM object: its canonical JSON text as stored, then its JSON
+    /// type code. A null or 0 code is an absent object and 5 a present one. Any other code, or a present object whose
+    /// text is null, is invalid stored data and never a missing value.
+    /// </summary>
+    CanonicalObject,
+
     /// <summary>One <c>bigint</c> column.</summary>
     Count,
 

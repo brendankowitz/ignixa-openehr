@@ -116,6 +116,43 @@ public sealed class ExecuteAqlQueryHandlerTests
     }
 
     [Fact]
+    public async Task GivenARefusalWithAPublicFeature_WhenExecuting_ThenTheFeatureIsNamedWithoutTheReason()
+    {
+        _executor
+            .ExecuteAsync(default, default!, default!, default, default, default)
+            .ReturnsForAnyArgs(new AqlExecutionResult.NotSupported(Marker) { Feature = AqlFeature.OrderBy, IsFeaturePublic = true });
+
+        OpenEhrResult<AqlResultSet> result = await ExecuteAsync("SELECT e/ehr_id/value FROM EHR e");
+
+        result.Problem.ShouldBe(new OpenEhrProblem.AqlUnsupported(AqlFeature.OrderBy));
+    }
+
+    [Fact]
+    public async Task GivenARefusalWithAFeatureThatIsNotPublic_WhenExecuting_ThenNoFeatureIsNamed()
+    {
+        _executor
+            .ExecuteAsync(default, default!, default!, default, default, default)
+            .ReturnsForAnyArgs(new AqlExecutionResult.NotSupported(Marker) { Feature = AqlFeature.PathComparison });
+
+        OpenEhrResult<AqlResultSet> result = await ExecuteAsync("SELECT e/ehr_id/value FROM EHR e");
+
+        result.Problem.ShouldBe(new OpenEhrProblem.AqlUnsupported(Feature: null));
+    }
+
+    [Fact]
+    public async Task GivenAResultAboveTheStoresLimit_WhenExecuting_ThenInvalidWithTheFixedLimitSentence()
+    {
+        _executor
+            .ExecuteAsync(default, default!, default!, default, default, default)
+            .ReturnsForAnyArgs(new AqlExecutionResult.NotSupported(Marker) { IsResultLimit = true });
+
+        OpenEhrResult<AqlResultSet> result = await ExecuteAsync("SELECT e/ehr_id/value FROM EHR e");
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(
+            ["The result of the AQL query is above this server's row or size limit; select fewer or smaller values, or page with a smaller LIMIT or fetch."]);
+    }
+
+    [Fact]
     public async Task GivenAStoreThatExecutesNoAql_WhenExecuting_ThenNotSupportedWithTheFixedSentence()
     {
         _executor

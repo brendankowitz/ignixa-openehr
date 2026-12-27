@@ -76,8 +76,9 @@ internal sealed partial class AqlSqlCompiler
 
         public override Lowered<Selection> VisitIdentifiedPath(AqlIdentifiedPath node, LoweringState context)
         {
-            ValueRef reference = compiler.Projected(ref context, node);
-            return new(new Selection(new AqlProjection(AqlProjectionKind.Scalar, string.Empty),
+            ValueRef reference = compiler.Selected(ref context, node);
+            AqlProjectionKind kind = reference.Shape == ValueShape.Object ? AqlProjectionKind.CanonicalObject : AqlProjectionKind.Scalar;
+            return new(new Selection(new AqlProjection(kind, string.Empty),
                 reference, PathKey(node), node.Path is null ? null : "/" + node.Path), context);
         }
 
@@ -130,7 +131,7 @@ internal sealed partial class AqlSqlCompiler
             Leaf(context, node, Comparison);
 
         private string Comparison(ref LoweringState state, AqlComparison node) =>
-            compiler.Comparison(ref state, node.Left, node.Operator, compiler.Operand(node.Right));
+            compiler.Comparison(ref state, node.Left, node.Operator, compiler.Operand(node.Right), AqlFeature.Comparison);
 
         public override Lowered<string> VisitFunctionComparison(AqlFunctionComparison node, LoweringState context) =>
             Leaf(context, node, compiler.FunctionComparison);

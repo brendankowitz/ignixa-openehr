@@ -19,7 +19,8 @@ namespace Ignixa.OpenEhr.Application.Queries;
 /// <c>_executed_aql</c> (the query after parameter replacement) is deliberately not written: the submitted text is not
 /// it (it still holds the placeholders and lacks the implicit <c>ehr_id</c> restriction), and parameter values are never
 /// expanded into the response. The meta <c>_href</c> and <c>_schema_version</c> are not written either: they belong to
-/// the Api, which knows the request URL. String escaping follows the writer's options.
+/// the Api, which knows the request URL. String escaping follows the writer's options, except in an
+/// <see cref="AqlJsonObject"/> cell, which is written as its own text.
 /// </summary>
 public static class AqlResultSetJson
 {
@@ -28,9 +29,9 @@ public static class AqlResultSetJson
     /// <summary>Writes <paramref name="resultSet"/> as one JSON object.</summary>
     /// <exception cref="InvalidOperationException">
     /// A cell is not one of the values an executor returns (null, <see cref="string"/>, <see cref="bool"/>,
-    /// <see cref="int"/>, <see cref="long"/>, <see cref="decimal"/>, a finite <see cref="double"/> or a
-    /// <see cref="JsonElement"/>). The message names the cell's CLR type, never its value. The writer then holds a
-    /// partial document, which the caller must discard.
+    /// <see cref="int"/>, <see cref="long"/>, <see cref="decimal"/>, a finite <see cref="double"/>, a
+    /// <see cref="JsonElement"/> or an <see cref="AqlJsonObject"/>). The message names the cell's CLR type, never its value.
+    /// The writer then holds a partial document, which the caller must discard.
     /// </exception>
     public static void Write(Utf8JsonWriter writer, AqlResultSet resultSet)
     {
@@ -130,6 +131,9 @@ public static class AqlResultSetJson
                 throw new InvalidOperationException("An AQL result cell is a non-finite double, which JSON cannot represent.");
             case JsonElement element:
                 element.WriteTo(writer);
+                break;
+            case AqlJsonObject json:
+                json.WriteTo(writer);
                 break;
             default:
                 throw new InvalidOperationException(

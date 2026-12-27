@@ -460,8 +460,8 @@ namespace Ignixa.OpenEhr.Application;
 /// 200 with the RESULT_SET (<c>AqlResultSet</c>). <see cref="Invalid"/>: 400, with one fixed sentence that never quotes
 /// the query, its parameters or the store's reason, for a negative <c>offset</c> or <c>fetch</c>; a query that is not
 /// valid AQL (named by the line and column of its first issue alone); an <c>ehr_id</c> given for a query whose FROM does
-/// not start with an EHR, or names an EHR id of its own. <see cref="AqlUnsupported"/>: 400 for a construct, value or
-/// result size the store cannot execute.
+/// not start with an EHR, or names an EHR id of its own; a result above the store's row or size limit.
+/// <see cref="AqlUnsupported"/>: 400 for a construct or value the store cannot execute.
 /// <see cref="EhrNotFound"/> (an <c>ehr_id</c> given that is not an EHR of the tenant): 404. <see cref="NotSupported"/>
 /// (the store does not execute AQL at all, as the in-memory store): 501. <see cref="ServiceUnavailable"/> (the store
 /// refused to admit the query now; retry later): 503. The AQL guardrails

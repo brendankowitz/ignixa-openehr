@@ -186,7 +186,6 @@ public sealed class AqlSqlCompilerAdmissionTests
     [InlineData("SELECT w/uid/value FROM EHR e CONTAINS VERSION v CONTAINS VERSION w", "A VERSION may only be contained")]
     [InlineData("SELECT o/uid/value FROM EHR e CONTAINS VERSION v CONTAINS VERSIONED_OBJECT o", "A VERSIONED_OBJECT may only be contained")]
     [InlineData("SELECT e/ehr_id/value FROM EHR e WHERE e/ehr_id/value LIKE 'a*'", "LIKE on the EHR id")]
-    [InlineData("SELECT e/system_id FROM EHR e", "system_id")]
     [InlineData("SELECT e/time_created[at0001]/value FROM EHR e", "predicate")]
     [InlineData("SELECT MIN(e/ehr_id/value) FROM EHR e", "MIN of the EHR")]
     public void GivenAnUnloweredClassPredicatePathOrShape_WhenCompiling_ThenTheLoweringRefusesItByName(string statement, string named)

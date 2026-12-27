@@ -86,7 +86,8 @@ a delete carries no content.
 | `fetch` or `LIMIT` above a configured maximum | `Invalid` | 400 | see "AQL guardrails" |
 | `ehr_id` with a FROM that is not an EHR, or names an EHR id | `Invalid` | 400 | `ehr_id applies only to a query whose FROM starts with an EHR that names no EHR id.` |
 | `ehr_id` is not an EHR of the tenant | `EhrNotFound` | 404 | (the Api's) |
-| Executor `NotSupported`, scope `Query` | `AqlUnsupported` | 400 | `The AQL query uses a construct, value or result size this server cannot execute.` |
+| Executor `NotSupported`, scope `Query`, `IsResultLimit` | `Invalid` | 400 | `The result of the AQL query is above this server's row or size limit; select fewer or smaller values, or page with a smaller LIMIT or fetch.` |
+| Executor `NotSupported`, scope `Query`, otherwise | `AqlUnsupported`, with the feature when `IsFeaturePublic` | 400 | `The AQL query uses a construct, value or result size this server cannot execute.` |
 | Executor `NotSupported`, scope `Store` (the in-memory store) | `NotSupported` | 501 | `This server's storage does not execute AQL queries.` |
 | Executor `Busy` (admission refused) | `ServiceUnavailable` | 503 | `The server cannot run the query now; retry later.` |
 
@@ -95,28 +96,35 @@ Every text is fixed. None quotes the query, a parameter name or value, the parse
 
 **Deviation from ADR 2612 §7.** The ADR says input outside the subset "is rejected with a 400 that names the construct".
 The handler answers a 400 with one fixed sentence instead, because the parser's messages and the executor's reasons can
-quote identifiers, literals and parameter values from the query. `AqlUnsupported` can carry a typed `AqlFeature`;
-the API emits `unsupportedFeature` only for a defined feature. The current executor contract cannot supply one,
-so existing refusals omit the field.
+quote identifiers, literals and parameter values from the query. The one detail it can add is a typed `AqlFeature`, which
+the API emits as `unsupportedFeature`. The executor decides whether it may be named (`NotSupported.IsFeaturePublic`): the
+SQL Server executor allows it when a supported feature is applied to a whole object it cannot work on, such as
+`ORDER BY c` or `MAX(c)`. A feature it does not support at all stays in the diagnostics, and the field is omitted.
 
 **Paging.** The query's own `LIMIT`/`OFFSET` select a window of rows; the REST `offset` and `fetch` slice that window
 (`offset` rows of the window are skipped, then at most `fetch` are returned). The executor does the slicing; the handler
 neither slices nor truncates. The SQL Server executor's row and byte limits are configurable
 (`SqlServerAqlOptions.MaxRows`, default 1,000, the most rows one execution returns; and `SqlServerAqlOptions.MaxResultBytes`,
 default 8 MiB, the most bytes of returned values it reads). The byte budget measures the materialised cell values (strings
-as UTF-16 (2 bytes per char), numbers as 16 bytes, a COUNT as 8, a boolean as 1, an object or array as 16 bytes per char
-of its JSON text), not the serialised RESULT_SET. It is a materialisation budget, not only the sum of the returned
+as UTF-16 (2 bytes per char), numbers as 16 bytes, a COUNT as 8, a boolean as 1, a whole object such as
+`SELECT c` as the UTF-8 size of its text plus 64 bytes, and any other object or array as 16 bytes per char of its JSON
+text), not the serialised RESULT_SET. So 100 compositions of 30 KB, or one of 4 MiB, fit the default.
+It is a materialisation budget, not only the sum of the returned
 cells: a `MIN` or `MAX` also charges its encoded comparison keys, at 2 bytes per character as they are read and before
 they are decoded (the text key includes its terminator and escapes, the date-time key its timestamp prefix; a numeric
 result adds its 16 bytes after them), so such a query can be refused although its returned cell fits the per-cell sizes above.
-A result above either limit is answered as `NotSupported` (scope `Query`, so 400 here), never by truncating it.
+A result above either limit is answered as `NotSupported` with `IsResultLimit`, so 400 with its own sentence here, never
+by truncating it.
 
 **RESULT_SET.** `AqlResultSetJson.Write` writes `meta` (`_type` `RESULT_SET`, `_created` in UTC with milliseconds,
 `_generator`, `fetch` when the query ran with one (the request's, or the configured default applied when the request and
 the query gave none), `offset` when the request gave one, and `resultsize`, the number of rows written), `q` (the
 query as submitted), `columns` (`name`, and `path` unless the column is an aggregate) and
 `rows`. Cells are written as JSON null, strings (temporal values are strings), booleans, exact numbers and JSON values;
-any other CLR type is a programmer error and throws. The optional meta `_executed_aql` (the query after parameter
+any other CLR type is a programmer error and throws. A whole object (`AqlJsonObject`) is written as its stored text,
+unchanged: number lexemes, escapes, whitespace, member order and duplicate names. It was validated when it was created, so
+it is not parsed again.
+The optional meta `_executed_aql` (the query after parameter
 replacement) is omitted: the submitted text is not it, and parameter values are never expanded into the response. The meta `_href` and `_schema_version` are the Api's to add, since
 it knows the request URL. `name` (the qualified name) is written at the top level, before `q`, as the ITS-REST Query API
 places it, only for the result of a stored query (`AqlResultSet.Name`, set by `ExecuteStoredQuery`; ad-hoc results have

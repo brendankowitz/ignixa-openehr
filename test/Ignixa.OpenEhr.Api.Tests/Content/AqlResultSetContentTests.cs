@@ -35,6 +35,23 @@ public sealed class AqlResultSetContentTests
         Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray()).ShouldBe(expected);
     }
 
+    // One raw value needs one contiguous span, so it is written into a segment of its own.
+    [Theory]
+    [InlineData(70_000, 3)]
+    [InlineData(4 * 1024 * 1024, 1)]
+    public async Task GivenWholeObjectsLargerThanABufferSegment_WhenExecuted_ThenTheWholeBodyIsSentWithItsLength(int size, int count)
+    {
+        string raw = "{\"a\":\"" + new string('v', size - 8) + "\"}";
+        AqlJsonObject cell = AqlJsonObject.Create(Encoding.UTF8.GetBytes(raw));
+        HttpContext context = Context();
+
+        await AqlResultSetContent.Result(ResultSet([.. Enumerable.Repeat(cell, count)]), href: null).ExecuteAsync(context);
+
+        string body = Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray());
+        (body.EndsWith("\"rows\":[" + string.Join(',', Enumerable.Repeat("[" + raw + "]", count)) + "]}", StringComparison.Ordinal)).ShouldBeTrue();
+        context.Response.ContentLength.ShouldBe(body.Length);
+    }
+
     [Fact]
     public async Task GivenACellThatCannotBeWritten_WhenExecuted_ThenThrowsBeforeAnythingIsSent()
     {

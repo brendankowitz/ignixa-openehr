@@ -15,15 +15,15 @@ internal static class OracleCases
 {
     private const string Mixing = "Mixing an aggregate with a path or function column";
     private const string BareObject = "bare object";
-    private const string AbstractType = "abstract RM type";
+
+    private const string OmittedTypesReason =
+        "EHRbase omits _type on objects whose attribute declares a concrete class; Ignixa's canonical JSON, which is what it stores, states the type "
+        + "of every object. Everything else is equal, version UIDs included.";
 
     // The EHRbase 2.39.0 error messages that categorize the newer HTTP 400 probes.
     private const string DeprecatedTop = "Deprecated keyword 'TOP' not implemented";
     private const string TemplateIdOperators = "only support =,!= and MATCHES";
     private const string VersionPredicate = "Only VERSION queries without predicate or on LATEST_VERSION supported";
-
-    // EHR_STATUS scalars are lowered; the status as a whole and its archetyped other_details are not.
-    private const string StatusOutsideScalars = "EHR_STATUS";
 
     /// <summary>Gets every case.</summary>
     public static IReadOnlyList<OracleCase> All { get; } =
@@ -174,6 +174,16 @@ internal static class OracleCases
         OracleCase.Compare("matches-reals"),
         OracleCase.Compare("matches-strings"),
 
+        // Abstract classes match the stored concrete types that conform to them.
+        OracleCase.Compare("contains-care-entry"),
+        OracleCase.Compare("contains-event-type"),
+
+        // Whole objects; see also the known differences.
+        OracleCase.Compare("comp-unknown-archetype"),
+        OracleCase.Compare("contains-cluster-empty"),
+        OracleCase.Compare("ehr-status-other-details"),
+        OracleCase.Compare("ehr-status-object"),
+
         // Whole values (objects).
         OracleCase.Compare("comp-composer-object"),
         OracleCase.Compare("comp-context-object"),
@@ -272,6 +282,23 @@ internal static class OracleCases
             "EHRbase compares date-time text lexically, so a Z literal never equals a stored -03:00 value; Ignixa compares "
             + "instants, so the three A_Minimal compositions started at 2021-10-16T10:16:16.166-03:00 (13:16:16.166Z) match.",
             """[["A_Minimal","2021-10-16T10:16:16.166-03:00"],["A_Minimal","2021-10-16T10:16:16.166-03:00"],["A_Minimal","2021-10-16T10:16:16.166-03:00"]]"""),
+        OracleCase.KnownOmittedTypes(
+            "comp-whole",
+            OmittedTypesReason,
+            ("archetype_details", "ARCHETYPED"),
+            ("archetype_details/archetype_id", "ARCHETYPE_ID"),
+            ("archetype_details/template_id", "TEMPLATE_ID"),
+            ("content/0/archetype_details", "ARCHETYPED"),
+            ("content/0/archetype_details/archetype_id", "ARCHETYPE_ID"),
+            ("content/0/archetype_details/template_id", "TEMPLATE_ID"),
+            ("content/0/data", "HISTORY")),
+        OracleCase.KnownOmittedTypes(
+            "contains-observation-object",
+            OmittedTypesReason,
+            ("archetype_details", "ARCHETYPED"),
+            ("archetype_details/archetype_id", "ARCHETYPE_ID"),
+            ("archetype_details/template_id", "TEMPLATE_ID"),
+            ("data", "HISTORY")),
     ];
 
     // Ignixa refuses these. The fragment pins the reason, so a query moving from unsupported to supported (or to a different
@@ -287,21 +314,14 @@ internal static class OracleCases
         OracleCase.NotSupported("agg-max-start-per-template", "Aggregate beside a path column.", Mixing),
         OracleCase.NotSupported("comp-name-counts", "Aggregate beside a path column.", Mixing),
         OracleCase.NotSupported("comp-template-counts", "Aggregate beside a path column.", Mixing),
-        OracleCase.NotSupported("contains-entry-generic", "ENTRY is abstract and the aggregate sits beside a path column; either refusal applies.", AbstractType, Mixing),
+        OracleCase.NotSupported("contains-entry-generic", "Aggregate beside a path column. ENTRY itself is accepted: an abstract class matches the stored types that conform to it.", Mixing),
         OracleCase.NotSupported("ehr-composition-counts", "Aggregate beside an e/ehr_status path column.", Mixing),
         OracleCase.NotSupported("ehr-status-modifiable-count", "Aggregate beside an e/ehr_status path column.", Mixing),
         OracleCase.NotSupported("limit-aggregate-grouped", "Aggregate beside a path column.", Mixing),
         OracleCase.NotSupported("version-count-per-template", "Aggregate beside a path column.", Mixing),
 
-        // Selecting a whole node or a repeated/locatable attribute is a bare object Ignixa does not return.
+        // A repeated attribute has no single object to return.
         OracleCase.NotSupported("comp-participations", "Repeated attribute selected whole.", BareObject),
-        OracleCase.NotSupported("comp-unknown-archetype", "Whole node selected.", BareObject),
-        OracleCase.NotSupported("comp-whole", "Whole COMPOSITION selected.", BareObject),
-        OracleCase.NotSupported("contains-cluster-empty", "Whole node selected.", BareObject),
-        OracleCase.NotSupported("contains-observation-object", "Whole OBSERVATION selected.", BareObject),
-
-        OracleCase.NotSupported("contains-care-entry", "CARE_ENTRY is abstract; Ignixa requires a concrete RM type.", AbstractType),
-        OracleCase.NotSupported("contains-event-type", "EVENT is abstract; Ignixa requires a concrete RM type.", AbstractType),
 
         // Syntax and values the AQL parser or compiler deliberately refuses rather than approximates.
         OracleCase.NotSupported("limit-zero", "AQL 1.1 section 3.13.6.1 requires a row count of at least 1; EHRbase accepts LIMIT 0 and answers an empty result.", "LIMIT takes an integer of at least 1"),
@@ -309,9 +329,5 @@ internal static class OracleCases
         OracleCase.NotSupported("contains-element-node", "A CONTAINS class predicate on a node id alone is refused by the parser.", "A FROM class supports only an archetype id or parameter predicate"),
         OracleCase.NotSupported("contains-instruction", "ORDER BY over DV_DURATION is refused: a relative value has no chronological order to apply exactly.", "ORDER BY and MIN/MAX over DV_DATE, DV_TIME and DV_DURATION values are not supported"),
         OracleCase.NotSupported("where-temporal-date-only", "A date-only literal is refused: a date has no instant to compare.", "a date has no instant to compare"),
-
-        // EHR_STATUS scalars are lowered; the status object and its archetyped other_details are not.
-        OracleCase.NotSupported("ehr-status-object", "e/ehr_status selected whole.", StatusOutsideScalars),
-        OracleCase.NotSupported("ehr-status-other-details", "s/other_details is an archetyped structure, not an EHR_STATUS scalar.", StatusOutsideScalars),
     ];
 }
