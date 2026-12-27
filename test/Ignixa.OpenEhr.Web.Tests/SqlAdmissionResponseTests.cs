@@ -40,6 +40,8 @@ public sealed class SqlAdmissionResponseTests
 
         response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
         (response.Headers.RetryAfter?.Delta).ShouldBe(TimeSpan.FromSeconds(1));
+        response.Headers.TryGetValues("Cache-Control", out IEnumerable<string>? cacheControl).ShouldBeTrue();
+        cacheControl.ShouldBe(["no-store"]);
         (response.Content.Headers.ContentType?.MediaType).ShouldBe("application/json");
         await using Stream content = await response.Content.ReadAsStreamAsync();
         using JsonDocument body = await JsonDocument.ParseAsync(content);
