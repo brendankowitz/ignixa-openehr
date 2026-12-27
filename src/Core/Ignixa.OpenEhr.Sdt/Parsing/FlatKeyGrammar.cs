@@ -147,7 +147,7 @@ internal sealed class FlatKeyGrammar
     private TokenListParser<K, FlatSegment> Segment(SegmentRole role) => input =>
     {
         Lexeme name = Peek(input);
-        if (name.Kind != K.Name)
+        if (name.Kind is not (K.Name or K.NameLimit))
         {
             throw Refuse(SdtIssueCodes.InvalidSegment, SdtIssueCodes.InvalidSegmentMessage, SdtIssueKind.Segment, name);
         }
@@ -193,7 +193,7 @@ internal sealed class FlatKeyGrammar
     {
         Lexeme name = Peek(input);
         WorkUnits += name.Span.Length;
-        if (name.Kind == K.Name)
+        if (name.Kind is K.Name or K.NameLimit)
         {
             CheckWidth(name.Span.Length, name.Position.Absolute);
         }
@@ -303,7 +303,9 @@ internal sealed class FlatKeyGrammar
     }
 
     // A segment, root, context field or suffix is an identifier (SdtIdentifiers.MaxLength), checked on its span before
-    // any string of it is built; its '_' marker and index are not part of it. The excess is reported, as for a whole key.
+    // any string of it is built; its '_' marker and index are not part of it. The excess is reported, as for a whole key,
+    // as far as it was read: a NameLimit token holds only the first FlatKeyTokenizer.MaxNameUnits code units of its run,
+    // always over the limit, so its excess span is at most two units.
     private static void CheckWidth(int length, int start)
     {
         if (length > SdtIdentifiers.MaxLength)

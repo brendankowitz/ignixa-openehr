@@ -5,6 +5,7 @@
 
 using System.Buffers;
 using System.Text;
+using Ignixa.OpenEhr.Sdt.Formats.Fields;
 using Superpower;
 using Superpower.Model;
 
@@ -12,8 +13,9 @@ namespace Ignixa.OpenEhr.Sdt.Parsing;
 
 /// <summary>
 /// Superpower tokenizer for the FLAT field language. It reads each Unicode scalar once and never fails: a character
-/// that starts no token, text that is not well-formed UTF-16, or a separator past the segment or suffix limit becomes
-/// one terminal invalid token and tokenizing stops there, so no token is built beyond a limit. Tokenizing also stops
+/// that starts no token, text that is not well-formed UTF-16, a separator past the segment or suffix limit, or a run of
+/// name characters outside an index that reaches <see cref="MaxNameUnits"/> becomes one terminal invalid token and
+/// tokenizing stops there, so no token is built, and nothing is read, beyond a limit. Tokenizing also stops
 /// after a <c>:</c> that follows a <c>:</c> or an index, which the grammar always refuses.
 /// <para>
 /// Segments are counted from 1 (the root or <c>ctx</c>); each <c>/</c> before the first <c>|</c> starts another.
@@ -23,6 +25,12 @@ namespace Ignixa.OpenEhr.Sdt.Parsing;
 /// </summary>
 internal sealed class FlatKeyTokenizer(int maxSegments, int maxSuffixes) : Tokenizer<FlatTokenKind>
 {
+    /// <summary>
+    /// The most code units of a name run read: enough to prove a part over <see cref="SdtIdentifiers.MaxLength"/> in
+    /// every role, its <c>_</c> marker excluded. An index's digits are not a part and are read in full.
+    /// </summary>
+    public const int MaxNameUnits = SdtIdentifiers.MaxLength + 2;
+
     /// <summary>Gets one unit per scalar read and per token produced.</summary>
     public long WorkUnits { get; private set; }
 
@@ -55,10 +63,13 @@ internal sealed class FlatKeyTokenizer(int maxSegments, int maxSuffixes) : Token
                     kind = FlatTokenKind.Colon;
                     break;
                 default:
-                    offset = ScanName(text, offset);
+                    bool index = previous == FlatTokenKind.Colon;
+                    offset = ScanName(text, offset, index ? int.MaxValue : MaxNameUnits);
                     if (offset > start)
                     {
-                        kind = previous == FlatTokenKind.Colon ? FlatTokenKind.Decimal : FlatTokenKind.Name;
+                        kind = index ? FlatTokenKind.Decimal
+                            : offset - start >= MaxNameUnits ? FlatTokenKind.NameLimit
+                            : FlatTokenKind.Name;
                     }
                     else
                     {
@@ -96,11 +107,16 @@ internal sealed class FlatKeyTokenizer(int maxSegments, int maxSuffixes) : Token
         return separator;
     }
 
-    /// <summary>Returns the offset after the run of name scalars at <paramref name="offset"/>.</summary>
-    private int ScanName(string text, int offset)
+    /// <summary>
+    /// Returns the offset after the run of name scalars at <paramref name="offset"/>, or after its first whole scalars
+    /// that reach <paramref name="maxUnits"/> code units.
+    /// </summary>
+    private int ScanName(string text, int offset, int maxUnits)
     {
+        int start = offset;
         ReadOnlySpan<char> rest = text.AsSpan(offset);
-        while (Rune.DecodeFromUtf16(rest, out Rune rune, out int consumed) == OperationStatus.Done && FlatKeySyntax.IsNameRune(rune))
+        while (offset - start < maxUnits
+            && Rune.DecodeFromUtf16(rest, out Rune rune, out int consumed) == OperationStatus.Done && FlatKeySyntax.IsNameRune(rune))
         {
             WorkUnits++;
             offset += consumed;
