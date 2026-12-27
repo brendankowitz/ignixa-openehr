@@ -105,8 +105,10 @@ internal static class SdtLocatableIdentity
         DvText? only = null;
         foreach (CAttribute attribute in effective.FindAttributes(NameAttribute))
         {
+            ledger.ChargeWork(1);
             foreach (CObject name in attribute.Children)
             {
+                ledger.ChargeWork(1);
                 foreach (DvText candidate in Listed(template, name, owner, language, defaultLanguage, ledger))
                 {
                     if (only is not null)
@@ -127,12 +129,15 @@ internal static class SdtLocatableIdentity
         string attribute = name.RmTypeName == "DV_CODED_TEXT" ? "defining_code" : "value";
         foreach (CAttribute values in name.FindAttributes(attribute))
         {
+            ledger.ChargeWork(1);
             foreach (CObject value in values.Children)
             {
+                ledger.ChargeWork(1);
                 if (value is CPrimitiveObject { Item: CString { Pattern: null, ListOpen: not true } text })
                 {
                     foreach (string listed in text.List)
                     {
+                        ledger.ChargeWork(1);
                         yield return new DvText { Value = listed };
                     }
                 }
@@ -140,6 +145,7 @@ internal static class SdtLocatableIdentity
                 {
                     foreach (string code in phrase.CodeList)
                     {
+                        ledger.ChargeWork(1);
                         if (Term(template, owner, code, language, defaultLanguage, ledger) is { } label)
                         {
                             yield return Named(label, code)!;
@@ -150,15 +156,21 @@ internal static class SdtLocatableIdentity
         }
     }
 
-    /// <summary>The term of <paramref name="code"/> in <paramref name="language"/>, else the default language; each language is charged as a key before the lookup hashes it.</summary>
+    /// <summary>
+    /// The term of <paramref name="code"/> in <paramref name="language"/>, else the default language. Each probe, a miss
+    /// included, is charged one unit and its language as a key before the lookup hashes it: <see cref="SdtLedger.ChargeKey"/>
+    /// alone costs nothing for a short language, and a collapsed level's listed codes are probed once per occurrence.
+    /// </summary>
     private static string? Term(OperationalTemplate template, CArchetypeRoot owner, string code, string language, string defaultLanguage, SdtLedger ledger)
     {
+        ledger.ChargeWork(1);
         ledger.ChargeKey(language);
         if (template.TermText(owner, code, language) is { } text)
         {
             return text;
         }
 
+        ledger.ChargeWork(1);
         ledger.ChargeKey(defaultLanguage);
         return template.TermText(owner, code, defaultLanguage);
     }
