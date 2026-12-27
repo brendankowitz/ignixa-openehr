@@ -215,9 +215,10 @@ public sealed class FhirSyncHostedServiceTests
         await harness.Service.StartAsync(CancellationToken.None);
         harness.SignalStarted();
 
-        await harness.Logs.WaitForAsync(entry => entry.EventId.Id == 3, 1, TimeSpan.FromSeconds(5));
+        await harness.Logs.WaitForAsync(entry => entry.Level == LogLevel.Error, 1, TimeSpan.FromSeconds(5));
 
         RecordedLogEntry entry = harness.ServiceLogs().ShouldHaveSingleItem();
+        entry.EventId.Id.ShouldBe(8);
         entry.StateValue("TemplateId").ShouldBe(@"legacy\u000Aopt");
         entry.Message.ShouldContain(@"Template id: legacy\u000Aopt.");
         entry.Exception.ShouldBeNull();

@@ -5,6 +5,7 @@
 
 using Ignixa.OpenEhr.Api.Configuration;
 using Ignixa.OpenEhr.Api.Endpoints;
+using Ignixa.OpenEhr.Api.Headers;
 using Ignixa.OpenEhr.Api.Routing;
 using Ignixa.OpenEhr.Api.Tenancy;
 using Microsoft.AspNetCore.Builder;
@@ -27,7 +28,8 @@ public static class OpenEhrApiEndpointRouteBuilderExtensions
     /// also behind the admin policy) and the FHIR sync admin operation (<see cref="OpenEhrRoutes.FhirSyncAdminBase"/>, behind
     /// the admin policy), as well as template admin (<see cref="OpenEhrRoutes.TemplateAdminBase"/>) and physical delete
     /// (<see cref="OpenEhrRoutes.PurgeAdminBase"/>) operations behind the admin policy, are mapped tenant-qualified only,
-    /// with the same tenant scope.
+    /// with the same tenant scope. Every answer from a patient data endpoint (an EHR and its contents, query execution, the
+    /// FHIR Connect operations and physical delete), successful or not, is <c>Cache-Control: no-store</c>.
     /// </summary>
     public static IEndpointRouteBuilder MapOpenEhrApi(this IEndpointRouteBuilder endpoints)
     {
@@ -42,12 +44,14 @@ public static class OpenEhrApiEndpointRouteBuilderExtensions
             MapGroup(endpoints, OpenEhrRoutes.SingleTenantBase, routeQualified: false, aqlEnabled);
         }
 
-        endpoints.MapGroup(OpenEhrRoutes.FhirConnectBase).WithOpenEhrTenantScope(routeQualified: true).MapFhirConnectEndpoints();
+        endpoints.MapGroup(OpenEhrRoutes.FhirConnectBase).WithOpenEhrTenantScope(routeQualified: true)
+            .WithMetadata(OpenEhrNoStoreMetadata.Instance).MapFhirConnectEndpoints();
         endpoints.MapGroup(OpenEhrRoutes.FhirConnectAdminBase).WithOpenEhrTenantScope(routeQualified: true).MapFhirConnectAdminEndpoints();
         endpoints.MapGroup(OpenEhrRoutes.FhirSyncAdminBase).WithOpenEhrTenantScope(routeQualified: true).MapFhirSyncAdminEndpoints();
         endpoints.MapGroup(OpenEhrRoutes.TemplateAdminBase).WithOpenEhrTenantScope(routeQualified: true).MapTemplateAdminEndpoints();
         // Physical delete ignores request bodies and has no success representation to negotiate.
-        endpoints.MapGroup(OpenEhrRoutes.PurgeAdminBase).WithOpenEhrTenantAccess(routeQualified: true).MapPurgeEndpoints();
+        endpoints.MapGroup(OpenEhrRoutes.PurgeAdminBase).WithOpenEhrTenantAccess(routeQualified: true)
+            .WithMetadata(OpenEhrNoStoreMetadata.Instance).MapPurgeEndpoints();
 
         return endpoints;
     }
@@ -57,21 +61,24 @@ public static class OpenEhrApiEndpointRouteBuilderExtensions
         MapOpenEhrEndpoints(endpoints.MapGroup(prefix).WithOpenEhrTenantScope(routeQualified), aqlEnabled);
     }
 
-    // Both base routes serve the same endpoints.
+    // Both base routes serve the same endpoints. Patient data endpoints are mapped on the no-store subgroup, so a new one
+    // inherits the policy there rather than marking itself.
     private static void MapOpenEhrEndpoints(RouteGroupBuilder group, bool aqlEnabled)
     {
         group.MapSystemEndpoints();
         group.MapDefinitionEndpoints();
         group.MapStoredQueryDefinitionEndpoints();
-        group.MapEhrEndpoints();
-        group.MapEhrStatusEndpoints();
-        group.MapCompositionEndpoints();
-        group.MapDirectoryEndpoints();
-        group.MapContributionEndpoints();
-        group.MapItemTagEndpoints();
+
+        RouteGroupBuilder patientData = group.MapGroup(string.Empty).WithMetadata(OpenEhrNoStoreMetadata.Instance);
+        patientData.MapEhrEndpoints();
+        patientData.MapEhrStatusEndpoints();
+        patientData.MapCompositionEndpoints();
+        patientData.MapDirectoryEndpoints();
+        patientData.MapContributionEndpoints();
+        patientData.MapItemTagEndpoints();
         if (aqlEnabled)
         {
-            group.MapQueryEndpoints();
+            patientData.MapQueryEndpoints();
         }
     }
 }

@@ -27,6 +27,14 @@ public static class OpenEhrAccept
     }
 
     /// <summary>
+    /// Returns whether <paramref name="request"/>'s <c>Accept</c> header rules <paramref name="mediaType"/> out: a valid
+    /// range matches it, and the most specific matching one gives q=0. Unlike a false <see cref="Allows"/>, this is false
+    /// when no range names or covers the media type.
+    /// </summary>
+    internal static bool Excludes(HttpRequest request, string mediaType) =>
+        Preference(ParseRanges(request.Headers.Accept), mediaType) is { Quality: 0, Specificity: > 0 };
+
+    /// <summary>
     /// Selects the representation of <paramref name="produced"/> that <paramref name="request"/> prefers, or null when it
     /// accepts none. With an absent or empty <c>Accept</c> header the first is selected. Otherwise each media type is weighted as
     /// <see cref="Allows"/> does (the most specific matching range gives its quality), and the highest quality wins, then
