@@ -114,7 +114,7 @@ tenant number, and on an integer setting that is not a positive integer.
 | `DefaultSystemId` | `ignixa-openehr` | The system id of tenants without their own: the `system_id` of every version uid the server mints. A UID with no `::` extension, at most 255 characters. |
 | `TenantSystemIds:{tenant}` | none | A tenant's own system id, by tenant number, with the same rule. |
 | `DefaultCommitterName` | `Ignixa openEHR` | The committer recorded when a commit names none. Not blank. |
-| `TemplateIdMaxUtf8Bytes` | 256 | The most UTF-8 bytes of a template id, on upload and on the get route alike. Lowering it makes stored templates with longer ids unreadable by id. |
+| `TemplateIdMaxUtf8Bytes` | 256 | The most UTF-8 bytes of a template id on upload, on the get route, and in the template header on a simplified write. Lowering it makes stored templates with longer ids unreadable by id. |
 | `TemplateCatalogMaxEntries` | 256 | The most parsed templates the template catalog keeps, across all tenants. The least recently used is evicted and parsed again when next needed. |
 | `TemplateValidationMaxWorkUnitsPerComposition` | 100000 | Validator work for one COMPOSITION. A COMPOSITION that needs more fails with 422 (400 in a contribution). |
 | `TemplateValidationMaxWorkUnitsPerCommand` | 1000000 | Validator work shared by every COMPOSITION of one request (a direct write or a contribution). |
@@ -124,6 +124,11 @@ tenant number, and on an integer setting that is not a positive integer.
 
 Reaching a per-request template limit ends the check: the request is 422 (400 for a contribution) and nothing is
 committed.
+
+Template pattern checks have fixed limits in addition to these settings. See
+[String and slot patterns](/ignixa-openehr/core-sdk/templates/#string-and-slot-patterns) for the pattern length,
+per-match timeout and shared pattern-time allowance. An exhausted allowance refuses the write even if the data
+would otherwise validate.
 
 The template catalog caches each tenant's parsed templates by template id. A stored template never changes, so an entry
 never goes stale; an unknown id is not cached, so a template uploaded later is found. An upload hands its parsed template
@@ -147,6 +152,23 @@ keys and non-empty scalar values, and each setting must be a scalar with no chil
 
 When both `AqlGuardrails:DefaultFetch` and `AqlGuardrails:MaxFetch` are set, `DefaultFetch` must not exceed `MaxFetch`;
 otherwise the host fails to start. An unset AQL guardrail imposes no application limit of its own.
+
+### Simplified data formats
+
+These settings are read at startup under `OpenEhr:Application:Sdt`. Restart the host to apply changes.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `MaxElapsedTime` | `00:00:30` | A `TimeSpan` in `[d.]hh:mm:ss[.fffffff]` form, greater than zero and less than `TimeSpan.MaxValue`. Invalid settings fail startup without echoing the configured value. |
+| `TerminologyRows` | Empty | Operator-supplied code and display mappings, keyed by group and language. No terminology is bundled. Use these rows for text-only context terms, including participation mode. See the [Application reference](/ignixa-openehr/reference/application/) for row validation. |
+
+The elapsed-time limit is checked cooperatively, not enforced by interrupting running work. A simplified write
+attempt shares one window across Web Template generation, all payload decodes, and any FLAT or STRUCTURED response
+rendering before commit. A retry starts a new attempt with a fresh window. A template example shares one window
+across Web Template generation, example generation and any FLAT or STRUCTURED rendering. A Web Template read gets
+its own generation window; a simplified composition read gives generation and rendering separate windows.
+These are format-work limits, not a timeout on the HTTP request or on canonical serialization. See
+[Simplified formats](/ignixa-openehr/server/rest-api/#simplified-formats) for the failure statuses.
 
 ## Api
 
