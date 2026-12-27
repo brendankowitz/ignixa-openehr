@@ -38,14 +38,15 @@ public sealed class TemplateE2ETests
     }
 
     [E2EFact]
-    public async Task GivenUploadedTemplate_WhenSameTextUploadedAgain_ThenReturnsConflictWithoutAddingATemplate()
+    public async Task GivenUploadedTemplateAndRejectPolicy_WhenSameTextUploadedAgain_ThenThrowsConflictAndListsOneEntry()
     {
         await E2EStack.EnsureTemplateAsync();
         OpenEhrClient client = E2EStack.Client(E2EStack.TenantOne);
 
-        OpenEhrWriteResponse<string> again = await client.UploadTemplateAsync(E2EData.TemplateXml());
+        OpenEhrApiException failure = await Should.ThrowAsync<OpenEhrApiException>(
+            () => client.UploadTemplateAsync(E2EData.TemplateXml()));
 
-        again.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        failure.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         OpenEhrResponse<IReadOnlyList<OpenEhrTemplateMetadata>> listed = await client.ListTemplatesAsync();
         listed.Value.Where(t => t.TemplateId == E2EData.TemplateId).ShouldHaveSingleItem();
     }
