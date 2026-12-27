@@ -24,8 +24,9 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Emission;
 /// against read-side limits too"), so each read-side field limit is checked here, before the part it bounds is written:
 /// the whole document's size (<c>output-limit</c> at the smaller of <see cref="SdtFormatOptions.MaxOutputBytes"/> and
 /// <see cref="SdtFormatOptions.MaxInputBytes"/>);
-/// property visits and leaves (<c>key-limit</c>, counted before anything is written); each key's equivalent full length
-/// (<c>key-length-limit</c>), segments (<c>segment-limit</c>) and indices (<c>index-limit</c>); each STRUCTURED container's
+/// property visits and leaves (<c>key-limit</c>, counted before anything is written); each key's root, segments and
+/// suffix, at most an identifier's width (<see cref="SdtIdentifiers.MaxLength"/>), before they are grouped or written, and
+/// its equivalent full length (<c>key-length-limit</c>), segments (<c>segment-limit</c>) and indices (<c>index-limit</c>); each STRUCTURED container's
 /// depth (<c>depth-limit</c>); each value's encoded size, a string's lower bound before it is written (against the value
 /// limit and against what the document may still hold) and every value's exact size once it is (<c>value-limit</c>);
 /// and each fragment's nesting and array lengths, scanned from its written
@@ -44,6 +45,7 @@ internal static class SdtJsonOutput
         // The whole document is bounded by what the reader would accept as input as well as by the output limit.
         int outputLimit = Math.Min(ledger.Options.MaxOutputBytes, ledger.Options.MaxInputBytes);
         var buffer = new BoundedBufferWriter(outputLimit);
+        SdtIdentifiers.CheckKeyPart(root.Length);
         try
         {
             using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { MaxDepth = depth, SkipValidation = false }))
@@ -67,7 +69,11 @@ internal static class SdtJsonOutput
             throw SdtLedger.Exceeded(SdtIssueCodes.OutputLimit, ordinal: null);
         }
 
+        // Parsing the written document back is opaque work over at most the output limit: polled immediately before and
+        // after; the copy that follows is polled by the writer as soon as this returns.
+        ledger.Poll();
         using JsonDocument document = JsonDocument.Parse(buffer.WrittenSpan.ToArray(), new JsonDocumentOptions { MaxDepth = depth });
+        ledger.Poll();
         return document.RootElement.Clone();
     }
 
@@ -114,6 +120,7 @@ internal static class SdtJsonOutput
             foreach (SdtValueStep step in field.Steps)
             {
                 sink.Ledger.ChargeWork(1);
+                SdtIdentifiers.CheckKeyPart(step.Name.Length);
                 current = current.Child(step.ToString());
             }
 
@@ -234,11 +241,14 @@ internal static class SdtJsonOutput
             long length = rootLength;
             foreach (SdtValueStep step in field.Steps)
             {
+                SdtIdentifiers.CheckKeyPart(step.Name.Length);
                 int index = step.Index is { } explicitIndex ? 1 + Digits(explicitIndex) : shape == SdtShape.Structured ? ImpliedIndexLength : 0;
                 length += 1 + (step.IsRmAttribute ? 1 : 0) + step.Name.Length + index;
             }
 
             string? suffix = field.Suffix ?? (valueCarrier ? SdtValueCarriers.ValueSuffix : null);
+            int colon = suffix?.IndexOf(':', StringComparison.Ordinal) ?? -1;
+            SdtIdentifiers.CheckKeyPart(colon >= 0 ? colon : suffix?.Length ?? 0);
             length += suffix is null ? 0 : 1 + suffix.Length;
             CheckKeyLength(length);
             if (1 + field.Steps.Length > Options.MaxSegments)
@@ -251,7 +261,6 @@ internal static class SdtJsonOutput
                 CheckIndex(step.Index);
             }
 
-            int colon = suffix?.IndexOf(':', StringComparison.Ordinal) ?? -1;
             if (colon >= 0)
             {
                 CheckIndex(int.Parse(suffix.AsSpan(colon + 1), NumberStyles.None, CultureInfo.InvariantCulture));
@@ -297,8 +306,13 @@ internal static class SdtJsonOutput
             int depth = Writer.CurrentDepth;
             Writer.Flush();
             int from = buffer.WrittenSpan.Length;
+
+            // The canonical serializer is opaque and its string bytes are only charged once written (below): it is polled
+            // immediately before it starts and as soon as it returns.
+            Ledger.Poll();
             value.WriteTo(Writer, field.Path?.ToString() ?? SdtIssueCodes.RootPath);
             Writer.Flush();
+            Ledger.Poll();
             ReadOnlySpan<byte> fragment = buffer.WrittenSpan[from..];
             CheckValueBytes(fragment.Length);
             ScanFragment(fragment, depth);

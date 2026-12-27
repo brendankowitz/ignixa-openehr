@@ -22,15 +22,20 @@ namespace Ignixa.OpenEhr.Application.Sdt;
 /// attempt's answer. Owned by one attempt and used by it alone, one call at a time; not thread-safe.
 /// </summary>
 /// <remarks>
-/// The codecs are synchronous and take no token: cancellation is checked between them, so a canceled request is never
-/// answered with what a codec produced, nor with a problem its cancellation caused.
+/// The codecs are synchronous. The request's token reaches each generation, read and render (they throw
+/// <see cref="OperationCanceledException"/> at their next charge), and cancellation is also checked between them, so a
+/// canceled request is never answered with what a codec produced, nor with a problem its cancellation caused. Every codec
+/// call also has the operator's elapsed-time limit, whose expiry is the codec's <c>work-limit</c> refusal; all of them run
+/// before the store commits (a render in the committer's <c>beforeSubmit</c>), so expiry never follows a commit.
 /// </remarks>
-internal sealed class SdtAttempt(TemplatePins pins, IFlatFormat flat, IStructuredFormat structured, SdtFormatOptions options)
+internal sealed class SdtAttempt(
+    TemplatePins pins, IFlatFormat flat, IStructuredFormat structured, SdtFormatOptions options, SdtFormatOptionsFactory sdtOptions)
 {
     private readonly TemplatePins _pins = pins ?? throw new ArgumentNullException(nameof(pins));
     private readonly IFlatFormat _flat = flat ?? throw new ArgumentNullException(nameof(flat));
     private readonly IStructuredFormat _structured = structured ?? throw new ArgumentNullException(nameof(structured));
     private readonly SdtFormatOptions _options = options ?? throw new ArgumentNullException(nameof(options));
+    private readonly SdtFormatOptionsFactory _sdtOptions = sdtOptions ?? throw new ArgumentNullException(nameof(sdtOptions));
     private readonly Dictionary<(TenantId TenantId, string TemplateId, TemplateRevision Revision), WebTemplate> _webTemplates = [];
     private readonly List<SdtIssue> _warnings = [];
 
@@ -72,7 +77,7 @@ internal sealed class SdtAttempt(TemplatePins pins, IFlatFormat flat, IStructure
         WebTemplate webTemplate;
         try
         {
-            webTemplate = WebTemplateOf(body.Body.TemplateId, template);
+            webTemplate = WebTemplateOf(body.Body.TemplateId, template, cancellationToken);
         }
         catch (WebTemplateGenerationException)
         {
@@ -81,9 +86,10 @@ internal sealed class SdtAttempt(TemplatePins pins, IFlatFormat flat, IStructure
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+        SdtFormatOptions options = _options with { CancellationToken = cancellationToken };
         SdtReadResult read = body.Body.Shape == SdtShape.Flat
-            ? _flat.Read(body.Root, webTemplate, _options)
-            : _structured.Read(body.Root, webTemplate, _options);
+            ? _flat.Read(body.Root, webTemplate, options)
+            : _structured.Read(body.Root, webTemplate, options);
         cancellationToken.ThrowIfCancellationRequested();
         if (!read.IsSuccess)
         {
@@ -151,12 +157,12 @@ internal sealed class SdtAttempt(TemplatePins pins, IFlatFormat flat, IStructure
             : new OpenEhrProblem.NotAcceptable(SdtRefusals.NotRenderable);
     }
 
-    private WebTemplate WebTemplateOf(string templateId, CatalogTemplate template)
+    private WebTemplate WebTemplateOf(string templateId, CatalogTemplate template, CancellationToken cancellationToken)
     {
         var key = (_pins.TenantId, templateId, template.Revision);
         if (!_webTemplates.TryGetValue(key, out WebTemplate? webTemplate))
         {
-            webTemplate = WebTemplateGenerator.Generate(template.Template);
+            webTemplate = WebTemplateGenerator.Generate(template.Template, _sdtOptions.CreateWebTemplate(cancellationToken));
             _webTemplates.Add(key, webTemplate);
         }
 

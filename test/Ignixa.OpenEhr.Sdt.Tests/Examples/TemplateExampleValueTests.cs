@@ -124,6 +124,30 @@ public class TemplateExampleValueTests
         TemplateValid(result, item);
     }
 
+    // M1-F86: with one zoned and one unzoned bound the template validator compares nothing and refuses every value
+    // (unsupported-constraint); the coarse comparison here placed the clock inside such a range and returned it unchecked,
+    // so the generator claimed an example the validator rejects. Each value now goes through the validator first.
+    [Theory]
+    [InlineData("DV_TIME", "01:00:00Z", "05:00:00")]
+    [InlineData("DV_TIME", "01:00:00", "05:00:00Z")]
+    [InlineData("DV_DATE_TIME", "2020-01-01T00:00:00Z", "2030-01-01T00:00:00")]
+    [InlineData("DV_DATE_TIME", "2020-01-01T00:00:00", "2030-01-01T00:00:00Z")]
+    public void GivenARangeWithOneZonedAndOneUnzonedBound_WhenGenerated_ThenNoExampleTheValidatorRejectsIsClaimed(string rmType, string lower, string upper)
+    {
+        string item = Item("at0001", TemporalOf(rmType, null, Range("range", lower, true, upper, true)));
+
+        SdtReadResult result = Generate(item);
+
+        if (result.IsSuccess)
+        {
+            TemplateValid(result, item);
+        }
+        else
+        {
+            result.Refusal().ShouldBe(new SdtIssue("/", "missing-evidence", "No admissible example value is known.", SdtIssueSeverity.Error));
+        }
+    }
+
     [Fact]
     public void GivenATimeRangeBelowMidnightExclusive_WhenGenerated_ThenSteppingOutOfTheDayIsMissingEvidenceAsNothingProvesItEmpty()
     {

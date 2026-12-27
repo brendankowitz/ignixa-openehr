@@ -9,7 +9,7 @@ using Ignixa.OpenEhr.Sdt;
 namespace Ignixa.OpenEhr.Application.Sdt;
 
 /// <summary>
-/// Validates <see cref="SdtOptions"/> (M1-F29). Every failure is reported, in option order, except that a list over the row
+/// Validates <see cref="SdtOptions"/> (M1-F29; <see cref="SdtOptions.MaxElapsedTime"/>, M1-23). Every failure is reported, in option order, except that a list over the row
 /// count or the UTF-8 byte budget is refused on that rule alone, before any row is checked. A message names the option by
 /// its index and field (<c>TerminologyRows[i].Code</c>) and the rule, and never quotes a configured value: a display
 /// text is the operator's own terminology.
@@ -47,6 +47,11 @@ public static class SdtOptionsValidator
     {
         ArgumentNullException.ThrowIfNull(options);
         List<string> failures = [];
+        if (options.MaxElapsedTime <= TimeSpan.Zero || options.MaxElapsedTime == TimeSpan.MaxValue)
+        {
+            failures.Add("MaxElapsedTime: the elapsed-time limit is not greater than zero and less than TimeSpan.MaxValue.");
+        }
+
         IList<SdtTerminologyRowOptions> rows = options.TerminologyRows;
         if (rows.Count > MaxRows)
         {

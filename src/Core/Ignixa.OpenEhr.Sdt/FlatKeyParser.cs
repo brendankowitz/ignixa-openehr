@@ -15,7 +15,8 @@ namespace Ignixa.OpenEhr.Sdt;
 /// </summary>
 /// <remarks>
 /// Parsing is linear in the key length: the length is checked before tokenizing, the tokenizer reads each scalar once
-/// and stops at the first separator past the segment or suffix limit, and the grammar never backtracks. A refusal is one
+/// and stops at the first separator past the segment or suffix limit or two units into a part past the identifier
+/// limit, and the grammar never backtracks. A refusal is one
 /// positioned <see cref="SdtIssue"/> whose message is fixed and repeats nothing from the key. Thread-safe.
 /// </remarks>
 public static class FlatKeyParser

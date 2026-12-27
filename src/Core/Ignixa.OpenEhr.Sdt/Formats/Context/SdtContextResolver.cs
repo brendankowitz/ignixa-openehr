@@ -58,7 +58,7 @@ internal sealed class SdtContextResolver
         _fields = new SdtContextFields(document.Context, ledger);
         var terminology = new SdtTerminologyIndex(ledger);
         var bootstrap = new SdtValueScope(ledger) { Terminology = terminology };
-        _contextLanguage = _fields.Text("language", bootstrap);
+        _contextLanguage = _fields.Identifier("language", bootstrap);
         _language = ExplicitLanguage(bootstrap) ?? _contextLanguage ?? throw Missing("/language");
         var references = new SdtReferenceDefaults(
             _fields.Text("id_namespace", bootstrap), _fields.Text("id_scheme", bootstrap), _fields.Ordinal("id_namespace"), _fields.Ordinal("id_scheme"));

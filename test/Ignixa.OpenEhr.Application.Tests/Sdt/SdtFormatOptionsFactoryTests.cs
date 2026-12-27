@@ -56,7 +56,7 @@ public sealed class SdtFormatOptionsFactoryTests
         rows.TerminologyRows.Add(new SdtTerminologyRowOptions { Group = "setting", Language = "en", Code = "238", Display = "other care" });
         var settings = new SdtSettings(rows);
 
-        SdtFormatOptions options = new SdtFormatOptionsFactory(settings).Create(Captured);
+        SdtFormatOptions options = new SdtFormatOptionsFactory(settings, TimeProvider.System).Create(Captured);
 
         options.TerminologyRows.ShouldBe(settings.TerminologyRows);
         options.TerminologyRows.ShouldBe([new SdtTerminologyRow("setting", "en", "238", "other care")]);
@@ -144,7 +144,7 @@ public sealed class SdtFormatOptionsFactoryTests
     [Fact]
     public void GivenNoSettings_WhenTheFactoryIsConstructed_ThenItIsAProgrammerError()
     {
-        Should.Throw<ArgumentNullException>(() => new SdtFormatOptionsFactory(null!));
+        Should.Throw<ArgumentNullException>(() => new SdtFormatOptionsFactory(null!, TimeProvider.System));
     }
 
     [Fact]
@@ -158,7 +158,7 @@ public sealed class SdtFormatOptionsFactoryTests
         read.ShouldBe(Enumerable.Range(0, 64).Select(i => Captured.AddMinutes(i)));
     }
 
-    private static SdtFormatOptionsFactory Factory() => new(new SdtSettings(new SdtOptions()));
+    private static SdtFormatOptionsFactory Factory() => new(new SdtSettings(new SdtOptions()), TimeProvider.System);
 
     // Everything but the four aggregate-shared limits is the Sdt default.
     private static void AssertDefaultLimits(SdtFormatOptions options)

@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Sdt;
+
 namespace Ignixa.OpenEhr.Application.Sdt;
 
 /// <summary>
@@ -15,6 +17,16 @@ namespace Ignixa.OpenEhr.Application.Sdt;
 /// </summary>
 public sealed class SdtOptions
 {
+    /// <summary>
+    /// Gets or sets the elapsed-time limit of one simplified-format operation (<c>OpenEhr:Application:Sdt:MaxElapsedTime</c>,
+    /// a <see cref="TimeSpan"/> such as <c>00:00:30</c>): each read, write, example and web template generation of a request
+    /// is refused with <c>work-limit</c> once it has run this long, measured from its own start on the host's
+    /// <see cref="TimeProvider"/>. It is a safety net polled as work is charged, not a timer that interrupts work.
+    /// Greater than zero and less than <see cref="TimeSpan.MaxValue"/>; default 30 seconds
+    /// (<see cref="SdtFormatOptions.DefaultMaxElapsedTime"/>). Read once at startup.
+    /// </summary>
+    public TimeSpan MaxElapsedTime { get; set; } = SdtFormatOptions.DefaultMaxElapsedTime;
+
     /// <summary>
     /// Gets the operator-owned terminology rows that resolve context short forms (a participation <c>mode</c>, a
     /// <c>setting</c> or a state given by its display text). Empty by default; read once at startup.

@@ -66,7 +66,7 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
             return WebTemplateIdentity.Unnamed(predicate);
         }
 
-        var path = WebTemplatePaths.Prefix(parentPath, attribute, predicate);
+        var path = WebTemplatePaths.Prefix(parentPath, attribute, predicate, context);
         var code = node.UseSite is CArchetypeRoot root ? root.NodeId : node.NodeId;
         var term = code is null ? null : context.Localize(node.Archetype, code, path);
         var names = Explicit(node, path) ?? [Default(term, code ?? attribute, path)];
@@ -120,7 +120,8 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
     /// Returns the names an explicit name constraint allows (a <c>DV_TEXT</c> name with a string list, or a
     /// <c>DV_CODED_TEXT</c> name with local codes), distinct and in template order; or <see langword="null"/> when none
     /// is listed. A name constraint of another form is not represented. Every listed name or code costs one work unit
-    /// before it is looked up or compared with the names already kept, so a repeated one is charged too; all of it, like
+    /// before it is looked up or compared with the names already kept, and one more per whole KiB of the spelling compared,
+    /// so a repeated one is charged too; all of it, like
     /// reading the constraint's shape, is charged at the <c>name</c> attribute's path.
     /// </summary>
     private List<WebTemplateName?>? Explicit(TemplateNode node, string path)
@@ -153,7 +154,9 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
                 context.ChargeWork(1, namePath);
                 if (rmType == "DV_TEXT")
                 {
-                    // A listed text is its own name, so a repeated one is dropped before its localized map is built.
+                    // A listed text is its own name, so a repeated one is dropped before its localized map is built. Every
+                    // attempt hashes the spelling, a duplicate's too: its width is paid first (R40e C009).
+                    context.ChargeWork(KeyWork(entry), namePath);
                     if (seen.Add(entry))
                     {
                         names.Add(new WebTemplateName(entry, new[] { context.Entry(context.DefaultLanguage, entry, namePath) }.ToReadOnlyMap()));
@@ -163,6 +166,7 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
                 }
 
                 var name = Default(context.Localize(node.Archetype, entry, namePath), entry, namePath) with { Code = entry };
+                context.ChargeWork(KeyWork(name.Text), namePath);
                 if (seen.Add(name.Text))
                 {
                     names.Add(name);
@@ -228,9 +232,9 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
     /// <summary>
     /// Returns the bindings of <paramref name="code"/> in <paramref name="owner"/> by terminology, in document order; a
     /// second binding in one terminology is reported as <c>duplicate-term-binding</c> and left out. Keys are hashed only
-    /// after they are charged: indexing the owner's bindings by code costs one unit per binding plus one per KiB of its
-    /// code, looking <paramref name="code"/> up one per KiB of it, and reading each binding one unit plus one per KiB of its
-    /// terminology.
+    /// after they are charged: indexing the owner's bindings by code costs one unit per binding (the parser holds each
+    /// code to 256 characters, under a KiB), paid from their count before any is read; looking <paramref name="code"/> up
+    /// costs one unit per KiB of it, and reading each binding one unit plus one per KiB of its terminology.
     /// </summary>
     private WebTemplateOrderedMap<WebTemplateTermBinding> Bindings(CArchetypeRoot owner, string code, string path)
     {
@@ -241,7 +245,7 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
 
         if (!_bindings.TryGetValue(owner, out var byCode))
         {
-            context.ChargeWork((int)Math.Min(owner.TermBindings.Sum(binding => 1L + KeyWork(binding.Code)), int.MaxValue), path);
+            context.ChargeWork(owner.TermBindings.Count, path);
             _bindings[owner] = byCode = owner.TermBindings.ToLookup(binding => binding.Code, StringComparer.Ordinal);
         }
 

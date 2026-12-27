@@ -222,6 +222,12 @@ internal sealed partial class TemplateGate
         // the catalog caches only known templates, so an unknown one named again would be read from the store again.
         List<string> reported = [];
         int characters = 0;
+
+        // Each template's parser warnings are indexed once per check, keyed by the catalog entry validated against, when
+        // a COMPOSITION of it first has findings: their text can reach the parser's diagnostic limit, and the warnings
+        // are the same for every COMPOSITION of the entry.
+        Dictionary<CatalogTemplate, Dictionary<(string Code, string Text), OperationalTemplateIssue>> parserWarnings =
+            new(ReferenceEqualityComparer.Instance);
         for (int i = 0; i < plans.Count; i++)
         {
             if (ToCheck(plans[i], systemId) is not { } composition)
@@ -251,7 +257,7 @@ internal sealed partial class TemplateGate
                 }
                 else
                 {
-                    (findings, workLimit) = Validate(composition, template.Template, validation, commandBudget, cancellationToken);
+                    (findings, workLimit) = Validate(composition, template, parserWarnings, validation, commandBudget, cancellationToken);
                 }
             }
 
@@ -295,22 +301,29 @@ internal sealed partial class TemplateGate
         return composition;
     }
 
-    // The findings of the COMPOSITION against its template, and whether its validation was denied a work charge.
+    // The findings of the COMPOSITION against its template, and whether its validation was denied a work charge. The
+    // template's parser warnings are indexed into parserWarnings, the check's, unless already there.
     private static (IReadOnlyList<string> Findings, bool WorkLimit) Validate(
         Composition composition,
-        OperationalTemplate template,
+        CatalogTemplate template,
+        Dictionary<CatalogTemplate, Dictionary<(string Code, string Text), OperationalTemplateIssue>> parserWarnings,
         TemplateValidationOptions validation,
         TemplateValidationWorkBudget commandBudget,
         CancellationToken cancellationToken)
     {
         IReadOnlyList<TemplateValidationIssue> issues = TemplateValidator.Validate(
-            commandBudget, composition, template, validation, cancellationToken);
+            commandBudget, composition, template.Template, validation, cancellationToken);
         if (issues.Count == 0)
         {
             return ([], false);
         }
 
-        Dictionary<(string Code, string Text), OperationalTemplateIssue> warnings = ParserWarnings(template);
+        if (!parserWarnings.TryGetValue(template, out Dictionary<(string Code, string Text), OperationalTemplateIssue>? warnings))
+        {
+            warnings = ParserWarnings(template.Template);
+            parserWarnings.Add(template, warnings);
+        }
+
         return ([.. issues.Select(issue => Describe(issue, warnings))], issues.Any(IsTerminal));
     }
 

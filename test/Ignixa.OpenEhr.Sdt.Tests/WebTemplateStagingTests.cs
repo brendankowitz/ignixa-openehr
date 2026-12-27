@@ -12,36 +12,35 @@ namespace Ignixa.OpenEhr.Sdt.Tests;
 /// Text staged from template strings is sized before it is built (design E): a path past
 /// <see cref="ArchetypePath.MaxLength"/> is refused with <c>path-limit</c> before any of it is built, a path that only
 /// locates an issue is built no further than the issue keeps it, and generated text is charged before it is built.
-/// Each case uses a template string of <see cref="Huge"/> characters, whose copy would take twice as many bytes, and
-/// allows less than half of one copy.
+/// Each case with an unbounded template string uses one of <see cref="Huge"/> characters, whose copy would take twice as
+/// many bytes, and allows less than half of one copy; identifiers, at most 256 characters, reach the path limit by depth.
 /// </summary>
 public class WebTemplateStagingTests
 {
+    /// <summary>The longest identifier the OPT parser accepts, in UTF-16 code units.</summary>
+    private const int IdentifierLimit = 256;
+
     private const int Huge = 4 * 1024 * 1024;
 
-    private const int PastThePathLimit = ArchetypePath.MaxLength + 1;
-
-    [Fact]
-    public void GivenANodeIdFarPastThePathLimit_WhenGenerated_ThenItIsRefusedWithoutBuildingThePath()
+    [Theory]
+    [InlineData("node id")]
+    [InlineData("archetype id")]
+    public void GivenIdentifiersAtTheLimitNestedPastThePathLimit_WhenGenerated_ThenTheDeepestThatFitsPassesAndOneLevelMoreIsRefused(string kind)
     {
-        var (issue, allocated) = Refused(length => OptFixtures.Parse(OptXml.Template(OptXml.Element("at" + new string('0', length)), OptXml.Term("at0000", "Inline cluster"))), PastThePathLimit);
+        // An identifier is at most 256 characters (the parser's limit), so a path reaches the archetype path limit by depth.
+        var fits = 1;
+        while (Nested(kind, fits + 1) is var deeper && TryGenerate(deeper) is not null)
+        {
+            fits++;
+        }
 
+        WebTemplateGenerator.Generate(Nested(kind, fits)).Tree.SelfAndDescendants().Max(node => node.AqlPath.Length).ShouldBeLessThanOrEqualTo(ArchetypePath.MaxLength);
+        var issue = Should.Throw<WebTemplateGenerationException>(() => WebTemplateGenerator.Generate(Nested(kind, fits + 1))).Issue;
         issue.Code.ShouldBe("path-limit");
         issue.Path.Length.ShouldBe(WebTemplateIssue.MaxPathLength);
-        issue.Path.ShouldStartWith(OptXml.Cluster + "/items[at0000");
-        allocated.ShouldBeLessThan(Huge);
-    }
-
-    [Fact]
-    public void GivenAnArchetypeIdFarPastThePathLimit_WhenGenerated_ThenItIsRefusedWithoutBuildingThePath()
-    {
-        var (issue, allocated) = Refused(length => OptFixtures.Parse(OptXml.Composition(
-            OptXml.Root("CLUSTER", "openEHR-EHR-CLUSTER." + new string('x', length) + ".v1", OptXml.Multiple("items", OptXml.Element("at0001"))))), PastThePathLimit);
-
-        issue.Code.ShouldBe("path-limit");
-        issue.Path.Length.ShouldBe(WebTemplateIssue.MaxPathLength);
-        issue.Path.ShouldStartWith("/content[openEHR-EHR-CLUSTER.xxxx");
-        allocated.ShouldBeLessThan(Huge);
+        issue.Path.ShouldStartWith(OptXml.Cluster + "/items[" + (kind == "node id" ? "at0000" : "openEHR-EHR-CLUSTER.xxxx"));
+        Should.Throw<OperationalTemplateParseException>(() => Nested(kind, 1, IdentifierLimit + 1))
+            .Reason.ShouldBe($"'{(kind == "node id" ? "node_id" : "archetype_id")}' exceeds the maximum length of 256 characters");
     }
 
     [Fact]
@@ -65,19 +64,49 @@ public class WebTemplateStagingTests
     }
 
     [Fact]
-    public void GivenATermBindingValuePastTheTextLimit_WhenGenerated_ThenItIsRefusedWithoutBuildingTheValue()
+    public void GivenATermTextPastTheTextLimit_WhenGenerated_ThenItIsRefusedWithoutBuildingIt()
     {
+        // A term binding's code is an identifier of at most 256 characters; a display (the term's text) is not bounded.
         static OperationalTemplate Template(int length) => OptFixtures.Parse(OptXml.Composition(OptXml.Root(
             "CLUSTER",
             OptXml.ClusterId,
             OptXml.Multiple("items", OptXml.Element("at0001")),
-            OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Text") + OptXml.TermBindings("SNOMED-CT", ("at0001", new string('7', length))))));
+            OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", new string('7', length)))));
         var options = new WebTemplateOptions { MaxTextCharacters = Huge / 4 };
 
         var (issue, allocated) = Refused(Template, options.MaxTextCharacters + 1, options);
 
-        issue.ShouldBe(new WebTemplateIssue(OptXml.Cluster + "/items[at0001]", "text-limit", "The web template text limit was exceeded."));
+        issue.Code.ShouldBe("text-limit");
         allocated.ShouldBeLessThan(Huge);
+    }
+
+    /// <summary>
+    /// The inline cluster holding <paramref name="depth"/> nested clusters, each an object with a node id, or an archetype
+    /// root with an archetype id, of <paramref name="length"/> characters, the innermost holding a text element.
+    /// </summary>
+    private static OperationalTemplate Nested(string kind, int depth, int length = 256)
+    {
+        var items = OptXml.Element("at0001");
+        for (var level = 0; level < depth; level++)
+        {
+            items = kind == "node id"
+                ? OptXml.Complex("CLUSTER", "at" + new string('0', length - 2), OptXml.Multiple("items", items))
+                : OptXml.Root("CLUSTER", "openEHR-EHR-CLUSTER." + new string('x', length - 23) + ".v1", OptXml.Multiple("items", items));
+        }
+
+        return OptFixtures.Parse(OptXml.Template(items, OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Text")));
+    }
+
+    private static WebTemplate? TryGenerate(OperationalTemplate template)
+    {
+        try
+        {
+            return WebTemplateGenerator.Generate(template);
+        }
+        catch (WebTemplateGenerationException)
+        {
+            return null;
+        }
     }
 
     /// <summary>The inline cluster with one element under the attribute <paramref name="attribute"/> instead of <c>items</c>.</summary>

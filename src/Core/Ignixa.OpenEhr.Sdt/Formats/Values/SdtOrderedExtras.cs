@@ -160,7 +160,7 @@ internal static class SdtOrderedExtras
 
     /// <summary>Returns part <paramref name="key"/> as a string of <paramref name="codes"/>, or <see langword="null"/> when absent.</summary>
     private static string? Status(SdtValueInput input, string key, FrozenSet<string> codes, SdtValueScope scope) =>
-        SdtScalars.String(input, key, scope) is not { } status ? null
+        SdtScalars.Identifier(input, key, scope) is not { } status ? null
         : codes.Contains(status) ? status
         : throw input.Invalid(input.Field(key)!);
 

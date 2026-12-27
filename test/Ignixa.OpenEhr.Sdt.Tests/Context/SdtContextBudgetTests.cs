@@ -265,22 +265,23 @@ public class SdtContextBudgetTests
     }
 
     [Fact]
-    public void GivenALongLanguageAndASettingOfManyLabelledCodes_WhenTheSettingIsLookedUpByDisplay_ThenHashingTheLanguageForEveryCodeIsCharged()
+    public void GivenALanguageAtTheIdentifierLimitAndASettingOfManyLabelledCodes_WhenTheSettingIsLookedUpByDisplay_ThenHashingTheLanguageForEveryCodeCostsWhatAShortOnesDoes()
     {
         // A setting that is no listed code is looked up among the codes' labels in the composition's language: building that
         // index looks the language up in every code's localized labels, which hashes it once per code even when no code has
-        // a label in it.
-        const int Length = 64 * 1024;
-        string language = new('x', Length);
+        // a label in it, charged one unit per whole KiB of it. ctx/language is an identifier of at most 256 characters, so
+        // that charge is nothing, and a longer one is refused before any lookup.
+        string language = new('x', 256);
         long Work(int codes, string text) => Resolved(Settings(codes), SettingDocument(text)).Ledger.Work;
 
         long extra = (Work(16, language) - Work(8, language)) - (Work(16, "xy") - Work(8, "xy"));
 
-        extra.ShouldBeGreaterThanOrEqualTo(8 * (Length / 1024));
+        extra.ShouldBe(0);
         (SdtLedger ledger, SdtIssue? issue) = Resolved(Settings(16), SettingDocument(language));
         issue.ShouldNotBeNull().Code.ShouldBe("unresolved-term");
         Resolved(Settings(16), SettingDocument(language), (int)ledger.Work).Issue.ShouldNotBeNull().Code.ShouldBe("unresolved-term");
         Resolved(Settings(16), SettingDocument(language), (int)ledger.Work - 1).Issue.ShouldNotBeNull().Code.ShouldBe("work-limit");
+        Resolved(Settings(16), SettingDocument(new string('x', 257))).Issue.ShouldNotBeNull().Code.ShouldBe("value-limit");
     }
 
     [Fact]

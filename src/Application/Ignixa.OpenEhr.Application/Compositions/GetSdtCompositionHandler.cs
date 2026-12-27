@@ -101,11 +101,12 @@ public sealed class GetSdtCompositionHandler(
             return new OpenEhrProblem.NotAcceptable(SdtRefusals.TemplateUnavailable);
         }
 
-        // Generation is synchronous and takes no token: a request canceled meanwhile is not answered with its refusal.
+        // Generation is synchronous: it observes the request's token at every charge, and a request canceled meanwhile is not
+        // answered with its refusal.
         cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            return WebTemplateGenerator.Generate(template);
+            return WebTemplateGenerator.Generate(template, _sdtOptions.CreateWebTemplate(cancellationToken));
         }
         catch (WebTemplateGenerationException)
         {

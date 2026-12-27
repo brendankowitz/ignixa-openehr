@@ -24,6 +24,30 @@ internal static class SdtScalars
     public static string? String(SdtValueInput input, string key, SdtValueScope scope) =>
         input.Field(key) is { } field ? String(field, input, scope) : null;
 
+    /// <summary>
+    /// Returns part <paramref name="key"/> as an identifier (a code, a terminology, a language), or <see langword="null"/>
+    /// when absent; see <see cref="Identifier(SdtStagedField, SdtValueInput, SdtValueScope)"/>.
+    /// </summary>
+    public static string? Identifier(SdtValueInput input, string key, SdtValueScope scope) =>
+        input.Field(key) is { } field ? Identifier(field, input, scope) : null;
+
+    /// <summary>
+    /// Decodes a string part that is an identifier, as <see cref="String(SdtStagedField, SdtValueInput, SdtValueScope)"/>
+    /// does, refusing one past <see cref="SdtIdentifiers.MaxLength"/> code units (<c>value-limit</c>): a token too long to
+    /// decode to one before it is decoded, then the decoded text before anything looks it up.
+    /// </summary>
+    public static string Identifier(SdtStagedField field, SdtValueInput input, SdtValueScope scope)
+    {
+        if (field.Value.ValueKind == JsonValueKind.String && JsonMarshal.GetRawUtf8Value(field.Value).Length > SdtIdentifiers.MaxTokenBytes)
+        {
+            throw SdtLedger.Exceeded(SdtIssueCodes.ValueLimit, field.Ordinal);
+        }
+
+        string text = String(field, input, scope);
+        SdtIdentifiers.CheckValue(text, field.Ordinal);
+        return text;
+    }
+
     /// <summary>Returns part <paramref name="key"/> as a boolean, or <see langword="null"/> when absent.</summary>
     public static bool? Boolean(SdtValueInput input, string key, SdtValueScope scope)
     {

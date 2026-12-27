@@ -32,7 +32,14 @@ public sealed class SdtSettings
 
         // Validated: every row is set and every field is non-null.
         TerminologyRows = [.. options.TerminologyRows.Select(r => new SdtTerminologyRow(r.Group!, r.Language!, r.Code!, r.Display!))];
+        MaxElapsedTime = options.MaxElapsedTime;
     }
+
+    /// <summary>
+    /// Gets the operator's elapsed-time limit of one simplified-format operation, which every read, write, example and web
+    /// template generation is given (<see cref="SdtFormatOptions.MaxElapsedTime"/>, <see cref="WebTemplateOptions.MaxElapsedTime"/>).
+    /// </summary>
+    public TimeSpan MaxElapsedTime { get; }
 
     /// <summary>
     /// Gets the operator's terminology rows, in configuration order, which every read and write of a simplified format

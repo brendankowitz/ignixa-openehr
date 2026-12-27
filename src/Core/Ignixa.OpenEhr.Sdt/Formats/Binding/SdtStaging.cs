@@ -49,6 +49,7 @@ internal static class SdtStaging
         }
         catch (SdtRefusalException refusal)
         {
+            ledger.ThrowIfCanceled();
             return new SdtStagingResult(refusal.Issue, ledger);
         }
     }

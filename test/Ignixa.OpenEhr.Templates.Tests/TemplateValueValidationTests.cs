@@ -198,6 +198,25 @@ public class TemplateValueValidationTests
         Check(new DvDateTime { Value = value }, ComplexObject("DV_DATE_TIME", "", Attribute("value",
             Primitive("DATE_TIME", "C_DATE_TIME", Range("range", lower, upper)))), false, ValuePath + "/value", "unsupported-constraint");
 
+    // Year 0000 is valid ISO 8601 and openEHR (BASE valid_year is y >= 0), so such a template uploads; but a range
+    // comparison has no instant before year 1, so a bound or a value in year 0000 makes the range unsupported (M1-F85).
+    [Theory]
+    [InlineData("DATE", "2024-02-29", "0000-01-01", "2024-12-31")]
+    [InlineData("DATE", "2024-02-29", "2020-01-01", "0000-12-31")]
+    [InlineData("DATE", "0000-06-01", "0000-01-01", "0000-12-31")]
+    [InlineData("DATE", "0000-06-01", "2020-01-01", "2024-12-31")]
+    [InlineData("DATE", "0000", "0000", "2024")]
+    [InlineData("DATE_TIME", "2024-02-29T12:00:00Z", "0000-01-01T00:00:00Z", "2024-12-31T00:00:00Z")]
+    [InlineData("DATE_TIME", "2024-02-29T12:00:00Z", "2020-01-01T00:00:00Z", "0000-12-31T23:59:59Z")]
+    [InlineData("DATE_TIME", "0000-12-31T23:00:00-01:00", "2020-01-01T00:00:00Z", "2024-12-31T00:00:00Z")]
+    public void GivenTemporalRangeComparisonInYearZero_WhenValidating_ThenTheRangeIsUnsupported(
+        string type, string value, string lower, string upper)
+    {
+        DataValue data = type == "DATE" ? new DvDate { Value = value } : new DvDateTime { Value = value };
+        Check(data, ComplexObject($"DV_{type}", "", Attribute("value",
+            Primitive(type, $"C_{type}", Range("range", lower, upper)))), false, ValuePath + "/value", "unsupported-constraint");
+    }
+
     [Theory]
     [InlineData("2024", true)]
     [InlineData("2024-02", true)]

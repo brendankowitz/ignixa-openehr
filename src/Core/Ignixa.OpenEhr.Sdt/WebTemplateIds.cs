@@ -47,10 +47,14 @@ internal static class WebTemplateIds
 
     /// <summary>
     /// Returns the ids of a sibling list made unique: the first occurrence of an id keeps it and later ones get
-    /// <c>_1</c>, <c>_2</c>, ... skipping any id that a sibling already carries.
+    /// <c>_1</c>, <c>_2</c>, ... skipping any id that a sibling already carries. Names have no length cap, so every hash
+    /// of an id is charged its width (<see cref="Width"/>) and every candidate one unit and its width, before the work;
+    /// the caller pays each id's own unit. Each candidate tried is a distinct id already taken, or the one kept, so a
+    /// list tries fewer candidates than it has ids twice over.
     /// </summary>
-    public static string[] MakeUnique(IReadOnlyList<string> ids)
+    public static string[] MakeUnique(IReadOnlyList<string> ids, WebTemplateGenerationContext context, string path)
     {
+        context.ChargeWork(ids.Sum(Width), path);
         var taken = new HashSet<string>(ids, StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var nextSuffix = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -58,17 +62,22 @@ internal static class WebTemplateIds
         for (var index = 0; index < ids.Count; index++)
         {
             var id = ids[index];
+            context.ChargeWork(Width(id), path);
             if (seen.Add(id))
             {
                 result[index] = id;
                 continue;
             }
 
+            // The next suffix is looked up, then stored: two hashes.
+            context.ChargeWork(2 * Width(id), path);
             var suffix = nextSuffix.GetValueOrDefault(id, 1);
             string candidate;
             do
             {
-                candidate = id + "_" + suffix.ToString(CultureInfo.InvariantCulture);
+                var digits = suffix.ToString(CultureInfo.InvariantCulture);
+                context.ChargeWork(1 + ((id.Length + 1 + digits.Length) / 1024), path);
+                candidate = id + "_" + digits;
                 suffix++;
             }
             while (!taken.Add(candidate));
@@ -79,6 +88,12 @@ internal static class WebTemplateIds
 
         return result;
     }
+
+    /// <summary>
+    /// The work of generating, hashing or comparing <paramref name="text"/> beyond the unit its caller charges: one unit per
+    /// whole KiB, so with that unit every started KiB is paid and text under 1 KiB adds nothing.
+    /// </summary>
+    public static int Width(string text) => text.Length / 1024;
 
     // Approximates Java's \p{IsAlphabetic}: letters, letter numbers and combining marks. '_' is handled by the caller.
     private static bool IsKept(Rune rune) =>

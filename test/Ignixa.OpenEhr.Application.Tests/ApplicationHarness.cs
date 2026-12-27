@@ -7,6 +7,7 @@ using Ignixa.OpenEhr.Application.Contributions;
 using Ignixa.OpenEhr.Application.EhrDirectory;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.Queries;
+using Ignixa.OpenEhr.Application.Sdt;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.DataLayer.InMemory;
@@ -98,6 +99,9 @@ public sealed class ApplicationHarness
     public RecordingUnitOfWork UnitOfWork { get; }
 
     public ManualTimeProvider Time { get; }
+
+    /// <summary>Gets the Sdt options factory of a host that configures nothing: no terminology rows, the default elapsed-time limit.</summary>
+    public SdtFormatOptionsFactory SdtOptions { get; } = new(new SdtSettings(new SdtOptions()), TimeProvider.System);
 
     /// <summary>Gets the parsed-template catalog over <see cref="Store"/> that the composition writers validate against.</summary>
     public TemplateCatalog Templates { get; }

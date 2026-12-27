@@ -67,8 +67,8 @@ internal static class SdtTextCodec
     public static object ReadCoded(SdtValueInput input, SdtValueSlot slot, SdtValueScope scope)
     {
         input.Expect(CodedShape);
-        string code = SdtScalars.String(input, Code, scope) ?? throw input.Missing();
-        string? terminology = SdtScalars.String(input, Terminology, scope);
+        string code = SdtScalars.Identifier(input, Code, scope) ?? throw input.Missing();
+        string? terminology = SdtScalars.Identifier(input, Terminology, scope);
         string? display = SdtScalars.String(input, Value, scope);
         if (terminology is null || display is null)
         {
@@ -96,8 +96,8 @@ internal static class SdtTextCodec
     public static object ReadCodePhrase(SdtValueInput input, SdtValueSlot slot, SdtValueScope scope)
     {
         input.Expect(CodePhraseShape);
-        string code = SdtScalars.String(input, Code, scope) ?? throw input.Missing();
-        string? terminology = SdtScalars.String(input, Terminology, scope);
+        string code = SdtScalars.Identifier(input, Code, scope) ?? throw input.Missing();
+        string? terminology = SdtScalars.Identifier(input, Terminology, scope);
         if (terminology is null)
         {
             terminology = SdtTerms.TryCoded(slot.Node, code, scope, out string derived, out _, out bool assumed) ? derived : throw input.Unresolved();

@@ -7,6 +7,7 @@ using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Globalization;
 using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Sdt.Formats.Fields;
 
 namespace Ignixa.OpenEhr.Sdt.Formats.Values.Objects;
 
@@ -62,12 +63,19 @@ internal static class SdtParticipationCodec
 
     /// <summary>
     /// Returns the participation-mode term displayed as <paramref name="display"/> in the scope's language, from the
-    /// caller's rows only; <see langword="null"/> when no single row has it.
+    /// caller's rows only; <see langword="null"/> when no single row has it. A row's code past the identifier limit is
+    /// refused (<c>value-limit</c>).
     /// </summary>
     public static DvCodedText? ResolveMode(string display, SdtValueScope scope) =>
         scope.Language is { } language && scope.Terminology.ByDisplay(ModeGroup, language, display) is { } row
-            ? new DvCodedText { Value = row.Display, DefiningCode = new CodePhrase { TerminologyId = new TerminologyId { Value = SdtTerms.OpenEhr }, CodeString = row.Code } }
+            ? ModeTerm(row.Code, row.Display)
             : null;
+
+    private static DvCodedText ModeTerm(string code, string display)
+    {
+        SdtIdentifiers.CheckValue(code, ordinal: null);
+        return new DvCodedText { Value = display, DefiningCode = new CodePhrase { TerminologyId = new TerminologyId { Value = SdtTerms.OpenEhr }, CodeString = code } };
+    }
 
     public static bool Write(object value, SdtValueWriter writer, ImmutableArray<SdtValueStep> at)
     {

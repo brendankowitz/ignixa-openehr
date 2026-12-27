@@ -112,7 +112,7 @@ internal sealed class FormattedCompositionCommit(
             async pins =>
             {
                 (attempt, webTemplate, document) = (null, null, null);
-                var current = new SdtAttempt(pins, _flat, _structured, codecOptions);
+                var current = new SdtAttempt(pins, _flat, _structured, codecOptions, _sdtOptions);
 
                 // The decoded composition's canonical JSON, written once under the payload's output ceiling: planning reads
                 // its copy from it and its digest is the composition's meaning, so the graph is serialized only this once

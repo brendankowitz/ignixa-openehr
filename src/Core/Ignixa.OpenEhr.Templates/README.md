@@ -170,7 +170,9 @@ truncation from ordinary validation findings without comparing display messages.
   `:59` and before the next minute's `:00`, including across midnight for date-times. For `C_TIME`,
   if normalizing the value or either bound to UTC moves it to another day, the range reports
   `unsupported-constraint` rather than assuming a date or wrapping the clock. A leap second
-  belongs to its containing minute. Duration ranges use nominal openEHR magnitudes.
+  belongs to its containing minute. Year `0000` is valid ISO 8601, so a template with a year-`0000`
+  bound loads; but if the value or a bound it is compared with is in year `0000`, the range
+  reports `unsupported-constraint`. Duration ranges use nominal openEHR magnitudes.
 - Unsupported applicable forms produce `unsupported-constraint`, including external constraint or
   terminology-set references in a form the validator does not recognize (see
   [Code references](#code-references-c_code_reference)), negated attributes, unsupported assertion expressions, constrained
@@ -466,6 +468,7 @@ rejects:
   written with `*_unbounded`, not an infinite bound.
 - duplicate term codes, term items or ontology languages
 - an `rm_type_name` or `rm_attribute_name` longer than 256 characters as written (surrounding whitespace included; the CNF corpus's longest is 25), including a template default value's `rm_attribute_name` and its `xsi:type` (its RM type name), refused at its element (attribute, for `xsi:type`) with a reason that does not quote it, before it is trimmed, copied or hashed. Upload, canonical validation and every other use parse the template, so they refuse such a template too, and a template already stored with such a name can no longer be loaded.
+- an identifier longer than 256 UTF-16 code units as written, by the same rule and with the same fixed reason (`'<field>' exceeds the maximum length of 256 characters`, naming the element or attribute, never its value): a `node_id`; an `archetype_id` value (a nested root's or the definition's) and an ontology's or component ontology's `archetype_id` attribute; a `CONSTRAINT_REF`'s `reference`; every `CODE_PHRASE`'s `code_string` and `terminology_id` value (the template language, assumed values, a quantity's `property`, ordinal symbols written either way, term binding values), a `C_CODE_PHRASE`'s `terminology_id` and each `code_list` entry; a term's `code` and each of its items' `id` (not the item text); a term binding set's `terminology` and each binding's `code`; a term definition set's `language`; in a template default value, every `code_string` and `terminology_id/value` (its other text is not bounded); and each attribute name and predicate of an `ARCHETYPE_INTERNAL_REF`'s `target_path` (`'target_path segment'`), counted as written (padding included) from the element's text nodes before the path is joined, trimmed, split or matched, so it is refused even in a path the resolver would report as malformed or over its 4096-character limit; a path whose parts fit keeps that resolver behaviour. Text is counted as decoded: an entity or a CDATA section counts as the characters it stands for, a surrogate pair as two. 256 is a local resource policy, not a standards rule: the largest identifiers in the vendored corpora are 66 (an archetype id) and 28 (a code). Free text (term text and descriptions, `concept`, names, units, patterns, URIs) and whole paths are not bounded by it, nor is `template_id`, which the Application limits in UTF-8 bytes. As for names, upload refuses such a template and one already stored can no longer be loaded.
 
 DTDs are prohibited, and no external resource is resolved. Input is capped at
 `OperationalTemplateParser.DefaultMaxCharactersInDocument` (50 Mi characters; the largest CNF template

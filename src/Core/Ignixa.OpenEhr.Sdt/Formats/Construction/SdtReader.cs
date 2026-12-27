@@ -36,10 +36,12 @@ internal static class SdtReader
         {
             SdtContextPlan plan = SdtContextResolver.Resolve(staged.Document, staged.Ledger);
             (Composition composition, var warnings) = SdtMaterializer.Materialize(staged.Document, plan, staged.Ledger);
+            staged.Ledger.Poll();
             return new SdtReadResult(composition, warnings);
         }
         catch (SdtRefusalException refusal)
         {
+            staged.Ledger.ThrowIfCanceled();
             return new SdtReadResult(refusal.Issue);
         }
     }

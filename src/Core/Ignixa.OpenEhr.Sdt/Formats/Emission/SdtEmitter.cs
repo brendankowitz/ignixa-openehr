@@ -115,6 +115,9 @@ internal sealed class SdtEmitter
         {
             var matches = new List<Match>();
             HistoryMatch? origin = null;
+
+            // The child routes are paid before they are projected, on every occurrence, populated or not (R40e C005).
+            _ledger.ChargeWork(node.Children.Count);
             List<(WebTemplateNode Node, int Step)> routes = [.. node.Children.Select(child => (child, 0))];
             if (!Level(value, info, node, routes, accounted, matches, ref origin, path) || !Occurrences(node, matches, at))
             {
@@ -202,6 +205,8 @@ internal sealed class SdtEmitter
     private bool Level(
         object owner, RmTypeInfo ownerInfo, WebTemplateNode retained, List<(WebTemplateNode Node, int Step)> routes, HashSet<string> accounted, List<Match> matches, ref HistoryMatch? origin, SdtRmPathNode path)
     {
+        // Grouping hashes every route's attribute, whether or not the owner populates it: paid first (R40e C005).
+        _ledger.ChargeWork(routes.Count);
         foreach (IGrouping<string, (WebTemplateNode Node, int Step)> group in routes.GroupBy(route => route.Node.Route[route.Step].Attribute, StringComparer.Ordinal))
         {
             if (ownerInfo.FindAttribute(group.Key) is not { } attribute)
@@ -333,6 +338,8 @@ internal sealed class SdtEmitter
     /// <summary>Emits the matched occurrences of <paramref name="retained"/>'s children, in template order, each node's in index order.</summary>
     private bool Occurrences(WebTemplateNode retained, List<Match> matches, ImmutableArray<SdtValueStep> at)
     {
+        // Indexing the matches and the template-order scan of every child, matched or not, are paid first (R40e C005).
+        _ledger.ChargeWork(matches.Count + retained.Children.Count);
         var byNode = new Dictionary<WebTemplateNode, List<Match>>(ReferenceEqualityComparer.Instance);
         foreach (Match match in matches)
         {

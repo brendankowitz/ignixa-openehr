@@ -158,7 +158,7 @@ public sealed class CommitSdtContributionHandler(
                 audit!,
                 async pins =>
                 {
-                    var attempt = new SdtAttempt(pins, _flat, _structured, codecOptions);
+                    var attempt = new SdtAttempt(pins, _flat, _structured, codecOptions, _sdtOptions);
                     OpenEhrResult<IReadOnlyList<VersionPlan>> prepared = await PrepareAsync(
                         descriptors, parsed, attempt, meanings, cancellationToken);
                     warnings = prepared.IsSuccess ? attempt.Warnings : [];

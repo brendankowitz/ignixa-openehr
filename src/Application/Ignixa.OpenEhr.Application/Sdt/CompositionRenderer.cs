@@ -13,7 +13,8 @@ namespace Ignixa.OpenEhr.Application.Sdt;
 /// <summary>
 /// Renders a composition in a <see cref="CompositionOutput"/>: canonical JSON and XML with the canonical serializers, FLAT
 /// and STRUCTURED with the format's writer and a web template. Shared by the simplified-format writes, which render the
-/// copy they are about to commit, and the composition read, which renders a stored version.
+/// copy they are about to commit, and the composition read, which renders a stored version. FLAT and STRUCTURED are
+/// written with a copy of the caller's options carrying the request's token, which the writer observes at every charge.
 /// </summary>
 internal static class CompositionRenderer
 {
@@ -70,6 +71,7 @@ internal static class CompositionRenderer
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+        SdtFormatOptions codec = options with { CancellationToken = cancellationToken };
         byte[] content;
         try
         {
@@ -79,14 +81,15 @@ internal static class CompositionRenderer
                 CompositionOutput.CanonicalXml xml => OpenEhrXml.SerializeToUtf8Bytes(composition, xml.Namespace),
 
                 // The written value is the codec's own, bounded by MaxOutputBytes: its UTF-8 is sent as written.
-                CompositionOutput.Flat => JsonMarshal.GetRawUtf8Value(flat.Write(composition, webTemplate!, options)).ToArray(),
-                CompositionOutput.Structured => JsonMarshal.GetRawUtf8Value(structured.Write(composition, webTemplate!, options)).ToArray(),
+                CompositionOutput.Flat => JsonMarshal.GetRawUtf8Value(flat.Write(composition, webTemplate!, codec)).ToArray(),
+                CompositionOutput.Structured => JsonMarshal.GetRawUtf8Value(structured.Write(composition, webTemplate!, codec)).ToArray(),
                 _ => throw new ArgumentOutOfRangeException(nameof(output), "There is no representation to render."),
             };
         }
         catch (Exception ex) when (ex is SdtWriteException or OpenEhrXmlException or OpenEhrJsonException)
         {
-            // The codecs are synchronous and take no token: a canceled request is never answered with their refusal.
+            // The canonical serializers take no token, and a FLAT or STRUCTURED writer may refuse at the charge before its
+            // next poll: a canceled request is never answered with a refusal.
             cancellationToken.ThrowIfCancellationRequested();
             return null;
         }
