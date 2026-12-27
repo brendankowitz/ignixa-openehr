@@ -20,6 +20,12 @@ internal sealed class AqlNotSupportedException(string message, AqlFeature? featu
     /// <summary>Gets the first unsupported feature, or <see langword="null"/> when the refusal is not about a feature.</summary>
     public AqlFeature? Feature { get; } = feature;
 
+    /// <summary>
+    /// Gets a value indicating whether the caller may be told <see cref="Feature"/>. Only the refusal of an operation on a
+    /// whole RM object sets it: the same feature refused for another reason stays private.
+    /// </summary>
+    public bool IsFeaturePublic { get; init; }
+
     /// <summary>Gets a value indicating whether the result is above the configured row or byte limit.</summary>
     public bool IsResultLimit { get; init; }
 }

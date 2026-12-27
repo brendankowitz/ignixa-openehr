@@ -929,10 +929,16 @@ internal sealed partial class AqlSqlCompiler
             {
                 VariableKind.EhrStatus or VariableKind.Folder => new MetadataColumn(WholeDocument(alias)),
                 VariableKind.Ehr => throw new AqlNotSupportedException(
-                    "EHR object projection is not supported; select ehr_id/value or another EHR path.", AqlFeature.EhrMetadataPath),
+                    "EHR object projection is not supported; select ehr_id/value or another EHR path.", AqlFeature.EhrMetadataPath)
+                {
+                    IsFeaturePublic = true,
+                },
                 _ => throw new AqlNotSupportedException(
                     $"The {what} variable {variable} cannot be selected as a whole; select a metadata path such as {variable}/uid/value.",
-                    kind == VariableKind.Version ? AqlFeature.Version : AqlFeature.VersionedObject),
+                    kind == VariableKind.Version ? AqlFeature.Version : AqlFeature.VersionedObject)
+                {
+                    IsFeaturePublic = true,
+                },
             };
         }
 
@@ -1280,8 +1286,8 @@ internal sealed partial class AqlSqlCompiler
         {
             ValueShape.Scalar => reference,
             ValueShape.Object or ValueShape.Mixed when !_query.Select.Distinct => reference,
-            ValueShape.Object or ValueShape.Mixed => throw BareObject(path, AqlFeature.SelectDistinct),
-            _ => throw BareObject(path, AqlFeature.PathColumn),
+            ValueShape.Object or ValueShape.Mixed => throw BareObject(path, reference.Shape, AqlFeature.SelectDistinct),
+            _ => throw BareObject(path, reference.Shape, AqlFeature.PathColumn),
         };
     }
 
@@ -1292,7 +1298,7 @@ internal sealed partial class AqlSqlCompiler
     private ValueRef Projected(ref LoweringState state, AqlIdentifiedPath path, AqlFeature feature)
     {
         ValueRef reference = Resolve(ref state, path);
-        return reference.Shape == ValueShape.Scalar ? reference : throw BareObject(path, feature);
+        return reference.Shape == ValueShape.Scalar ? reference : throw BareObject(path, reference.Shape, feature);
     }
 
     /// <summary>
@@ -1303,17 +1309,21 @@ internal sealed partial class AqlSqlCompiler
     private ValueRef Compared(ref LoweringState state, AqlIdentifiedPath path, AqlFeature feature)
     {
         ValueRef reference = Resolve(ref state, path);
-        return reference.Shape is ValueShape.Object or ValueShape.Mixed ? throw BareObject(path, feature) : reference;
+        return reference.Shape is ValueShape.Object or ValueShape.Mixed ? throw BareObject(path, reference.Shape, feature) : reference;
     }
 
     /// <summary>
     /// The refusal of an operation over a path that is not a scalar. It names the last attribute, which typing the path
-    /// has matched to the RM, and never the path itself: its predicates hold text the caller wrote.
+    /// has matched to the RM, and never the path itself: its predicates hold text the caller wrote. The caller may be told
+    /// the feature when the value is or may be a whole object, but not for a repeated attribute, whose refusal is older.
     /// </summary>
-    private static AqlNotSupportedException BareObject(AqlIdentifiedPath path, AqlFeature feature) =>
+    private static AqlNotSupportedException BareObject(AqlIdentifiedPath path, ValueShape shape, AqlFeature feature) =>
         new($"{(path.Path is null ? "A whole variable" : $"'{path.Path.Segments[^1].Attribute}'")} is a bare object "
             + "(a whole RM object, a value that may be one, or a repeated attribute), "
-            + $"which {feature} does not support; use a scalar or data value path inside it.", feature);
+            + $"which {feature} does not support; use a scalar or data value path inside it.", feature)
+        {
+            IsFeaturePublic = shape is ValueShape.Object or ValueShape.Mixed,
+        };
 
     private string PredicateNodeId(AqlPathSegment segment, AqlPredicate predicate)
     {
@@ -1906,7 +1916,11 @@ internal sealed partial class AqlSqlCompiler
         ValueRef target = Resolve(ref state, argument);
         if (target.Shape != ValueShape.Scalar)
         {
-            throw new AqlNotSupportedException($"{name} of a bare object is not supported. " + BareObject(argument, feature).Message, feature);
+            AqlNotSupportedException refusal = BareObject(argument, target.Shape, feature);
+            throw new AqlNotSupportedException($"{name} of a bare object is not supported. " + refusal.Message, feature)
+            {
+                IsFeaturePublic = refusal.IsFeaturePublic,
+            };
         }
 
         if (IsEhrId(state, argument))
@@ -1971,7 +1985,7 @@ internal sealed partial class AqlSqlCompiler
         return reference.Shape == ValueShape.Scalar
             || (reference.Shape is ValueShape.Object or ValueShape.Mixed && (!count.Distinct || reference.NodeKey is not null))
             ? reference
-            : throw BareObject(argument, count.Distinct ? AqlFeature.CountDistinct : AqlFeature.CountPath);
+            : throw BareObject(argument, reference.Shape, count.Distinct ? AqlFeature.CountDistinct : AqlFeature.CountPath);
     }
 
     // Keep the JSON type tag column-dependent: SQL disallows constant sort expressions and constant GROUP BY keys.

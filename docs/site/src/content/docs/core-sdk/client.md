@@ -263,6 +263,14 @@ On the Ignixa server, storing and reading definitions needs a store with stored-
 needs AQL enabled with an executor. SQL Server with schema `0006` or later supports both; `InMemory` supports definitions but
 does not execute AQL. See the [stored-query walkthrough](/ignixa-openehr/core-sdk/aql/#register-and-run-a-stored-query).
 
+## Whole objects in AQL results
+
+A cell that holds a whole RM object, such as `SELECT c`, is a `JsonElement` with the server's JSON text. The client reads
+a result set to a JSON depth of 64, of which the result set uses three, so an object may nest at most 61 levels. The Ignixa
+server returns deeper objects, and strings with an escaped unpaired surrogate such as `"\ud800"`. The client can read
+neither: the call throws an `OpenEhrApiException` with `Reason` `UnreadableBody` and status 200, and returns no rows, even
+when the other cells are readable. This applies to ad-hoc and stored queries alike.
+
 ## Unsupported AQL features
 
 A query the server refuses is an `OpenEhrApiException` with status 400. When the error body names the unsupported AQL

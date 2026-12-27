@@ -130,7 +130,7 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
             return new AqlExecutionResult.NotSupported(ex.Message)
             {
                 Feature = ex.Feature,
-                IsFeaturePublic = ex.Feature is { } feature && IsPublic(feature),
+                IsFeaturePublic = ex.IsFeaturePublic,
             };
         }
 
@@ -189,15 +189,6 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
             return new AqlExecutionResult.NotSupported(tooComplex);
         }
     }
-
-    // The features refused only because they were applied to a whole object. A feature refused outright is not listed: it is
-    // for diagnostics, as it was before whole objects were supported. A feature added later stays private until listed.
-    private static bool IsPublic(AqlFeature feature) => feature is
-        AqlFeature.PathColumn or AqlFeature.EhrMetadataPath or AqlFeature.Version or AqlFeature.VersionedObject
-        or AqlFeature.SelectDistinct or AqlFeature.OrderBy or AqlFeature.Comparison or AqlFeature.Like
-        or AqlFeature.MatchesValues or AqlFeature.FunctionComparison or AqlFeature.StringFunction or AqlFeature.NumericFunction
-        or AqlFeature.Min or AqlFeature.Max or AqlFeature.Sum or AqlFeature.Avg
-        or AqlFeature.CountDistinct or AqlFeature.CountPath;
 
     /// <summary>
     /// The fixed reason for a SQL error that means the statement is too complex to evaluate, or <see langword="null"/>.
