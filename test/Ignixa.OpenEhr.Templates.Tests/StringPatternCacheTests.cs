@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using static Ignixa.OpenEhr.Templates.TemplateValidationWorkBudget;
 using static Ignixa.OpenEhr.Templates.Tests.WorkProbe;
@@ -36,7 +37,7 @@ public class StringPatternCacheTests
     public void GivenAValidPattern_WhenRequestedRepeatedly_ThenItIsCompiledOnceAndReused()
     {
         var compiled = 0;
-        var cache = new StringPatternCache(pattern => { compiled++; return StringPatternCache.Compile(pattern); });
+        var cache = new StringPatternCache(pattern => { compiled++; return CreateInterpreter(pattern); });
         var constraint = Constraint("a+");
 
         var first = Get(cache, constraint);
@@ -51,7 +52,13 @@ public class StringPatternCacheTests
     public void GivenUnsupportedSyntax_WhenRequestedRepeatedly_ThenTheOutcomeIsCachedAndNotRetried()
     {
         var attempts = 0;
-        var cache = new StringPatternCache(_ => { attempts++; return null; });
+        long allocated = 0;
+        var cache = new StringPatternCache(_ =>
+        {
+            attempts++;
+            allocated += 200;
+            return null;
+        }, entryBudgetBytes: 258, readAllocatedBytes: () => allocated);
         var constraint = Constraint("[");
 
         Get(cache, constraint).ShouldBeNull();
@@ -65,7 +72,7 @@ public class StringPatternCacheTests
     public void GivenEqualPatternTextOnTwoConstraints_WhenRequested_ThenTheyShareAnEntry()
     {
         var compiled = 0;
-        var cache = new StringPatternCache(pattern => { compiled++; return StringPatternCache.Compile(pattern); });
+        var cache = new StringPatternCache(pattern => { compiled++; return CreateInterpreter(pattern); });
 
         var first = Get(cache, Constraint("a+"));
         var second = Get(cache, Constraint("a+"));
@@ -77,7 +84,7 @@ public class StringPatternCacheTests
     [Fact]
     public void GivenNinetyFiveDistinctLiteralKeys_WhenRequestedInRotation_ThenEachIsCompiledOnce()
     {
-        var prepared = StringPatternCache.Compile("word").ShouldNotBeNull();
+        var prepared = CreateInterpreter("word");
         var compiled = 0;
         var cache = new StringPatternCache(_ => { compiled++; return prepared; });
         var constraints = Enumerable.Range(0, 95).Select(i => Constraint($"word{i}")).ToArray();
@@ -152,6 +159,36 @@ public class StringPatternCacheTests
         ConstraintValue.MatchStringPattern("a)(b", "ab", budget).ShouldBeNull();
     }
 
+    [Fact]
+    public void GivenFixturePatterns_WhenCheckingBenignCandidates_ThenEachHasAMatchAndAMismatch()
+    {
+        var templates = Fixtures.Valid.Select(Fixtures.Parse)
+            .Append(Fixtures.ParseFile(Path.Combine(AppContext.BaseDirectory, "kds-laborbericht", "KDS_Laborbericht.opt")));
+        var patterns = templates.SelectMany(TemplateWalker.Walk)
+            .SelectMany(entry => Patterns(entry.Node))
+            // Pin the two simple letter patterns without taking a dependency on SDT test assets.
+            .Concat(["[a-z]+", "[A-Z]+"])
+            .ToHashSet(StringComparer.Ordinal);
+        patterns.Count.ShouldBe(30);
+
+        foreach (var pattern in patterns)
+        {
+            var positive = pattern switch
+            {
+                ".*" or "[a-z]+" => "abc",
+                "[A-Z]+" => "ABC",
+                _ => pattern.Split('|')[0]
+                    .Replace("(-[a-zA-Z0-9_]+)*", string.Empty, StringComparison.Ordinal)
+                    .Replace(@"\.", ".", StringComparison.Ordinal),
+            };
+            var negative = pattern == ".*" ? "abc\nabc" : "0";
+            var budget = new TemplateValidationWorkBudget(1);
+
+            ConstraintValue.MatchStringPattern(pattern, positive, budget).ShouldBe(true, pattern);
+            ConstraintValue.MatchStringPattern(pattern, negative, budget).ShouldBe(false, pattern);
+        }
+    }
+
     [Theory]
     [InlineData(4096, null)]
     [InlineData(4097, "unsupported-constraint")]
@@ -169,22 +206,51 @@ public class StringPatternCacheTests
     }
 
     [Fact]
-    public void GivenAFaultedCompilation_WhenRequestedAgain_ThenTheFaultIsNotCached()
+    public async Task GivenAFaultedCompilation_WhenAWaiterJoins_ThenBothSeeTheFaultAndTheKeyCanBeRetried()
     {
+        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var releaseOwner = new ManualResetEventSlim();
+        var compiling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var clock = new ManualClock(() => waiting.TrySetResult());
         var attempts = 0;
         var cache = new StringPatternCache(pattern =>
-            ++attempts == 1 ? throw new InvalidOperationException("Injected compile fault.") : StringPatternCache.Compile(pattern));
-        var constraint = Constraint("a");
+        {
+            if (Interlocked.Increment(ref attempts) != 1)
+            {
+                return CreateInterpreter(pattern);
+            }
 
-        Should.Throw<InvalidOperationException>(() => Get(cache, constraint));
-        Get(cache, constraint).ShouldNotBeNull();
+            compiling.TrySetResult();
+            releaseOwner.Wait(watchdog.Token);
+            // A genuine TimeoutException from the owner is not a timeout waiting for the flight.
+            throw new TimeoutException("Injected compile fault.");
+        });
+
+        var owner = Start(() => Get(cache, Constraint("a")));
+        try
+        {
+            await compiling.Task.WaitAsync(watchdog.Token);
+            var waiter = Start(() => cache.Get("a", new TemplateValidationWorkBudget(1, clock), watchdog.Token));
+            await waiting.Task.WaitAsync(watchdog.Token);
+            releaseOwner.Set();
+
+            await Should.ThrowAsync<TimeoutException>(() => owner);
+            await Should.ThrowAsync<TimeoutException>(() => waiter);
+        }
+        finally
+        {
+            releaseOwner.Set();
+        }
+
+        Get(cache, Constraint("a")).ShouldNotBeNull();
         attempts.ShouldBe(2);
     }
 
     [Fact]
     public void GivenALargeCompilation_WhenItsWeightIsAdded_ThenItEvictsTheLeastRecentlyUsedResults()
     {
-        var prepared = StringPatternCache.Compile("word").ShouldNotBeNull();
+        var prepared = CreateInterpreter("word");
         long allocated = 0;
         var cache = new StringPatternCache(pattern =>
         {
@@ -240,15 +306,15 @@ public class StringPatternCacheTests
     }
 
     [Theory]
-    [InlineData(65536, true)]
-    [InlineData(65537, false)]
-    public void GivenAValueAtTheEngineBoundary_WhenMatched_ThenTheExpectedEngineReceivesIt(int length, bool shortValue)
+    [InlineData(3)]
+    [InlineData(65537)]
+    public void GivenShortAndLongValues_WhenMatched_ThenBothUseTheSameTimedInterpreter(int length)
     {
-        var cache = new StringPatternCache(StringPatternCache.Compile, (regex, value) =>
+        var cache = new StringPatternCache(match: (regex, value) =>
         {
-            regex.Options.HasFlag(RegexOptions.NonBacktracking).ShouldBe(shortValue);
+            regex.Options.HasFlag(RegexOptions.NonBacktracking).ShouldBeFalse();
             regex.Options.HasFlag(RegexOptions.Compiled).ShouldBeFalse();
-            regex.MatchTimeout.ShouldBe(shortValue ? Regex.InfiniteMatchTimeout : TimeSpan.FromSeconds(1));
+            regex.MatchTimeout.ShouldBe(TimeSpan.FromSeconds(1));
             return regex.IsMatch(value);
         });
         var budget = new TemplateValidationWorkBudget(1);
@@ -258,23 +324,49 @@ public class StringPatternCacheTests
             .ShouldBeTrue();
     }
 
-    [Fact]
-    public void GivenAnInjectedTimeout_WhenTheInterpreterMatches_ThenItThrowsOnlyTheTypedLimit()
+    [Theory]
+    [InlineData(3)]
+    [InlineData(65537)]
+    public void GivenAnInjectedTimeout_WhenTheInterpreterMatches_ThenItThrowsOnlyTheTypedLimit(int length)
     {
-        var cache = new StringPatternCache(StringPatternCache.Compile, (_, _) => throw new RegexMatchTimeoutException());
+        var cache = new StringPatternCache(match: (regex, value) =>
+        {
+            if (value[0] == 'a')
+            {
+                throw new RegexMatchTimeoutException();
+            }
+
+            return regex.IsMatch(value);
+        });
         var budget = new TemplateValidationWorkBudget(1);
-        var matchers = cache.Get("a*", budget, CancellationToken.None).ShouldNotBeNull();
+        var matchers = cache.Get("[ab]*", budget, CancellationToken.None).ShouldNotBeNull();
 
         var error = Should.Throw<PatternLimitExceededException>(() =>
-            cache.IsMatch("a*", matchers, new string('a', 65537), budget, CancellationToken.None));
+            cache.IsMatch("[ab]*", matchers, new string('a', length), budget, CancellationToken.None));
         error.InnerException.ShouldBeNull();
+        cache.Get("[ab]*", budget, CancellationToken.None).ShouldBeSameAs(matchers);
+        cache.IsMatch("[ab]*", matchers, new string('b', length), budget, CancellationToken.None).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void GivenACachedInterpreter_WhenABenignValueGoesOutOfScope_ThenTheValueIsNotRetained()
+    {
+        var cache = new StringPatternCache();
+        var budget = new TemplateValidationWorkBudget(1);
+        var matcher = cache.Get("word", budget, CancellationToken.None).ShouldNotBeNull();
+        var weak = MatchTransientValue(cache, matcher, budget);
+
+        GC.Collect();
+
+        weak.TryGetTarget(out _).ShouldBeFalse();
+        cache.Get("word", budget, CancellationToken.None).ShouldBeSameAs(matcher);
     }
 
     [Fact]
     public void GivenAZeroAllocationShortMatch_WhenRepeatedAndSlow_ThenTheResultStaysCached()
     {
         var clock = new ManualClock();
-        var prepared = StringPatternCache.Compile("a").ShouldNotBeNull();
+        var prepared = CreateInterpreter("a");
         var cache = new StringPatternCache(_ => prepared, (regex, value) =>
         {
             clock.Advance(TimeSpan.FromMilliseconds(100));
@@ -295,7 +387,7 @@ public class StringPatternCacheTests
     public void GivenAMatchThatGrowsPastItsOwnLimit_WhenMatchedAgain_ThenBothResultsRemainValid()
     {
         long allocated = 0;
-        var prepared = StringPatternCache.Compile("a").ShouldNotBeNull();
+        var prepared = CreateInterpreter("a");
         var cache = new StringPatternCache(_ => prepared, (regex, value) =>
         {
             allocated += 200;
@@ -319,7 +411,7 @@ public class StringPatternCacheTests
     public void GivenAMatchThatGrowsWithinItsOwnLimit_WhenTheCacheExceedsBudget_ThenTheOlderResultIsEvicted()
     {
         long allocated = 0;
-        var prepared = StringPatternCache.Compile("a").ShouldNotBeNull();
+        var prepared = CreateInterpreter("a");
         var cache = new StringPatternCache(_ => prepared, (regex, value) =>
         {
             allocated += 200;
@@ -342,7 +434,7 @@ public class StringPatternCacheTests
         int cacheBudgetBytes, int entryBudgetBytes)
     {
         long allocated = 0;
-        var prepared = StringPatternCache.Compile("a").ShouldNotBeNull();
+        var prepared = CreateInterpreter("a");
         var cache = new StringPatternCache(pattern =>
         {
             allocated += pattern == "a" ? 200 : 0;
@@ -366,7 +458,7 @@ public class StringPatternCacheTests
         using var releaseMatch = new ManualResetEventSlim();
         using var allocated = new ThreadLocal<long>();
         var matching = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var prepared = StringPatternCache.Compile("a").ShouldNotBeNull();
+        var prepared = CreateInterpreter("a");
         var cache = new StringPatternCache(_ => prepared, (regex, value) =>
         {
             matching.TrySetResult();
@@ -401,7 +493,7 @@ public class StringPatternCacheTests
         var cache = new StringPatternCache(pattern =>
         {
             clock.Advance(TimeSpan.FromSeconds(4));
-            return StringPatternCache.Compile(pattern);
+            return CreateInterpreter(pattern);
         }, (regex, value) =>
         {
             clock.Advance(TimeSpan.FromSeconds(6));
@@ -430,7 +522,7 @@ public class StringPatternCacheTests
         var cancelBudget = new TemplateValidationWorkBudget(1, cancelClock);
         var waitBudget = new TemplateValidationWorkBudget(1, otherClock);
         var compiled = 0;
-        var prepared = StringPatternCache.Compile("held").ShouldNotBeNull();
+        var prepared = CreateInterpreter("held");
         var cache = new StringPatternCache(pattern =>
         {
             if (pattern == "held")
@@ -483,8 +575,34 @@ public class StringPatternCacheTests
     private static Task<T> Start<T>(Func<T> action) =>
         Task.Factory.StartNew(action, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
-    private static StringPatternCache.Matchers? Get(StringPatternCache cache, CString constraint) =>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference<string> MatchTransientValue(
+        StringPatternCache cache, StringPatternCache.Matcher matcher, TemplateValidationWorkBudget budget)
+    {
+        var value = new string(['w', 'o', 'r', 'd']);
+        cache.IsMatch("word", matcher, value, budget, CancellationToken.None).ShouldBeTrue();
+        return new WeakReference<string>(value);
+    }
+
+    private static IEnumerable<string> Patterns(CObject node) => node switch
+    {
+        CPrimitiveObject { Item: CString { Pattern: { } text } } => [text],
+        ArchetypeSlot slot => slot.Includes.Concat(slot.Excludes).Select(assertion => assertion.Expression)
+            .OfType<ExprBinaryOperator>()
+            .Select(expression => expression.RightOperand)
+            .OfType<ExprLeaf>()
+            .Select(leaf => leaf.ItemConstraint)
+            .OfType<CString>()
+            .Select(constraint => constraint.Pattern)
+            .OfType<string>(),
+        _ => [],
+    };
+
+    private static StringPatternCache.Matcher? Get(StringPatternCache cache, CString constraint) =>
         cache.Get(constraint.Pattern!, new TemplateValidationWorkBudget(1), CancellationToken.None);
+
+    private static Regex CreateInterpreter(string pattern) =>
+        new(@"\A(?:" + pattern + @")\z", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     private static CString Constraint(string pattern) => new(pattern, [], null, null);
 

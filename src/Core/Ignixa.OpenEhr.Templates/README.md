@@ -72,10 +72,12 @@ separate from a 10-second cumulative monotonic pattern allowance. That allowance
 lookup, synchronous construction, waits for another caller's construction, and matching. It excludes
 unrelated validation work and I/O. Each standalone `Validate` starts fresh; calls sharing a
 `TemplateValidationWorkBudget` share the time allowance as well as the existing batch work-unit limit.
-Time exhaustion or a match timeout produces the fixed `WorkBudgetExceeded` refusal, not a mismatch
-or a syntax finding. Caller cancellation remains distinct. Cache waits are cancellable and time
-limited; synchronous construction and short-value matching cannot be interrupted, so elapsed time
-and cancellation are checked on return rather than imposing a hard execution deadline.
+Time exhaustion or a match timeout produces the fixed `WorkBudgetExceeded` refusal rather than a
+validation answer; it is neither a mismatch nor a syntax finding. Caller cancellation remains distinct.
+The 10-second limit is cooperative: cache waits are cancellable and time limited, but one synchronous
+construction (about 0.5 seconds observed, not a strict maximum) or one match (one-second regex timeout)
+may run past the allowance before elapsed time and cancellation are checked. Ordinary commits make at
+most two attempts, and FHIR source commits at most three; these are attempt limits, not wall-clock limits.
 
 Import prepares temporal component masks, range bounds and their fractional precision,
 exact-membership indexes, and internal reference path segments under the parser's admission limits.
@@ -126,22 +128,24 @@ truncation from ordinary validation findings without comparing display messages.
 - String patterns must be at most 4,096 UTF-16 code units, valid as standalone .NET regexes, and supported
   by the nonbacktracking engine when wrapped for whole-value matching. Longer text still loads as part of
   an admitted OPT; when validation reaches a value, it reports `unsupported-constraint`, as it does for
-  malformed or unsupported patterns. Values up to 65,536 UTF-16 code units use the nonbacktracking engine
-  with no per-match timeout. Longer values use the same wrapped pattern with the ordinary .NET interpreter
-  and a one-second match timeout; they do not bypass the nonbacktracking support check.
+  malformed or unsupported patterns. Nonbacktracking construction is only a support check; the result
+  is discarded. All values use the wrapped pattern with the .NET interpreter and a one-second match
+  timeout. Matching uses a span so the cached interpreter does not retain the submitted string.
   Concurrent requests for the same pattern text share synchronous construction on one caller. The
-  process-wide cache retains completed results (matchers or deterministic unsupported outcomes for
-  length-admitted patterns) under a 512 MiB byte-weight budget. Weight includes a fixed bookkeeping
-  charge, the UTF-16 key length, and same-thread allocations during regex construction and matching.
+  process-wide cache retains completed results (one interpreter or a deterministic unsupported outcome
+  for length-admitted patterns) under a 16 MiB byte-weight budget. Weight includes a fixed bookkeeping
+  charge, the UTF-16 key length, and same-thread allocations during interpreter construction and matching.
+  Support-check allocations are not charged; unsupported outcomes incur only the key and bookkeeping charges.
   The cache evicts least-recently looked-up results to stay within budget and drops any result that
-  exceeds 32 MiB of its own weight, including after matching. Eviction is not a refusal and does not
+  exceeds 256 KiB of its own weight, including after matching. Eviction is not a refusal and does not
   invalidate work already using that result. Unexpected faults are not cached, and pending
   constructions do not count toward the budget. Cumulative allocation is an accounting estimate,
   not a measurement of retained memory or a process memory ceiling: temporary allocations are
   charged, and in-flight work and evicted results still in use can hold additional state.
-  On .NET 10.0.16, 30 distinct fixture patterns allocated about 71 MB in total during construction,
-  averaging 2.36 MB allocated and 1.35 MB retained per matcher pair. Of those patterns, 28 allocated
-  nothing over 1,000 repeats of the same warm short input; the other two still allocated.
+  On .NET 10.0.16, interpreter construction for 30 distinct fixture patterns allocated 4,050 B on
+  average (9,192 B maximum). With seven benign first matches per pattern and cache bookkeeping,
+  measured weights averaged 5,481 B (11,658 B maximum), enough for about 1,439 such entries at the
+  observed maximum under 16 MiB. The two engines agreed on all 210 measured matches.
   Only `ACTIVITY.action_archetype_id`
   also accepts the exact `C_STRING` pattern text (ordinal equality), for CNF data that stores the
   escaped pattern rather than the archetype id it matches. Any string list constraint still applies.

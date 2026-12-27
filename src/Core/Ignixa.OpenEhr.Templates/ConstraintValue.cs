@@ -12,15 +12,15 @@ namespace Ignixa.OpenEhr.Templates;
 /// <summary>Checks the leaf constraints independently of object traversal and candidate assignment.</summary>
 internal static class ConstraintValue
 {
-    private static readonly StringPatternCache StringPatterns = new(StringPatternCache.Compile);
+    private static readonly StringPatternCache StringPatterns = new();
 
     /// <summary>Checks candidate text against a bare pattern using validation's gate, engines, and pattern allowance.</summary>
     /// <returns><see langword="null"/> for unsupported patterns; otherwise whether the whole value matches.</returns>
     /// <remarks>The caller owns any work-unit accounting and translation of the pattern limit to its own refusal.</remarks>
     internal static bool? MatchStringPattern(
         string pattern, string value, TemplateValidationWorkBudget patternBudget, CancellationToken cancellationToken = default) =>
-        StringPatterns.Get(pattern, patternBudget, cancellationToken) is { } matchers
-            ? StringPatterns.IsMatch(pattern, matchers, value, patternBudget, cancellationToken)
+        StringPatterns.Get(pattern, patternBudget, cancellationToken) is { } matcher
+            ? StringPatterns.IsMatch(pattern, matcher, value, patternBudget, cancellationToken)
             : null;
 
     public static bool InRange<T>(T value, Interval<T>? range) where T : struct, IComparable<T> =>
@@ -194,7 +194,7 @@ internal static class ConstraintValue
         if (constraint.Pattern is { } pattern)
         {
             patternBudget ??= new TemplateValidationWorkBudget(1);
-            if (StringPatterns.Get(pattern, patternBudget, cancellationToken, observeOptText) is not { } matchers)
+            if (StringPatterns.Get(pattern, patternBudget, cancellationToken, observeOptText) is not { } matcher)
             {
                 return Unsupported("The string constraint uses an invalid or unsupported regular expression.");
             }
@@ -202,7 +202,7 @@ internal static class ConstraintValue
             if (!(acceptPatternText && TextWork.EqualsOrdinal(value, pattern, spendWork)))
             {
                 spendWork(1 + TextWork.Units(value));
-                if (!StringPatterns.IsMatch(pattern, matchers, value, patternBudget, cancellationToken))
+                if (!StringPatterns.IsMatch(pattern, matcher, value, patternBudget, cancellationToken))
                 {
                     return ("primitive", "The text does not match the required pattern.");
                 }

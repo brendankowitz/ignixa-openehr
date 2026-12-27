@@ -14,16 +14,15 @@ namespace Ignixa.OpenEhr.Templates;
 /// In-progress construction is tracked separately so eviction cannot split a flight.
 /// </summary>
 internal sealed class StringPatternCache(
-    Func<string, StringPatternCache.Matchers?> compile,
-    Func<Regex, string, bool>? match = null,
-    int cacheBudgetBytes = 512 * 1024 * 1024,
-    int entryBudgetBytes = 32 * 1024 * 1024,
+    Func<string, Regex?>? compile = null,
+    Func<Regex, ReadOnlySpan<char>, bool>? match = null,
+    int cacheBudgetBytes = 16 * 1024 * 1024,
+    int entryBudgetBytes = 256 * 1024,
     Func<long>? readAllocatedBytes = null)
 {
     // Covers the string header, result handle, entry, LRU node and share of dictionary storage.
     private const int EntryOverheadBytes = 256;
     private const int MaxPatternLength = 4096;
-    private const int MaxNonBacktrackingValueLength = 65536;
 
     private readonly object _gate = new();
     private readonly Dictionary<string, LinkedListNode<Entry>> _results = new(StringComparer.Ordinal);
@@ -32,28 +31,28 @@ internal sealed class StringPatternCache(
     private readonly int _maxRetainableEntryBytes = Math.Min(cacheBudgetBytes, entryBudgetBytes);
     private long _retainedBytes;
 
-    internal static Matchers? Compile(string pattern)
+    private static bool Supports(string pattern, string whole)
     {
         try
         {
             // The wrapper can make an invalid standalone pattern syntactically valid.
             _ = new Regex(pattern, RegexOptions.CultureInvariant, Regex.InfiniteMatchTimeout);
-            var whole = @"\A(?:" + pattern + @")\z";
-            return new Matchers(
-                new Regex(whole, RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout),
-                new Regex(whole, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)));
+            // Finite timeouts with NonBacktracking are not reliable on .NET 10.0.16.
+            // Use it only as a construction gate, never to match a value.
+            _ = new Regex(whole, RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
+            return true;
         }
         catch (ArgumentException)
         {
-            return null;
+            return false;
         }
         catch (NotSupportedException)
         {
-            return null;
+            return false;
         }
     }
 
-    internal Matchers? Get(
+    internal Matcher? Get(
         string pattern, TemplateValidationWorkBudget budget, CancellationToken cancellationToken, Action<string>? observeOptText = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -76,7 +75,7 @@ internal sealed class StringPatternCache(
             }, cancellationToken);
             if (hit is not null)
             {
-                return hit.Value.Matchers;
+                return hit.Value.Matcher;
             }
 
             // Preserve cold-read observation for owners and waiters. The hook is outside the cache
@@ -89,9 +88,9 @@ internal sealed class StringPatternCache(
     }
 
     internal bool IsMatch(
-        string pattern, Matchers matchers, string value, TemplateValidationWorkBudget budget, CancellationToken cancellationToken)
+        string pattern, Matcher matcher, string value, TemplateValidationWorkBudget budget, CancellationToken cancellationToken)
     {
-        var regex = value.Length <= MaxNonBacktrackingValueLength ? matchers.ShortValue : matchers.LongValue;
+        var regex = matcher.Regex;
         long allocated = 0;
         try
         {
@@ -102,7 +101,7 @@ internal sealed class StringPatternCache(
                     var start = ReadAllocatedBytes();
                     try
                     {
-                        return match is null ? regex.IsMatch(value) : match(regex, value);
+                        return match is null ? regex.IsMatch(value.AsSpan()) : match(regex, value.AsSpan());
                     }
                     finally
                     {
@@ -121,12 +120,12 @@ internal sealed class StringPatternCache(
             // Charge even when the budget or cancellation unwinds after the engine ran.
             if (allocated > 0)
             {
-                ChargeMatch(pattern, matchers, allocated);
+                ChargeMatch(pattern, matcher, allocated);
             }
         }
     }
 
-    private Matchers? GetOrCompile(
+    private Matcher? GetOrCompile(
         string pattern, TimeSpan remaining, TimeProvider clock, CancellationToken cancellationToken)
     {
         TaskCompletionSource<FlightResult> flight;
@@ -136,7 +135,7 @@ internal sealed class StringPatternCache(
             cancellationToken.ThrowIfCancellationRequested();
             if (Touch(pattern) is { } hit)
             {
-                return hit.Value.Matchers;
+                return hit.Value.Matcher;
             }
 
             ownsFlight = !_flights.TryGetValue(pattern, out flight!);
@@ -159,56 +158,89 @@ internal sealed class StringPatternCache(
                 throw new PatternLimitExceededException();
             }
 
-            result.Fault?.Throw();
-            return result.Matchers;
+            if (result.Fault is { } fault)
+            {
+                ExceptionDispatchInfo.Throw(fault);
+            }
+
+            return result.Matcher;
         }
 
-        Matchers? matchers;
-        long allocated;
+        Matcher? matcher = null;
+        Exception? failure = null;
         try
         {
-            var start = ReadAllocatedBytes();
-            var compiled = compile(pattern);
-            allocated = ReadAllocatedBytes() - start;
-            // Each flight gets its own identity, even if the compiler supplies a shared pair.
-            matchers = compiled is null ? null : new Matchers(compiled.ShortValue, compiled.LongValue);
+            (matcher, var allocated) = Prepare(pattern);
+            lock (_gate)
+            {
+                Admit(pattern, matcher, allocated);
+            }
+
+            return matcher;
         }
         catch (Exception error)
         {
+            failure = error;
+            throw;
+        }
+        finally
+        {
+            // Publish even if admission or eviction failed, so joiners cannot be left on this flight.
             lock (_gate)
             {
                 _flights.Remove(pattern);
-                flight.SetResult(new(null, ExceptionDispatchInfo.Capture(error)));
+                flight.SetResult(failure is null ? new(matcher, null) : new(null, failure));
             }
-
-            throw;
         }
+    }
 
-        lock (_gate)
+    private (Matcher? Matcher, long Allocated) Prepare(string pattern)
+    {
+        var whole = @"\A(?:" + pattern + @")\z";
+        if (compile is null && !Supports(pattern, whole))
         {
-            var keyWeight = EntryOverheadBytes + sizeof(char) * pattern.Length;
-            if (allocated <= _maxRetainableEntryBytes - keyWeight)
-            {
-                var weight = keyWeight + allocated;
-                _results.Add(pattern, _recent.AddFirst(new Entry(pattern, matchers, weight)));
-                _retainedBytes += weight;
-                TrimToBudget();
-            }
-
-            _flights.Remove(pattern);
-            flight.SetResult(new(matchers, null));
+            return (null, 0);
         }
 
-        return matchers;
+        var start = ReadAllocatedBytes();
+        var regex = compile is null
+            ? new Regex(whole, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1))
+            : compile(pattern);
+        if (regex is null)
+        {
+            return (null, 0);
+        }
+
+        var allocated = ReadAllocatedBytes() - start;
+        // Each flight needs its own identity, even if an injected compiler reuses the Regex.
+        return (new Matcher(regex), allocated);
+    }
+
+    private void Admit(string pattern, Matcher? matcher, long allocated)
+    {
+        var keyWeight = EntryOverheadBytes + sizeof(char) * pattern.Length;
+        if (allocated > _maxRetainableEntryBytes - keyWeight)
+        {
+            return;
+        }
+
+        var weight = keyWeight + allocated;
+        var entry = new LinkedListNode<Entry>(new Entry(pattern, matcher, weight));
+        // Make room before publishing so a fault during eviction cannot leave a cached result
+        // for a flight that reported failure.
+        TrimToBudget(weight);
+        _results.Add(pattern, entry);
+        _recent.AddFirst(entry);
+        _retainedBytes += weight;
     }
 
     private long ReadAllocatedBytes() => readAllocatedBytes?.Invoke() ?? GC.GetAllocatedBytesForCurrentThread();
 
-    private void ChargeMatch(string pattern, Matchers matchers, long allocated)
+    private void ChargeMatch(string pattern, Matcher matcher, long allocated)
     {
         lock (_gate)
         {
-            if (!_results.TryGetValue(pattern, out var entry) || !ReferenceEquals(entry.Value.Matchers, matchers))
+            if (!_results.TryGetValue(pattern, out var entry) || !ReferenceEquals(entry.Value.Matcher, matcher))
             {
                 return;
             }
@@ -244,29 +276,27 @@ internal sealed class StringPatternCache(
         _recent.Remove(entry);
     }
 
-    private void TrimToBudget()
+    private void TrimToBudget(long incomingWeight = 0)
     {
-        while (_retainedBytes > cacheBudgetBytes)
+        while (_retainedBytes > cacheBudgetBytes - incomingWeight)
         {
             Remove(_recent.Last!);
         }
     }
 
-    internal sealed class Matchers(Regex shortValue, Regex longValue)
+    internal sealed class Matcher(Regex regex)
     {
-        internal Regex ShortValue { get; } = shortValue;
-
-        internal Regex LongValue { get; } = longValue;
+        internal Regex Regex { get; } = regex;
     }
 
-    private sealed class Entry(string pattern, Matchers? matchers, long weight)
+    private sealed class Entry(string pattern, Matcher? matcher, long weight)
     {
         internal string Pattern { get; } = pattern;
 
-        internal Matchers? Matchers { get; } = matchers;
+        internal Matcher? Matcher { get; } = matcher;
 
         internal long Weight { get; set; } = weight;
     }
 
-    private readonly record struct FlightResult(Matchers? Matchers, ExceptionDispatchInfo? Fault);
+    private readonly record struct FlightResult(Matcher? Matcher, Exception? Fault);
 }
