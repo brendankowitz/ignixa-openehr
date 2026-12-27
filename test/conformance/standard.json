@@ -1,0 +1,33 @@
+{
+  "schemaVersion": "1.0",
+  "cnfRepository": "https://github.com/openEHR/specifications-CNF",
+  "cnfCommit": "239dfb4ed2c634ca713aee95df074604a6f5ab56",
+  "profile": "STANDARD",
+  "vendorRoot": "vendor/openehr-cnf-robot",
+  "overlays": [
+    "vendor/openehr-cnf-templates",
+    "vendor/openehr-cnf-compositions"
+  ],
+  "suites": [
+    { "id": "I_DEFINITION_QUERY", "title": "Definition (stored queries)" },
+    { "id": "I_QUERY_SERVICE", "title": "Query (AQL)" },
+    { "id": "I_EHR_DIRECTORY", "title": "DIRECTORY" }
+  ],
+  "layoutShim": { "allowedSuites": [] },
+  "webProject": "src/Application/Ignixa.OpenEhr.Web/Ignixa.OpenEhr.Web.csproj",
+  "port": 8090,
+  "systemId": "ignixa-openehr-cnf",
+  "storage": "SqlServer",
+  "aqlEnabled": true,
+  "compatibility": {
+    "Api:Compatibility:EmbedEhrStatusInEhr": "true",
+    "Application:TemplateUpload:Reupload": "Reject"
+  },
+  "basePathTemplate": "/tenant/{tenantId}/openehr/v1",
+  "namedExceptions": "test/conformance/standard-exceptions.json",
+  "readyTimeoutSeconds": 120,
+  "report": {
+    "json": "docs/conformance-report.standard.json",
+    "markdown": "docs/conformance-report.standard.md"
+  }
+}

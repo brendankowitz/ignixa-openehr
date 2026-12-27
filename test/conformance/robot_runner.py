@@ -109,7 +109,8 @@ def run_suite(conformance_dir: Path, stage: Path, suite_id: str, loglevel: str, 
     with (output_dir / "console.txt").open("wb") as console:
         completed = subprocess.run(
             robot_command(conformance_dir, stage, suite_id, loglevel),
-            cwd=stage, env=robot_child_environment(environment), stdout=console, stderr=subprocess.STDOUT, check=False,
+            cwd=stage, env=robot_child_environment({**environment, "IGNIXA_CNF_SUITE": suite_id}),
+            stdout=console, stderr=subprocess.STDOUT, check=False,
         )
     if completed.returncode >= _FIRST_RUNNER_ERROR_RC:
         raise ConformanceError(

@@ -19,6 +19,8 @@ keyword that calls one fails on name resolution and nothing can receive the requ
 import os
 from pathlib import Path
 
+from query_suite import QUERY_SUITE
+
 # Upstream variable name -> URL on a reserved `.invalid` host; the host names what is not supported, the path mirrors
 # upstream's.
 _KEYCLOAK = "http://keycloak-not-supported.invalid/auth"
@@ -59,6 +61,10 @@ def data_set_variables(stage: Path) -> dict[str, str]:
 def get_variables() -> dict:
     stage = Path(_required_env("IGNIXA_CNF_STAGE"))
     system_id = _required_env("IGNIXA_CNF_SYSTEM_ID")
+    data_sets = data_set_variables(stage)
+    if os.environ.get("IGNIXA_CNF_SUITE") == QUERY_SUITE:
+        query_data = (stage / "robot" / "_resources" / "test_data_sets" / "query" / "data_load").as_posix()
+        data_sets.update({"COMPO DATA SETS": f"{query_data}/compositions", "EHR DATA SETS": f"{query_data}/ehrs"})
     return {
         "SECURITY_AUTHTYPE": "NONE",
         "AUTHORIZATION": {},  # LocalDemo authentication needs no header.
@@ -66,7 +72,7 @@ def get_variables() -> dict:
         "CREATING_SYSTEM_ID": system_id,
         "CONTROL_MODE": "NONE",  # Remote SUT: the suite does not control the server.
         **EHRBASE_ONLY_URLS,
-        **data_set_variables(stage),
+        **data_sets,
     }
 
 

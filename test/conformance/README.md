@@ -2,9 +2,12 @@
 
 Runs the CORE suites of the official openEHR conformance suite
 ([specifications-CNF](https://github.com/openEHR/specifications-CNF), an EHRbase-derived Robot Framework suite) against
-this repository's server and writes a report. It is the evidence for ADR 2612 Appendix B AC6: the CNF Robot suites for
-template provisioning, EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION pass against the server, **or each failure is
-recorded as a named exception with a reason**. Tenant 0 must be unreachable; the runner checks that too.
+this repository's server and writes a report. The suites cover template provisioning, EHR, EHR_STATUS, COMPOSITION and
+CONTRIBUTION. The separate STANDARD configuration runs the upstream stored-query, AQL and DIRECTORY suites; the
+upstream simplified-format tests remain in the COMPOSITION suite. The reports provide evidence for
+[ADR 2613](../../docs/adr/adr-2613-competitive-cdr-fhir-bridge.md):
+named exclusions explain what the upstream suite did not prove; unclassified failures remain failures. The runner
+also verifies that tenant 0 is unreachable.
 
 It is not a .NET project (it has no csproj) and is not part of `dotnet test`.
 
@@ -58,6 +61,17 @@ Settings live in `conformance.json`: the pinned CNF commit, vendor folders, the 
 (`ignixa-openehr-cnf`), storage, compatibility settings, the base path template, the report paths and the optional
 `aqlEnabled` (default `false`).
 
+Run STANDARD separately with its own database connection string (see "SQL Server"):
+
+```powershell
+python test/conformance/run_cnf.py --config test/conformance/standard.json
+```
+
+STANDARD defaults to SQL Server with AQL enabled and `TemplateUpload:Reupload=Reject`. It reads
+`standard-exceptions.json` and writes `docs/conformance-report.standard.json` and
+`docs/conformance-report.standard.md` without overwriting CORE. Use `--suite` for individual STANDARD suite IDs
+(`I_DEFINITION_QUERY`, `I_QUERY_SERVICE`, `I_EHR_DIRECTORY`).
+
 ## What is staged where
 
 Test data is split across three vendor folders at the same CNF commit:
@@ -86,8 +100,8 @@ directory and is never modified.
 
 Before copying anything, the runner computes the longest planned absolute path (vendored tree plus the overlays) and
 measures the staged tree again afterwards. On Windows, more than 250 characters is an error (exit 2) that names the
-path, because the tools involved fail on paths near 260. Use a shorter checkout path (the worktree prefix counts) when
-it triggers.
+path, because the tools involved fail on paths near 260. The STANDARD query fixtures are staged even for CORE; use a
+short checkout root such as `C:\src\ignixa-openehr` (33 characters or fewer with the default staging layout).
 
 ## Runner adaptations
 
@@ -98,8 +112,9 @@ adaptation has an id and is listed in the report under `runner.adaptations`.
 | --- | --- | --- |
 | RA-1 | Variable file `ignixa_variables.py` (`--variablefile`, which outranks the suite's `sut_config.py` import): `SECURITY_AUTHTYPE=NONE`, `AUTHORIZATION={}` (LocalDemo needs no header), `NODENAME`/`CREATING_SYSTEM_ID` = the configured system id, `CONTROL_MODE=NONE` (remote SUT), and the data-set path variables. Every EHRbase-only URL that upstream's `sut_config.py` defines with a host points at a host under the RFC 6761 reserved top-level domain `.invalid`, which never resolves: `ECISURL` (`http://ecis-not-supported.invalid/ehrbase/rest/ecis/v1`), `ADMIN_BASEURL` (`http://admin-not-supported.invalid/ehrbase/rest/admin`), `HEARTBEAT_URL` (`http://heartbeat-not-supported.invalid/`), `KEYCLOAK_URL`, `KC_AUTH_URL`, `KC_ACCESS_TOKEN_URL` and `JWT_ISSUERURI` (`http://keycloak-not-supported.invalid/auth...`). A test checks the list against the vendored `sut_config.py`. | Upstream builds the data-set paths from `${PROJECT_ROOT}/tests/robot/...`, which is wrong after upstream's own relocation. The EHRbase-only URLs default to `http://localhost:8080/ehrbase/...` and `http://localhost:8081/auth`; the FLAT tests call the ECIS URL, and no request may reach any server (it fails on name resolution instead, whatever listens on this machine). `BASEURL`/`BASE_URL` are deliberately not set here, see RA-3. |
 | RA-2 | Pre-run modifier `ignixa_prerun.py` removes only the suite setups and teardowns `startup SUT` and `shutdown SUT`. The number removed is reported. | They control EHRbase's docker and postgres, parse an EHRbase `pom.xml` and expect an EHRbase-only heartbeat body. Other setups and teardowns (including `restart SUT`, a no-op with `CONTROL_MODE=NONE`) stay. |
-| RA-3 | Tenant per leaf suite file: `ignixa_tenants.py` (a pre-run modifier) defines `${BASEURL}` and `${BASE_URL}` in each leaf file's own variable table. Leaf files with tests get consecutive tenants in sorted staged-path order, over all configured suites (so ids do not change with `--suite`), starting at `1` for the in-memory store. With `--storage SqlServer` the first id is drawn at random with `secrets` from `[1,000,000, 2,000,000,000 - N]` (N is 103 at the pinned commit), because SQL Server keeps tenant data between runs and the runner never deletes data; before any suite runs the runner checks that every tenant in the range lists no templates (see "SQL Server"). The first id is recorded in `run.json`, in the RA-3 entry (`firstTenantId`) and in the `tenant-isolation` detail. | The ITS-REST specification makes a 409 on template re-upload optional and the server answers it, while EHRbase's test SUT allowed overwrite; upstream also expects a fresh SUT per top-level run. A listener cannot do this: Robot runs a suite's imports before it calls a listener, and `Library REST ${BASE_URL}` fixes its URL at import, so relative `REST.POST /ehr` calls would silently go to a shared tenant. The suite's own variable table is read before imports, so the value reaches the library too. |
+| RA-3 | Tenant per leaf suite file: `ignixa_tenants.py` (a pre-run modifier) defines `${BASEURL}` and `${BASE_URL}` in each leaf file's own variable table. Leaf files with tests get consecutive tenants in sorted staged-path order, over all configured suites (so ids do not change with `--suite`), starting at `1` for the in-memory store. With `--storage SqlServer` the first id is drawn at random with `secrets` from `[1,000,000, 2,000,000,000 - N]`, because SQL Server keeps tenant data between runs and the runner never deletes data; before any suite runs the runner checks that every tenant in the range lists no templates (see "SQL Server"). The first id is recorded in `run.json`, in the RA-3 entry (`firstTenantId`) and in the `tenant-isolation` detail. | State left by one leaf must not affect another; upstream expects a fresh SUT per top-level run. A listener cannot do this: Robot runs a suite's imports before it calls a listener, and `Library REST ${BASE_URL}` fixes its URL at import, so relative `REST.POST /ehr` calls would silently go to a shared tenant. The suite's own variable table is read before imports, so the value reaches the library too. |
 | RA-4 | Layout shim (on by default, `--no-layout-shim` disables it). For a literal `Resource` import of the form `../_resources/...` that does not resolve, whose target exists under the staged `robot/_resources`, a stub file is written at the missing path that imports the real file. The affected files are listed in the report. | Upstream moved the `I_DEFINITION_ADL14/<sub>/` leaf files one level deeper without fixing their imports (`Resource ../_resources/keywords/template_opt1.4_keywords.robot` resolves to `I_DEFINITION_ADL14/_resources/...`, which does not exist; evidence: specifications-CNF `239dfb4`, `I_DEFINITION_ADL14/upload_opt/I_DEFINITION_ADL14.upload_opt-valid_opt.robot:39`). |
+| RA-5 | For `I_QUERY_SERVICE`, load each leaf's upstream query data over HTTP into the leaf's own tenant. Use the upstream blueprint and seeding keywords, with staged data paths. Disable shared PostgreSQL dump/restore and explicitly skip the dump-only cleanup case. | The upstream cache refers to a global Docker container and fixed `/tmp` paths; it cannot be trusted to hold the current tenant's data or used with this SQL Server runner. No query, expected result, or response assertion is changed. |
 
 RA-4 conditions: stubs are written only into the staged tree; it applies only to suites in `layoutShim.allowedSuites`
 of `conformance.json` (currently `I_DEFINITION_ADL14`), which may only name a subset of the ceiling
@@ -111,7 +126,7 @@ two copies of the same keyword or library files and no test data is duplicated.
 
 ### Tenant-per-file isolation
 
-The server runs with `OpenEhr:Tenancy:Mode=MultiTenant` and one tenant per leaf suite file (103 at the pinned commit).
+The server runs with `OpenEhr:Tenancy:Mode=MultiTenant` and one tenant per leaf suite file (103 in CORE at the pinned commit).
 After the run, the check `tenant-isolation` reads the requests Robot logged in `output.xml` and fails if a leaf file
 sent any request to a tenant other than its own. Only real requests count: messages logged inside a keyword of an
 HTTP client library, identified by the enclosing keyword's library name in `output.xml` (RequestsLibrary, which
@@ -218,8 +233,8 @@ the transitive dependencies those libraries (and pytest, for the runner's own te
   compatibility, tenant range, adaptations including the RA-4 files, runner checks, Python and Robot versions), the
   effective Robot log level (`robotLogLevel`) and, per suite, the exact test inventory verified after the suite ran
   (`suites[].tests`, sorted test ids); both are run metadata only, the public report schema is unchanged.
-  `--report-only` rebuilds the report from it and the Robot results, also after `robot/` was deleted; only
-  `named-exceptions.json` (and the report paths) are read live. Before writing anything it refuses (exit 2) incomplete
+  `--report-only` rebuilds the report from it and the Robot results, also after `robot/` was deleted. The configuration
+  supplies the exception registry and output paths. Before writing anything it refuses (exit 2) incomplete
   evidence: a log level above INFO, an empty or repeated suite list, a suite without a valid inventory, a recorded
   suite whose `output.xml` is missing or whose test ids differ in any way from its recorded inventory (a test deleted
   from or added to the XML), or runner checks other than exactly one `tenant-zero-unreachable` and one
@@ -259,6 +274,48 @@ python test/conformance/run_cnf.py --report-only test/conformance/.work/<in-memo
 - The Markdown gets a "Variant runs" section per variant: its configuration, runner checks and summary, then
   "Outcomes identical to the primary run." or the table of differing tests.
 - Exit code `1` also when any variant has a test with outcome `fail` or a runner check that did not pass.
+
+### Supplementary corrected-input runs
+
+These runs change test inputs and never contribute to official counts. Use a fresh SQL database and a separate
+configuration with `"supplementary": true` and output filenames starting with `conformance-supplementary-`.
+The report shows both raw Robot outcomes and classified outcomes, by suite. Do not use `--variant` or
+`--write-evidence` with supplementary runs. The runner records that designation in `run.json`; use the
+same configuration for `--report-only` so a marked stage cannot become official evidence.
+
+For the CORE composition diagnostic, copy `vendor/openehr-cnf-templates` into `.work` and point the first entry of
+`overlays` in a separate configuration at that copy. In the four
+`minimal_observation.composition.participations.extdatetimes*.xml` fixtures (unsuffixed, Berlin, no time
+zone and UTC), change only the observation's `archetype_details/archetype_id/value` from
+`openEHR-EHR-COMPOSITION.minimal.v1` to `openEHR-EHR-OBSERVATION.minimal.v1`. Leave the composition
+root and the `.v2.xml` fixture unchanged. This aligns the observation identifier with its
+`archetype_node_id` and OPT, as required by [RM 1.1.0 LOCATABLE][rm-locatable].
+Run `I_EHR_COMPOSITION` with `--storage SqlServer --enable-aql --compat Application:TemplateUpload:Reupload=ReplaceUnreferenced`.
+For `namedExceptions`, combine the applicable CORE entries with `core-variant-exceptions.json` in a scratch
+registry: omit NE-013 (its NOT RUN inventory applies only to the `Reject` run), retain only the two
+unmodified SECTION cases in NE-024, and use the diagnostic entries where they name a case already covered
+in the official registry. NE-026 still applies if the STRUCTURED fixture is replayed unchanged.
+
+To check the two prerequisites behind NE-026 independently, change the fixture's two LINK targets from
+`target1` and `target2` to `ehr://` URIs in a scratch copy and make these English participation-mode terms
+available to the server's terminology resolver:
+
+| Code | Display |
+| --- | --- |
+| `217` | signing (face-to-face) |
+| `203` | teleconference |
+| `196` | recorded video |
+| `215` | interactive written note |
+
+For the STANDARD loaded-DB diagnostic, replace the composition overlay with a complete scratch copy.
+In `query/data_load/compositions/all_types_v2.composition.json` and `all_types.composition.json`, change
+the instruction's constrained partial date from `2021-10-20` and `2021-10-18`, respectively, to `2021-10`.
+Do not modify the OPTs or any expected-result files. Run `I_QUERY_SERVICE` with `standard.json` as the starting
+configuration. To classify, omit NS-005 from a scratch copy of `standard-exceptions.json` and append
+`standard-variant-exceptions.json`. A-400, A-500 and A-600 remain unclassified while independent assertions
+still fail. Use the archived Robot outputs to determine what ran after the fixture corrections.
+
+[rm-locatable]: https://specifications.openehr.org/releases/RM/Release-1.1.0/common.html#_locatable_class
 
 ## Named exceptions
 
@@ -342,11 +399,17 @@ two keys that differ only in case are refused too.
 ## SQL Server
 
 ```powershell
-$env:IGNIXA_OPENEHR_CNF_SQLSERVER = "Server=(localdb)\MSSQLLocalDB;Database=IgnixaOpenEhrCnf;Integrated Security=true;TrustServerCertificate=true"
-python test/conformance/run_cnf.py --storage SqlServer
+# Set IGNIXA_OPENEHR_CNF_SQLSERVER to the connection string for the dedicated database.
+python test/conformance/run_cnf.py --storage SqlServer --enable-aql --compat Application:TemplateUpload:Reupload=Reject
 ```
 
-The database must already exist (the runner does not create it) and **must be a dedicated, otherwise unused database**;
+The CORE report pins `Reject` explicitly so the test is reproducible even on builds whose default is
+`ReplaceUnreferenced`. [ITS-REST 1.1.0, ADL 1.4 template upload][adl14-upload] states that an existing
+`template_id` returns 409; some upstream composition preconditions expect the opposite. Do not override this
+policy for the official counts to make those preconditions pass.
+
+The database must already exist (the runner does not create it), must be on SQL Server 2022 or later (compatibility
+level 160 or higher), and **must be a dedicated, otherwise unused database**;
 the server applies its schema at startup (`OpenEhr:Storage:SqlServer:ApplySchemaOnStartup=true`). The runner never
 deletes data. Each SQL Server run draws a random tenant range (see RA-3) and, before any suite runs, asks every tenant
 in it for `GET /tenant/{id}/openehr/v1/definition/template/adl1.4`; a non-empty list (or any other answer) stops the
@@ -357,6 +420,8 @@ overlapping range would not be detected, so SqlServer runs require a dedicated, 
 connection string is read only from the named environment variable, passed to the server only through its
 environment, and is never accepted on the command line, logged or echoed. Use any variable name with
 `--sqlserver-env`.
+
+[adl14-upload]: https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/definition.html#tag/ADL1.4/operation/definition_template_adl1.4_upload
 
 ## Tests of the runner
 

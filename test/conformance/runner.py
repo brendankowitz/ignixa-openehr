@@ -31,6 +31,7 @@ from report import (
 )
 from robot_runner import check_log_level, compare_test_ids, results_dir, run_suite
 from run_metadata import build_run_metadata, load_run_metadata, report_input_from_metadata, suite_ids
+from query_suite import QUERY_SUITE, prepare_query_suite
 from runner_checks import check_tenant_zero_unreachable, check_tenants_empty
 from server import ServerProcess, build_web_project, locate_web_dll
 from staging import (
@@ -65,6 +66,13 @@ def execute(args: argparse.Namespace) -> int:
     if args.write_evidence and (not args.report_only or args.variant):
         raise ConformanceError("--write-evidence is valid only together with --report-only <run directory>, without --variant.")
     config = _effective_config(args)
+    if config.supplementary and (args.variant or args.write_evidence):
+        raise ConformanceError("Supplementary runs cannot be used with --variant or --write-evidence.")
+    if config.supplementary and any(
+        not Path(path).name.startswith("conformance-supplementary-")
+        for path in (config.report_json, config.report_markdown)
+    ):
+        raise ConformanceError("Supplementary output filenames must start with conformance-supplementary-.")
     exceptions = load_named_exceptions(REPO_ROOT / config.named_exceptions)
     if args.write_evidence:
         return _write_evidence(Path(args.report_only).resolve(), args.write_evidence, exceptions)
@@ -163,8 +171,11 @@ def _run(config: RunnerConfig, suites_in_run: set[str], args: argparse.Namespace
     )
     checks.append(check_tenant_isolation(expected, observation))
     inp = _run_input(config, shim_plan, checks, suites_in_run, len(tenants), first_id, _read_lines(stage / "prerun.log"))
+    metadata = build_run_metadata(inp, first_id, len(tenants), args.loglevel, inventories)
+    if config.supplementary:
+        metadata["supplementary"] = True
     (stage / RUN_METADATA).write_text(
-        json.dumps(build_run_metadata(inp, first_id, len(tenants), args.loglevel, inventories), indent=2) + "\n",
+        json.dumps(metadata, indent=2) + "\n",
         encoding="utf-8",
     )
     return stage
@@ -180,6 +191,15 @@ def _run_input(
     prerun_log: list[str],
 ) -> ReportInput:
     """Everything the report needs about this run, captured now (run.json), not at report time."""
+    adaptations = build_adaptations(
+        config.cnf_repository, config.cnf_commit, shim_plan, tenant_count, first_id, count_prerun_removals(prerun_log)
+    )
+    if QUERY_SUITE in suites_in_run:
+        adaptations.append({
+            "id": "RA-5",
+            "description": "AQL suite seeds its leaf tenants over HTTP using staged upstream data and blueprints; "
+            "EHRbase dump and restore are disabled and its dump-only cleanup case is explicitly skipped.",
+        })
     return ReportInput(
         generated_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         cnf_repository=config.cnf_repository,
@@ -195,9 +215,7 @@ def _run_input(
         compatibility=dict(config.compatibility),
         python=platform.python_version(),
         robot_framework=robot_version(),
-        adaptations=build_adaptations(
-            config.cnf_repository, config.cnf_commit, shim_plan, tenant_count, first_id, count_prerun_removals(prerun_log)
-        ),
+        adaptations=adaptations,
         runner_checks=checks,
         suites=[(suite.id, suite.title, []) for suite in config.suites if suite.id in suites_in_run],
     )
@@ -212,6 +230,8 @@ def _stage(config: RunnerConfig, stage: Path, shim_enabled: bool) -> tuple[Path,
     stage.mkdir()
     robot_root = stage_robot_tree(vendor_robot, stage)
     _announce(f"Overlaid {overlay_data(overlay_roots, robot_root / '_resources' / 'test_data_sets')} test data files")
+    if any(suite.id == QUERY_SUITE for suite in config.suites):
+        prepare_query_suite(robot_root)
     plan = None
     if shim_enabled:
         plan = plan_layout_shim(robot_root, [suite.id for suite in config.suites], config.layout_shim_allowed_suites)
@@ -248,6 +268,8 @@ def _build_report(config: RunnerConfig, metadata: dict, stage: Path, exceptions:
     time (so it works after robot/ is deleted), and every named exception with evidence must match the run's NOT RUN
     steps; anything else is not evidence (exit 2), checked before any report is written.
     """
+    if metadata.get("supplementary") and not config.supplementary:
+        raise ConformanceError("A supplementary stage requires a supplementary reporting configuration.")
     suites = _collect_suites(metadata, stage)
     report = assemble_report(
         report_input_from_metadata(metadata, suites),
@@ -257,6 +279,8 @@ def _build_report(config: RunnerConfig, metadata: dict, stage: Path, exceptions:
     )
     tests = {test.id: test for _, _, suite_tests in suites for test in suite_tests}
     check_not_run_evidence(exceptions, tests, set(suite_ids(metadata)), REPO_ROOT)
+    if config.supplementary:
+        report["supplementary"] = True
     return report
 
 
@@ -280,7 +304,10 @@ def _write_evidence(stage: Path, exception_id: str, exceptions: list[NamedExcept
         raise ConformanceError(f"--write-evidence: no named exception {exception_id}.")
     if exception.evidence is None:
         raise ConformanceError(f"--write-evidence: named exception {exception_id} has no 'evidence' path.")
-    suites = _collect_suites(load_run_metadata(stage / RUN_METADATA), stage)
+    metadata = load_run_metadata(stage / RUN_METADATA)
+    if metadata.get("supplementary"):
+        raise ConformanceError("Supplementary results cannot establish official NOT RUN evidence.")
+    suites = _collect_suites(metadata, stage)
     document = not_run_evidence(exception, {test.id: test for _, _, tests in suites for test in tests})
     write_not_run_evidence(REPO_ROOT / exception.evidence, document)
     _announce(f"Wrote {exception.evidence}: {len(document)} tests, {sum(len(s) for s in document.values())} steps not run")
