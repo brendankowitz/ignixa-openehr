@@ -128,7 +128,7 @@ public sealed record SdtFormatOptions
     /// <summary>
     /// Maximum elapsed time of one operation (a read, a write or an example), measured on <see cref="WorkClock"/> from its
     /// start (<c>work-limit</c>). A safety net behind the deterministic limits, not a timer: it is polled when work is
-    /// charged (the first charge and every 64th after it), inside large batches and before success, and never interrupts
+    /// charged (the first charge and every 64th charge: calls 1, 64, 128, …), inside large batches and before success, and never interrupts
     /// running work. Default 30 seconds.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The value is not positive (including <see cref="Timeout.InfiniteTimeSpan"/>).</exception>

@@ -356,8 +356,8 @@ as the work clock and the request's token (see the Application README, "Simplifi
 
 - **Polling.** The start is read when the operation begins (a generation before it indexes the ontologies). Every
   charge, zero units included (work, text, nodes, keys, leaves, depth), checks the token first; the first charge and
-  every 64th after it (counted in calls, not units) also read the clock. The clock is read again unconditionally before
-  success, and immediately before and as soon as each opaque call listed below returns, so an operation already expired
+  every 64th charge (calls 1, 64, 128, …, counted in calls, not units) also read the clock. The clock is read again
+  unconditionally before success, and immediately before and as soon as each opaque call listed below returns, so an operation already expired
   or canceled never starts one; cancellation is checked first at each of these polls.
 - **Expiry** (elapsed time at or past `MaxElapsedTime` at a poll) is the existing typed refusal `work-limit` at `/`
   with the existing fixed text: `Format limit exceeded.` for a read, write or example, `The web template work limit

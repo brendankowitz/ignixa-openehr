@@ -10,7 +10,7 @@ namespace Ignixa.OpenEhr.Sdt.Tests;
 /// <summary>
 /// M1-23 §3: the web template budget's elapsed-time safety net. The start is read before the ontologies are indexed;
 /// every charge (depth, nodes, work, text, zero units included) checks the token, and the first charge and every 64th
-/// after it read the work clock. Expiry is the fixed <c>work-limit</c> at <c>/</c>; cancellation is never a refusal.
+/// charge (calls 1, 64, 128, …) read the work clock. Expiry is the fixed <c>work-limit</c> at <c>/</c>; cancellation is never a refusal.
 /// </summary>
 public class WebTemplateDeadlineTests
 {
@@ -31,14 +31,14 @@ public class WebTemplateDeadlineTests
 
     [Theory]
     [MemberData(nameof(Charges))]
-    public void GivenTheLimitReachedAfterTheContextsOwnCharges_WhenChargesOfAKindFollow_ThenThePollSixtyFourChargesAfterTheFirstRefusesAtTheRoot(string kind)
+    public void GivenTheLimitReachedAfterTheContextsOwnCharges_WhenChargesOfAKindFollow_ThenTheSixtyFourthChargeIsThePollThatRefusesAtTheRoot(string kind)
     {
         int own = OptFixtures.Context(Template, Options(ScriptedClock.Frozen())).WorkUsed;
         var clock = new ScriptedClock(read => read <= 2 ? 0 : ScriptedClock.Limit);
         var context = OptFixtures.Context(Template, Options(clock));
 
         // The context's own charges index the ontology, one unit each; the first of them polled (the second read).
-        for (var charge = own + 1; charge <= 64; charge++)
+        for (var charge = own + 1; charge <= 63; charge++)
         {
             ChargeKinds[kind](context);
         }

@@ -907,7 +907,7 @@ implementation and does not supply one.
 operation of a request (a web template generation, a read, a render, an example) gets it, measured on the host's
 `TimeProvider` (the registered one, `TimeProvider.System` by default; not the fixed clinical clock), from that
 operation's own start: per operation, not per request, so it bounds neither a whole contribution nor its retries. The
-codecs poll it at their charges (the first and every 64th, and before success) and immediately before and after each opaque call; what
+codecs poll it at their charges (calls 1, 64, 128, …, and before success) and immediately before and after each opaque call; what
 remains blind is listed in the Sdt README ("Blind intervals").
 
 - **Expiry vs cancellation.** Expiry is the codec's existing typed `work-limit` refusal, mapped as each request already

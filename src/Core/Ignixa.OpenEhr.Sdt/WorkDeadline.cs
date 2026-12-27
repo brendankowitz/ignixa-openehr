@@ -8,7 +8,7 @@ namespace Ignixa.OpenEhr.Sdt;
 /// <summary>
 /// The elapsed-time safety net and cancellation of one operation, shared by the format ledger and the web template
 /// budget. The start is read from the work clock on creation. <see cref="Charge"/> checks the tokens on every call, then
-/// reads the clock on the first call and every 64th after it (counted in calls, not work units); <see cref="Poll"/>
+/// reads the clock on the first call and on every 64th call (calls 1, 64, 128, …, counted in calls, not work units); <see cref="Poll"/>
 /// always reads it. No timer or task: running work is never interrupted, only refused at its next poll. Call-local and
 /// not thread-safe.
 /// </summary>
@@ -36,13 +36,14 @@ internal sealed class WorkDeadline
         _start = clock.GetTimestamp();
     }
 
-    /// <summary>Checks the tokens, then on the first call and every 64th after it whether the time has run out.</summary>
+    /// <summary>Checks the tokens, then on the first call and every 64th call (1, 64, 128, …) whether the time has run out.</summary>
     /// <returns><see langword="true"/> when this call polled and the elapsed time reached the limit.</returns>
     /// <exception cref="OperationCanceledException">A token is canceled.</exception>
     public bool Charge()
     {
         ThrowIfCanceled();
-        return (_charges++ & PollMask) == 0 && HasExpired();
+        long call = ++_charges;
+        return (call == 1 || (call & PollMask) == 0) && HasExpired();
     }
 
     /// <summary>Checks the tokens, then whether the time has run out, whatever the number of charges.</summary>

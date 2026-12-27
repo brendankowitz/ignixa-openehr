@@ -11,8 +11,8 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Fields;
 /// not thread-safe; immutable <see cref="SdtContext"/> instances share it, so forking a context never restores credit.
 /// </summary>
 /// <remarks>
-/// Every charge, zero units included, first checks the operation's tokens and, on the first charge and every 64th after
-/// it, the elapsed time since the ledger was created (<see cref="SdtFormatOptions.MaxElapsedTime"/>): a canceled token
+/// Every charge, zero units included, first checks the operation's tokens and, on the first charge and every 64th
+/// charge (calls 1, 64, 128, …), the elapsed time since the ledger was created (<see cref="SdtFormatOptions.MaxElapsedTime"/>): a canceled token
 /// throws <see cref="OperationCanceledException"/>, an expired one refuses with <c>work-limit</c> at <c>/</c>. One
 /// ledger serves every phase of an operation, so neither the time nor the poll count restarts between phases.
 /// </remarks>

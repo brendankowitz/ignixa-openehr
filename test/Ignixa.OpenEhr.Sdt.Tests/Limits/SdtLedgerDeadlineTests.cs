@@ -9,7 +9,7 @@ namespace Ignixa.OpenEhr.Sdt.Tests.Limits;
 
 /// <summary>
 /// M1-23 §3: the ledger's elapsed-time safety net. Every charge, zero units included, checks the operation's token
-/// first; the first charge and every 64th after it also read the work clock, and an elapsed time at or past
+/// first; the first charge and every 64th charge (calls 1, 64, 128, …) also read the work clock, and an elapsed time at or past
 /// <see cref="SdtFormatOptions.MaxElapsedTime"/> refuses with the fixed <c>work-limit</c> at <c>/</c>. Cancellation is
 /// never a refusal. Timestamps are scripted; nothing sleeps.
 /// </summary>
@@ -38,8 +38,32 @@ public class SdtLedgerDeadlineTests
             ledger.ChargeWork(1);
         }
 
-        // The start, then the first charge and the 65th, 129th and 193rd.
+        // The start, then the first charge and the 64th, 128th and 192nd.
         clock.Reads.ShouldBe(5);
+    }
+
+    [Fact]
+    public void GivenManyCharges_WhenCharged_ThenTheClockIsReadAtTheFirstCallAndEverySixtyFourthCall()
+    {
+        var call = 0;
+        var polledAt = new List<int>();
+        var clock = new ScriptedClock(read =>
+        {
+            if (read > 1)
+            {
+                polledAt.Add(call);
+            }
+
+            return 0;
+        });
+        var ledger = Ledger(clock);
+
+        for (call = 1; call <= 200; call++)
+        {
+            ledger.ChargeWork(0);
+        }
+
+        polledAt.ShouldBe([1, 64, 128, 192]);
     }
 
     [Theory]
@@ -55,12 +79,12 @@ public class SdtLedgerDeadlineTests
     }
 
     [Fact]
-    public void GivenTheLimitPassedJustAfterTheFirstPoll_WhenZeroUnitChargesFollow_ThenTheNextPollIsSixtyFourChargesLaterAndRefuses()
+    public void GivenTheLimitPassedJustAfterTheFirstPoll_WhenZeroUnitChargesFollow_ThenTheSixtyFourthChargeIsTheNextPollAndRefuses()
     {
         var clock = new ScriptedClock(read => read <= 2 ? 0 : ScriptedClock.Limit);
         var ledger = Ledger(clock);
 
-        for (var charge = 1; charge <= 64; charge++)
+        for (var charge = 1; charge <= 63; charge++)
         {
             ledger.ChargeWork(0);
         }

@@ -11,7 +11,7 @@ namespace Ignixa.OpenEhr.Sdt;
 /// The state shared by one web template generation: the effective languages, term lookup, the warnings and the
 /// node, work and text budgets. Every charge happens before the work or text it pays for, and a charge that would
 /// pass a limit throws <see cref="WebTemplateGenerationException"/> instead, so no partial result escapes. Every charge
-/// also checks <see cref="WebTemplateOptions.CancellationToken"/> and, on the first and every 64th, the elapsed time
+/// also checks <see cref="WebTemplateOptions.CancellationToken"/> and, on the first and every 64th call (1, 64, 128, …), the elapsed time
 /// since the context was created (<see cref="WorkDeadline"/>).
 /// Not thread-safe: one generation owns one context.
 /// </summary>
