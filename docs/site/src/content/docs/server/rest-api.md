@@ -21,6 +21,10 @@ Both base routes serve the same endpoints. See [Tenancy](/ignixa-openehr/server/
 `OPTIONS /` requires an authenticated caller authorized for the tenant; see
 [Authentication](/ignixa-openehr/server/authentication/).
 
+Every response from an endpoint that can carry patient data, including errors, carries `Cache-Control: no-store`.
+This includes EHR, EHR_STATUS, COMPOSITION, CONTRIBUTION, DIRECTORY, item tags, AQL query execution, FHIR Connect
+operations and physical delete. The SQL readiness gate also sends `no-store` on every 503 it returns before routing.
+
 ## v0.1 endpoints
 
 This is the v0.1 CORE endpoint set from ADR 2612, decision 5. Paths are relative to the base route.
@@ -157,8 +161,8 @@ Templates are provisioned per tenant as OPT 1.4 XML and parsed with
 `GET /definition/template/adl1.4/{template_id}/example` generates a composition without a UID and does not store it.
 Only `type=input` and `detail_level=required` are supported, and they are the defaults when omitted. Repeated,
 unrecognized or unsupported selectors return 400. A 200 defaults to canonical JSON; `Accept` can select canonical
-XML, FLAT or STRUCTURED. Responses from the route carry `Cache-Control: no-store`, and negotiated responses vary
-by `Accept`. A `503` from the SQL readiness gate can precede the route and omit `Cache-Control: no-store`.
+XML, FLAT or STRUCTURED. The route also sends `Cache-Control: no-store` on all responses, and negotiated
+responses vary by `Accept`.
 
 An unacceptable `Accept` is 406 before the selector values are validated. An unknown template is 404. If the
 example cannot be constructed or validated, including when a required term cannot be resolved from the template
@@ -293,8 +297,8 @@ template header where required.
 | --- | --- | --- |
 | Direct COMPOSITION GET (latest, at time, or by version UID) | No body; no template header needed. | Canonical JSON (default), XML, FLAT or STRUCTURED. A simplified read uses the tenant's current Web Template for the selected version's template ID. A deleted version remains 204 with no body. |
 | COMPOSITION POST and PUT | Canonical JSON or XML, or FLAT or STRUCTURED selected by `Content-Type`. | With `Prefer: return=representation`, a simplified input can return any of the four formats independently of the input format. With canonical input, a simplified-only `Accept` returns 406 before the write; read it back with GET to get a simplified representation. |
-| CONTRIBUTION POST | Canonical JSON or XML, or a JSON NewContribution envelope under the selected FLAT or STRUCTURED `Content-Type`. Simplified contributions change only compositions: all `versions[i].data` payloads use the same shape and template, and deletion entries omit `data`. | With `return=representation`, the response contains version references, not the version data. If a simplified `Accept` is selected, the response is canonical JSON (`application/json`), not 406. |
-| CONTRIBUTION GET | No body. | Same representation rule as CONTRIBUTION POST: canonical JSON (default) or XML, with canonical JSON for a selected FLAT or STRUCTURED `Accept`. |
+| CONTRIBUTION POST | Canonical JSON or XML, or a JSON NewContribution envelope under the selected FLAT or STRUCTURED `Content-Type`. Simplified contributions change only compositions: all `versions[i].data` payloads use the same shape and template, and deletion entries omit `data`. | With `return=representation`, the response contains version references, not the version data, so it has no simplified form. A selected FLAT or STRUCTURED `Accept` gets canonical JSON (`application/json`), unless `Accept` excludes JSON (the most specific range matching it has `q=0`). The response is then canonical XML if acceptable, and otherwise 406, before anything is committed. |
+| CONTRIBUTION GET | No body. | Canonical JSON (default) or XML. A selected FLAT or STRUCTURED `Accept` follows the CONTRIBUTION POST rule. |
 
 Writes retain their canonical success statuses, versioning and headers: create and contribution commit are 201;
 composition update is 204 for minimal and 200 for identifier or representation. `Prefer: return=minimal` is the default and does not
@@ -567,7 +571,7 @@ gives the reasons.
 
 | Area | Deviation |
 | --- | --- |
-| Representations | Canonical COMPOSITION writes cannot directly return FLAT or STRUCTURED; use a subsequent GET. Contributions use canonical JSON when negotiated as FLAT or STRUCTURED. See [Simplified formats](#simplified-formats). |
+| Representations | Canonical COMPOSITION writes cannot directly return FLAT or STRUCTURED; use a subsequent GET. CONTRIBUTION responses have no simplified form. See [Simplified formats](#simplified-formats). |
 | Template list | The optional `template_id`, `concept`, `version`, `offset` and `fetch` parameters are ignored, and every stored template is returned, not only the latest version of each. |
 | EHR resource | `ehr_access` is omitted: the server has no EHR_ACCESS. |
 | EHR resource `ehr_status` | Opt-in `Api:Compatibility:EmbedEhrStatusInEhr`: off by default; it embeds the current EHR_STATUS where the spec has an OBJECT_REF, for the openEHR CNF conformance (Robot) suite. Spec clients leave it off. |
