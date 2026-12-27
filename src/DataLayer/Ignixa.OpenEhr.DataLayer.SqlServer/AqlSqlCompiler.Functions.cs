@@ -63,6 +63,12 @@ internal sealed partial class AqlSqlCompiler
     /// <summary>A lowered call or operand: SQL text and the AQL type it has (NULL when an argument is absent).</summary>
     private sealed record Typed(string Sql, FunctionType Type);
 
+    /// <summary>The feature a refused argument of <paramref name="function"/> is reported under; the clocks take none.</summary>
+    private static AqlFeature Category(AqlFunction function) => function is
+        AqlFunction.Abs or AqlFunction.Mod or AqlFunction.Ceil or AqlFunction.Floor or AqlFunction.Round
+            ? AqlFeature.NumericFunction
+            : AqlFeature.StringFunction;
+
     /// <summary>Joins the chains of the paths inside a selected call, so WHERE leaves reuse the projected occurrence.</summary>
     private void JoinCallPaths(ref LoweringState state, AqlFunctionCall call)
     {
@@ -72,7 +78,7 @@ internal sealed partial class AqlSqlCompiler
             switch (argument)
             {
                 case AqlIdentifiedPath path:
-                    Projected(ref state, path);
+                    Projected(ref state, path, Category(call.Function));
                     break;
                 case AqlFunctionCall nested:
                     JoinCallPaths(ref state, nested);
@@ -118,7 +124,7 @@ internal sealed partial class AqlSqlCompiler
         if (call.Arguments.IsEmpty && right is AqlIdentifiedPath path)
         {
             var literal = new AqlStringLiteral(Clock(call.Function), call.Position);
-            return Comparison(ref state, path, Mirror(op), AqlScalar.FromLiteral(literal));
+            return Comparison(ref state, path, Mirror(op), AqlScalar.FromLiteral(literal), AqlFeature.FunctionComparison);
         }
 
         if (IsInstantClock(call) || right is AqlFunctionCall other && IsInstantClock(other))
@@ -129,7 +135,7 @@ internal sealed partial class AqlSqlCompiler
         }
 
         Typed l = Call(ref state, call);
-        Typed r = FunctionOperand(ref state, right, l.Type, AqlFunctionCall.NameOf(call.Function) + " comparison");
+        Typed r = FunctionOperand(ref state, right, l.Type, AqlFunctionCall.NameOf(call.Function) + " comparison", AqlFeature.FunctionComparison);
         if (r.Type != l.Type)
         {
             throw new AqlNotSupportedException(
@@ -240,7 +246,7 @@ internal sealed partial class AqlSqlCompiler
     private string Argument(ref LoweringState state, AqlFunctionCall call, int index, FunctionType expected)
     {
         AqlOperand argument = call.Arguments[index];
-        Typed typed = FunctionOperand(ref state, argument, expected, AqlFunctionCall.NameOf(call.Function));
+        Typed typed = FunctionOperand(ref state, argument, expected, AqlFunctionCall.NameOf(call.Function), Category(call.Function));
         if (typed.Type != expected)
         {
             throw new AqlNotSupportedException(
@@ -250,21 +256,21 @@ internal sealed partial class AqlSqlCompiler
         return typed.Sql;
     }
 
-    private Typed FunctionOperand(ref LoweringState state, AqlOperand operand, FunctionType expected, string where)
+    private Typed FunctionOperand(ref LoweringState state, AqlOperand operand, FunctionType expected, string where, AqlFeature feature)
     {
-        Lowered<Typed> lowered = operand.Accept(_functionOperands, new FunctionContext(state, expected, where));
+        Lowered<Typed> lowered = operand.Accept(_functionOperands, new FunctionContext(state, expected, where, feature));
         state = lowered.State;
         return lowered.Result;
     }
 
-    private readonly record struct FunctionContext(LoweringState State, FunctionType Expected, string Where);
+    private readonly record struct FunctionContext(LoweringState State, FunctionType Expected, string Where, AqlFeature Feature);
 
     private sealed class FunctionOperandVisitor(AqlSqlCompiler compiler) : SqlVisitor<FunctionContext, Typed>
     {
         public override Lowered<Typed> VisitIdentifiedPath(AqlIdentifiedPath node, FunctionContext context)
         {
             LoweringState state = context.State;
-            ValueRef path = compiler.Projected(ref state, node);
+            ValueRef path = compiler.Projected(ref state, node, context.Feature);
             return new(new Typed(As(path, context.Expected), context.Expected), state);
         }
 

@@ -27,10 +27,14 @@ internal sealed class AqlRmPathType
 
     private readonly ImmutableArray<RmTypeInfo> _types;
 
-    private AqlRmPathType(ImmutableArray<RmTypeInfo> types, bool isOpen)
+    // Some owner declares the attribute as a primitive: accuracy is a Real on DV_QUANTITY, a DV_DURATION on DV_DATE.
+    private readonly bool _mayBePrimitive;
+
+    private AqlRmPathType(ImmutableArray<RmTypeInfo> types, bool isOpen, bool mayBePrimitive = false)
     {
         _types = types;
         IsOpen = isOpen;
+        _mayBePrimitive = mayBePrimitive;
     }
 
     private static AqlRmPathType Terminal { get; } = new([], isOpen: false);
@@ -43,8 +47,17 @@ internal sealed class AqlRmPathType
     /// <summary>True when the value can be a LOCATABLE, that is, a node with its own row.</summary>
     public bool HasLocatable => _types.Any(t => t.Conforms("LOCATABLE"));
 
-    /// <summary>The type of a containment variable: exactly its class expression's type.</summary>
-    public static AqlRmPathType Of(RmTypeInfo declared) => new([declared], isOpen: false);
+    /// <summary>True when the value, if present, is certainly an RM object rather than a primitive.</summary>
+    public bool IsObject => !IsOpen && !_mayBePrimitive && !_types.IsEmpty;
+
+    /// <summary>The type of a containment variable of a concrete class: exactly its class expression's type.</summary>
+    public static AqlRmPathType Of(RmTypeInfo declared) => Of([declared]);
+
+    /// <summary>The type of a containment variable of an abstract class: any member of <paramref name="family"/>.</summary>
+    public static AqlRmPathType Of(ImmutableArray<RmTypeInfo> family) => new(family, isOpen: false);
+
+    /// <summary>True when some type this path can have reached has <paramref name="attribute"/>.</summary>
+    public bool Has(string attribute) => _types.Any(t => t.FindAttribute(attribute) is not null);
 
     /// <summary>
     /// The type after reading <paramref name="attribute"/>, whether it is a container, and whether it can multiply rows.
@@ -74,6 +87,7 @@ internal sealed class AqlRmPathType
         bool mayMultiply = owned.Any(a => a.IsContainer && a.CardinalityUpper is null or > 1);
         ImmutableArray<RmTypeInfo>.Builder reached = ImmutableArray.CreateBuilder<RmTypeInfo>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        bool mayBePrimitive = false;
         foreach (RmAttributeInfo owner in owned)
         {
             // The declared name keeps its generic arguments: DV_INTERVAL<DV_DATE_TIME> is that closure, whose bounds are
@@ -86,6 +100,7 @@ internal sealed class AqlRmPathType
 
             if (!RmTypeRegistry.TryGet(declared, out RmTypeInfo? info))
             {
+                mayBePrimitive = true;
                 continue;
             }
 
@@ -100,7 +115,7 @@ internal sealed class AqlRmPathType
 
         if (!predicated)
         {
-            return (reached.Count == 0 ? Terminal : new AqlRmPathType(reached.ToImmutable(), isOpen: false), multiple, mayMultiply);
+            return (reached.Count == 0 ? Terminal : new AqlRmPathType(reached.ToImmutable(), isOpen: false, mayBePrimitive), multiple, mayMultiply);
         }
 
         ImmutableArray<RmTypeInfo> locatable = [.. reached.Where(t => t.Conforms("LOCATABLE"))];

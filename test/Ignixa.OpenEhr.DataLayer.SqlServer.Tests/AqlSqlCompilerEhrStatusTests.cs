@@ -17,8 +17,8 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 /// An EHR's status is the latest, queryable <c>dbo.ObjectVersion</c> row every query already joins as its EHR filter;
 /// <c>e/ehr_status/...</c>, a contained or root <c>EHR_STATUS</c> variable all read that one row, through the same
 /// allowlist of scalar paths. Under a VERSION the status is that version's own row instead, so history keeps its own
-/// identity while the EHR stays gated by its current status. Whole statuses, <c>other_details</c> and every other path
-/// are refused by name.
+/// identity while the EHR stays gated by its current status. Whole statuses and the RM objects inside them are covered by
+/// <see cref="AqlSqlCompilerObjectProjectionTests"/>; every other path is refused by name.
 /// </summary>
 public sealed partial class AqlSqlCompilerEhrStatusTests
 {
@@ -60,8 +60,6 @@ public sealed partial class AqlSqlCompilerEhrStatusTests
     }
 
     [Theory]
-    [InlineData("ehr-status-object", "EHR_STATUS")]
-    [InlineData("ehr-status-other-details", "EHR_STATUS")]
     [InlineData("agg-grouped-by-subject", "Mixing an aggregate with a path or function column")]
     [InlineData("ehr-composition-counts", "Mixing an aggregate with a path or function column")]
     [InlineData("ehr-status-modifiable-count", "Mixing an aggregate with a path or function column")]
@@ -188,15 +186,7 @@ public sealed partial class AqlSqlCompilerEhrStatusTests
     }
 
     [Theory]
-    [InlineData("SELECT s FROM EHR_STATUS s", "EHR_STATUS")]
-    [InlineData("SELECT e/ehr_status FROM EHR e", "EHR_STATUS")]
-    [InlineData("SELECT s/other_details FROM EHR_STATUS s", "The EHR_STATUS path other_details is not lowered to SQL")]
-    [InlineData("SELECT e/ehr_status/other_details FROM EHR e", "The EHR_STATUS path other_details is not lowered to SQL")]
     [InlineData("SELECT s/other_details/items FROM EHR_STATUS s", "is not lowered to SQL")]
-    [InlineData("SELECT s/subject FROM EHR_STATUS s", "is not lowered to SQL")]
-    [InlineData("SELECT s/subject/external_ref/id FROM EHR_STATUS s", "is not lowered to SQL")]
-    [InlineData("SELECT s/uid FROM EHR_STATUS s", "is not lowered to SQL")]
-    [InlineData("SELECT s/name FROM EHR_STATUS s", "is not lowered to SQL")]
     [InlineData("SELECT s/name/value/x FROM EHR_STATUS s", "is not lowered to SQL")]
     [InlineData("SELECT s/Name/value FROM EHR_STATUS s", "is not lowered to SQL")]
     [InlineData("SELECT s/name[at0001]/value FROM EHR_STATUS s", "has a predicate")]
@@ -206,7 +196,6 @@ public sealed partial class AqlSqlCompilerEhrStatusTests
     [InlineData("SELECT o/uid/value FROM EHR e CONTAINS VERSIONED_OBJECT o CONTAINS EHR_STATUS s", "An EHR_STATUS may only be contained directly by EHR or VERSION")]
     [InlineData("SELECT s/name/value FROM EHR e CONTAINS (EHR_STATUS s OR COMPOSITION c)", "declared inside an OR containment branch")]
     [InlineData("SELECT s/name/value, COUNT(*) FROM EHR_STATUS s", "Mixing an aggregate with a path or function column")]
-    [InlineData("SELECT COUNT(s) FROM EHR_STATUS s", "EHR_STATUS")]
     public void GivenAStatusShapeOutsideTheLoweredScalars_WhenCompiling_ThenItIsRefusedByName(string aql, string fragment) =>
         Should.Throw<AqlNotSupportedException>(() => Compile(aql)).Message.ShouldContain(fragment);
 

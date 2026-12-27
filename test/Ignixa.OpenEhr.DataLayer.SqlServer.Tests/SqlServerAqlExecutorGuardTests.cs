@@ -288,9 +288,9 @@ public sealed class SqlServerAqlExecutorGuardTests
     [Theory]
     [InlineData("SELECT o1/name/value FROM EHR e CONTAINS COMPOSITION c CONTAINS (OBSERVATION o1[" + Bp + "] OR OBSERVATION o2)", "OR")]
     [InlineData("SELECT e FROM EHR e", "EHR")]
-    [InlineData("SELECT e/ehr_status/other_details FROM EHR e", "ehr_status")]
+    [InlineData("SELECT e/ehr_status/other_details/items FROM EHR e", "other_details/items")]
     [InlineData("SELECT v/data/name/value FROM EHR e CONTAINS VERSION v", "data")]
-    [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c CONTAINS ENTRY n", "ENTRY")]
+    [InlineData("SELECT n/name/value FROM EHR e CONTAINS LOCATABLE n", "LOCATABLE")]
     [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c CONTAINS FOLDER f", "FOLDER")]
     [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c CONTAINS COMPOSITION d", "COMPOSITION")]
     [InlineData("SELECT c[at0001]/name/value FROM EHR e CONTAINS COMPOSITION c", "predicate")]
@@ -380,16 +380,18 @@ public sealed class SqlServerAqlExecutorGuardTests
         _resolverCalls.ShouldBe(0);
     }
 
-    /// <summary>A bare object, such as a whole node or a whole repeated attribute, is never projected, ordered or aggregated.</summary>
+    /// <summary>
+    /// A bare object, such as a whole node, is never made distinct, ordered or aggregated, and a whole repeated attribute is
+    /// not projected or counted either.
+    /// </summary>
     [Theory]
-    [InlineData("SELECT o FROM EHR e CONTAINS OBSERVATION o")]
     [InlineData("SELECT DISTINCT o FROM EHR e CONTAINS OBSERVATION o")]
     [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o ORDER BY o")]
-    [InlineData("SELECT " + Item + " FROM EHR e CONTAINS OBSERVATION o")]
+    [InlineData("SELECT DISTINCT " + Item + " FROM EHR e CONTAINS OBSERVATION o")]
     [InlineData("SELECT o/data[at0001]/events FROM EHR e CONTAINS OBSERVATION o")]
     [InlineData("SELECT COUNT(o/data[at0001]/events) FROM EHR e CONTAINS OBSERVATION o")]
     [InlineData("SELECT MAX(" + Item + ") FROM EHR e CONTAINS OBSERVATION o")]
-    public async Task GivenBareObjectProjection_WhenExecuting_ThenNamedNotSupportedWithoutResolving(string aql)
+    public async Task GivenAnUnsupportedBareObjectUse_WhenExecuting_ThenNamedNotSupportedWithoutResolving(string aql)
     {
         AqlExecutionResult result = await ExecuteAsync(aql);
 
