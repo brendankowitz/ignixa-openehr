@@ -638,6 +638,10 @@ representation"; the EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION pages at spec
   `openehr-template-id` value (or the deprecated `openEHR-TEMPLATE_ID` alias). Repeated values, both names, or a
   comma in either value return the same 400. HTTP intermediaries can coalesce repeated values with commas, so a
   stored template id containing a comma cannot be selected for FLAT or STRUCTURED writes; use canonical JSON or XML.
+  Send non-ASCII header values as UTF-8. The shipped Kestrel host rejects invalid UTF-8 with 400 before the API runs.
+  Some HTTP clients, including .NET's `HttpClient` by default, refuse to send non-ASCII header values, and intermediaries
+  may alter them. HTTP also strips leading and trailing spaces from header values. Use canonical JSON or XML if the
+  client cannot send the id intact or the stored id starts or ends with a space.
   The server uses the exact id subject to the configured UTF-8 length and template-id path rules. Neither `format`
   nor `templateId` query parameters select an input or output.
 - **Warnings and terminology.** The non-standard `OpenEhr-Sdt-Warnings` response header can appear on successful
@@ -1092,8 +1096,8 @@ object or message is logged; every placeholder is also a structured state value.
 | --- | --- | --- | --- |
 | 1 | Information | a run returned its summary (`Completed` or `Failed`) | `FHIR sync run of tenant <id>: <outcome>, window <start> to <end>, <n> pages read; <n> committed, <n> updated, <n> replayed, <n> deleted, <n> skipped, <n> failed, <n> poison, <n> deferred, <n> lossy; checkpoint advanced <True or False>. Reason: <reason> Foreign entry error: <error>`, the instants in the round-trip format, `Reason` and `Foreign entry error` the run view's fixed sentences or `(null)` |
 | 2 | Warning | a refusal (a problem) | `The FHIR sync job did not run for tenant <id>; it tries again after its interval. <the problem's fixed text>` |
-| 3 | Error | the run threw (a store failure, a bug) | `The FHIR sync run of tenant <id> failed; it tries again after its interval. Exception types: <every type in the chain>. Stack frames:` then each exception's frames as method signatures (`ExceptionDescription`, as the exception middleware and the bootstrap log a failure) |
-| 4 | Error | the run threw with a `DbException` in its chain | the same line ending `Database error numbers: <numbers>.` instead of the frames |
+| 3 | Error | the run threw (a store failure, a bug) | `The FHIR sync run of tenant <id> failed; it tries again after its interval. Exception types: <every type in the chain>. Stack frames:` then each exception's frames as method signatures (`ExceptionDescription`, as the exception middleware and the bootstrap log a failure). If the chain contains an unreadable stored template, the line includes `Template id: <escaped, bounded id>.` and gives database error numbers instead of frames when a `DbException` is also present. |
+| 4 | Error | the run threw with a `DbException` but no unreadable stored template in its chain | the same line ending `Database error numbers: <numbers>.` instead of the frames |
 | 5 | Error | a sensitive HTTP EventSource is enabled (below) | `The FHIR sync job did not run for tenant <id>: the <name> EventSource is enabled, and it would record the sync job's request URLs or headers. It tries again after its interval.` |
 | 6 | Error | such an EventSource cannot be found to check (below) | `The FHIR sync job did not run for tenant <id>: the <name> EventSource could not be found to check that it is disabled. It tries again after its interval.` |
 | 7 | Error | anything else the turn threw (a log sink that fails while the run is logged, say) | `The FHIR sync job's turn for tenant <id> faulted unexpectedly; it tries again after its interval. Exception types: <every type in the chain>. Stack frames:` then the frames as for event 3; a failure to log this is dropped, and the loop goes on either way |
