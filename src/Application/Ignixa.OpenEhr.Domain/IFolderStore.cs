@@ -33,8 +33,9 @@ namespace Ignixa.OpenEhr.Domain;
 /// unchanged (absent if it had none, the existing directory's if it had one) and stores none of the attempted FOLDER
 /// object or version, the other versions or the contribution. A FOLDER version is checked like any other (the preceding
 /// version, the kind, the commit time), and, like a COMPOSITION, requires a modifiable EHR
-/// (<see cref="ContributionWrite.RequiresModifiableEhr"/>). A contribution holds at most one FOLDER version (<see cref="ContributionWrite"/> refuses more on construction). Stored
-/// FOLDER content is read back as a <c>FOLDER</c> (the kind decides the type, as for the other kinds).
+/// (<see cref="ContributionWrite.RequiresModifiableEhr"/>). A contribution holds at most one FOLDER version
+/// (<see cref="ContributionWrite"/> refuses more on construction). Stored FOLDER content is read back as a <c>FOLDER</c>
+/// (the kind decides the type, as for the other kinds).
 /// </para>
 /// <para>
 /// A physical delete of an EHR's directory alone is not offered. A physical delete of the EHR itself

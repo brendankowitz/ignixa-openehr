@@ -71,7 +71,7 @@ var client = new OpenEhrClient(httpClient, address, options: new OpenEhrClientOp
 });
 ```
 
-With `Xml`, the EHR_STATUS and COMPOSITION bodies of creates and updates are sent as `application/xml` in the chosen
+With `Xml`, the EHR_STATUS, COMPOSITION and FOLDER bodies of creates and updates are sent as `application/xml` in the chosen
 namespace, and RM reads (and writes that ask for a representation) send `Accept: application/xml, application/json;q=0.1`.
 Identifier answers, system options, the template list, item tags, AQL, stored queries and error bodies stay JSON;
 templates are XML in either format. Every response body is decoded by its `Content-Type`, so a server that answers in

@@ -280,8 +280,8 @@ public sealed class OpenEhrClient(
 
     /// <summary><c>POST /ehr/{ehr_id}/contribution</c>: commits every version of <paramref name="contribution"/> atomically.</summary>
     /// <exception cref="ArgumentException">
-    /// A delete made by <see cref="OpenEhrUpdateVersion.Delete"/> no longer has change type 523 and lifecycle state 523, because
-    /// the caller changed the codes of its RM objects after making it. Nothing is sent.
+    /// A delete made by <see cref="OpenEhrUpdateVersion.Delete"/> no longer has change type 523 and lifecycle state 523 in the
+    /// <c>openehr</c> terminology, because the caller changed the codes of its RM objects after making it. Nothing is sent.
     /// </exception>
     /// <exception cref="OpenEhrJsonException">A string in a version's RM content with an unpaired surrogate (the contribution body is always JSON); nothing is sent.</exception>
     public Task<OpenEhrWriteResponse<Contribution>> CreateContributionAsync(string ehrId, OpenEhrNewContribution contribution, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
