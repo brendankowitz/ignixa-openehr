@@ -884,7 +884,7 @@ immutable `ImmutableArray<SdtTerminologyRow>` when the container is built, so ma
 the failures listed, each naming the row index, the field and the rule and never a configured value. Changes take effect
 on restart. The Web host does not bind this section yet (it currently rejects `Sdt` as an unknown Application section), so
 the configuration is not yet reachable from `appsettings`; that binding is pending a follow-up in the Api and Web layers.
-The module only validates what it is given. Default: no rows.
+The module only validates what it is given. Defaults: no rows, a 30-second elapsed-time limit.
 
 | `TerminologyRows[i]` field | Rule |
 | --- | --- |
@@ -900,15 +900,53 @@ lookup); one code and language in one group with two displays (a conflicting rub
 than one group, whatever the language. A list over 4,096 rows or over 1 MiB of UTF-8 is refused on that rule alone, without
 checking its rows.
 
+| Option | Type | Range | Default | Configuration key |
+| --- | --- | --- | --- | --- |
+| `MaxElapsedTime` | `TimeSpan` (`hh:mm:ss`) | greater than zero and less than `TimeSpan.MaxValue`; otherwise startup fails with `MaxElapsedTime: the elapsed-time limit is not greater than zero and less than TimeSpan.MaxValue.` (never the value) | `00:00:30` | `OpenEhr:Application:Sdt:MaxElapsedTime` |
+
 `SdtFormatOptionsFactory.Create(capturedUtc, payloadCount = 1)` builds the `SdtFormatOptions` of one read or write, which
 reads and writes alike use (every request below calls it once per command): a clock fixed at the attempt's captured UTC
-instant and the settings' rows, with the Sdt default limits. For `N` payloads of one attempt (a contribution's
+instant, the settings' rows, and the settings' `MaxElapsedTime` measured on the host's `TimeProvider` (the factory's
+second constructor argument), with the Sdt default limits; `CreateWebTemplate(cancellationToken)` gives a web template
+generation the same elapsed-time limit and clock, and the request's token. For `N` payloads of one attempt (a contribution's
 compositions, processed one after another) each gets the lesser of the default and its share of 8,000,000 work units,
 400,000 nodes, 64 Mi UTF-16 code units of text and 64 MiB of output (`MaxOutputBytes`, which also bounds the canonical
 JSON a write takes of each decoded composition), divided by `N` and rounded down, with no floor, so the payloads together
 never pass the aggregate; `N` is between 1 and 400,000. `IOpenEhrTermRubrics` (the openEHR code labels of the web
 template) is a different seam of `Ignixa.OpenEhr.Sdt`, keyed by code and language only; the Application has no
 implementation and does not supply one.
+
+### Elapsed time and cancellation
+
+`MaxElapsedTime` is a **safety net polled at charges; it does not interrupt running work.** Each simplified-format
+operation of a request (a web template generation, a read, a render, an example) gets it, measured on the host's
+`TimeProvider` (the registered one, `TimeProvider.System` by default; not the fixed clinical clock), from that
+operation's own start: per operation, not per request, so it bounds neither a whole contribution nor its retries. The
+codecs poll it at their charges (the first and every 64th, and before success) and as each opaque call returns; what
+remains blind is listed in the Sdt README ("Blind intervals").
+
+- **Expiry vs cancellation.** Expiry is the codec's existing typed `work-limit` refusal, mapped as each request already
+  maps that refusal (below). Cancellation is not expiry: the request's token reaches each generation and read (through a
+  per-call copy of the options), which throw `OperationCanceledException` carrying it at their next charge, never a
+  problem, also when it lands while a refusal is raised; the handlers also check it between the codecs, as before.
+- **Expiry only before commit.** On every write path (create, update, contribution) the codecs run before the store
+  commits: decoding in planning, and the render of a FLAT or STRUCTURED response in the committer's `beforeSubmit`. An
+  expired operation therefore refuses the write with nothing committed, and a clock that expires once the store has
+  committed cannot turn the committed write into a refusal (`SdtDeadlineTests` pins both).
+- The 256-character identifier cap of the Sdt and OPT parsers and the template-id limit in UTF-8 bytes
+  (`OpenEhrApplicationOptions.TemplateIdMaxUtf8Bytes`, `Invalid` 400 `The template id is longer than the server
+  accepts.`) are separate checks; neither replaces the other.
+
+| Request | Identifier over 256 characters | Work limit | Deadline expired |
+| --- | --- | --- | --- |
+| Web template GET | Refused when the OPT is uploaded (`Invalid` 400), so it never reaches the GET; a revision stored before the cap fails its cold parse (500, see the stored-template rollout note). A generated id over 256 is still generated: only its use as a wire key is refused | `Unprocessable` 422: `The template cannot be expressed as a web template.` | as work limit |
+| Example | OPT as above; a key built from a generated id over 256 is `key-length-limit`: `Invalid` 400, `The template's example cannot be constructed.` | generation: `Invalid` 400, `The template's example cannot be constructed.`; example: `Invalid` 400, `The template's example cannot be constructed: the example exceeds a limit of the server. (work-limit)`; render: `NotAcceptable` 406 | as work limit, by phase |
+| Read (FLAT, STRUCTURED) | an identifier of the stored composition is `value-limit` when written: `NotAcceptable` 406 | generation: `NotAcceptable` 406 (`The composition's template is not available to represent it in the requested format.`); render: `NotAcceptable` 406 (`The composition cannot be represented in the requested format.`) | as work limit, by phase |
+| Create, update | `Unprocessable` 422: `The body exceeds a limit of the simplified format. (key-length-limit)` for a key part, `(value-limit)` for a value | generation: `Unprocessable` 422, `The template cannot be expressed as a web template.`; decode: `Unprocessable` 422, `The body exceeds a limit of the simplified format. (work-limit)`; render of the committed copy, before submit: `NotAcceptable` 406 (`The composition cannot be represented in the requested format; nothing was committed.`). Nothing is committed | as work limit, by phase; never after the store commits |
+| Contribution | as create, each error prefixed `versions[i]: ` | as create (generation and decode), each error prefixed `versions[i]: `; `Unprocessable`, answered 400 for a contribution | as work limit; never after the store commits |
+
+`NotAcceptable` is answered with the Api's generic 406 message; the other kinds carry the text above in `errors[]`.
+**No existing status or text changes:** expiry reuses each request's `work-limit` refusal.
 
 <a id="simplified-formats-requests"></a>
 
