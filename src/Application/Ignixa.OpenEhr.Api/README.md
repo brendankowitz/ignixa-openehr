@@ -630,6 +630,8 @@ representation"; the EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION pages at spec
 - **CONTRIBUTION.** With simplified input, the JSON envelope is unchanged and each `versions[i].data` is a simplified
   COMPOSITION in the indicated format; deletions omit `data`. POST representations and GET return only version
   references. A simplified `Accept` selects canonical JSON for those responses.
+- **406 on writes.** A 406 from COMPOSITION create or update or CONTRIBUTION commit means nothing was committed.
+  Representation negotiation and any required simplified rendering happen before commit.
 - **Example negotiation.** The example route negotiates `Accept` before validating `type` and `detail_level`: if both
   the media type and a selector would be refused, the response is 406 rather than 400.
 - **Template selection.** Simplified COMPOSITION and CONTRIBUTION writes require exactly one nonblank
