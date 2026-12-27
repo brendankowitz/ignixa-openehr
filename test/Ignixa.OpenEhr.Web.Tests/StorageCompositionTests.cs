@@ -417,7 +417,7 @@ public sealed class StorageCompositionTests
         }));
         Task starting = Task.Run(() => factory.CreateClient().Dispose());
 
-        (await deploying.Task.WaitAsync(TimeSpan.FromSeconds(30))).StopApplication();
+        (await factory.WaitForStartupServiceAsync(deploying.Task, starting, CancellationToken.None)).StopApplication();
 
         Exception exception = await Should.ThrowAsync<Exception>(starting);
         exception.ShouldBeAssignableTo<OperationCanceledException>();
