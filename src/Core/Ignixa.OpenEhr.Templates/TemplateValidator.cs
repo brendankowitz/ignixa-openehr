@@ -233,6 +233,8 @@ public static class TemplateValidator
     {
         private const int MaxDepth = 256;
         private readonly HashSet<object> _active = new(ReferenceEqualityComparer.Instance);
+        private readonly TemplateValidationWorkBudget _patternBudget =
+            sharedBudget ?? new TemplateValidationWorkBudget(options.MaxWorkUnits, options.PatternClock);
         private int _remainingWork = options.MaxWorkUnits;
 
         public void Visit(
@@ -307,15 +309,23 @@ public static class TemplateValidator
         private void CheckValue(
             object value, TemplateNode node, DiagnosticPath path, Findings issues, bool acceptPatternText = false)
         {
-            if (node.Effective is ArchetypeSlot slot)
+            try
             {
-                CheckSlot(value, slot, path, issues);
-                return;
-            }
+                if (node.Effective is ArchetypeSlot slot)
+                {
+                    CheckSlot(value, slot, path, issues);
+                    return;
+                }
 
-            if (ConstraintValue.Check(value, node.Effective, units => SpendWork(path, units), acceptPatternText, observeOptText, options) is { } failure)
+                if (ConstraintValue.Check(value, node.Effective, units => SpendWork(path, units),
+                    acceptPatternText, observeOptText, options, _patternBudget, cancellationToken) is { } failure)
+                {
+                    issues.Add(path, failure.Code, DiagnosticText.FromProse(failure.Message));
+                }
+            }
+            catch (TemplateValidationWorkBudget.PatternLimitExceededException)
             {
-                issues.Add(path, failure.Code, DiagnosticText.FromProse(failure.Message));
+                throw new WorkBudgetExceededException(path);
             }
         }
 
@@ -384,7 +394,8 @@ public static class TemplateValidator
             }
 
             CheckDetails(locatable, id, expectedTemplateId: null, path, issues);
-            if (ConstraintValue.CheckSlot(slot, id, units => SpendWork(path, units), observeOptText) is { } failure)
+            if (ConstraintValue.CheckSlot(slot, id, units => SpendWork(path, units),
+                observeOptText, _patternBudget, cancellationToken) is { } failure)
             {
                 issues.Add(path, failure.Code, DiagnosticText.FromProse(failure.Message));
             }

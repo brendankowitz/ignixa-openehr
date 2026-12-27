@@ -67,13 +67,20 @@ temporal values and structural uniqueness. Parsed lists avoid a scan: string and
 submitted text once; sorted ordinal rows pay for both symbol fields at the binary-search comparison
 ceiling. Caller-supplied lists pay text work per comparison in addition to the per-entry charge.
 Before each regex match, the validator charges one unit plus one per 64 UTF-16 code units of input
-(rounded up), for both primitive values and slot assertions. This bounds aggregate match work in
-the same work units as traversal; it is not a deadline and does not account for the matcher-specific
-constant factor.
+(rounded up), for both primitive values and slot assertions. The work-unit charge is unchanged and
+separate from a 10-second cumulative monotonic pattern allowance. That allowance covers pattern
+lookup, synchronous construction, waits for another caller's construction, and matching. It excludes
+unrelated validation work and I/O. Each standalone `Validate` starts fresh; calls sharing a
+`TemplateValidationWorkBudget` share the time allowance as well as the existing batch work-unit limit.
+Time exhaustion or a match timeout produces the fixed `WorkBudgetExceeded` refusal, not a mismatch
+or a syntax finding. Caller cancellation remains distinct. Cache waits are cancellable and time
+limited; synchronous construction and short-value matching cannot be interrupted, so elapsed time
+and cancellation are checked on return rather than imposing a hard execution deadline.
 
-Import prepares temporal component masks, range bounds and their fractional precision, whole-string
-and slot matchers, exact-membership indexes, and internal reference path segments under the parser's
-admission limits. Validation does not reparse those masks, bounds, matchers, or paths. Separately,
+Import prepares temporal component masks, range bounds and their fractional precision,
+exact-membership indexes, and internal reference path segments under the parser's admission limits.
+Validation does not reparse those masks, bounds, or paths. String and slot patterns are prepared only
+when a value reaches them. Separately,
 RM conformance uses prepared type metadata, and RM attribute lookup uses canonical registry names.
 Units, terminology identifiers, and literal exceptions use ordinal comparisons bounded by the metered submitted text.
 Assumed values are retained in the model but are not consulted by validation. Traversal still pays for
@@ -116,13 +123,23 @@ truncation from ordinary validation findings without comparing display messages.
   Slots enforce supported `archetype_id/value matches` assertions. A catch-all exclusion closes a
   specific include list but does not override it; a specific exclusion still denies a match,
   including under a catch-all inclusion. Slots cannot check the filling archetype's own definition.
-- String patterns must be valid standalone .NET regexes and supported by the nonbacktracking engine,
-  which matches in linear time in the input length for a fixed pattern. Constructs the engine cannot
-  handle, such as backreferences or lookarounds, report `unsupported-constraint`. OPT import prepares the
-  whole-string matcher (or an unsupported outcome) once per constraint. For a caller-supplied constraint,
-  concurrent first checks share one compilation. The outcome is kept only as long as the constraint is reachable.
-  Matching uses the input-length debit above rather than a wall-clock timeout, so machine load does
-  not turn a match into an unsupported result. Only `ACTIVITY.action_archetype_id`
+- String patterns must be at most 4,096 UTF-16 code units, valid as standalone .NET regexes, and supported
+  by the nonbacktracking engine when wrapped for whole-value matching. Longer text still loads as part of
+  an admitted OPT; when validation reaches a value, it reports `unsupported-constraint`, as it does for
+  malformed or unsupported patterns. Values up to 65,536 UTF-16 code units use the nonbacktracking engine
+  with no per-match timeout. Longer values use the same wrapped pattern with the ordinary .NET interpreter
+  and a one-second match timeout; they do not bypass the nonbacktracking support check.
+  Concurrent requests for the same pattern text share synchronous construction on one caller. The
+  process-wide cache retains at most 16 completed results (matchers or deterministic unsupported outcomes
+  for length-admitted patterns), least recently used first; unexpected faults are not cached. Slow
+  matches or accumulated nonbacktracking input work can evict a retained result early. Eviction is not
+  a refusal and does not invalidate work already using that result. A .NET 10.0.16 probe of 30
+  distinct corpus patterns measured about 1.35 MB retained per matcher pair on average, or about
+  22 MB at that average for 16 entries. Approximately 24 MB per matcher was the highest observed in
+  prior stress measurements; 16 entries of that size would be roughly 384 MB, not a memory ceiling.
+  The eviction heuristic does not measure allocations, and active compilation and matches can hold
+  additional state outside the retained cache.
+  Only `ACTIVITY.action_archetype_id`
   also accepts the exact `C_STRING` pattern text (ordinal equality), for CNF data that stores the
   escaped pattern rather than the archetype id it matches. Any string list constraint still applies.
   List membership is ordinal (case-sensitive, empty entries count, `list_open` accepts unlisted values) on

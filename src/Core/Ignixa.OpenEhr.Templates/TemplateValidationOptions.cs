@@ -8,6 +8,8 @@ namespace Ignixa.OpenEhr.Templates;
 /// <summary>Resource limits and code-reference policy for a single composition validation.</summary>
 public sealed record TemplateValidationOptions
 {
+    internal TimeProvider PatternClock { get; init; } = TimeProvider.System;
+
     /// <summary>Maximum work units shared by alternative matching and occurrence assignment. Default 100,000.</summary>
     public int MaxWorkUnits
     {

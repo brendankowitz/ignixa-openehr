@@ -4,7 +4,6 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Numerics;
-using System.Text.RegularExpressions;
 using Ignixa.OpenEhr.Rm;
 using RmCodePhrase = Ignixa.OpenEhr.Rm.CodePhrase;
 
@@ -13,10 +12,16 @@ namespace Ignixa.OpenEhr.Templates;
 /// <summary>Checks the leaf constraints independently of object traversal and candidate assignment.</summary>
 internal static class ConstraintValue
 {
-    private static readonly StringPatternCache StringPatterns = new(TryCompilePattern);
+    private static readonly StringPatternCache StringPatterns = new(StringPatternCache.Compile);
 
-    internal static Regex? GetStringMatcher(CString constraint, Action<string>? observeOptText = null) =>
-        StringPatterns.Get(constraint, observeOptText);
+    /// <summary>Checks candidate text against a bare pattern using validation's gate, engines, and pattern allowance.</summary>
+    /// <returns><see langword="null"/> for unsupported patterns; otherwise whether the whole value matches.</returns>
+    /// <remarks>The caller owns any work-unit accounting and translation of the pattern limit to its own refusal.</remarks>
+    internal static bool? MatchStringPattern(
+        string pattern, string value, TemplateValidationWorkBudget patternBudget, CancellationToken cancellationToken = default) =>
+        StringPatterns.Get(pattern, patternBudget, cancellationToken) is { } matchers
+            ? StringPatterns.IsMatch(pattern, matchers, value, patternBudget, cancellationToken)
+            : null;
 
     public static bool InRange<T>(T value, Interval<T>? range) where T : struct, IComparable<T> =>
         range is null
@@ -42,10 +47,12 @@ internal static class ConstraintValue
 
     public static (string Code, string Message)? Check(
         object value, CObject constraint, Action<long> spendWork, bool acceptPatternText = false,
-        Action<string>? observeOptText = null, TemplateValidationOptions? options = null) =>
+        Action<string>? observeOptText = null, TemplateValidationOptions? options = null,
+        TemplateValidationWorkBudget? patternBudget = null, CancellationToken cancellationToken = default) =>
         (constraint, value) switch
         {
-            (CPrimitiveObject primitive, _) => CheckPrimitive(value, primitive.Item, spendWork, acceptPatternText, observeOptText),
+            (CPrimitiveObject primitive, _) => CheckPrimitive(
+                value, primitive.Item, spendWork, acceptPatternText, observeOptText, patternBudget, cancellationToken),
             (CCodePhrase { ReferenceSetUri: not null } reference, RmCodePhrase code) => CheckReference(reference, code, spendWork, options),
             (CCodePhrase codes, RmCodePhrase code) => CheckCode(codes, code, spendWork),
             (CDvQuantity quantity, DvQuantity dv) => CheckQuantity(quantity, dv, spendWork),
@@ -89,14 +96,16 @@ internal static class ConstraintValue
     /// <paramref name="spendWork"/>.
     /// </summary>
     public static (string Code, string Message)? CheckSlot(
-        ArchetypeSlot slot, string id, Action<long> spendWork, Action<string>? observeOptText = null)
+        ArchetypeSlot slot, string id, Action<long> spendWork, Action<string>? observeOptText = null,
+        TemplateValidationWorkBudget? patternBudget = null, CancellationToken cancellationToken = default)
     {
+        patternBudget ??= new TemplateValidationWorkBudget(1);
         var included = slot.Includes.Count == 0;
         var explicitlyIncluded = false;
         foreach (var assertion in slot.Includes)
         {
             spendWork(1);
-            if (!TrySlotMatch(assertion, id, spendWork, observeOptText, out var match, out var catchAll))
+            if (!TrySlotMatch(assertion, id, spendWork, observeOptText, patternBudget, cancellationToken, out var match, out var catchAll))
             {
                 return Unsupported("A slot inclusion is not a supported archetype_id/value match.");
             }
@@ -109,7 +118,7 @@ internal static class ConstraintValue
         foreach (var assertion in slot.Excludes)
         {
             spendWork(1);
-            if (!TrySlotMatch(assertion, id, spendWork, observeOptText, out var match, out var catchAll))
+            if (!TrySlotMatch(assertion, id, spendWork, observeOptText, patternBudget, cancellationToken, out var match, out var catchAll))
             {
                 return Unsupported("A slot exclusion is not a supported archetype_id/value match.");
             }
@@ -122,7 +131,8 @@ internal static class ConstraintValue
     }
 
     private static bool TrySlotMatch(
-        Assertion assertion, string id, Action<long> spendWork, Action<string>? observeOptText, out bool match, out bool catchAll)
+        Assertion assertion, string id, Action<long> spendWork, Action<string>? observeOptText,
+        TemplateValidationWorkBudget patternBudget, CancellationToken cancellationToken, out bool match, out bool catchAll)
     {
         match = false;
         catchAll = false;
@@ -136,19 +146,20 @@ internal static class ConstraintValue
             return false;
         }
 
-        var failure = CheckString(id, constraint, spendWork, observeOptText: observeOptText);
+        var failure = CheckString(id, constraint, spendWork, false, observeOptText, patternBudget, cancellationToken);
         match = failure is null;
         catchAll = constraint.Pattern is null or ".*" && (constraint.List.Count == 0 || constraint.ListOpen is true);
         return failure?.Code != "unsupported-constraint";
     }
 
     private static (string Code, string Message)? CheckPrimitive(
-        object value, CPrimitive constraint, Action<long> spendWork, bool acceptPatternText, Action<string>? observeOptText)
+        object value, CPrimitive constraint, Action<long> spendWork, bool acceptPatternText, Action<string>? observeOptText,
+        TemplateValidationWorkBudget? patternBudget, CancellationToken cancellationToken)
     {
         switch (constraint)
         {
             case CString text when value is string lexical:
-                return CheckString(lexical, text, spendWork, acceptPatternText, observeOptText);
+                return CheckString(lexical, text, spendWork, acceptPatternText, observeOptText, patternBudget, cancellationToken);
             case CTemporal or CDuration when value is string lexical:
                 return TemporalConstraint.Check(lexical, constraint, spendWork, observeOptText);
             case CInteger integer when TryInteger(value, out var number) && IntegerMatches(number, integer, spendWork):
@@ -177,12 +188,13 @@ internal static class ConstraintValue
     }
 
     private static (string Code, string Message)? CheckString(
-        string value, CString constraint, Action<long> spendWork, bool acceptPatternText = false,
-        Action<string>? observeOptText = null)
+        string value, CString constraint, Action<long> spendWork, bool acceptPatternText,
+        Action<string>? observeOptText, TemplateValidationWorkBudget? patternBudget, CancellationToken cancellationToken)
     {
         if (constraint.Pattern is { } pattern)
         {
-            if (GetStringMatcher(constraint, observeOptText) is not { } regex)
+            patternBudget ??= new TemplateValidationWorkBudget(1);
+            if (StringPatterns.Get(pattern, patternBudget, cancellationToken, observeOptText) is not { } matchers)
             {
                 return Unsupported("The string constraint uses an invalid or unsupported regular expression.");
             }
@@ -190,7 +202,7 @@ internal static class ConstraintValue
             if (!(acceptPatternText && TextWork.EqualsOrdinal(value, pattern, spendWork)))
             {
                 spendWork(1 + TextWork.Units(value));
-                if (!regex.IsMatch(value))
+                if (!StringPatterns.IsMatch(pattern, matchers, value, patternBudget, cancellationToken))
                 {
                     return ("primitive", "The text does not match the required pattern.");
                 }
@@ -235,25 +247,6 @@ internal static class ConstraintValue
     }
 
     /// <summary>Compiles the whole-string matcher, or returns <see langword="null"/> when the syntax is invalid or unsupported.</summary>
-    private static Regex? TryCompilePattern(string pattern)
-    {
-        try
-        {
-            // The wrapper can make an invalid standalone pattern syntactically valid.
-            _ = new Regex(pattern, RegexOptions.CultureInvariant, Regex.InfiniteMatchTimeout);
-            return new Regex(@"\A(?:" + pattern + @")\z",
-                RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
-        }
-        catch (ArgumentException)
-        {
-            return null;
-        }
-        catch (NotSupportedException)
-        {
-            return null;
-        }
-    }
-
     private static (string Code, string Message)? CheckReference(
         CCodePhrase constraint, RmCodePhrase value, Action<long> spendWork, TemplateValidationOptions? options)
     {
