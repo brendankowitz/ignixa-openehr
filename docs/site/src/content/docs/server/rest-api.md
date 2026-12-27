@@ -502,9 +502,10 @@ need not use the spelling in the original request. See [Whole objects](/ignixa-o
 
 `COUNT(c)` counts bound compositions. A query can select an object and order by a scalar path such as `c/name/value`.
 SQL Server does not select a whole EHR, VERSION, VERSIONED_OBJECT or repeated attribute. On a whole-object
-operand it refuses `DISTINCT`, `ORDER BY`, comparisons, `MIN`, `MAX`, `SUM`, `AVG` and scalar functions.
-In `WHERE`, `=`, `!=`, `LIKE` and `MATCHES` on a whole LOCATABLE now return 400. Previously, these
-could silently match no rows, or all candidate rows under `NOT` or `!=`.
+operand it refuses `SELECT DISTINCT`, `ORDER BY`, comparisons, `MIN`, `MAX`, `SUM`, `AVG` and scalar functions.
+`COUNT(DISTINCT ...)` is supported for a COMPOSITION or contained LOCATABLE, but not for objects read from a
+document, such as EHR_STATUS and FOLDER. In `WHERE`, `=`, `!=`, `LIKE` and `MATCHES` on a whole LOCATABLE now
+return 400. Previously, these silently matched no rows, or every candidate row when negated with `NOT`.
 
 Structured values under composition nodes, such as `c/context` or a DV_QUANTITY, can also be selected as JSON.
 They keep their existing query rules and are not subject to the whole-object restrictions above. Use a scalar
