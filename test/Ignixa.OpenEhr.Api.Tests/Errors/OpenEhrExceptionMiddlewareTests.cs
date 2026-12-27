@@ -3,8 +3,10 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Buffers.Binary;
 using System.Data.Common;
 using System.Diagnostics;
+using System.Security.Cryptography;
 using Ignixa.OpenEhr.Api.Content;
 using Ignixa.OpenEhr.Api.Errors;
 using Ignixa.OpenEhr.Api.Tenancy;
@@ -173,8 +175,39 @@ public sealed class OpenEhrExceptionMiddlewareTests
         (_, RecordingLogger logger) = await InvokeWithUnparseableTemplateAsync(templateId, tenant: 3);
 
         string logged = logger.States.ShouldHaveSingleItem()["TemplateId"]!;
-        logged.ShouldBe($"{new string('a', 128)}...[truncated, 5128 characters]");
+        logged.ShouldBe($"{new string('a', 128)}...[truncated, 5128 characters, sha256 {Sha256Prefix(templateId)}]");
         logger.Texts.ShouldAllBe(text => !text.Contains("bbbbb", StringComparison.Ordinal));
+    }
+
+    // Truncation alone would log two ids that share their first 128 characters and their length alike; the marker also
+    // carries the first 16 hex digits of the SHA-256 of the whole id's UTF-16 code units, which tells them apart.
+    [Fact]
+    public async Task GivenTwoOverlongTemplateIdsWithTheSameStartAndLength_WhenTheirStoredTemplatesNoLongerParse_ThenTheyAreLoggedDifferently()
+    {
+        string first = new string('a', 128) + new string('b', 200);
+        string second = new string('a', 128) + new string('b', 199) + "c";
+
+        (_, RecordingLogger firstLogger) = await InvokeWithUnparseableTemplateAsync(first, tenant: 3);
+        (_, RecordingLogger secondLogger) = await InvokeWithUnparseableTemplateAsync(second, tenant: 3);
+
+        string firstLogged = firstLogger.States.ShouldHaveSingleItem()["TemplateId"]!;
+        string secondLogged = secondLogger.States.ShouldHaveSingleItem()["TemplateId"]!;
+        firstLogged.ShouldNotBe(secondLogged);
+        firstLogged.ShouldBe($"{new string('a', 128)}...[truncated, 328 characters, sha256 {Sha256Prefix(first)}]");
+        secondLogged.ShouldBe($"{new string('a', 128)}...[truncated, 328 characters, sha256 {Sha256Prefix(second)}]");
+    }
+
+    // A supplementary scalar is classified as one character: a format one (a language tag, U+E0001, invisible in most
+    // renderings) is escaped as its two code units, while a letter or emoji outside the BMP is kept.
+    [Theory]
+    [InlineData("a\U000E0001b", @"a\uDB40\uDC01b")]
+    [InlineData("a\U000E007Fb", @"a\uDB40\uDC7Fb")]
+    [InlineData("a\U00010400b", "a\U00010400b")]
+    public async Task GivenATemplateIdWithASupplementaryCharacter_WhenItsStoredTemplateNoLongerParses_ThenAFormatOneIsEscapedAndOthersAreKept(string templateId, string logged)
+    {
+        (_, RecordingLogger logger) = await InvokeWithUnparseableTemplateAsync(templateId, tenant: 3);
+
+        logger.States.ShouldHaveSingleItem()["TemplateId"].ShouldBe(logged);
     }
 
     // The bound never cuts a surrogate pair in two (a lone half would be written as an escape, falsely).
@@ -185,7 +218,7 @@ public sealed class OpenEhrExceptionMiddlewareTests
 
         (_, RecordingLogger logger) = await InvokeWithUnparseableTemplateAsync(templateId, tenant: 3);
 
-        logger.States.ShouldHaveSingleItem()["TemplateId"].ShouldBe($"{new string('a', 127)}...[truncated, 133 characters]");
+        logger.States.ShouldHaveSingleItem()["TemplateId"].ShouldBe($"{new string('a', 127)}...[truncated, 133 characters, sha256 {Sha256Prefix(templateId)}]");
     }
 
     [Theory]
@@ -697,6 +730,18 @@ public sealed class OpenEhrExceptionMiddlewareTests
         await new OpenEhrExceptionMiddleware(_ => throw failure, logger).InvokeAsync(context);
 
         return (context, logger);
+    }
+
+    /// <summary>The first 16 lowercase hex digits of the SHA-256 of <paramref name="text"/>'s UTF-16 code units, little-endian.</summary>
+    private static string Sha256Prefix(string text)
+    {
+        var bytes = new byte[text.Length * 2];
+        for (int i = 0; i < text.Length; i++)
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(i * 2), text[i]);
+        }
+
+        return Convert.ToHexStringLower(SHA256.HashData(bytes).AsSpan(0, 8));
     }
 
     private static StoredTemplateUnencodableException UnencodableStoredTemplate() =>

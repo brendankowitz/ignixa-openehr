@@ -666,8 +666,9 @@ again (`TemplateCatalog`), so when a parser release tightens its bounds, a templ
 From the release that bounds every OPT identifier at 256 characters (node ids, archetype ids, codes, terminology ids,
 languages, term keys and target path segments; see the Templates README), a stored template with a longer one fails
 every lookup with `StoredTemplateUnparseableException`: the Api answers 500 `A stored template could not be read`, and
-logs at Error `A stored template could not be read; trace id <id>. Template id: <template_id>. ...`, so the template can
-be found. Nothing rewrites it. Before upgrading, check the stored templates: for each tenant, list them
+logs at Error `A stored template could not be read; trace id <id>. Tenant id: <tenant>. Template id: <template_id>. ...`
+(the id escaped, and bounded to 128 characters plus a length and a SHA-256 prefix of the whole id; see the Api README),
+so the template can be found. Nothing rewrites it. Before upgrading, check the stored templates: for each tenant, list them
 (`GET /definition/template/adl1.4`) and fetch each OPT as stored (`GET /definition/template/adl1.4/{template_id}`,
 which does not parse it), or read the template store directly, then parse every text with the new release's
 `OperationalTemplateParser.Parse` (package `Ignixa.OpenEhr.Templates`). A text it refuses throws

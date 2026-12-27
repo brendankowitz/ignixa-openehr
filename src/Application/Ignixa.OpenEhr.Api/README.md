@@ -124,10 +124,13 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   a stored template that no longer reads is logged the same way, starting `A stored template could not be read`
   (for `StoredTemplateUnparseableException`, also `Tenant id: <tenant>. Template id: <template_id>.`: a template id is
   unique only within its tenant, and the tenant is the one the request resolved to, or `unresolved` when it resolved
-  none. The id is client-supplied text, so it is logged bounded and escaped: at most its first 128 characters, then
-  `...[truncated, N characters]` when it was longer (a store can hold ids from before the length limit), and every
-  backslash, control, format, line-separator and unpaired-surrogate character as `\uXXXX`, so no line break can split
-  or forge a log line). No
+  none. The id is client-supplied text, so it is logged bounded and escaped: at most its first 128 characters (never
+  half a surrogate pair), then `...[truncated, N characters, sha256 H]` when it was longer (a store can hold ids from
+  before the length limit), `H` being the first 16 hex digits of the SHA-256 of the whole id's UTF-16 code units, so
+  two long ids with the same start and length log apart; read as Unicode scalars, every backslash, control, format
+  (also outside the Basic Multilingual Plane, such as a language tag), line-separator and paragraph-separator scalar,
+  and every unpaired surrogate, is written as `\uXXXX` per code unit, so no line break can split or forge a log line
+  and nothing invisible hides in it). No
   message, exception object or inner exception is logged. Once the response has started, the line starts `Unhandled
   exception after the response started` and the request is aborted.
 - A failure that no error body can answer: no exception leaves the middleware, not even a fresh one of fixed text.
