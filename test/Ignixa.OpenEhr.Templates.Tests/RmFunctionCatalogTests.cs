@@ -21,17 +21,20 @@ public class RmFunctionCatalogTests
         var classes = ReadClasses();
         var names = classes.Values.SelectMany(@class => @class.Functions).Concat(RmFunctionCatalog.Names)
             .Distinct(StringComparer.Ordinal).ToList();
+        var expectedNames = new HashSet<string>(StringComparer.Ordinal);
         var differences = new List<string>();
 
         foreach (var type in RmTypeRegistry.All)
         {
             var expected = Functions(type.RmGenericName, classes);
+            expectedNames.UnionWith(expected);
             differences.AddRange(names
                 .Where(name => RmFunctionCatalog.Contains(type, name) != expected.Contains(name))
                 .Select(name => $"{type.RmName}.{name}: BMM {expected.Contains(name)}"));
         }
 
         differences.ShouldBeEmpty();
+        RmFunctionCatalog.Names.Order(StringComparer.Ordinal).ShouldBe(expectedNames.Order(StringComparer.Ordinal));
     }
 
     [Theory]

@@ -185,10 +185,10 @@ existence, scalar and budget checks as a stored Boolean. The rules are those of 
 
 When operands that must be whole are not, no Boolean is correct, so the result is `rm-invariant` whatever the OPT permits.
 
-Any other function that RM 1.1.0 or BASE 1.2.0 declares for the type, inherited ones included, reports
-`unsupported-rm-function` and never passes. A name that is neither stored nor a function reports
-`unknown-attribute`. The function names are a static table; a test compares them with the vendored BMM, which is
-not read at run time.
+For registered RM types, any other function that RM 1.1.0 or BASE 1.2.0 declares for the type, inherited ones
+included, reports `unsupported-rm-function` and never passes. A name that is neither stored nor a function reports
+`unknown-attribute`. Constraints on function names for scalar values instead report `unsupported-constraint`.
+The function names are a static table; a test compares them with the vendored BMM, which is not read at run time.
 
 ### Code references (`C_CODE_REFERENCE`)
 
