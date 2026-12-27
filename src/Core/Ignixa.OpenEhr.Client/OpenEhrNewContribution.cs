@@ -43,17 +43,5 @@ public sealed class OpenEhrNewContribution
     public OpenEhrUpdateAudit Audit { get; }
 
     internal void WriteTo(Utf8JsonWriter writer)
-    {
-        writer.WriteStartObject();
-        writer.WriteStartArray("versions");
-        foreach (OpenEhrUpdateVersion version in Versions)
-        {
-            version.WriteTo(writer);
-        }
-
-        writer.WriteEndArray();
-        writer.WritePropertyName("audit");
-        Audit.WriteTo(writer);
-        writer.WriteEndObject();
-    }
+        => ContributionJson.WriteContribution(writer, Versions, static (version, w) => version.WriteTo(w), Audit);
 }

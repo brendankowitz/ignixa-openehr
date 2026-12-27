@@ -6,6 +6,7 @@
 using System.Net;
 using Ignixa.OpenEhr.Client;
 using Ignixa.OpenEhr.Rm;
+using static Ignixa.OpenEhr.Web.Tests.ClientRoundTrip.ContributionParts;
 
 namespace Ignixa.OpenEhr.Web.Tests.ClientRoundTrip;
 
@@ -128,14 +129,6 @@ public sealed class DirectoryContributionRoundTripTests
 
     private static OpenEhrUpdateVersion Update(Folder folder, string precedingVersionUid) =>
         new(folder, Code("complete", "532"), Audit("modification", "251")) { PrecedingVersionUid = precedingVersionUid };
-
-    private static OpenEhrUpdateAudit Audit(string changeType, string code) => new(Code(changeType, code), new PartySelf());
-
-    private static DvCodedText Code(string value, string code) => new()
-    {
-        Value = value,
-        DefiningCode = new CodePhrase { TerminologyId = new TerminologyId { Value = "openehr" }, CodeString = code },
-    };
 
     private static Folder Tree(string rootName) => new()
     {

@@ -15,10 +15,6 @@ namespace Ignixa.OpenEhr.Client;
 /// </summary>
 public sealed class OpenEhrUpdateVersion
 {
-    private const string PrecedingVersionUidMessage = "The preceding version uid must be an OBJECT_VERSION_ID.";
-
-    private const string DeletedCode = "523";
-
     private readonly string? _precedingVersionUid;
 
     /// <exception cref="ArgumentException"><paramref name="data"/> is not a COMPOSITION, EHR_STATUS or FOLDER.</exception>
@@ -53,78 +49,43 @@ public sealed class OpenEhrUpdateVersion
     public string? PrecedingVersionUid
     {
         get => _precedingVersionUid;
-        init => _precedingVersionUid = value is null || ObjectVersionId.TryParse(value, out _)
-            ? value
-            : throw new ArgumentException(PrecedingVersionUidMessage, nameof(value));
+        init => _precedingVersionUid = ContributionJson.CheckPrecedingVersionUid(value, nameof(value));
     }
 
     /// <summary>
-    /// A delete that carries no data (change type 523, lifecycle state 523 <c>deleted</c>). The server takes what is deleted,
+    /// A delete that carries no data (change type 523, lifecycle state 523 <c>deleted</c>, both in the <c>openehr</c>
+    /// terminology). The server takes what is deleted,
     /// a composition or the EHR's directory, from the stored kind of <paramref name="precedingVersionUid"/>, so whether
     /// this counts as a directory change is known only to the server.
     /// </summary>
     /// <exception cref="ArgumentException">
     /// <paramref name="precedingVersionUid"/> is not an <c>OBJECT_VERSION_ID</c>, the change type of <paramref name="commitAudit"/>
-    /// is not 523, or <paramref name="lifecycleState"/> is not 523; the server refuses a delete with any other code.
+    /// is not 523, or <paramref name="lifecycleState"/> is not 523, each in the <c>openehr</c> terminology; the server refuses a
+    /// delete with any other code.
     /// </exception>
     public static OpenEhrUpdateVersion Delete(string precedingVersionUid, DvCodedText lifecycleState, OpenEhrUpdateAudit commitAudit)
     {
         ArgumentNullException.ThrowIfNull(precedingVersionUid);
         ArgumentNullException.ThrowIfNull(lifecycleState);
         ArgumentNullException.ThrowIfNull(commitAudit);
-        if (!ObjectVersionId.TryParse(precedingVersionUid, out _))
-        {
-            throw new ArgumentException(PrecedingVersionUidMessage, nameof(precedingVersionUid));
-        }
-
-        RequireDeleteCodes(lifecycleState, commitAudit, nameof(lifecycleState), nameof(commitAudit));
+        ContributionJson.CheckPrecedingVersionUid(precedingVersionUid, nameof(precedingVersionUid));
+        DeleteCodes.Require(lifecycleState, commitAudit.ChangeType, nameof(lifecycleState), nameof(commitAudit));
         return new OpenEhrUpdateVersion(lifecycleState, commitAudit) { PrecedingVersionUid = precedingVersionUid };
     }
 
-    // The RM objects are the caller's and stay mutable, so the codes are checked again when the version is written.
-    private static void RequireDeleteCodes(DvCodedText lifecycleState, OpenEhrUpdateAudit commitAudit, string lifecycleStateParam, string commitAuditParam)
-    {
-        if (commitAudit.ChangeType.DefiningCode?.CodeString != DeletedCode)
-        {
-            throw new ArgumentException("A delete's commit audit must have change type 523 (deleted).", commitAuditParam);
-        }
-
-        if (lifecycleState.DefiningCode?.CodeString != DeletedCode)
-        {
-            throw new ArgumentException("A delete's lifecycle state must be 523 (deleted).", lifecycleStateParam);
-        }
-    }
-
     /// <exception cref="ArgumentException">
-    /// This is a delete made by <see cref="Delete"/> whose change type or lifecycle state code was changed after it was made;
-    /// the parameter name is <c>contribution</c>.
+    /// This is a delete made by <see cref="Delete"/> whose change type or lifecycle state code, or its terminology, was changed
+    /// after it was made; the parameter name is <c>contribution</c>.
     /// </exception>
     internal void WriteTo(Utf8JsonWriter writer)
     {
         if (Data is null)
         {
-            RequireDeleteCodes(LifecycleState, CommitAudit, "contribution", "contribution");
+            DeleteCodes.Require(LifecycleState, CommitAudit.ChangeType, "contribution", "contribution");
         }
 
-        writer.WriteStartObject();
-        if (PrecedingVersionUid is not null)
-        {
-            writer.WriteStartObject("preceding_version_uid");
-            writer.WriteString("_type", "OBJECT_VERSION_ID");
-            writer.WriteString("value", PrecedingVersionUid);
-            writer.WriteEndObject();
-        }
-
-        writer.WritePropertyName("lifecycle_state");
-        OpenEhrJson.Serialize(writer, LifecycleState);
-        if (Data is not null)
-        {
-            writer.WritePropertyName("data");
-            OpenEhrJson.Serialize(writer, Data);
-        }
-
-        writer.WritePropertyName("commit_audit");
-        CommitAudit.WriteTo(writer);
-        writer.WriteEndObject();
+        Locatable? data = Data;
+        ContributionJson.WriteVersion(
+            writer, PrecedingVersionUid, LifecycleState, data is null ? null : w => OpenEhrJson.Serialize(w, data), CommitAudit);
     }
 }
