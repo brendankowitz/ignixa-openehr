@@ -4,6 +4,8 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Diagnostics.CodeAnalysis;
+using Ignixa.OpenEhr.Aql.Ast;
+using Ignixa.OpenEhr.Domain.Aql;
 using Microsoft.Data.SqlClient;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
@@ -40,6 +42,9 @@ internal static class AqlUnsupportedValue
     /// <summary>A stored DV_DATE, DV_TIME or DV_DURATION.</summary>
     public const string Partial = "partial";
 
+    /// <summary>A stored object or array among the values ORDER BY sorts.</summary>
+    public const string StructuredOrder = "structured_order";
+
     /// <summary>MOD by zero, which has no result.</summary>
     public const string DivisionByZero = "division_by_zero";
 
@@ -60,10 +65,13 @@ internal static class AqlUnsupportedValue
     public static string Raise(string code, string valueSql) =>
         $"CONVERT(nvarchar(max), CONVERT(int, N'{Marker}{code}:' + ISNULL(LEFT({valueSql}, 0), N'')))";
 
-    /// <summary>Maps a SQL exception raised by <see cref="Raise"/> to the reason reported to the caller.</summary>
-    public static bool TryGetReason(SqlException exception, [NotNullWhen(true)] out string? reason)
+    /// <summary>
+    /// Maps a SQL exception raised by <see cref="Raise"/> to the refusal reported to the caller, whose text is fixed per
+    /// code and never holds the stored value.
+    /// </summary>
+    public static bool TryGetRefusal(SqlException exception, [NotNullWhen(true)] out AqlExecutionResult.NotSupported? refusal)
     {
-        reason = null;
+        refusal = null;
         if (exception.Number != ConversionError)
         {
             return false;
@@ -77,7 +85,7 @@ internal static class AqlUnsupportedValue
 
         string rest = exception.Message[(start + Marker.Length)..];
         string code = rest[..Math.Max(0, rest.IndexOf(':', StringComparison.Ordinal))];
-        reason = code switch
+        string? reason = code switch
         {
             Number => "A stored number cannot be compared, ordered or aggregated exactly: it is written in exponent form, "
                 + "has more than 18 decimal places or is not below 1e20. Exact decimal comparison is the only one offered.",
@@ -91,12 +99,23 @@ internal static class AqlUnsupportedValue
                 + "so it cannot be compared chronologically, ordered or aggregated exactly.",
             Partial => "ORDER BY and MIN/MAX over DV_DATE, DV_TIME and DV_DURATION values are not supported: "
                 + "a partial or relative value has no chronological order the executor can apply exactly.",
+            StructuredOrder => "ORDER BY matched a structured value, which has no order among the other values of its path; "
+                + "use a scalar path inside it, or exclude it from the query.",
             DivisionByZero => "MOD by zero has no result.",
             NumberRange => "A function result is not below 1e20 in magnitude, so it cannot be returned exactly.",
             SubstringArgument => "SUBSTRING takes an integer position and a non-negative integer length.",
             SearchLength => "CONTAINS and POSITION search for at most 4000 UTF-16 code units; a longer search string is not supported.",
             _ => null,
         };
-        return reason is not null;
+        if (reason is null)
+        {
+            return false;
+        }
+
+        // Only this code belongs to one feature: the others are raised by comparisons, sorts and functions alike.
+        refusal = code == StructuredOrder
+            ? new AqlExecutionResult.NotSupported(reason) { Feature = AqlFeature.OrderBy, IsFeaturePublic = true }
+            : new AqlExecutionResult.NotSupported(reason);
+        return true;
     }
 }

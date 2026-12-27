@@ -98,8 +98,9 @@ Every text is fixed. None quotes the query, a parameter name or value, the parse
 The handler answers a 400 with one fixed sentence instead, because the parser's messages and the executor's reasons can
 quote identifiers, literals and parameter values from the query. The one detail it can add is a typed `AqlFeature`, which
 the API emits as `unsupportedFeature`. The executor decides whether it may be named (`NotSupported.IsFeaturePublic`): the
-SQL Server executor allows it when a supported feature is applied to a whole object it cannot work on, such as
-`ORDER BY c` or `MAX(c)`. A feature it does not support at all stays in the diagnostics, and the field is omitted.
+SQL Server executor allows it when a supported feature is applied to a whole object or structured value it cannot
+work on, such as `ORDER BY c` or `MAX(c/context/start_time)`. A feature it does not support at all stays in the
+diagnostics, and the field is omitted.
 
 **Paging.** The query's own `LIMIT`/`OFFSET` select a window of rows; the REST `offset` and `fetch` slice that window
 (`offset` rows of the window are skipped, then at most `fetch` are returned). The executor does the slicing; the handler

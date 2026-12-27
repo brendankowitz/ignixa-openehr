@@ -33,6 +33,7 @@ internal sealed partial class AqlSqlCompiler
     // JSON type codes reported by OPENJSON.
     private const string JsonString = "1";
     private const string JsonNumber = "2";
+    private const string JsonStructured = "(4, 5)"; // An array, an object.
 
     /// <summary>The ordinal text key of <paramref name="v"/>; its binary order is the code unit order of the string.</summary>
     private static string TextKey(string v) =>
@@ -153,6 +154,25 @@ internal sealed partial class AqlSqlCompiler
         $"{reference.T} {direction}, {ExactNumber(reference)} {direction}, "
         + $"CASE WHEN {reference.T} = {JsonString} AND {IsInstantType(reference)} THEN 1 ELSE 0 END {direction}, "
         + $"{StringOrderKey(reference)} {direction}";
+
+    /// <summary>
+    /// 1 on every row when any row of the sorted set holds a stored object or array in one of <paramref name="types"/>, the
+    /// type codes of the sort keys that may hold one; otherwise 0.
+    /// </summary>
+    /// <remarks>
+    /// An aggregate over the whole set rather than a test of each row, which would make the refusal depend on the plan: SQL
+    /// Server may compute a row's sort key before a later join drops that row, but not a window aggregate, which is over the
+    /// rows left by FROM, WHERE and GROUP BY and is computed before any row is skipped or taken.
+    /// </remarks>
+    private static string HoldsStructured(IEnumerable<string> types) =>
+        $"MAX(CASE WHEN {string.Join(" OR ", types.Select(t => $"{t} IN {JsonStructured}"))} THEN 1 ELSE 0 END) OVER ()";
+
+    /// <summary>
+    /// A leading ORDER BY term that refuses the sort when <paramref name="held"/>, from <see cref="HoldsStructured"/>, is 1.
+    /// It is NULL on every row otherwise, so it never changes the order.
+    /// </summary>
+    private static string StructuredOrderGuard(string held) =>
+        $"CASE WHEN {held} = 1 THEN CONVERT(int, {AqlUnsupportedValue.Raise(AqlUnsupportedValue.StructuredOrder, $"CONVERT(nvarchar(1), {held})")}) END";
 
     /// <summary>A total order of a value by type and text that never refuses, for ties the query did not ask to order.</summary>
     private static string TieBreakKey(ValueRef reference) =>

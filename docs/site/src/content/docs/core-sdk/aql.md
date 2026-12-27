@@ -120,6 +120,12 @@ for stored RM objects, including FOLDER, and abstract containment over concrete 
 whole object while ordering by a scalar path. A whole EHR, VERSION, VERSIONED_OBJECT or repeated attribute
 is not a supported projection.
 
+Structured values such as `c/context` and DV_QUANTITY can be selected as JSON. `DISTINCT` and
+`COUNT(DISTINCT ...)` identify duplicates by identical stored JSON text. Only statically typed DV_DATE_TIME
+supports whole-value ordering. If a path can hold both primitives and objects, ordering refuses when any
+matched row holds a structured value, even outside the requested page. Use scalar members such as `/value`
+or `/magnitude` to order other structured values, compare them, or pass them to functions or value aggregates.
+
 Starting with schema `0007`, generic `VERSION` and `VERSIONED_OBJECT` queries that do not restrict the object class
 also include EHR directory metadata within the same tenant and EHR scope. Counts from those queries can rise as
 directories and their versions are added. Queries restricted to `COMPOSITION` or `EHR_STATUS` are unchanged.

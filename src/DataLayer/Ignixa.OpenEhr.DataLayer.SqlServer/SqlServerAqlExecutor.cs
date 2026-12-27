@@ -180,9 +180,9 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
         {
             return new AqlExecutionResult.NotSupported(ex.Message) { IsResultLimit = ex.IsResultLimit };
         }
-        catch (SqlException ex) when (AqlUnsupportedValue.TryGetReason(ex, out string? reason))
+        catch (SqlException ex) when (AqlUnsupportedValue.TryGetRefusal(ex, out AqlExecutionResult.NotSupported? refusal))
         {
-            return new AqlExecutionResult.NotSupported(reason);
+            return refusal;
         }
         catch (SqlException ex) when (DescribeQueryLimit(ex.Number) is { } tooComplex)
         {

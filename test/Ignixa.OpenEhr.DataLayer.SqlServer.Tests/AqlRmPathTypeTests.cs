@@ -43,7 +43,39 @@ public sealed class AqlRmPathTypeTests
     public void GivenAttributeTheDeclaredGenericArgumentLacks_WhenAdvancing_ThenNamedNotSupported(string owner, string path, string named) =>
         Should.Throw<AqlNotSupportedException>(() => Walk(owner, path)).Message.ShouldContain(named);
 
-    private static void Walk(string owner, string path)
+    /// <summary>
+    /// The one scalar a whole value sorts by. A DV_COUNT has none: the RM only offers one where other data types are allowed
+    /// too, so no path is typed as exactly a DV_COUNT and a query sorts by its magnitude explicitly.
+    /// </summary>
+    [Theory]
+    [InlineData("DV_DATE_TIME", "value")]
+    [InlineData("DV_COUNT", null)]
+    [InlineData("DV_QUANTITY", null)]
+    [InlineData("DV_DATE", null)]
+    [InlineData("DV_DURATION", null)]
+    [InlineData("DV_TEXT", null)]
+    [InlineData("EVENT_CONTEXT", null)]
+    [InlineData("COMPOSITION", null)]
+    public void GivenAnRmType_WhenOrderingItWhole_ThenOnlyAnInstantHasAnOrderScalar(string type, string? scalar) =>
+        AqlRmPathType.Of(RmTypeRegistry.Get(type)).OrderScalar.ShouldBe(scalar);
+
+    [Fact]
+    public void GivenAValueOfSeveralTypes_WhenOrderingItWhole_ThenItHasNoOrderScalar() =>
+        AqlRmPathType.Of(RmTypeRegistry.Get("ELEMENT")).Advance("value", predicated: false).Next.OrderScalar.ShouldBeNull();
+
+    /// <summary>An attribute some types declare as a primitive and others as an object is known only by its stored value.</summary>
+    [Theory]
+    [InlineData("ELEMENT", "value/value", true)]
+    [InlineData("ELEMENT", "value/accuracy", true)]
+    [InlineData("ELEMENT", "value/lower/accuracy", true)]
+    [InlineData("ELEMENT", "value/magnitude", false)]
+    [InlineData("ELEMENT", "value", false)]
+    [InlineData("DV_TEXT", "value", false)]
+    [InlineData("DV_STATE", "value", false)]
+    public void GivenAnAttribute_WhenItsOwnersDisagreeOnPrimitiveOrObject_ThenItIsAmbiguous(string owner, string path, bool ambiguous) =>
+        Walk(owner, path).IsAmbiguous.ShouldBe(ambiguous);
+
+    private static AqlRmPathType Walk(string owner, string path)
     {
         RmTypeRegistry.TryGet(owner, out RmTypeInfo? type).ShouldBeTrue();
         AqlRmPathType current = AqlRmPathType.Of(type!);
@@ -51,5 +83,7 @@ public sealed class AqlRmPathTypeTests
         {
             current = current.Advance(attribute, predicated: false).Next;
         }
+
+        return current;
     }
 }

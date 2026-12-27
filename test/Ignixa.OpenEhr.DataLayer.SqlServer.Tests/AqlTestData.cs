@@ -105,9 +105,11 @@ internal static class AqlTestData
         return (database, new SqlServerOpenEhrStore(_ => database));
     }
 
-    /// <summary>Creates an EHR whose EHR_STATUS has the given <c>is_queryable</c>.</summary>
-    public static Task NewEhrAsync(SqlServerOpenEhrStore store, TenantId tenant, Guid ehrId, bool isQueryable = true)
+    /// <summary>Creates an EHR whose EHR_STATUS has the given <c>is_queryable</c>, at <c>At(0)</c> unless <paramref name="createdAt"/> is given.</summary>
+    public static Task NewEhrAsync(
+        SqlServerOpenEhrStore store, TenantId tenant, Guid ehrId, bool isQueryable = true, DateTimeOffset? createdAt = null)
     {
+        DateTimeOffset created = createdAt ?? TestRm.At(0);
         var statusUid = Guid.NewGuid();
         ObjectVersionId uid = TestRm.VersionId(statusUid, 1);
         EhrStatus status = TestRm.EhrStatus();
@@ -119,13 +121,13 @@ internal static class AqlTestData
             VersionOperation.Create,
             uid,
             null,
-            TestRm.Audit(TestRm.At(0)),
+            TestRm.Audit(created),
             OpenEhrTerms.Complete,
-            TestRm.At(0),
+            created,
             status);
         return store.CommitAsync(
             tenant,
-            TestWrites.Contribution(ehrId, TestRm.At(0), [version], new NewEhrWrite(ehrId, TestRm.SystemId, TestRm.At(0))),
+            TestWrites.Contribution(ehrId, created, [version], new NewEhrWrite(ehrId, TestRm.SystemId, created)),
             null,
             CancellationToken.None);
     }

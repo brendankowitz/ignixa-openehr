@@ -116,12 +116,15 @@ public sealed class SqlServerAqlExecutorSumAvgTests(SqlServerTestDatabases datab
         {
             "SELECT SUM(c/name/value)" + FromBp,
             "SELECT AVG(c/name/value)" + FromBp,
-            "SELECT SUM(o/" + ItemPath("at0004") + "/value)" + FromBp,
             "SELECT AVG(o/" + EventPath + "/time/value)" + FromBp,
         })
         {
             (await QueryAsync(database, aql)).ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("only defined over numbers");
         }
+
+        // A whole DV_QUANTITY is refused for being structured before any value is read.
+        (await QueryAsync(database, "SELECT SUM(o/" + ItemPath("at0004") + "/value)" + FromBp))
+            .ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("structured value");
     }
 
     [SqlServerFact]

@@ -512,9 +512,12 @@ document, such as EHR_STATUS and FOLDER. In `WHERE`, `=`, `!=`, `LIKE` and `MATC
 return 400. Previously, these silently matched no rows, or every candidate row when negated with `NOT`.
 
 Structured values under composition nodes, such as `c/context` or a DV_QUANTITY, can also be selected as JSON.
-They keep their existing query rules and are not subject to the whole-object restrictions above. Use a scalar
-path when ordering by values under composition nodes. `e/time_created` is also a structured value: it can be
-selected as a DV_DATE_TIME and ordered chronologically.
+`DISTINCT` and `COUNT(DISTINCT ...)` treat structured values as duplicates only when their stored JSON text is
+identical. `ORDER BY` uses chronological order for a statically typed DV_DATE_TIME (including `e/time_created`).
+It refuses other structured operands and refuses a mixed or open path if any matched row holds a structured
+value there, even outside the requested page. Comparisons, `LIKE`, `MATCHES`, scalar functions and
+`MIN`, `MAX`, `SUM` and `AVG` refuse paths known to hold structured values. Use scalar members such as
+`c/context/start_time/value` or `/magnitude` on a quantity or count for these operations.
 
 ### AQL limits
 
@@ -548,9 +551,11 @@ enforces them independently; they are not cluster-wide.
 The executor refuses an over-limit result rather than truncating it. The 400 `errors` item for a result above
 `MaxRows` or `MaxResultBytes` is `The result of the AQL query is above this server's row or size limit; select fewer or smaller values, or page with a smaller LIMIT or fetch.`
 For an unsupported query or a shape budget refusal it is `The AQL query uses a construct, value or result size this server cannot execute.`
-The SQL Server executor exposes `unsupportedFeature` only for refusals involving a whole object or a value that
-may be one, not for result limits or other unsupported constructs. The field names the feature, not any part of the
-query. A query the command timeout stops is answered with the generic 500, not the spec's 408.
+The SQL Server executor can expose `unsupportedFeature` for a refused operation on a whole object or structured
+value, including `ORDER BY` when a mixed path yields a structured value. It omits the field for result limits
+and other refusals that do not name a public feature.
+The field names the feature, not any part of the query. A query the command timeout stops is answered with the
+generic 500, not the spec's 408.
 
 ### SQL workload isolation
 
