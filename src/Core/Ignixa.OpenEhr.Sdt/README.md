@@ -350,9 +350,12 @@ anyway (a slow machine, a slow host callback, an opaque call). No timer or task 
 | `WorkClock` | `TimeProvider` | not null; only its monotonic timestamps are read | `TimeProvider.System`; not `Clock`, which a host may freeze |
 | `CancellationToken` | `CancellationToken` | any | none |
 
-The server's operator option is `OpenEhr:Application:Sdt:MaxElapsedTime` (`TimeSpan`, greater than zero and less than
-`TimeSpan.MaxValue`, default `00:00:30`). The Application gives it to every operation, with the host's `TimeProvider`
-as the work clock and the request's token (see the Application README, "Simplified formats").
+The Application gives every operation its configured limit, with the host's `TimeProvider` as the work clock and the
+request's token (see the Application README, "Simplified formats"). Its configuration key is
+`OpenEhr:Application:Sdt:MaxElapsedTime` (`TimeSpan`, greater than zero and less than `TimeSpan.MaxValue`, default
+`00:00:30`), but the shipped Web host does not bind the `OpenEhr:Application:Sdt` section yet: any key under it,
+`TerminologyRows` included, fails startup. As this release ships, the library default of 30 seconds therefore applies and
+the host cannot change it; the key becomes configurable when the host binding lands.
 
 - **Polling.** The start is read when the operation begins (a generation before it indexes the ontologies). Every
   charge, zero units included (work, text, nodes, keys, leaves, depth), checks the token first; the first charge and
@@ -372,20 +375,24 @@ as the work clock and the request's token (see the Application README, "Simplifi
   (`OpenEhrApplicationOptions.TemplateIdMaxUtf8Bytes`, `The template id is longer than the server accepts.`, 400) are
   separate checks; neither replaces the other.
 
-**Outcome per request.** This is the Application's mapping. The Api maps each problem kind to the status shown
-(`Invalid` 400, `Unprocessable` 422, `NotAcceptable` 406 with the Api's generic 406 message), and `errors[]` carries the
-fixed text:
+**Outcome per request.** The library's codes and refusals become the Application's problems as below. Each cell gives
+the problem kind and the Application's text, then the status the Api maps that kind to; the simplified-format requests
+are **planned routes** (the Api does not route them yet), so a status is the mapping of the kind, not a documented
+answer. `Invalid` is 400 and `Unprocessable` 422, each with the text in `errors[]`, except that a contribution's
+`Unprocessable` is **400**, as on the existing contribution endpoint. `NotAcceptable` is 406 with the Api's own fixed
+text `The requested media type is not supported.`: the Application's text quoted below is not sent. "Decode" is reading
+a body (or the keys an example is built from); "render" is writing FLAT or STRUCTURED.
 
 | Request | Identifier over 256 characters | Work limit | Deadline expired |
 |---|---|---|---|
-| Web template GET | Refused when the OPT is uploaded (parser, `Invalid` 400), so it never reaches the GET; a revision stored before the cap fails its cold parse (500, see the Application's rollout note). A generated id over 256 is still generated: only its use as a wire key is refused | `Unprocessable` 422: `The template cannot be expressed as a web template.` | as work limit |
-| Example | OPT as above; a key built from a generated id over 256 is `key-length-limit`: `Invalid` 400, `The template's example cannot be constructed.` | generation: `Invalid` 400, `The template's example cannot be constructed.`; example: `Invalid` 400, `The template's example cannot be constructed: the example exceeds a limit of the server. (work-limit)`; render: `NotAcceptable` 406 | as work limit, by phase |
-| Read (FLAT, STRUCTURED) | an identifier of the stored composition is `value-limit` when written: `NotAcceptable` 406 | generation: `NotAcceptable` 406 (`The composition's template is not available to represent it in the requested format.`); render: `NotAcceptable` 406 (`The composition cannot be represented in the requested format.`) | as work limit, by phase |
-| Create, update | `Unprocessable` 422: `The body exceeds a limit of the simplified format. (key-length-limit)` for a key part, `(value-limit)` for a value | generation: `Unprocessable` 422, `The template cannot be expressed as a web template.`; decode: `Unprocessable` 422, `The body exceeds a limit of the simplified format. (work-limit)`; render of the committed copy, before submit: `NotAcceptable` 406 (`The composition cannot be represented in the requested format; nothing was committed.`). Nothing is committed | as work limit, by phase; never after the store commits |
-| Contribution | as create, each error prefixed `versions[i]: ` | as create (generation and decode), each error prefixed `versions[i]: `; `Unprocessable` is 422 by kind, and the existing contribution commit endpoint answers it as 400 | as work limit; never after the store commits |
+| Web template GET | **OPT:** refused at upload (parser, `Invalid` 400 on the existing upload route), so it never reaches the GET; a revision stored before the cap fails its cold parse (500, see the Application's rollout note). **Generated id over 256:** generated and answered; only its use as a wire key is refused (decode and render below) | `Unprocessable`, `The template cannot be expressed as a web template.` (422) | as work limit |
+| Example | **OPT:** as above. **Decode:** a key built from a generated id over 256 is `key-length-limit`: `Invalid`, `The template's example cannot be constructed.` (400). **Render:** not reached for such a key | web template generation: `Invalid`, `The template's example cannot be constructed.` (400); example: `Invalid`, `The template's example cannot be constructed: the example exceeds a limit of the server. (work-limit)` (400); render: `NotAcceptable`, `The example cannot be represented in the requested format.` (406, Api text) | as work limit, by phase |
+| Read (FLAT, STRUCTURED) | **Decode:** none. **Render:** a stored identifier over 256 is `value-limit`, a generated output key over 256 `key-length-limit`; either is `NotAcceptable`, `The composition cannot be represented in the requested format.` (406, Api text) | generation: `NotAcceptable`, `The composition's template is not available to represent it in the requested format.` (406, Api text); render: `NotAcceptable`, `The composition cannot be represented in the requested format.` (406, Api text) | as work limit, by phase |
+| Create, update | **Decode:** a key part `key-length-limit`, a value `value-limit`: `Unprocessable`, `The body exceeds a limit of the simplified format. (key-length-limit)` or `(value-limit)` (422). **Render** of the committed copy, before submit: a generated output key over 256 `key-length-limit` (an identifier value `value-limit`): `NotAcceptable`, `The composition cannot be represented in the requested format; nothing was committed.` (406, Api text). Nothing is committed either way | generation: `Unprocessable`, `The template cannot be expressed as a web template.` (422); decode: `Unprocessable`, `The body exceeds a limit of the simplified format. (work-limit)` (422); render before submit: `NotAcceptable`, `...; nothing was committed.` (406, Api text). Nothing is committed | as work limit, by phase; never after the store commits |
+| Contribution | **Decode:** as create, each error prefixed `versions[i]: `; `Unprocessable`, answered **400**. **Render:** none (no document is answered) | generation and decode as create, each error prefixed `versions[i]: `; `Unprocessable`, answered **400** | as work limit; never after the store commits |
 
-No existing status or text changes: expiry reuses each request's `work-limit` refusal. The Api does not route the
-simplified-format requests yet; the statuses above are its mapping of the problem kinds.
+No existing status or text changes: expiry reuses each request's `work-limit` refusal, and an identifier over 256
+reuses `key-length-limit` and `value-limit` with their existing mappings.
 
 ### Blind intervals
 
