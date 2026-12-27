@@ -16,8 +16,9 @@ namespace Ignixa.OpenEhr.Client;
 /// non-token code, or with a count that is not a non-negative decimal integer fitting in a <see cref="long"/> is skipped. The
 /// parser looks only at the first 4,096 characters of the value, and a pair that does not end within them is skipped rather than
 /// cut short; at most 64 pairs are kept. These are parsing bounds, not limits on what is held: repeated header lines are joined
-/// into one comma-separated value, as HTTP defines them, before parsing, and that joined value is bounded by
-/// <see cref="System.Net.Http.HttpClient"/>'s response-header size limit, not by this type.
+/// into one comma-separated value, as HTTP defines them, before parsing, and that joined value is bounded by the HTTP handler's
+/// response-header limit (<see cref="System.Net.Http.SocketsHttpHandler.MaxResponseHeadersLength"/>, 64 KiB by default for
+/// <see cref="System.Net.Http.SocketsHttpHandler"/>).
 /// </remarks>
 public sealed class OpenEhrSdtWarnings
 {

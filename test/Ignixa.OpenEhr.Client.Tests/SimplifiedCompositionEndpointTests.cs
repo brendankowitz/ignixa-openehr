@@ -558,6 +558,27 @@ public sealed class SimplifiedCompositionEndpointTests
         response.Identifier.ShouldBe(NewVersionUid);
     }
 
+    [Fact]
+    public async Task GivenMinimalAnsweredWithARepresentationUnderTheSentFormat_WhenWriteSimplifiedComposition_ThenReadsIt()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.Created, FlatJson, "application/openehr.wt.flat+json");
+
+        OpenEhrWriteResponse<OpenEhrSimplifiedComposition> response = await WriteFlatAsync(false, handler, OpenEhrReturn.Minimal);
+
+        response.Representation.ShouldNotBeNull().ToJsonString().ShouldBe(FlatJson);
+        response.Identifier.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenMinimalAnsweredWithAFlatBodyUnderApplicationJson_WhenWriteSimplifiedComposition_ThenUnreadableBody()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.Created, FlatJson, "application/json");
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => WriteFlatAsync(false, handler, OpenEhrReturn.Minimal));
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+    }
+
     [Theory]
     [MemberData(nameof(OtherJsonTypes))]
     public async Task GivenMinimalAnsweredWithAnIdentifierUnderAnotherJsonType_WhenWriteSimplifiedComposition_ThenUnreadableBody(bool update, string contentType)
