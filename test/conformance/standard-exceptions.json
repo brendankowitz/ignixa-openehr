@@ -35,6 +35,15 @@
       "approval": "approved",
       "tests": [
         "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::A-202 Execute invalid Ad-Hoc Query - Get EHR(s)"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Contain",
+          "status": "FAIL",
+          "message": "'\\{\"message\":\"The request is not valid\\.\",\"code\":400,\"errors\":\\[\\{\"_type\":\"DV_CODED_TEXT\",\"value\":\"The AQL query is not valid \\(line 1, column 47\\)\\.\",\"defining_code\":\\{\"terminology_id\":\\{\"value\":\"local\"\\},\"code_string\":\"400\"\\}\\}\\]\\}' does not contain 'where variable should be a path'",
+          "context": "check response: contains error message",
+          "count": 2
+        }
       ]
     },
     {
@@ -46,6 +55,14 @@
       "approval": "approved",
       "tests": [
         "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::CLEAN UP SUT"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "",
+          "status": "SKIP",
+          "message": "EHRbase database dump is not a conformance assertion",
+          "count": 0
+        }
       ]
     },
     {
@@ -203,6 +220,14 @@
       "approval": "approved",
       "tests": [
         "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::AQL LOADED DB SMOKE TEST - Queries"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Empty",
+          "status": "FAIL",
+          "message": "DIFF DETECTED!",
+          "context": "check response (LOADED DB): returns correct content"
+        }
       ]
     },
     {

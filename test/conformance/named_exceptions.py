@@ -142,16 +142,19 @@ def _parse_signatures(value: object, tests: tuple[str, ...], label: str) -> dict
         if not isinstance(entry, dict):
             raise ConformanceError(f"Named exception {label}: each failure signature must be an object.")
         status = _required_text(entry, "status", label)
-        keyword = _required_text(entry, "keyword", label)
-        # A reviewed vacuous PASS is a skip, not a failure waiver (NE-012).
-        if status != "FAIL" and (status, keyword) != ("PASS", "BuiltIn.Pass Execution"):
+        keyword = entry.get("keyword") if status == "SKIP" else _required_text(entry, "keyword", label)
+        if status != "FAIL" and (status, keyword) not in (("PASS", "BuiltIn.Pass Execution"), ("SKIP", "")):
             raise ConformanceError(f"Named exception {label}: invalid failure signature status or keyword.")
         try:
             pattern = re.compile(_required_text(entry, "message", label))
         except re.error as error:
             raise ConformanceError(f"Named exception {label}: invalid failure message pattern: {error}.") from error
         count, suite_setup = entry.get("count", 1), entry.get("suiteSetup", False)
-        if type(count) is not int or count < 1 or type(suite_setup) is not bool or (suite_setup and status != "FAIL"):
+        if (
+            type(count) is not int or (count != 0 if status == "SKIP" else count < 1)
+            or type(suite_setup) is not bool or (suite_setup and status != "FAIL")
+            or (status == "SKIP" and "context" in entry)
+        ):
             raise ConformanceError(f"Named exception {label}: invalid failure signature count or suiteSetup.")
         context = _required_text(entry, "context", label) if "context" in entry else None
         signature = FailureSignature(keyword, status, pattern, context, count, suite_setup)

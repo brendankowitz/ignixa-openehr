@@ -373,11 +373,12 @@ A failing test that is expected, with a reason, is listed in `named-exceptions.j
   suite. In a full run every id must also exist in the run. With `--suite`, ids of configured suites that did not run
   are skipped (the run prints how many). `tests` may be empty only for category `sut-configuration`, an exception that
   applies to the whole run (the Markdown report says so); NE-011 is one.
-- A multi-case exception must have `failureSignatures`, even when proposed. Each signature matches the full keyword name,
+- A multi-case exception must have `failureSignatures`, even when proposed. Each keyword signature matches the full keyword name,
   Robot status and a regex matched against the whole first nonblank failure line. `context` can require a containing
   keyword, `count` can require repeated matching failures (default 1), and `suiteSetup: true` matches the recorded
   failed setup of the parent suite rather than the test body. Each signature either lists exact `tests` or covers
-  the remaining cases (at most one such default). Every case must have exactly one signature; an additional
+  the remaining cases (at most one such default). A test-level Robot `SKIP` with no failing keywords uses `status: "SKIP"`,
+  `keyword: ""`, and `count: 0`, and matches the test's own reason. Every case must have exactly one signature; an additional
   independent failing keyword is not covered. Match against local Robot evidence; raw messages are not published.
 - `DIFF DETECTED!` also requires complete actual and expected JSON from the same Robot AQL comparison, even for
   a single-case exception. NS-011 and NSV-001 require identical row sets with the reviewed excess multiplicities

@@ -405,6 +405,8 @@ def matches_signature(test: CollectedTest, exception: NamedException) -> bool:
     if exception.signatures is None:
         return True  # Single-test exceptions may omit a signature.
     signature = exception.signatures[test.id]
+    if signature.status == "SKIP":
+        return test.status == "SKIP" and not test.keywords and signature.message.fullmatch(test.message) is not None
     return (
         test.status == signature.status
         and test.suite_setup_failed == signature.suite_setup

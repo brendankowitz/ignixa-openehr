@@ -105,6 +105,15 @@
       "approval": "approved",
       "tests": [
         "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::001 - Create EHR (Valid Data Sets)"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "REST.Integer",
+          "status": "FAIL",
+          "message": "400 is not one of \\[201\\]",
+          "context": "Create EHR From Valid Data Set",
+          "count": 16
+        }
       ]
     },
     {
@@ -441,6 +450,14 @@
       "approval": "approved",
       "tests": [
         "I_EHR_CONTRIBUTION/commit_contribution/I_EHR_CONTRIBUTION.commit_contribution-empty.robot::Alternative flow 2: commit invalid CONTRIBUTION (no VERSION<COMPOSITION>)"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "The request is not valid\\. != Invalid Contribution, must have at least one Version object\\.",
+          "context": "check response: is negative - complaining about empty versions list"
+        }
       ]
     },
     {
@@ -472,6 +489,14 @@
       "approval": "approved",
       "tests": [
         "I_EHR_CONTRIBUTION/commit_contribution/I_EHR_CONTRIBUTION.commit_contribution-non_exiting_opt.robot::Alternative flow 9. commit CONTRIBUTION with COMPOSITION referencing a non existing OPT"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "400 != 422",
+          "context": "check response: is negative indicating non-existent OPT"
+        }
       ]
     },
     {
@@ -537,6 +562,13 @@
       "approval": "approved",
       "tests": [
         "I_EHR_COMPOSITION/update_composition/I_EHR_COMPOSITION.update_composition-wrong_template.robot::Alternative flow 3 update an existing persistent COMPOSITION referencing different template"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "200 != 400"
+        }
       ]
     },
     {
@@ -548,6 +580,14 @@
       "approval": "approved",
       "tests": [
         "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-persistent.robot::Alternative flow 1 create new persistent COMPOSITION STRUCTURED"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "422 != 201",
+          "context": "check the successful result of commit composition"
+        }
       ]
     }
   ]

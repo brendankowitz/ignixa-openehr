@@ -8,6 +8,39 @@ from run_dir_helpers import stage_dir
 from test_named_exceptions import entry, write
 
 
+@pytest.mark.parametrize(("skip_reason", "outcome"), [
+    ("Not a conformance assertion", "skip"),
+    ("Server unavailable", "fail"),
+])
+def test_given_skipped_case_when_replayed_then_only_the_reviewed_reason_is_waived(
+    cli, tmp_path, monkeypatch, skip_reason, outcome
+):
+    robot = f"*** Test Cases ***\nA\n    Skip    {skip_reason}\n"
+    stage = stage_dir(tmp_path, "skip", {"A": "SKIP"}, suite_text=robot)
+    registry = write(tmp_path, [entry(
+        tests=["I_EHR_SERVICE/a.robot::A"],
+        failureSignatures=[{"status": "SKIP", "keyword": "", "count": 0, "message": "Not a conformance assertion"}],
+    )])
+    monkeypatch.setattr("runner.load_named_exceptions", lambda _: load_named_exceptions(registry))
+
+    assert cli("--report-only", stage) == (0 if outcome == "skip" else 1)
+    assert cli.written[0]["suites"][0]["tests"][0]["outcome"] == outcome
+
+
+@pytest.mark.parametrize("invalid", [
+    {"keyword": "BuiltIn.Skip"},
+    {"count": 1},
+    {"suiteSetup": True},
+    {"context": "Request"},
+])
+def test_given_invalid_test_level_skip_signature_when_loaded_then_registry_is_refused(tmp_path, invalid):
+    signature = {"status": "SKIP", "keyword": "", "count": 0, "message": "Known reason"} | invalid
+    registry = write(tmp_path, [entry(tests=["I_EHR_SERVICE/a.robot::A"], failureSignatures=[signature])])
+
+    with pytest.raises(ConformanceError, match="invalid failure signature"):
+        load_named_exceptions(registry)
+
+
 def test_given_multiple_cases_without_signatures_when_loaded_then_registry_is_refused(tmp_path):
     path = write(tmp_path, [entry(tests=["I_EHR_SERVICE/a.robot::A", "I_EHR_SERVICE/a.robot::B"])])
 
