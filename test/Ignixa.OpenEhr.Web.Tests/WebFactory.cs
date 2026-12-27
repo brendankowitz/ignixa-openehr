@@ -61,30 +61,6 @@ internal sealed class WebFactory : WebApplicationFactory<Program>
         return string.Join(Environment.NewLine, Flatten(exception).Select(e => $"{e.GetType().Name}: {e.Message}"));
     }
 
-    public async Task<IHostApplicationLifetime> WaitForStartupServiceAsync(
-        Task<IHostApplicationLifetime> entered, Task starting, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await Task.WhenAny(entered, starting).WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
-        }
-        catch (TimeoutException exception)
-        {
-            string[] events = [.. Logs.Entries.TakeLast(20).Select(entry =>
-                $"{entry.Level} {entry.Category} event {entry.EventId.Id}")];
-            string progress = events.Length == 0 ? "(no entries)" : string.Join(Environment.NewLine, events);
-            throw new TimeoutException($"Startup service did not enter within 30 seconds. Recent host events:{Environment.NewLine}{progress}", exception);
-        }
-
-        if (entered.IsCompleted)
-        {
-            return await entered;
-        }
-
-        await starting;
-        throw new InvalidOperationException("Host startup completed without entering the expected startup service.");
-    }
-
     public static IEnumerable<Exception> Flatten(Exception exception)
     {
         Queue<Exception> pending = new([exception]);
