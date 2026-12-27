@@ -332,7 +332,7 @@ digits; time spans are `[d.]hh:mm:ss[.fffffff]`. A result that would exceed a re
   (`OpenEhrSystemInfo`): `/definition`, `/ehr` and `/admin` plus selected mapped template, DIRECTORY, item tag and
   tenant-qualified admin route templates, including FHIR Connect reload and FHIR sync failed receipts.
   Stored query definition routes are always listed; `/query` and its execution
-  routes are listed only when `Api:Aql:Enabled` (see [AQL](#aql)). These entries do not imply tenant authorization
+  routes are listed only when `OpenEhr:Api:Aql:Enabled` is `true` (see [AQL](#aql)). These entries do not imply tenant authorization
   or backend capability.
   The additive `media_types` property is an Ignixa extension to ITS-REST 1.1.0, listing canonical JSON and XML,
   Web Template, FLAT and STRUCTURED for applicable resources; the OPTIONS response itself remains JSON only.
@@ -965,7 +965,7 @@ AQL execution unmaps all `/query` routes but leaves `/definition/query` availabl
 
 The [Application stored-query contract](../Ignixa.OpenEhr.Application/README.md#stored-queries) owns tenant isolation,
 name and version resolution, and capability refusals (501). End-to-end stored execution needs both the stored-query
-port and a working AQL executor in the same deployment, with `Api:Aql:Enabled` set to `true`. In-memory storage
+port and a working AQL executor in the same deployment, with `OpenEhr:Api:Aql:Enabled` set to `true`. In-memory storage
 supports definitions but does not execute AQL. SQL Server supports stored queries, item tags, and template lifecycle,
 and executes supported AQL when enabled.
 
