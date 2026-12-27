@@ -44,12 +44,14 @@ internal sealed class SdtMaterializer
     private readonly OperationalTemplate _source;
     private readonly Dictionary<WebTemplateNode, bool> _discriminated = new(ReferenceEqualityComparer.Instance);
     private readonly SdtFragmentRoutes _routes;
+    private readonly IEqualityComparer<string> _attributeNames;
 
-    private SdtMaterializer(SdtStagedDocument document, SdtContextPlan plan, SdtLedger ledger)
+    private SdtMaterializer(SdtStagedDocument document, SdtContextPlan plan, SdtLedger ledger, IEqualityComparer<string> attributeNames)
     {
         _document = document;
         _plan = plan;
         _ledger = ledger;
+        _attributeNames = attributeNames;
         _template = document.Template;
         _source = document.Template.Source!;
         _scope = new SdtValueScope(ledger, plan.Language) { References = plan.References, Terminology = plan.Terminology };
@@ -61,9 +63,18 @@ internal sealed class SdtMaterializer
     /// warnings (the plan's, the descriptors' coalesced by code and location, and unused reference defaults), within
     /// <see cref="SdtFormatOptions.MaxIssues"/> including the slot reserved for <c>diagnostic-limit</c>.
     /// </summary>
-    public static (Composition Composition, ImmutableArray<SdtIssue> Warnings) Materialize(SdtStagedDocument document, SdtContextPlan plan, SdtLedger ledger)
+    public static (Composition Composition, ImmutableArray<SdtIssue> Warnings) Materialize(SdtStagedDocument document, SdtContextPlan plan, SdtLedger ledger) =>
+        Materialize(document, plan, ledger, StringComparer.Ordinal);
+
+    /// <summary>
+    /// Materializes as <see cref="Materialize(SdtStagedDocument, SdtContextPlan, SdtLedger)"/> does, grouping each staged
+    /// object's children by RM attribute name with <paramref name="attributeNames"/>, which must be ordinal: the tests pass
+    /// a counting one to see that each child costs one probe of the grouping index.
+    /// </summary>
+    internal static (Composition Composition, ImmutableArray<SdtIssue> Warnings) Materialize(
+        SdtStagedDocument document, SdtContextPlan plan, SdtLedger ledger, IEqualityComparer<string> attributeNames)
     {
-        var materializer = new SdtMaterializer(document, plan, ledger);
+        var materializer = new SdtMaterializer(document, plan, ledger, attributeNames);
         RmTypeInfo type = RmTypeRegistry.Get("COMPOSITION");
         var composition = (Composition)materializer.Structure(
             document.Root, new RmValueTypeResolution(type, type), document.Template.Tree, SdtIssueCodes.RootPath, enclosing: 0);
@@ -499,7 +510,7 @@ internal sealed class SdtMaterializer
     private List<(string Name, List<SdtStagedObject> Children)> ChildrenByAttribute(SdtStagedObject staged)
     {
         _ledger.ChargeWork(staged.Children.Length);
-        return SdtOrderedGroups.Group(staged.Children, child => child.Step?.Attribute ?? ValueAttribute, StringComparer.Ordinal);
+        return SdtOrderedGroups.Group(staged.Children, child => child.Step?.Attribute ?? ValueAttribute, _attributeNames);
     }
 
     private static bool IsWholeFragment(SdtStagedObject staged) => staged.Fields.Any(field => field.Address is { IsRaw: true, Attribute: null, Prefix.Length: 0 });
