@@ -431,7 +431,7 @@ internal static class CompositionEndpoints
 
     private static OpenEhrResult<Target> ReadTarget(string ehrIdText, string versionedObjectUidText)
     {
-        OpenEhrResult<Guid> ehrId = EhrRouteParameters.Uuid(ehrIdText, EhrRouteParameters.EhrId);
+        OpenEhrResult<Guid> ehrId = EhrRouteParameters.VersionedEhrId(ehrIdText);
         if (!ehrId.IsSuccess)
         {
             return ehrId.Problem;

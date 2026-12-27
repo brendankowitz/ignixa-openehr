@@ -438,8 +438,8 @@ public sealed class BootstrapFhirConnectHandlerTests : IDisposable
         _harness.Registry.TryGet(Tenant, out _).ShouldBeFalse();
     }
 
-    // Bootstrap provisions add-only, whatever the upload route's re-upload policy (the harness's upload has the default,
-    // which replaces an unreferenced template): a template that appears after the comparison is compared again.
+    // Bootstrap provisions add-only even when the upload route opts in to replacement: a template that appears after
+    // the comparison is compared again.
     [Fact]
     public async Task GivenTheSameTemplateStoredAfterTheComparison_WhenBootstrapped_ThenItCountsUnchangedNotProvisioned()
     {

@@ -52,6 +52,8 @@ case-insensitively; anything else fails startup.
 | AQL execution (ad hoc and stored; opt-in) | No | Yes, for [supported queries](/ignixa-openehr/core-sdk/aql/#execution) |
 | Item tags | Yes | Yes |
 | Template lifecycle (replace or delete if unreferenced and unprotected) | Yes | Yes |
+| [Web Template and template example reads](/ignixa-openehr/server/rest-api/#templates) | Yes | Yes |
+| [FLAT and STRUCTURED composition reads and writes, and contribution input](/ignixa-openehr/server/rest-api/#simplified-formats) | Yes | Yes |
 | DIRECTORY | Yes | Yes |
 | [Physical delete](/ignixa-openehr/server/rest-api/#physical-delete-tenant-admin) | Yes, with [purge keys](/ignixa-openehr/server/configuration/#purge-keys); tombstones are lost on restart | Yes, from [schema `0008`](/ignixa-openehr/server/sql-server-operations/#upgrade-to-schema-0008), with purge keys; tombstones survive restart |
 
@@ -65,7 +67,8 @@ With `SqlServer`:
 - **Schema.** The schema is the embedded, ordered migrations of the data layer (`SchemaDeployer`). With
   `OpenEhr:Storage:SqlServer:ApplySchemaOnStartup` `true`, the host applies pending migrations before it serves
   requests. With `false` (the default) it never changes the schema: deploy it out of band, for example from a release
-  step that calls `SchemaDeployer.DeployAsync` with a principal allowed DDL.
+  step that calls `SchemaDeployer.DeployAsync` with a principal allowed DDL. The runtime principal needs `SELECT` on
+  `dbo.SchemaVersion` so the startup probe can confirm that the required migration is recorded.
 - **AQL.** The executor's limits are under `OpenEhr:Storage:SqlServer:Aql`; see
   [AQL limits](/ignixa-openehr/server/rest-api/#aql-limits).
 
@@ -118,7 +121,7 @@ See [REST API](/ignixa-openehr/server/rest-api/) for the endpoints and
 | Endpoint | Checks | Behaviour |
 | --- | --- | --- |
 | `/health/live` | Checks tagged `live`: one `self` check that is always healthy. | Returns `Healthy` while the process serves requests. |
-| `/health/ready` | SQL traffic admission, when using `SqlServer`. | With `InMemory`, always `Healthy` (200). With `SqlServer`, returns 503 with `Retry-After` until the host is ready to admit API traffic. See [SQL Server operations](/ignixa-openehr/server/sql-server-operations/#readiness-and-standby). |
+| `/health/ready` | SQL schema at startup and traffic admission, when using `SqlServer`. | Returns `200` with `Healthy` when ready (always with `InMemory`). With `SqlServer`, a non-ready host returns `503` with `Retry-After: 1` and a JSON error. See [SQL Server operations](/ignixa-openehr/server/sql-server-operations/#readiness-and-standby) for exact messages. |
 
 Both are anonymous and outside the openEHR route groups, so they are not tenant-scoped.
 

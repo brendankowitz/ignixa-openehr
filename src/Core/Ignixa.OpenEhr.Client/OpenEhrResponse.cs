@@ -24,6 +24,7 @@ public class OpenEhrResponse
         OpenEhrVersion = Raw(response.Headers, "openehr-version");
         OpenEhrAuditDetails = Raw(response.Headers, "openehr-audit-details") ?? Raw(response.Headers, "openEHR-AUDIT_DETAILS");
         MediaType = hasBody ? Normalize(response.Content.Headers.ContentType?.MediaType) : null;
+        SdtWarnings = OpenEhrSdtWarnings.Parse(Raw(response.Headers, "OpenEhr-Sdt-Warnings"));
     }
 
     private protected OpenEhrResponse(OpenEhrResponse metadata)
@@ -37,6 +38,7 @@ public class OpenEhrResponse
         OpenEhrVersion = metadata.OpenEhrVersion;
         OpenEhrAuditDetails = metadata.OpenEhrAuditDetails;
         MediaType = metadata.MediaType;
+        SdtWarnings = metadata.SdtWarnings;
     }
 
     public HttpStatusCode StatusCode { get; }
@@ -78,6 +80,12 @@ public class OpenEhrResponse
     /// body or no valid <c>Content-Type</c>.
     /// </summary>
     public string? MediaType { get; }
+
+    /// <summary>
+    /// The server's simplified-format warning counts, from the non-standard <c>OpenEhr-Sdt-Warnings</c> header, on any
+    /// success; null when the header is absent. Read tolerantly: pairs that cannot be read are skipped, never thrown.
+    /// </summary>
+    public OpenEhrSdtWarnings? SdtWarnings { get; }
 
     internal static string? ReadETag(HttpResponseHeaders headers)
     {

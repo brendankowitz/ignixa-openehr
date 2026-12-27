@@ -388,8 +388,8 @@ namespace Ignixa.OpenEhr.Application;
 /// <see cref="OpenEhrApplicationOptions.TemplateIdMaxUtf8Bytes"/> UTF-8 bytes, also a fixed message, so no template is
 /// stored that the get route's segment bound refuses); or a blank concept): 400. A
 /// template the parser reads with warnings is accepted, and every composition commit against it is then 422.
-/// A template id the tenant already has (<see cref="Templates.TemplateUploadOptions.Reupload"/>): with the default
-/// policy (<c>ReplaceUnreferenced</c>), the stored text again is success (201, the stored template's metadata, nothing
+/// A template id the tenant already has (<see cref="Templates.TemplateUploadOptions.Reupload"/>): with the opt-in
+/// <c>ReplaceUnreferenced</c> policy, the stored text again is success (201, the stored template's metadata, nothing
 /// changed); different text replaces the template (201, the new metadata) when the storage can replace templates, no
 /// stored composition uses it and the tenant's FHIR Connect bootstrap does not depend on it, else
 /// <see cref="AlreadyExists"/> (409): "A template with this template id already exists in the tenant and is used by stored
@@ -399,7 +399,7 @@ namespace Ignixa.OpenEhr.Application;
 /// succeed with the first's metadata, even after a composition was committed against it; the one residual
 /// "A template with this template id already exists in the tenant." (409) there is a template deleted after the upload
 /// found its id taken and then taken again by another add, whatever its text (the upload's own text included), before the
-/// upload's one retry, itself an add. With the <c>Reject</c> policy every
+/// upload's one retry, itself an add. With the default <c>Reject</c> policy every
 /// upload of a taken id is that last <see cref="AlreadyExists"/> (409).
 /// </description>
 /// </item>

@@ -54,7 +54,7 @@ public sealed class FhirConnectBootstrapStartupTests : IDisposable
         using HttpResponseMessage response = await client.PostAsync("/tenant/3/admin/fhir-connect/$reload", null);
 
         response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
-        response.Headers.RetryAfter?.Delta.ShouldBe(TimeSpan.FromSeconds(1));
+        response.Headers.RetryAfter.ShouldNotBeNull().Delta.ShouldBe(TimeSpan.FromSeconds(1));
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         body.RootElement.GetProperty("code").GetInt32().ShouldBe(503);
         body.RootElement.GetProperty("message").GetString().ShouldBe("The server cannot reload FHIR Connect now; retry later.");

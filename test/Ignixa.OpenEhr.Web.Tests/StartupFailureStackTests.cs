@@ -135,7 +135,7 @@ public sealed class StartupFailureStackTests : IDisposable
             }).As<IMediator>());
         Task starting = Task.Run(() => factory.CreateClient().Dispose());
 
-        (await running.Task.WaitAsync(TimeSpan.FromSeconds(30))).StopApplication();
+        (await factory.WaitForStartupServiceAsync(running.Task, starting, CancellationToken.None)).StopApplication();
 
         Exception exception = await Should.ThrowAsync<Exception>(starting);
         exception.ShouldBeAssignableTo<OperationCanceledException>();
