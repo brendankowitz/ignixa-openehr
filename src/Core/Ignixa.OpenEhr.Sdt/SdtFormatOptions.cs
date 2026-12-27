@@ -25,6 +25,9 @@ public sealed record SdtFormatOptions
     // A JSON-escaped key is at most six UTF-8 bytes per UTF-16 unit; that raw bound must fit one buffer.
     private const int KeyLengthCeiling = 0x7FFFFFC7 / 6;
 
+    /// <summary>The default <see cref="MaxElapsedTime"/>, 30 seconds.</summary>
+    public static readonly TimeSpan DefaultMaxElapsedTime = TimeSpan.FromSeconds(30);
+
     private readonly TimeProvider _clock = TimeProvider.System;
     private readonly ImmutableArray<SdtTerminologyRow> _terminologyRows = [];
 
@@ -123,6 +126,32 @@ public sealed record SdtFormatOptions
     }
 
     /// <summary>
+    /// Maximum elapsed time of one operation (a read, a write or an example), measured on <see cref="WorkClock"/> from its
+    /// start (<c>work-limit</c>). A safety net behind the deterministic limits, not a timer: it is polled when work is
+    /// charged (the first charge and every 64th charge: calls 1, 64, 128, …), inside large batches and before success, and never interrupts
+    /// running work. Default 30 seconds.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is not positive (including <see cref="Timeout.InfiniteTimeSpan"/>).</exception>
+    public TimeSpan MaxElapsedTime { get; init => field = PositiveTime(value); } = DefaultMaxElapsedTime;
+
+    /// <summary>
+    /// Gets the monotonic clock <see cref="MaxElapsedTime"/> is measured on. Default <see cref="TimeProvider.System"/>. It
+    /// is not <see cref="Clock"/>, which a host may freeze.
+    /// </summary>
+    /// <exception cref="ArgumentNullException">The value is <see langword="null"/>.</exception>
+    public TimeProvider WorkClock
+    {
+        get;
+        init => field = value ?? throw new ArgumentNullException(nameof(value));
+    } = TimeProvider.System;
+
+    /// <summary>
+    /// Gets the token of the operation, observed on every charge; when it is canceled the operation throws
+    /// <see cref="OperationCanceledException"/> carrying it, never a refusal. Default <see cref="CancellationToken.None"/>.
+    /// </summary>
+    public CancellationToken CancellationToken { get; init; }
+
+    /// <summary>
     /// Gets the terms used to resolve context short forms in both directions; no other terminology service is consulted.
     /// Default empty.
     /// </summary>
@@ -139,6 +168,12 @@ public sealed record SdtFormatOptions
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(value, minimum);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(value, maximum);
+        return value;
+    }
+
+    private static TimeSpan PositiveTime(TimeSpan value)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(value, TimeSpan.Zero);
         return value;
     }
 }

@@ -425,8 +425,8 @@ conformance report's NE-023 entry and the named exception still describe the old
   writes and whose mixed-contribution cases pin that a refused contribution leaves the link unchanged and stores nothing.
   SQL-only tests pin the same for a database failure after the FOLDER was written.
 
-The SQL Server store does not implement physical delete ("Admin: physical delete"). When it does, deleting an EHR must
-remove the directory's object row with its versions and contributions in the same transaction.
+The SQL Server store implements physical delete ("Admin: physical delete"). Deleting an EHR removes the directory's
+object row with its versions and contributions in the same transaction.
 
 <a id="admin-physical-delete"></a>
 
@@ -604,8 +604,8 @@ Nothing in the application checks the digests beforehand; the store's answer is 
 **Purge keys.** `IPurgeKeyProvider` is the host's: each tenant's current key (`PurgeKey`: a key id and at least 32 bytes
 of secret material, never logged) and every retained key by id. The module registers `NoPurgeKeys` (no key for any
 tenant, so every purge is 501) and one `HmacSourceKeyDigester` over the selected provider as the `ISourceKeyDigester`,
-each unless the host registered its own; the in-memory data layer builds its store with the container's digester and
-`TimeProvider`, so the handlers and the store digest alike.
+each unless the host registered its own; the in-memory data layer and the Web host's SQL Server registration build their
+store with the container's digester and `TimeProvider`, so the handlers and the store digest alike.
 
 - The shipped Web host uses a deployment-wide ring from protected configuration; see [Web purge key setup and
   rotation](../Ignixa.OpenEhr.Web/README.md#physical-delete-and-purge-keys). A custom host can supply its own provider,
@@ -617,8 +617,8 @@ each unless the host registered its own; the in-memory data layer builds its sto
   outlive the process. The shipped Web host does not enable it, and LocalDemo alone does not provide an attributable
   purge actor.
 
-**For a SQL store (`IPhysicalDelete`).** The SQL Server store does not implement the capability yet, so the application
-answers 501 for it. Before it may:
+**For a SQL store (`IPhysicalDelete`).** The SQL Server store implements the capability; without a purge key
+from the host the application still answers 501. A SQL store must:
 
 - run the whole purge in one write transaction under the per-tenant exclusive lock every write takes
   (`RunInWriteTransactionAsync`, `sp_getapplock`): the tombstone and reserved-id lookups, the existence checks, the pending
@@ -641,9 +641,9 @@ answers 501 for it. Before it may:
 - take the application's `ISourceKeyDigester` and a clock on construction, digest in the process with it (no secret reaches
   SQL; the digest input encoding, length-prefixed UTF-16 code units for every part, is part of the cross-store contract, so
   SQL never recomputes a digest itself and a key with an unpaired surrogate digests as any other),
-  and stamp `PurgeTombstone.DeletionTimeOf` (a `datetime2(3)` column keeps it exactly);
-- keep `ContributionWrite.IngestedSource` with the committed contribution (a nullable source endpoint, resource type and
-  logical id on the contribution row, indexed by tenant and source), delete it with the contribution and clear it when a
+  and stamp `PurgeTombstone.DeletionTimeOf` (truncated to the millisecond, which a `datetime2(7)` column holds exactly);
+- keep `ContributionWrite.IngestedSource` with the committed contribution (a source endpoint, resource type and
+  logical id in `dbo.ContributionSource`, one row per contribution that has one and none otherwise, so the contribution row carries no source column; indexed by tenant and source), delete it with the contribution and clear it when a
   purge trims the contribution, all in the purge's transaction; it is not a row of its own in `PurgeCounts`;
 - enforce the ingestion refusals above in `CommitAsync`'s and `RecordFailureAsync`'s own transactions, under the same
   tenant lock, by the indexed digest lookup (the digests computed in the process with the shared digester, one per kind
@@ -660,6 +660,21 @@ answers 501 for it. Before it may:
 <a id="template-lifecycle"></a>
 
 ## Template lifecycle
+
+**Before upgrading: stored templates the new parser refuses.** Every use of a stored template parses its stored text
+again (`TemplateCatalog`), so when a parser release tightens its bounds, a template it once accepted can stop loading.
+From the release that bounds every OPT identifier at 256 characters (node ids, archetype ids, codes, terminology ids,
+languages, term keys and target path segments; see the Templates README), a stored template with a longer one fails
+every lookup with `StoredTemplateUnparseableException`: the Api answers 500 `A stored template could not be read`, and
+logs at Error `A stored template could not be read; trace id <id>. Tenant id: <tenant>. Template id: <template_id>. ...`
+(the id escaped, and bounded to 128 characters plus a length and a SHA-256 prefix of the whole id; see the Api README),
+so the template can be found. Nothing rewrites it. Before upgrading, check the stored templates: for each tenant, list them
+(`GET /definition/template/adl1.4`) and fetch each OPT as stored (`GET /definition/template/adl1.4/{template_id}`,
+which does not parse it), or read the template store directly, then parse every text with the new release's
+`OperationalTemplateParser.Parse` (package `Ignixa.OpenEhr.Templates`). A text it refuses throws
+`OperationalTemplateParseException`, whose reason names the field (`'node_id' exceeds the maximum length of 256
+characters`) and whose `LineNumber`/`LinePosition` locate it. Resolve each before upgrading: replace or delete it while
+no stored composition uses it; a template compositions use cannot be changed, so it blocks the upgrade.
 
 Operational templates are provisioned by upload (`POST /definition/template/adl1.4`, `UploadTemplateCommand`), listed
 (`GET /definition/template/adl1.4`, `ListTemplatesQuery`) and read (`GetTemplateQuery`) as before; C-DOMAIN@3 adds
@@ -853,9 +868,14 @@ them to HTTP by the [wire rules](#simplified-formats-wire-rules), and its routes
 `SdtOptions` is a mutable bag for binding; `SdtSettings` validates it (`SdtOptionsValidator`) and snapshots it as an
 immutable `ImmutableArray<SdtTerminologyRow>` when the container is built, so malformed configuration fails startup with
 the failures listed, each naming the row index, the field and the rule and never a configured value. Changes take effect
-on restart. The Web host does not bind this section yet (it currently rejects `Sdt` as an unknown Application section), so
-the configuration is not yet reachable from `appsettings`; that binding is pending a follow-up in the Api and Web layers.
-The module only validates what it is given. Default: no rows.
+on restart. The module only validates what it is given. Defaults: no rows, a 30-second elapsed-time limit.
+
+**What the shipped host does today.** The Web host does not bind this section yet: it rejects any key under
+`OpenEhr:Application:Sdt`, `TerminologyRows` and `MaxElapsedTime` alike, and startup fails with `OpenEhr:Application:Sdt
+is not a setting of OpenEhr:Application.` So, as this release ships, every simplified-format operation runs with the
+defaults, and in particular the library default of 30 seconds for `MaxElapsedTime`, which the host cannot change. The
+key the limit will be read from is `OpenEhr:Application:Sdt:MaxElapsedTime`; it becomes configurable when the host
+binding lands (a follow-up in the Web layer). Until then, leave the section out of the host's configuration.
 
 | `TerminologyRows[i]` field | Rule |
 | --- | --- |
@@ -871,15 +891,64 @@ lookup); one code and language in one group with two displays (a conflicting rub
 than one group, whatever the language. A list over 4,096 rows or over 1 MiB of UTF-8 is refused on that rule alone, without
 checking its rows.
 
+| Option | Type | Range | Default | Configuration key |
+| --- | --- | --- | --- | --- |
+| `MaxElapsedTime` | `TimeSpan` (`hh:mm:ss`) | greater than zero and less than `TimeSpan.MaxValue`; a host that binds it fails startup otherwise, with `MaxElapsedTime: the elapsed-time limit is not greater than zero and less than TimeSpan.MaxValue.` (never the value) | `00:00:30` | `OpenEhr:Application:Sdt:MaxElapsedTime`, not bound by the shipped host yet (above) |
+
 `SdtFormatOptionsFactory.Create(capturedUtc, payloadCount = 1)` builds the `SdtFormatOptions` of one read or write, which
 reads and writes alike use (every request below calls it once per command): a clock fixed at the attempt's captured UTC
-instant and the settings' rows, with the Sdt default limits. For `N` payloads of one attempt (a contribution's
+instant, the settings' rows, and the settings' `MaxElapsedTime` measured on the host's `TimeProvider` (the factory's
+second constructor argument), with the Sdt default limits; `CreateWebTemplate(cancellationToken)` gives a web template
+generation the same elapsed-time limit and clock, and the request's token. For `N` payloads of one attempt (a contribution's
 compositions, processed one after another) each gets the lesser of the default and its share of 8,000,000 work units,
 400,000 nodes, 64 Mi UTF-16 code units of text and 64 MiB of output (`MaxOutputBytes`, which also bounds the canonical
 JSON a write takes of each decoded composition), divided by `N` and rounded down, with no floor, so the payloads together
 never pass the aggregate; `N` is between 1 and 400,000. `IOpenEhrTermRubrics` (the openEHR code labels of the web
 template) is a different seam of `Ignixa.OpenEhr.Sdt`, keyed by code and language only; the Application has no
 implementation and does not supply one.
+
+### Elapsed time and cancellation
+
+`MaxElapsedTime` is a **safety net polled at charges; it does not interrupt running work.** Each simplified-format
+operation of a request (a web template generation, a read, a render, an example) gets it, measured on the host's
+`TimeProvider` (the registered one, `TimeProvider.System` by default; not the fixed clinical clock), from that
+operation's own start: per operation, not per request, so it bounds neither a whole contribution nor its retries. The
+codecs poll it at their charges (calls 1, 64, 128, …, and before success) and immediately before and after each opaque call; what
+remains blind is listed in the Sdt README ("Blind intervals").
+
+- **Expiry vs cancellation.** Expiry is the codec's existing typed `work-limit` refusal, mapped as each request already
+  maps that refusal (below). Cancellation is not expiry: the request's token reaches each generation, read and render (through a
+  per-call copy of the options; a render's copy is the renderer's, so a write's render before submit and a read's
+  render observe it alike), which throw `OperationCanceledException` carrying it at their next charge, never a
+  problem, also when it lands while a refusal is raised; the handlers also check it between the codecs, as before.
+- **Expiry only before commit.** On every write path (create, update, contribution) the codecs run before the store
+  commits: decoding in planning, and the render of a FLAT or STRUCTURED response in the committer's `beforeSubmit`. An
+  expired operation therefore refuses the write with nothing committed, and a clock that expires once the store has
+  committed cannot turn the committed write into a refusal (`SdtDeadlineTests` pins both).
+- The 256-character identifier cap of the Sdt and OPT parsers and the template-id limit in UTF-8 bytes
+  (`OpenEhrApplicationOptions.TemplateIdMaxUtf8Bytes`, `Invalid` 400 `The template id is longer than the server
+  accepts.`) are separate checks; neither replaces the other.
+
+Each cell gives the Application's problem kind and its text, then the status the Api maps that kind to. The
+simplified-format requests are **planned routes**: the Api does not route them yet, so a status here is the mapping the
+Api applies to the kind, not a route's documented answer (template upload, and the stored-template 500, are routes today).
+The Api answers `Invalid` 400 with `errors[]` holding the text; `Unprocessable` 422 with the message `The request content
+is not acceptable openEHR content.` and the text in `errors[]`, but **400 for a contribution**, as the existing
+contribution endpoint does (ITS-REST lists no 422 there); and `NotAcceptable` 406 with the Api's own fixed text `The
+requested media type is not supported.` and no `errors[]`: the Application's NotAcceptable text, quoted below, names
+the cause but is not sent. "Decode" is reading the request's body (or, for an example, the keys the example is built
+from); "render" is writing a FLAT or STRUCTURED document.
+
+| Request | Identifier over 256 characters | Work limit | Deadline expired |
+| --- | --- | --- | --- |
+| Web template GET | **OPT:** refused when it is uploaded (`Invalid` 400, the existing upload route), so it never reaches the GET; a revision stored before the cap fails its cold parse (500 `A stored template could not be read. Trace id: <id>`, see the stored-template rollout note). **Generated id over 256:** generated and answered; only its use as a wire key is refused (decode and render below) | `Unprocessable`: `The template cannot be expressed as a web template.` (422) | as work limit |
+| Example | **OPT:** as above. **Decode:** a key built from a generated id over 256 is `key-length-limit`: `Invalid`, `The template's example cannot be constructed.` (400). **Render:** not reached for such a key (the decode refuses first) | web template generation: `Invalid`, `The template's example cannot be constructed.` (400); example: `Invalid`, `The template's example cannot be constructed: the example exceeds a limit of the server. (work-limit)` (400); render: `NotAcceptable`, `The example cannot be represented in the requested format.` (406, Api text) | as work limit, by phase |
+| Read (FLAT, STRUCTURED) | **Decode:** none (a read has no body). **Render:** an identifier of the stored composition over 256 is `value-limit`, and a generated output key over 256 is `key-length-limit`; either is `NotAcceptable`, `The composition cannot be represented in the requested format.` (406, Api text) | generation: `NotAcceptable`, `The composition's template is not available to represent it in the requested format.` (406, Api text); render: `NotAcceptable`, `The composition cannot be represented in the requested format.` (406, Api text) | as work limit, by phase |
+| Create, update | **Decode:** a key part is `key-length-limit`, a value `value-limit`: `Unprocessable`, `The body exceeds a limit of the simplified format. (key-length-limit)` or `(value-limit)` (422). **Render** of the committed copy, before submit, for a FLAT or STRUCTURED answer: a generated output key over 256 is `key-length-limit` (an identifier value over 256 is `value-limit`): `NotAcceptable`, `The composition cannot be represented in the requested format; nothing was committed.` (406, Api text). Nothing is committed either way | generation: `Unprocessable`, `The template cannot be expressed as a web template.` (422); decode: `Unprocessable`, `The body exceeds a limit of the simplified format. (work-limit)` (422); render before submit: `NotAcceptable`, `The composition cannot be represented in the requested format; nothing was committed.` (406, Api text). Nothing is committed | as work limit, by phase; never after the store commits |
+| Contribution | **Decode:** as create, each error prefixed `versions[i]: `; `Unprocessable`, answered **400**. **Render:** none (a contribution answers no document) | generation and decode as create, each error prefixed `versions[i]: `; `Unprocessable`, answered **400** | as work limit; never after the store commits |
+
+**No existing status or text changes:** expiry reuses each request's `work-limit` refusal, and an identifier over 256
+reuses `key-length-limit` and `value-limit` with their existing mappings.
 
 <a id="simplified-formats-requests"></a>
 

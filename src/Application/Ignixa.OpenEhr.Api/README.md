@@ -121,7 +121,16 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   deployed. It is answered with its fixed 500 and logged at Error as `Unhandled exception; trace id <id>. Exception
   types: <every type in the chain, outermost first>. Stack frames:` followed, for each exception in the chain, by its
   type and its frames as method signatures (`   at Type.Method(ParameterType name)`, no file names or line numbers);
-  a stored template that no longer reads is logged the same way, starting `A stored template could not be read`. No
+  a stored template that no longer reads is logged the same way, starting `A stored template could not be read`
+  (for `StoredTemplateUnparseableException`, also `Tenant id: <tenant>. Template id: <template_id>.`: a template id is
+  unique only within its tenant, and the tenant is the one the request resolved to, or `unresolved` when it resolved
+  none. The id is client-supplied text, so it is logged bounded and escaped: at most its first 128 characters (never
+  half a surrogate pair), then `...[truncated, N characters, sha256 H]` when it was longer (a store can hold ids from
+  before the length limit), `H` being the first 16 hex digits of the SHA-256 of the whole id's UTF-16 code units, so
+  two long ids with the same start and length log apart; read as Unicode scalars, every backslash, control, format
+  (also outside the Basic Multilingual Plane, such as a language tag), line-separator and paragraph-separator scalar,
+  and every unpaired surrogate, is written as `\uXXXX` per code unit, so no line break can split or forge a log line
+  and nothing invisible hides in it). No
   message, exception object or inner exception is logged. Once the response has started, the line starts `Unhandled
   exception after the response started` and the request is aborted.
 - A failure that no error body can answer: no exception leaves the middleware, not even a fresh one of fixed text.
@@ -1316,7 +1325,8 @@ exceptions answer 500 with `An unexpected error occurred. Trace id: <id>` and ar
 trace id and stack frames, never their messages (a database failure as its types and error numbers only; see the
 logging notes under [Configuration](#configuration)). A stored template
 that no longer reads answers 500 with `A stored template could not be read. Trace id: <id>` and is logged at Error the
-same way; the
+same way (for `StoredTemplateUnparseableException`, also with `Tenant id: <tenant>. Template id: <template_id>.`, escaped and
+bounded as described under [Configuration](#configuration), so an operator can find the stored text); the
 body never carries the reason, which would quote the OPT. Two exceptions, both with fixed messages, mean that:
 the Application's `StoredTemplateUnparseableException` (the template catalog parses a stored OPT that is not
 well-formed or not a valid OPT 1.4) and the Api's `StoredTemplateUnencodableException` (the template encoder of

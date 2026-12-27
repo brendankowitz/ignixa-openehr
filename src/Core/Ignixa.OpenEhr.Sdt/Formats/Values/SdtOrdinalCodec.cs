@@ -34,7 +34,7 @@ internal static class SdtOrdinalCodec
     public static object Read(SdtValueInput input, SdtValueSlot slot, SdtValueScope scope)
     {
         input.Expect(Shape);
-        string code = SdtScalars.String(input, Code, scope) ?? throw input.Missing();
+        string code = SdtScalars.Identifier(input, Code, scope) ?? throw input.Missing();
         Ordinal? row = SdtTerms.OrdinalRow(slot.Constraint, code, scope);
         string terminology;
         if (SdtTerms.ListsOrdinals(slot.Constraint))

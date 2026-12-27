@@ -281,6 +281,12 @@ internal static partial class TemporalConstraint
                 return Unsupported("A temporal range cannot be compared between zoned and unzoned times.");
             }
 
+            // Year 0000 is valid ISO 8601 (BASE valid_year is y >= 0), but the comparison measures from year 1.
+            if (point.Date?.Year == 0 || bound.Date?.Year == 0)
+            {
+                return Unsupported("A temporal range cannot be compared for a date in year 0000.");
+            }
+
             if (constraint is CTime && (point.CrossesMidnight || bound.CrossesMidnight))
             {
                 return Unsupported("A time-only range cannot be compared when offset normalization crosses midnight.");

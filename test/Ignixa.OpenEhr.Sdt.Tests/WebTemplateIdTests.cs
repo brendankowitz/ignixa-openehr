@@ -81,22 +81,25 @@ public class WebTemplateIdTests
 
     [Fact]
     public void GivenDuplicateIds_WhenMadeUnique_ThenLaterOnesGetNumberedSuffixes() =>
-        WebTemplateIds.MakeUnique(["blood_pressure", "blood_pressure", "blood_pressure"])
+        MakeUnique(["blood_pressure", "blood_pressure", "blood_pressure"])
             .ShouldBe(["blood_pressure", "blood_pressure_1", "blood_pressure_2"]);
 
     [Fact]
     public void GivenCandidateCollidingWithLaterSibling_WhenMadeUnique_ThenSuffixKeepsIncrementing() =>
-        WebTemplateIds.MakeUnique(["a", "a", "a_1", "a"]).ShouldBe(["a", "a_2", "a_1", "a_3"]);
+        MakeUnique(["a", "a", "a_1", "a"]).ShouldBe(["a", "a_2", "a_1", "a_3"]);
 
     [Fact]
     public void GivenCandidateCollidingWithEarlierSibling_WhenMadeUnique_ThenSuffixKeepsIncrementing() =>
-        WebTemplateIds.MakeUnique(["a_1", "a", "a"]).ShouldBe(["a_1", "a", "a_2"]);
+        MakeUnique(["a_1", "a", "a"]).ShouldBe(["a_1", "a", "a_2"]);
 
     [Fact]
     public void GivenDistinctIds_WhenMadeUnique_ThenTheyAreUnchanged() =>
-        WebTemplateIds.MakeUnique(["a", "b"]).ShouldBe(["a", "b"]);
+        MakeUnique(["a", "b"]).ShouldBe(["a", "b"]);
 
     [Fact]
     public void GivenNoIds_WhenMadeUnique_ThenResultIsEmpty() =>
-        WebTemplateIds.MakeUnique([]).ShouldBeEmpty();
+        MakeUnique([]).ShouldBeEmpty();
+
+    private static string[] MakeUnique(string[] ids) =>
+        WebTemplateIds.MakeUnique(ids, OptFixtures.Context(OptFixtures.Parse(OptXml.Template(OptXml.Element("at0001")))), string.Empty);
 }

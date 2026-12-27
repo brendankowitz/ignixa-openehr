@@ -21,7 +21,9 @@ public class FlatKeyParserLimitTests
     [Fact]
     public void GivenDefaultOptions_WhenKeyIsLongerThan4096_ThenItIsRefused()
     {
-        string text = "a/" + new string('b', 4094);
+        // Each segment is an identifier of at most 256 characters, so the key reaches 4096 over seventeen of them.
+        string text = "a" + string.Concat(Enumerable.Repeat("/" + new string('b', 255), 15)) + "/" + new string('b', 254);
+        text.Length.ShouldBe(4096);
 
         Accepted(text);
         Refused(text + "c").ShouldBe(Issue("key-length-limit", SdtIssueKind.Limit, 4096, 1));

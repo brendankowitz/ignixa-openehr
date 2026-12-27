@@ -3,10 +3,13 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Buffers.Binary;
 using System.Data.Common;
 using System.Diagnostics;
+using System.Security.Cryptography;
 using Ignixa.OpenEhr.Api.Content;
 using Ignixa.OpenEhr.Api.Errors;
+using Ignixa.OpenEhr.Api.Tenancy;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Domain;
@@ -31,7 +34,6 @@ public sealed class OpenEhrExceptionMiddlewareTests
 
     public static TheoryData<Exception> StoredTemplateFailures => new()
     {
-        UnparseableStoredTemplate(),
         UnencodableStoredTemplate(),
     };
 
@@ -85,6 +87,138 @@ public sealed class OpenEhrExceptionMiddlewareTests
         context.Response.StatusCode.ShouldBe(500);
         ReadBody(context).ShouldBe("""{"message":"A stored template could not be read. Trace id: trace-123","code":500,"errors":[]}""");
         ShouldLogTypesAndTraceIdOnly(logger, "A stored template could not be read", failure.GetType().FullName!);
+    }
+
+    // A stored template that no longer parses is named in the log by its template id, so an operator can find it (for
+    // example one a parser upgrade's tighter bounds no longer accept); the response still carries the fixed text only.
+    [Fact]
+    public async Task GivenAStoredTemplateThatNoLongerParses_WhenItEscapesAHandler_ThenAFixed500AndAnErrorLogNamingItsTenantAndTemplateId()
+    {
+        (DefaultHttpContext context, RecordingLogger logger) = await InvokeWithUnparseableTemplateAsync("broken", tenant: 7);
+
+        context.Response.StatusCode.ShouldBe(500);
+        ReadBody(context).ShouldBe("""{"message":"A stored template could not be read. Trace id: trace-123","code":500,"errors":[]}""");
+        (LogLevel level, string message, Exception? exception) = logger.Entries.ShouldHaveSingleItem();
+        level.ShouldBe(LogLevel.Error);
+        exception.ShouldBeNull();
+        string types = typeof(StoredTemplateUnparseableException).FullName!;
+        message.ShouldStartWith($"A stored template could not be read; trace id trace-123. Tenant id: 7. Template id: broken. Exception types: {types}. Stack frames:");
+        IReadOnlyDictionary<string, string?> state = logger.States.ShouldHaveSingleItem();
+        state["TenantId"].ShouldBe("7");
+        state["TemplateId"].ShouldBe("broken");
+        logger.Texts.ShouldAllBe(text => !text.Contains("secret-detail", StringComparison.Ordinal) && !text.Contains(".cs:line", StringComparison.Ordinal));
+    }
+
+    // A template id is unique only within its tenant, so the line names the tenant the request resolved to (the Api's
+    // TenantContext feature, which the tenant resolution middleware sets on the same HttpContext). A request with no
+    // tenant context says so rather than naming a tenant.
+    [Fact]
+    public async Task GivenAStoredTemplateThatNoLongerParsesOnARequestWithoutATenant_WhenItEscapesAHandler_ThenTheLogSaysTheTenantIsUnresolved()
+    {
+        (_, RecordingLogger logger) = await InvokeWithUnparseableTemplateAsync("broken");
+
+        (_, string message, _) = logger.Entries.ShouldHaveSingleItem();
+        message.ShouldContain(". Tenant id: unresolved. Template id: broken. ");
+    }
+
+    // The template id is client-supplied text: a text sink renders the structured value, so a line break in it would split
+    // or forge a log line. Every character that could is written as \uXXXX, so the id stays recognisable and no raw CR, LF
+    // or other control character reaches the entry, in its message or its structured state.
+    [Fact]
+    public async Task GivenATemplateIdWithLineBreaks_WhenItsStoredTemplateNoLongerParses_ThenTheLogHasNoRawLineBreakAndTheIdIsRecognisable()
+    {
+        const string forged = "tpl\r\n2026-01-01 Error: Forged entry\u2028\u0085more";
+
+        (_, RecordingLogger logger) = await InvokeWithUnparseableTemplateAsync(forged, tenant: 3);
+
+        (_, string message, _) = logger.Entries.ShouldHaveSingleItem();
+        const string escaped = @"tpl\u000D\u000A2026-01-01 Error: Forged entry\u2028\u0085more";
+        message.ShouldContain($". Template id: {escaped}. Exception types: ");
+        logger.States.ShouldHaveSingleItem()["TemplateId"].ShouldBe(escaped);
+        string header = message[..message.IndexOf("Stack frames:", StringComparison.Ordinal)];
+        header.IndexOfAny(['\r', '\n', '\u2028', '\u0085']).ShouldBe(-1);
+        IReadOnlyDictionary<string, string?> state = logger.States.ShouldHaveSingleItem();
+        new[] { state["TenantId"]!, state["TemplateId"]! }.ShouldAllBe(value => !value.Any(char.IsControl) && !value.Contains('\u2028'));
+    }
+
+    // Control, format (bidirectional overrides), unpaired surrogate and backslash characters: the rule writes each as
+    // \uXXXX, so the escaping is unambiguous (a literal backslash-u in an id is not mistaken for an escape).
+    [Theory]
+    [InlineData("a\tb", @"a\u0009b")]
+    [InlineData("a\u0000b", @"a\u0000b")]
+    [InlineData("a\u202Eb", @"a\u202Eb")]
+    [InlineData("a\\u000Ab", @"a\u005Cu000Ab")]
+    [InlineData("caf\u00E9 \U0001F600", "caf\u00E9 \U0001F600")]
+    public async Task GivenATemplateIdWithUnsafeCharacters_WhenItsStoredTemplateNoLongerParses_ThenEachIsEscapedAndTheRestIsKept(string templateId, string logged)
+    {
+        (_, RecordingLogger logger) = await InvokeWithUnparseableTemplateAsync(templateId, tenant: 3);
+
+        logger.States.ShouldHaveSingleItem()["TemplateId"].ShouldBe(logged);
+    }
+
+    // Not in the theory above: a lone surrogate does not survive a theory's serialization of its data.
+    [Fact]
+    public async Task GivenATemplateIdWithUnpairedSurrogates_WhenItsStoredTemplateNoLongerParses_ThenEachIsEscapedAndAPairIsKept()
+    {
+        (_, RecordingLogger logger) = await InvokeWithUnparseableTemplateAsync("a\uD800b\uDC00c\U0001F600", tenant: 3);
+
+        logger.States.ShouldHaveSingleItem()["TemplateId"].ShouldBe("a\\uD800b\\uDC00c\U0001F600");
+    }
+
+    // Stores can hold ids from before the cap on their length (the Api README, Template id length), and the log bounds
+    // what it writes: at most 128 characters of the id, then a marker with the length it was.
+    [Fact]
+    public async Task GivenAnOverlongTemplateId_WhenItsStoredTemplateNoLongerParses_ThenTheLogHoldsItsStartAndAMarkerOfItsLength()
+    {
+        string templateId = new string('a', 128) + new string('b', 5000);
+
+        (_, RecordingLogger logger) = await InvokeWithUnparseableTemplateAsync(templateId, tenant: 3);
+
+        string logged = logger.States.ShouldHaveSingleItem()["TemplateId"]!;
+        logged.ShouldBe($"{new string('a', 128)}...[truncated, 5128 characters, sha256 {Sha256Prefix(templateId)}]");
+        logger.Texts.ShouldAllBe(text => !text.Contains("bbbbb", StringComparison.Ordinal));
+    }
+
+    // Truncation alone would log two ids that share their first 128 characters and their length alike; the marker also
+    // carries the first 16 hex digits of the SHA-256 of the whole id's UTF-16 code units, which tells them apart.
+    [Fact]
+    public async Task GivenTwoOverlongTemplateIdsWithTheSameStartAndLength_WhenTheirStoredTemplatesNoLongerParse_ThenTheyAreLoggedDifferently()
+    {
+        string first = new string('a', 128) + new string('b', 200);
+        string second = new string('a', 128) + new string('b', 199) + "c";
+
+        (_, RecordingLogger firstLogger) = await InvokeWithUnparseableTemplateAsync(first, tenant: 3);
+        (_, RecordingLogger secondLogger) = await InvokeWithUnparseableTemplateAsync(second, tenant: 3);
+
+        string firstLogged = firstLogger.States.ShouldHaveSingleItem()["TemplateId"]!;
+        string secondLogged = secondLogger.States.ShouldHaveSingleItem()["TemplateId"]!;
+        firstLogged.ShouldNotBe(secondLogged);
+        firstLogged.ShouldBe($"{new string('a', 128)}...[truncated, 328 characters, sha256 {Sha256Prefix(first)}]");
+        secondLogged.ShouldBe($"{new string('a', 128)}...[truncated, 328 characters, sha256 {Sha256Prefix(second)}]");
+    }
+
+    // A supplementary scalar is classified as one character: a format one (a language tag, U+E0001, invisible in most
+    // renderings) is escaped as its two code units, while a letter or emoji outside the BMP is kept.
+    [Theory]
+    [InlineData("a\U000E0001b", @"a\uDB40\uDC01b")]
+    [InlineData("a\U000E007Fb", @"a\uDB40\uDC7Fb")]
+    [InlineData("a\U00010400b", "a\U00010400b")]
+    public async Task GivenATemplateIdWithASupplementaryCharacter_WhenItsStoredTemplateNoLongerParses_ThenAFormatOneIsEscapedAndOthersAreKept(string templateId, string logged)
+    {
+        (_, RecordingLogger logger) = await InvokeWithUnparseableTemplateAsync(templateId, tenant: 3);
+
+        logger.States.ShouldHaveSingleItem()["TemplateId"].ShouldBe(logged);
+    }
+
+    // The bound never cuts a surrogate pair in two (a lone half would be written as an escape, falsely).
+    [Fact]
+    public async Task GivenATemplateIdWhoseBoundFallsInASurrogatePair_WhenItsStoredTemplateNoLongerParses_ThenThePairIsKeptWholeOrDropped()
+    {
+        string templateId = new string('a', 127) + "\U0001F600" + "tail";
+
+        (_, RecordingLogger logger) = await InvokeWithUnparseableTemplateAsync(templateId, tenant: 3);
+
+        logger.States.ShouldHaveSingleItem()["TemplateId"].ShouldBe($"{new string('a', 127)}...[truncated, 133 characters, sha256 {Sha256Prefix(templateId)}]");
     }
 
     [Theory]
@@ -573,14 +707,41 @@ public sealed class OpenEhrExceptionMiddlewareTests
     }
 
     // The catalog is the only producer of this exception: it is obtained from a store holding text that is not XML.
-    private static StoredTemplateUnparseableException UnparseableStoredTemplate()
+    private static StoredTemplateUnparseableException UnparseableStoredTemplate(string templateId = "broken")
     {
         ITemplateStore store = Substitute.For<ITemplateStore>();
-        store.GetAsync(Arg.Any<TenantId>(), "broken", Arg.Any<CancellationToken>())
-            .Returns(new TemplateRecord("broken", "<template><secret-detail>", "c", "a", DateTimeOffset.UnixEpoch));
+        store.GetAsync(Arg.Any<TenantId>(), templateId, Arg.Any<CancellationToken>())
+            .Returns(new TemplateRecord(templateId, "<template><secret-detail>", "c", "a", DateTimeOffset.UnixEpoch));
         var catalog = new TemplateCatalog(store, new OpenEhrApplicationOptions());
 
-        return Should.Throw<StoredTemplateUnparseableException>(() => catalog.GetAsync(new TenantId(1), "broken", CancellationToken.None));
+        return Should.Throw<StoredTemplateUnparseableException>(() => catalog.GetAsync(new TenantId(1), templateId, CancellationToken.None));
+    }
+
+    private static async Task<(DefaultHttpContext Context, RecordingLogger Logger)> InvokeWithUnparseableTemplateAsync(string templateId, int? tenant = null)
+    {
+        DefaultHttpContext context = CreateContext();
+        if (tenant is { } tenantId)
+        {
+            context.Features.Set(new TenantContext(new TenantId(tenantId)));
+        }
+
+        var logger = new RecordingLogger();
+        StoredTemplateUnparseableException failure = UnparseableStoredTemplate(templateId);
+        await new OpenEhrExceptionMiddleware(_ => throw failure, logger).InvokeAsync(context);
+
+        return (context, logger);
+    }
+
+    /// <summary>The first 16 lowercase hex digits of the SHA-256 of <paramref name="text"/>'s UTF-16 code units, little-endian.</summary>
+    private static string Sha256Prefix(string text)
+    {
+        var bytes = new byte[text.Length * 2];
+        for (int i = 0; i < text.Length; i++)
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(i * 2), text[i]);
+        }
+
+        return Convert.ToHexStringLower(SHA256.HashData(bytes).AsSpan(0, 8));
     }
 
     private static StoredTemplateUnencodableException UnencodableStoredTemplate() =>

@@ -35,7 +35,7 @@ public class SdtReadLimitTests(ITestOutputHelper output)
         { "depth", false, 7 }, { "depth", true, 7 },
         { "nodes", false, 35 }, { "nodes", true, 35 },
         { "text", false, 1624 }, { "text", true, 1166 },
-        { "work", false, 1965 }, { "work", true, 1754 },
+        { "work", false, 1969 }, { "work", true, 1758 },
         { "issues", false, 3 }, { "issues", true, 3 },
     };
 

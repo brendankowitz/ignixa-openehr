@@ -336,7 +336,7 @@ public sealed partial class TemplateCatalog(ITemplateStore templates, OpenEhrApp
     private async Task<CatalogTemplate?> ReadAndParseAsync(CatalogKey key)
     {
         TemplateRecord? record = await _templates.GetAsync(key.TenantId, key.TemplateId, CancellationToken.None);
-        return record is null ? null : ParseStored(record.OptXml);
+        return record is null ? null : ParseStored(key.TemplateId, record.OptXml);
     }
 
     // Under _recencyLock: the key's entry, held or still loading, is no longer in the catalog, and one more eviction has
@@ -395,9 +395,9 @@ public sealed partial class TemplateCatalog(ITemplateStore templates, OpenEhrApp
         }
     }
 
-    // A stored text's parse. A failure is reported by its position alone: the reader's and parser's reasons, and so the
-    // exceptions carrying them, quote the OPT (see StoredTemplateUnparseableException).
-    private static CatalogTemplate ParseStored(string optXml)
+    // A stored text's parse. A failure is reported by its position alone, with the template's id for the server's log: the
+    // reader's and parser's reasons, and so the exceptions carrying them, quote the OPT (see StoredTemplateUnparseableException).
+    private static CatalogTemplate ParseStored(string templateId, string optXml)
     {
         try
         {
@@ -405,15 +405,15 @@ public sealed partial class TemplateCatalog(ITemplateStore templates, OpenEhrApp
         }
         catch (OperationalTemplateParseException ex)
         {
-            throw new StoredTemplateUnparseableException(ex.LineNumber, ex.LinePosition);
+            throw new StoredTemplateUnparseableException(templateId, ex.LineNumber, ex.LinePosition);
         }
         catch (XmlException ex)
         {
-            throw new StoredTemplateUnparseableException(ex.LineNumber, ex.LinePosition);
+            throw new StoredTemplateUnparseableException(templateId, ex.LineNumber, ex.LinePosition);
         }
         catch (EncoderFallbackException)
         {
-            throw new StoredTemplateUnparseableException(0, 0);
+            throw new StoredTemplateUnparseableException(templateId, 0, 0);
         }
     }
 }

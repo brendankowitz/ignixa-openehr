@@ -311,6 +311,7 @@ public sealed class TemplateCatalogTests
             () => catalog.GetAsync(ApplicationHarness.TenantA, templateId, CancellationToken.None));
 
         (failure.LineNumber, failure.LinePosition).ShouldBe((line, position));
+        failure.TemplateId.ShouldBe(templateId);
         failure.Message.ShouldBe(StoredTemplateUnparseableException.FixedMessage);
         failure.Data.Count.ShouldBe(0);
         failure.InnerException.ShouldBeNull();
@@ -319,6 +320,30 @@ public sealed class TemplateCatalogTests
         await Should.ThrowAsync<StoredTemplateUnparseableException>(
             () => catalog.GetAsync(ApplicationHarness.TenantA, templateId, CancellationToken.None));
         store.Reads.Count.ShouldBe(2);
+    }
+
+    // A template upload once accepted can stop parsing when the parser's bounds tighten: here a node id past the 256
+    // character identifier limit. The failure names the template, for the server's log, so an operator can find it; the
+    // message and the text of the exception still do not.
+    [Fact]
+    public async Task GivenAStoredTemplateWithAnIdentifierOverTheParsersLimit_WhenLookingItUp_ThenStoredTemplateUnparseableCarriesItsIdForTheLogOnly()
+    {
+        const string templateId = "ignixa_long_node_id.en.v1";
+        string xml = OptText.ReplaceFirst(CnfFixtures.TemplateXml(MinimalEvaluation), "<node_id>at0000</node_id>", $"<node_id>{new string('x', 257)}</node_id>");
+        (await _app.Store.AddAsync(
+            ApplicationHarness.TenantA,
+            new TemplateRecord(templateId, xml, Marker, "openEHR-EHR-COMPOSITION.minimal.v1", _app.Time.Now),
+            CancellationToken.None)).ShouldBeTrue();
+        var catalog = new TemplateCatalog(_app.Store, _app.Options);
+
+        StoredTemplateUnparseableException failure = await Should.ThrowAsync<StoredTemplateUnparseableException>(
+            () => catalog.GetAsync(ApplicationHarness.TenantA, templateId, CancellationToken.None));
+
+        failure.TemplateId.ShouldBe(templateId);
+        failure.LineNumber.ShouldBeGreaterThan(0);
+        failure.Message.ShouldBe(StoredTemplateUnparseableException.FixedMessage);
+        failure.Data.Count.ShouldBe(0);
+        failure.ToString().ShouldNotContain(templateId);
     }
 
     // Each tenant has the test template, so each tenant's lookup is its own entry. Only the last three loaded are held:

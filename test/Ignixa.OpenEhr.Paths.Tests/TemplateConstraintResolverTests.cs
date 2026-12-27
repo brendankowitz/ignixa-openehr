@@ -135,14 +135,14 @@ public class TemplateConstraintResolverTests
     }
 
     // A chain of nested SECTION objects whose /name[atNNNN] path is exactly `length` characters. The parser bounds
-    // each attribute name (ConstraintReader.MaxNameLength), so the path is spread over many maximum-length steps.
+    // each attribute name (ConstraintReader.MaxIdentifierLength), so the path is spread over many maximum-length steps.
     private static (string Attributes, string Path) NestedTarget(int length)
     {
         const int StepOverhead = 9; // "/" and "[at0001]"
         var steps = new List<(string Name, string NodeId)>();
         for (var remaining = length; remaining > 0; remaining -= StepOverhead + steps[^1].Name.Length)
         {
-            steps.Add((new string('a', Math.Min(ConstraintReader.MaxNameLength, remaining - StepOverhead)), $"at{steps.Count + 1:D4}"));
+            steps.Add((new string('a', Math.Min(ConstraintReader.MaxIdentifierLength, remaining - StepOverhead)), $"at{steps.Count + 1:D4}"));
         }
 
         var attributes = string.Empty;

@@ -184,7 +184,7 @@ public sealed class GetTemplateExampleHandlerTests
     public async Task GivenNoTerminologyRows_WhenAnEventTemplatesExampleIsRequested_ThenInvalidUnresolvedTerm()
     {
         await UploadAsync(ExampleOpt.Template(TemplateId));
-        var noRows = new SdtFormatOptionsFactory(new SdtSettings(new SdtOptions()));
+        var noRows = new SdtFormatOptionsFactory(new SdtSettings(new SdtOptions()), TimeProvider.System);
 
         OpenEhrResult<TemplateExampleDocument> result = await Handler(sdtOptions: noRows).HandleAsync(ExampleQuery(new CompositionOutput.CanonicalJson()), CancellationToken.None);
 

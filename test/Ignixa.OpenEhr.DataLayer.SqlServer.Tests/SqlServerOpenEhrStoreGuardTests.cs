@@ -5,6 +5,7 @@
 
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Domain.Purge;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Rm;
@@ -26,6 +27,17 @@ public sealed class SqlServerOpenEhrStoreGuardTests
     [Fact]
     public void GivenNullResolver_WhenConstructing_ThenItThrowsArgumentNullException() =>
         Should.Throw<ArgumentNullException>(() => new SqlServerOpenEhrStore(null!));
+
+    [Fact]
+    public void GivenNoDigesterOrClock_WhenConstructing_ThenItThrowsArgumentNullException()
+    {
+        var digester = new HmacSourceKeyDigester(NoPurgeKeys.Instance);
+
+        Should.Throw<ArgumentNullException>(() => new SqlServerOpenEhrStore(_ => string.Empty, null!, TimeProvider.System))
+            .ParamName.ShouldBe("sourceKeyDigester");
+        Should.Throw<ArgumentNullException>(() => new SqlServerOpenEhrStore(_ => string.Empty, digester, null!))
+            .ParamName.ShouldBe("timeProvider");
+    }
 
     [Fact]
     public async Task GivenDefaultTenantId_WhenAnyPortMethodIsCalled_ThenItThrowsWithoutResolvingAConnection()

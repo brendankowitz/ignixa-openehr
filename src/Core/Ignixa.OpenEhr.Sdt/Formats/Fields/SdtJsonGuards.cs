@@ -3,10 +3,14 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Buffers;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using Ignixa.OpenEhr.Sdt.Ast;
+using Ignixa.OpenEhr.Sdt.Parsing;
 
 namespace Ignixa.OpenEhr.Sdt.Formats.Fields;
 
@@ -32,26 +36,34 @@ internal static class SdtJsonGuards
     /// <summary>
     /// Returns the decoded name of <paramref name="property"/>, charged as text and as the work of reading and parsing
     /// it. A name whose escaped form is longer than six bytes per allowed code unit is refused (<c>key-length-limit</c>)
-    /// before it is decoded; one that is not valid UTF-16 is refused (<c>invalid-character</c>).
+    /// before it is decoded; one that is not valid UTF-16 is refused (<c>invalid-character</c>). A name within
+    /// <see cref="SdtFormatOptions.MaxKeyLength"/> that holds a part the key tokenizer would stop in (a run of
+    /// <see cref="FlatKeyTokenizer.MaxNameUnits"/> characters outside an index) is decoded only up to there: the key
+    /// parser refuses that prefix exactly as it would the whole name, and the rest of the part is never copied or scanned.
     /// </summary>
     public static string Name(JsonProperty property, SdtContext context, int ordinal)
     {
         int maxKeyLength = context.Options.MaxKeyLength;
-        int rawLength = JsonMarshal.GetRawUtf8PropertyName(property).Length;
-        if (rawLength > (long)MaxEscapedBytesPerUnit * maxKeyLength)
+        ReadOnlySpan<byte> raw = JsonMarshal.GetRawUtf8PropertyName(property);
+        if (raw.Length > (long)MaxEscapedBytesPerUnit * maxKeyLength)
         {
             throw SdtLedger.Exceeded(SdtIssueCodes.KeyLengthLimit, ordinal, new SdtSpan(maxKeyLength, 0));
         }
 
-        context.Ledger.ChargeWork(1 + SdtLedger.ScanUnits(rawLength), ordinal);
+        context.Ledger.ChargeWork(1 + SdtLedger.ScanUnits(raw.Length), ordinal);
         string name;
         try
         {
-            name = property.Name;
+            if (!TryMeasure(raw, out int length, out int partEnd))
+            {
+                throw new InvalidOperationException();
+            }
+
+            name = partEnd >= 0 && length <= maxKeyLength ? DecodePrefix(raw[..partEnd]) : property.Name;
         }
         catch (InvalidOperationException)
         {
-            // System.Text.Json refuses to unescape a lone surrogate; nothing of the name is kept.
+            // A lone surrogate escape or malformed UTF-8 anywhere in the name; nothing of the name is kept.
             throw SdtRefusals.Refuse(SdtIssueCodes.InvalidCharacter, SdtIssueCodes.InvalidCharacterMessage, ordinal, kind: SdtIssueKind.Character, span: new SdtSpan(0, 0));
         }
 
@@ -87,6 +99,104 @@ internal static class SdtJsonGuards
             default:
                 throw SdtRefusals.Shape(ordinal);
         }
+    }
+
+    /// <summary>
+    /// Reads the escaped name once, copying nothing: its decoded <paramref name="length"/> in UTF-16 code units and, in
+    /// <paramref name="partEnd"/>, the escaped byte offset just past the first whole scalars of a run between separators
+    /// (<c>/</c>, <c>|</c>, <c>:</c>) that reach <see cref="FlatKeyTokenizer.MaxNameUnits"/> units, or -1. The run after
+    /// a <c>:</c> is an index and is not bounded, as in the tokenizer. Any character other than a separator extends a
+    /// run: the tokenizer stops at an invalid character before the offset, so the prefix refuses as the name would.
+    /// False when the name is not valid UTF-16 (a lone surrogate escape) or UTF-8.
+    /// </summary>
+    private static bool TryMeasure(ReadOnlySpan<byte> raw, out int length, out int partEnd)
+    {
+        length = 0;
+        partEnd = -1;
+        int run = 0;
+        bool bounded = true;
+        int at = 0;
+        while (at < raw.Length)
+        {
+            int value;
+            int units = 1;
+            if (raw[at] == (byte)'\\')
+            {
+                value = Unescape(raw, ref at);
+                if (char.IsHighSurrogate((char)value) && at + 1 < raw.Length && raw[at] == (byte)'\\' && raw[at + 1] == (byte)'u')
+                {
+                    int next = at;
+                    if (char.IsLowSurrogate((char)Unescape(raw, ref next)))
+                    {
+                        at = next;
+                        units = 2;
+                    }
+                }
+
+                if (units == 1 && char.IsSurrogate((char)value))
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                if (Rune.DecodeFromUtf8(raw[at..], out Rune rune, out int consumed) != OperationStatus.Done)
+                {
+                    return false;
+                }
+
+                at += consumed;
+                value = rune.Value;
+                units = rune.Utf16SequenceLength;
+            }
+
+            length += units;
+            if (value is '/' or '|' or ':')
+            {
+                run = 0;
+                bounded = value != ':';
+            }
+            else if ((run += units) >= FlatKeyTokenizer.MaxNameUnits && bounded && partEnd < 0)
+            {
+                partEnd = at;
+            }
+        }
+
+        return true;
+    }
+
+    // One escape of a valid JSON string (System.Text.Json has validated the document): its UTF-16 code unit.
+    private static int Unescape(ReadOnlySpan<byte> raw, ref int at)
+    {
+        byte escaped = raw[at + 1];
+        if (escaped != (byte)'u')
+        {
+            at += 2;
+            return escaped switch
+            {
+                (byte)'b' => '\b',
+                (byte)'f' => '\f',
+                (byte)'n' => '\n',
+                (byte)'r' => '\r',
+                (byte)'t' => '\t',
+                _ => escaped,
+            };
+        }
+
+        int value = int.Parse(raw.Slice(at + 2, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
+        at += 6;
+        return value;
+    }
+
+    // Decodes a prefix that ends after a whole escape or scalar with System.Text.Json, as the whole name would be.
+    private static string DecodePrefix(ReadOnlySpan<byte> prefix)
+    {
+        byte[] quoted = new byte[prefix.Length + 2];
+        quoted[0] = quoted[^1] = (byte)'"';
+        prefix.CopyTo(quoted.AsSpan(1));
+        var reader = new Utf8JsonReader(quoted);
+        reader.Read();
+        return reader.GetString()!;
     }
 
     /// <summary>Refuses a JSON value that is not a non-empty object, the value of an occurrence or context object.</summary>

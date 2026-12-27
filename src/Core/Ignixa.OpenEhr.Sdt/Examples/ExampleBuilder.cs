@@ -313,8 +313,16 @@ internal sealed class ExampleBuilder
         }
     }
 
+    // The fields are AST keys built here, never parsed: each part is held to the width a reader admits (key-length-limit).
     private ExampleField Field(ImmutableArray<FlatSegment> segments, string? suffix, SdtValueToken value)
     {
+        SdtIdentifiers.CheckKeyPart(_root.Name.Length);
+        foreach (FlatSegment segment in segments)
+        {
+            SdtIdentifiers.CheckKeyPart(segment.Name.Length);
+        }
+
+        SdtIdentifiers.CheckKeyPart(suffix?.Length ?? 0);
         ImmutableArray<FlatSuffix> suffixes = suffix is null ? [] : [new FlatSuffix(suffix, null, new SdtSpan(0, suffix.Length), null)];
         return new ExampleField(new FlatCompositionKey(_root, segments, suffixes, new SdtSpan(0, 0)), value);
     }
@@ -322,6 +330,7 @@ internal sealed class ExampleBuilder
     private void Context(string name, string value)
     {
         _ledger.ChargeText(value.Length);
+        SdtIdentifiers.CheckKeyPart(name.Length);
         var field = new FlatSegment(name, isRmAttribute: false, index: null, new SdtSpan(0, name.Length), indexSpan: null);
         _fields.Add(new ExampleField(new FlatContextKey(field, [], new SdtSpan(0, 0)), SdtValueToken.String(value)));
     }

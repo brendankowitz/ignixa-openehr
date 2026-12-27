@@ -25,11 +25,16 @@ internal static class ConstraintReader
     public const int MaxNestingDepth = 64;
 
     /// <summary>
-    /// The longest <c>rm_type_name</c> or <c>rm_attribute_name</c> accepted, in UTF-16 code units as written, surrounding
-    /// whitespace included. The valid CNF corpus's longest is 25 (<c>DV_INTERVAL&lt;DV_DATE_TIME&gt;</c>); the bound keeps
-    /// every later lookup, normalization or hash of a name a small constant cost.
+    /// The longest RM name (<c>rm_type_name</c>, <c>rm_attribute_name</c>) or identifier accepted, in UTF-16 code units as
+    /// written (surrounding whitespace included; an entity or CDATA section counts as the characters it decodes to). The
+    /// identifiers are node ids, archetype ids, constraint references, codes, terminology ids, languages, term and
+    /// binding keys, the codes and terminologies of template default values, and each segment of an internal
+    /// reference's target path; <c>template_id</c> is not one (the Application bounds it in UTF-8 bytes). The valid CNF
+    /// corpus's longest name is 25 (<c>DV_INTERVAL&lt;DV_DATE_TIME&gt;</c>) and longest identifier 66 (an archetype id);
+    /// the bound is a local resource policy, not a standards rule, and keeps every later lookup, comparison or hash of
+    /// one a small constant cost.
     /// </summary>
-    public const int MaxNameLength = 256;
+    public const int MaxIdentifierLength = 256;
 
     private static readonly OptShape ObjectShape = new(["rm_type_name", "occurrences", "node_id"]);
 
@@ -119,21 +124,37 @@ internal static class ConstraintReader
     public static CodePhrase ReadCodePhrase(XElement element)
     {
         var phrase = new OptElement(element, CodePhraseShape);
-        return new CodePhrase(ReadObjectId(phrase.Required("terminology_id")), phrase.RequiredText("code_string").Trim());
+        return new CodePhrase(
+            ReadObjectId(phrase.Required("terminology_id"), "terminology_id"),
+            ReadIdentifier(phrase.Required("code_string"), "code_string").Trim());
     }
 
-    /// <summary>Reads a non-empty template identifier without normalizing it.</summary>
-    public static string ReadTemplateId(XElement element) => ReadObjectId(element, requireUnpadded: true);
+    /// <summary>
+    /// Reads a non-empty template identifier without normalizing it. It is not bounded by
+    /// <see cref="MaxIdentifierLength"/>: the Application limits it in UTF-8 bytes, with its own error.
+    /// </summary>
+    public static string ReadTemplateId(XElement element) => ReadObjectId(element, field: null, requireUnpadded: true);
+
+    /// <summary>
+    /// Returns the required attribute <paramref name="name"/> of <paramref name="element"/>, refusing a value longer than
+    /// <see cref="MaxIdentifierLength"/> (as decoded, before any copy, lookup or hash) at the attribute.
+    /// </summary>
+    public static string RequiredIdentifierAttribute(XElement element, string name)
+    {
+        var value = OptElement.RequiredAttribute(element, name);
+        CheckLength(element.Attribute(name)!, name, value.Length);
+        return value;
+    }
 
     /// <summary>Reads an <c>ARCHETYPE_TERM</c>: an at-code with its <c>text</c>, <c>description</c> and other items.</summary>
     public static ArchetypeTerm ReadTerm(XElement element)
     {
         var term = new OptElement(element, TermShape);
-        var code = term.RequiredAttribute("code");
+        var code = RequiredIdentifierAttribute(element, "code");
         var items = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var item in term.Many("items"))
         {
-            var id = OptElement.RequiredAttribute(item, "id");
+            var id = RequiredIdentifierAttribute(item, "id");
             if (!items.TryAdd(id, OptElement.Text(item)))
             {
                 throw OptElement.Error(item, $"duplicate item '{id}' in term '{code}'");
@@ -178,7 +199,7 @@ internal static class ConstraintReader
         var templateObject = new OptElement(element, TemplateObjectShape);
         if (!Array.Exists(TemplateObjectFields, name => templateObject.Optional(name) is not null))
         {
-            return CheckValueDepth(templateObject.Required("default_value"));
+            return CheckDefaultValue(templateObject.Required("default_value"));
         }
 
         var (rmTypeName, nodeId, _) = ReadObjectHeader(templateObject);
@@ -197,16 +218,18 @@ internal static class ConstraintReader
                 $"template constraint on '{attribute.RmAttributeName}' of {Owner()} is not applied to the definition");
         }
 
-        return value is null ? null : CheckValueDepth(value);
+        return value is null ? null : CheckDefaultValue(value);
 
         DiagnosticText Owner() =>
             $"{rmTypeName} {nodeId ?? "without node id"} (T_ATTRIBUTE '{rmAttributeName}' at '{differentialPath}')";
     }
 
-    private static string ReadObjectId(XElement element, bool requireUnpadded = false)
+    // template_id (field null) keeps the Application's UTF-8 byte limit and its error; every other object id is an
+    // identifier bounded at MaxIdentifierLength before its text is read.
+    private static string ReadObjectId(XElement element, string? field, bool requireUnpadded = false)
     {
         var value = new OptElement(element, ObjectIdShape).Required("value");
-        var text = OptElement.Text(value);
+        var text = field is null ? OptElement.Text(value) : ReadIdentifier(value, field);
         var trimmed = text.AsSpan().Trim();
         if (trimmed.IsEmpty)
         {
@@ -248,7 +271,7 @@ internal static class ConstraintReader
 
     private static (string RmTypeName, string? NodeId, Interval<int> Occurrences) ReadObjectHeader(OptElement element)
     {
-        var nodeId = element.RequiredText("node_id").Trim();
+        var nodeId = ReadIdentifier(element.Required("node_id"), "node_id").Trim();
         return (
             ReadName(element, "rm_type_name"),
             nodeId.Length == 0 ? null : ShareName(element.Element, nodeId),
@@ -257,42 +280,93 @@ internal static class ConstraintReader
 
     /// <summary>
     /// Reads the RM type or attribute name in <paramref name="field"/>, refusing one longer than
-    /// <see cref="MaxNameLength"/> as written before it is trimmed, copied or hashed: the length is summed from the
-    /// element's text nodes, as <see cref="XElement.Value"/> would concatenate (and so copy) them.
+    /// <see cref="MaxIdentifierLength"/> as written before it is trimmed, copied or hashed (<see cref="ReadIdentifier"/>).
     /// </summary>
-    internal static string ReadName(OptElement element, string field)
-    {
-        var name = element.Required(field);
-        var length = 0L;
-        foreach (var node in name.Nodes())
-        {
-            length += node is XText text ? text.Value.Length : 0;
-        }
+    internal static string ReadName(OptElement element, string field) =>
+        ShareName(element.Element, ReadIdentifier(element.Required(field), field).Trim());
 
-        CheckNameLength(name, field, length);
-        return ShareName(element.Element, OptElement.Text(name).Trim());
+    /// <summary>
+    /// Returns the text of the leaf element <paramref name="element"/>, refusing it, as <paramref name="field"/>, when it is
+    /// longer than <see cref="MaxIdentifierLength"/> as written (<see cref="CheckTextLength"/>); nested elements are
+    /// refused as by <see cref="OptElement.Text"/>.
+    /// </summary>
+    internal static string ReadIdentifier(XElement element, string field)
+    {
+        CheckTextLength(element, field);
+        return OptElement.Text(element);
     }
 
     /// <summary>
     /// Resolves the <c>xsi:type</c> of a template <c>default_value</c>, the RM type name of the value, refusing one longer
-    /// than <see cref="MaxNameLength"/> as written, at the attribute, before it is trimmed, split or resolved.
+    /// than <see cref="MaxIdentifierLength"/> as written, at the attribute, before it is trimmed, split or resolved.
     /// </summary>
     internal static string ReadDefaultValueType(XElement value)
     {
         if (XsiType.FindAttribute(value) is { } type)
         {
-            CheckNameLength(type, "xsi:type", type.Value.Length);
+            CheckLength(type, "xsi:type", type.Value.Length);
         }
 
         return XsiType.Resolve(value);
     }
 
-    // The reason is fixed text: it never quotes the name, which may be arbitrarily long.
-    private static void CheckNameLength(XObject at, string field, long length)
+    // The length is summed from the element's direct text nodes (CDATA sections included), as XElement.Value would
+    // concatenate (and so copy) them, stopping at the first one past the bound: nothing of the text is copied, trimmed,
+    // looked up or hashed before it is admitted.
+    private static void CheckTextLength(XElement element, string field)
     {
-        if (length > MaxNameLength)
+        var length = 0L;
+        foreach (var node in element.Nodes())
         {
-            throw OptElement.Error(at, $"'{field}' exceeds the maximum length of {MaxNameLength} characters");
+            if (node is XText text && (length += text.Value.Length) > MaxIdentifierLength)
+            {
+                CheckLength(element, field, length);
+            }
+        }
+    }
+
+    // Splits the target path as OperationalTemplate.Segments does (at a '/' outside brackets) while reading the element's
+    // direct text nodes, so nothing is concatenated: each run of characters outside the brackets (the attribute name, and
+    // any padding or stray text around it) and each bracketed predicate is counted, padding included, and refused at the
+    // first character past the bound. Bracket nesting below the predicate counts towards it.
+    private static void CheckTargetPathParts(XElement element)
+    {
+        var part = 0L;
+        var depth = 0;
+        foreach (var node in element.Nodes())
+        {
+            if (node is not XText text)
+            {
+                continue;
+            }
+
+            foreach (var character in text.Value)
+            {
+                var boundary = character switch
+                {
+                    '/' => depth == 0,
+                    '[' => depth++ == 0,
+                    ']' => --depth == 0,
+                    _ => false,
+                };
+                if (boundary)
+                {
+                    part = 0;
+                }
+                else
+                {
+                    CheckLength(element, "target_path segment", ++part);
+                }
+            }
+        }
+    }
+
+    // The reason is fixed text: it never quotes the value, which may be arbitrarily long.
+    private static void CheckLength(XObject at, string field, long length)
+    {
+        if (length > MaxIdentifierLength)
+        {
+            throw OptElement.Error(at, $"'{field}' exceeds the maximum length of {MaxIdentifierLength} characters");
         }
     }
 
@@ -317,14 +391,25 @@ internal static class ConstraintReader
     }
 
     // Iterative, so arbitrarily deep data is rejected before the parser copies and serializes it. Children are
-    // pushed in reverse so the first element past the bound in document order is the one reported.
-    private static XElement CheckValueDepth(XElement value)
+    // pushed in reverse so the first element past the bound in document order is the one reported. The identifier leaves
+    // a default keeps for later reads, every CODE_PHRASE's code_string and TERMINOLOGY_ID's value (a coded text's
+    // defining_code, an ordinal's symbol, a language), are bounded like the definition's; its other text is not.
+    private static XElement CheckDefaultValue(XElement value)
     {
         var pending = new Stack<(XElement Element, int Depth)>();
         pending.Push((value, 1));
         while (pending.TryPop(out var next))
         {
             CheckDepth(next.Element, next.Depth);
+            if (next.Element.Name.LocalName == "code_string")
+            {
+                CheckTextLength(next.Element, "code_string");
+            }
+            else if (next.Element.Name.LocalName == "value" && next.Element.Parent?.Name.LocalName == "terminology_id")
+            {
+                CheckTextLength(next.Element, "terminology_id");
+            }
+
             foreach (var child in next.Element.Elements().Reverse())
             {
                 pending.Push((child, next.Depth + 1));
@@ -365,7 +450,7 @@ internal static class ConstraintReader
             nodeId,
             occurrences,
             ReadAttributes(element, issues, depth),
-            ReadObjectId(element.Required("archetype_id")),
+            ReadObjectId(element.Required("archetype_id"), "archetype_id"),
             element.Optional("template_id") is { } templateId ? ReadTemplateId(templateId) : null,
             ReadTerms(element.Many("term_definitions")),
             element.Many("term_bindings").SelectMany(ReadTermBindings).ToReadOnlyList());
@@ -374,10 +459,10 @@ internal static class ConstraintReader
     private static IEnumerable<TermBinding> ReadTermBindings(XElement element)
     {
         var set = new OptElement(element, TermShape);
-        var terminology = set.RequiredAttribute("terminology");
+        var terminology = RequiredIdentifierAttribute(element, "terminology");
         return set.Many("items")
             .Select(item => new OptElement(item, TermBindingShape))
-            .Select(item => new TermBinding(terminology, item.RequiredAttribute("code"), ReadCodePhrase(item.Required("value"))))
+            .Select(item => new TermBinding(terminology, RequiredIdentifierAttribute(item.Element, "code"), ReadCodePhrase(item.Required("value"))))
             .ToArray();
     }
 
@@ -392,11 +477,17 @@ internal static class ConstraintReader
             element.Many("excludes").Select(ReadAssertion).ToReadOnlyList());
     }
 
+    // Each segment's attribute name and predicate is an identifier, bounded as written (CheckTargetPathParts) before the
+    // path is copied, trimmed, split, matched or shared (hashed), whether or not the path is usable. The whole path is
+    // not: one whose parts fit keeps the resolver's length limit, syntax check and accounting.
     private static ArchetypeInternalRef ReadInternalRef(OptElement element)
     {
         var (rmTypeName, nodeId, occurrences) = ReadObjectHeader(element);
-        var targetPath = element.RequiredText("target_path").Trim();
-        var segments = TemplateConstraintResolver.PrepareTargetPath(targetPath)?
+        var targetPathElement = element.Required("target_path");
+        CheckTargetPathParts(targetPathElement);
+        var targetPath = OptElement.Text(targetPathElement).Trim();
+        var prepared = TemplateConstraintResolver.PrepareTargetPath(targetPath);
+        var segments = prepared?
             .Select(step => (ShareName(element.Element, step.Name),
                 step.Predicate is { } predicate ? ShareName(element.Element, predicate) : null, step.End))
             .ToReadOnlyList();
@@ -406,7 +497,7 @@ internal static class ConstraintReader
     private static ConstraintRef ReadConstraintRef(OptElement element)
     {
         var (rmTypeName, nodeId, occurrences) = ReadObjectHeader(element);
-        return new ConstraintRef(rmTypeName, nodeId, occurrences, element.RequiredText("reference").Trim());
+        return new ConstraintRef(rmTypeName, nodeId, occurrences, ReadIdentifier(element.Required("reference"), "reference").Trim());
     }
 
     private static CPrimitiveObject ReadPrimitiveObject(OptElement element)
@@ -423,7 +514,7 @@ internal static class ConstraintReader
             rmTypeName,
             nodeId,
             occurrences,
-            element.Optional("terminology_id") is { } terminology ? ReadObjectId(terminology) : null,
+            element.Optional("terminology_id") is { } terminology ? ReadObjectId(terminology, "terminology_id") : null,
             new IndexedList<string>(element.Many("code_list").Select(ReadListedCode)),
             element.Optional("assumed_value") is { } assumed ? ReadCodePhrase(assumed) : null,
             referenceSet ? element.RequiredText("referenceSetUri").Trim() : null);
@@ -431,7 +522,7 @@ internal static class ConstraintReader
 
     private static string ReadListedCode(XElement element)
     {
-        var code = OptElement.Text(element).Trim();
+        var code = ReadIdentifier(element, "code_list").Trim();
         return code.Length > 0 ? code : throw OptElement.Error(element, "empty code in 'code_list'");
     }
 
@@ -484,7 +575,9 @@ internal static class ConstraintReader
         var symbol = new OptElement(ordinal.Required("symbol"), OrdinalSymbolShape);
         var code = symbol.Optional("defining_code") is { } definingCode
             ? ReadCodePhrase(definingCode)
-            : new CodePhrase(ReadObjectId(symbol.Required("terminology_id")), symbol.RequiredText("code_string").Trim());
+            : new CodePhrase(
+                ReadObjectId(symbol.Required("terminology_id"), "terminology_id"),
+                ReadIdentifier(symbol.Required("code_string"), "code_string").Trim());
         return new Ordinal(OptElement.ToInt32(ordinal.Required("value")), code);
     }
 

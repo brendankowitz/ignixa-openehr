@@ -26,7 +26,8 @@ public sealed class OracleRoundTripAcceptanceTests(OracleRoundTripRun run, ITest
     private const string TemporalFinding =
         "Unprocessable: /content/activities/description/items/value/value: The value is not valid ISO 8601 text or does not satisfy the OPT date and time constraint. (temporal)";
 
-    private const string UnknownAttributeFinding = "Unprocessable: /: The OPT constrains an attribute the RM type does not have. (unknown-attribute)";
+    private const string ProportionIntegralityFinding =
+        "Unprocessable: /content/description/items/value: The value does not satisfy the OPT primitive constraint. (primitive)";
 
     [Theory]
     [InlineData(OracleCompositionCases.StackA, 72, 46, 26)]
@@ -77,11 +78,11 @@ public sealed class OracleRoundTripAcceptanceTests(OracleRoundTripRun run, ITest
             // not check.
             ("A obs_inst.composition.xml-cf562c3d", TemporalFinding),
 
-            // The variant OPT constrains DV_PROPORTION.is_integral, an RM function rather than an attribute, so the
-            // template check refuses every composition of the template (as for a canonical create).
+            // These seven fixtures contain fractions, whose computed DV_PROPORTION.is_integral is true
+            // under the RM. The variant OPT requires false, so both input formats fail the Boolean constraint.
             .. OracleCompositionCases.Accepted(OracleCompositionCases.StackC)
                 .Where(c => c.Template == "valid_templates/minimal/minimal_action_2_with_proportion_is_integral.opt")
-                .Select(c => (c.ToString(), UnknownAttributeFinding)),
+                .Select(c => (c.ToString(), ProportionIntegralityFinding)),
         ]);
     }
 

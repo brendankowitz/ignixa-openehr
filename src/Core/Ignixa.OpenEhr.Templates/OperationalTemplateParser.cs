@@ -15,8 +15,9 @@ namespace Ignixa.OpenEhr.Templates;
 /// level 1), the openEHR root element, the child elements each
 /// type allows, single-valued elements occurring at most once, required elements, well-formed
 /// <c>xsi:type</c> QNames, constraint and expression nesting of at most 64 levels (and template
-/// <c>default_value</c> data at most 64 elements deep), and the lexical form of numbers, booleans,
-/// intervals and ISO 8601 values. Semantic rules (for example a non-empty
+/// <c>default_value</c> data at most 64 elements deep), RM names and identifiers (node ids, archetype ids, codes,
+/// terminology ids, languages, term keys, target path segments) of at most 256 characters, and the lexical form of
+/// numbers, booleans, intervals and ISO 8601 values. Semantic rules (for example a non-empty
 /// concept, or occurrences within cardinality) are left to template validation. Template metadata
 /// (<c>description</c>, <c>annotations</c>, <c>view</c> and similar) is skipped. Template-level overrides
 /// (<c>constraints</c>, schema-shaped or legacy default-only) are syntax-checked; only their default values
@@ -241,13 +242,13 @@ public static class OperationalTemplateParser
         foreach (var definitions in ontology.Many("term_definitions"))
         {
             var terms = new OptElement(definitions, TermDefinitionsShape);
-            var language = terms.RequiredAttribute("language");
+            var language = ConstraintReader.RequiredIdentifierAttribute(definitions, "language");
             if (!languages.TryAdd(language, ConstraintReader.ReadTerms(terms.Many("items"))))
             {
                 throw OptElement.Error(definitions, $"duplicate term definitions for language '{language}'");
             }
         }
 
-        return new ArchetypeOntology(ontology.RequiredAttribute("archetype_id"), languages.ToReadOnlyDictionary());
+        return new ArchetypeOntology(ConstraintReader.RequiredIdentifierAttribute(element, "archetype_id"), languages.ToReadOnlyDictionary());
     }
 }

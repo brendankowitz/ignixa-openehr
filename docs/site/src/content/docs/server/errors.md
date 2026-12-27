@@ -90,6 +90,8 @@ The FHIR Connect routes and the FHIR sync failed-receipts listing map problems w
 | 501 | `This server's storage does not execute AQL queries.` | An AQL query against the in-memory store. |
 | 501 | `This server's storage cannot commit FHIR sources safely.` | Every `$commit` when a replacement store's unit of work does not declare `IEnforcesSubjectLinkIdentity`, including one that declares only `IEnforcesCommitPreconditions`, which it extends (both shipped stores declare it); after endpoint transport checks and request-body reading, this is the first check in the Application handler, before any storage reads or writes. |
 | 501 | `This server's storage cannot list FHIR ingestion receipts.` | The FHIR sync failed-receipts listing when the ingestion store does not implement the receipt query (both shipped stores do). |
+| 501 | `This server's storage does not support physical delete.` | Physical delete when the store lacks the capability. |
+| 501 | `This server is not configured to tombstone purged data.` | Physical delete when the [current purge key](/ignixa-openehr/server/configuration/#purge-keys) is unavailable. |
 | 501 | `FHIR Connect is not configured for this tenant.` | A FHIR Connect conversion (`$toopenehr`, `$commit`, `$tofhir`) that finds no engine for the tenant; the FHIR Connect reload, and the FHIR sync failed-receipts listing, for a tenant the FHIR integration does not configure. |
 | 503 | `The server cannot run the query now; retry later.` | The AQL executor did not admit the query in time. |
 

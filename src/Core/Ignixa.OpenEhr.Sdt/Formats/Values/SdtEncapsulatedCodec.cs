@@ -84,12 +84,12 @@ internal static class SdtEncapsulatedCodec
         var multimedia = new DvMultimedia
         {
             Uri = SdtScalars.String(input, SdtValueShape.Bare, scope) is { } uri ? new DvUri { Value = uri } : null,
-            MediaType = Code(MediaTypes, SdtScalars.String(input, MediaType, scope) ?? throw input.Missing()),
+            MediaType = Code(MediaTypes, SdtScalars.Identifier(input, MediaType, scope) ?? throw input.Missing()),
             Size = SdtScalars.Int32(input, Size, scope) ?? throw input.Missing(),
             AlternateText = SdtScalars.String(input, AlternateText, scope),
             Data = SdtScalars.Base64(input, Data, scope),
-            CompressionAlgorithm = Code(SdtTerms.OpenEhr, SdtScalars.String(input, CompressionAlgorithm, scope)),
-            IntegrityCheckAlgorithm = Code(SdtTerms.OpenEhr, SdtScalars.String(input, IntegrityCheckAlgorithm, scope)),
+            CompressionAlgorithm = Code(SdtTerms.OpenEhr, SdtScalars.Identifier(input, CompressionAlgorithm, scope)),
+            IntegrityCheckAlgorithm = Code(SdtTerms.OpenEhr, SdtScalars.Identifier(input, IntegrityCheckAlgorithm, scope)),
             IntegrityCheck = SdtScalars.Base64(input, IntegrityCheck, scope),
         };
 
