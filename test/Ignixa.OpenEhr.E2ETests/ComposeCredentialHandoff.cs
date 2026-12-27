@@ -45,24 +45,24 @@ internal static partial class ComposeCredentialHandoff
             : "the sqlserver healthcheck test does not set SQLCMDPASSWORD from $$MSSQL_SA_PASSWORD on the same command as sqlcmd";
     }
 
-    /// <summary>Null when the db-init script exports SQLCMDPASSWORD from the container's password before its first sqlcmd use; otherwise why not.</summary>
-    public static string? CheckDbInit(string composeText)
+    /// <summary>Null when the <paramref name="service"/> script exports SQLCMDPASSWORD from the container's password before its first sqlcmd use; otherwise why not.</summary>
+    public static string? CheckDbInit(string composeText, string service = "db-init")
     {
-        IReadOnlyList<string> lines = ServiceLines(composeText, "db-init");
+        IReadOnlyList<string> lines = ServiceLines(composeText, service);
         if (lines.Count == 0)
         {
-            return "the db-init service was not found";
+            return $"the {service} service was not found";
         }
 
         int export = IndexOf(lines, line => ExportHandoff().IsMatch(line));
         if (export < 0)
         {
-            return "the db-init script does not export SQLCMDPASSWORD from $$MSSQL_SA_PASSWORD";
+            return $"the {service} script does not export SQLCMDPASSWORD from $$MSSQL_SA_PASSWORD";
         }
 
         int firstUse = IndexOf(lines, line => SqlcmdUse().IsMatch(line));
         return firstUse >= 0 && export > firstUse
-            ? "the db-init script exports SQLCMDPASSWORD only after it first uses sqlcmd"
+            ? $"the {service} script exports SQLCMDPASSWORD only after it first uses sqlcmd"
             : null;
     }
 

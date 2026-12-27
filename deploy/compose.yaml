@@ -277,6 +277,23 @@ services:
       # isolation" in src/Application/Ignixa.OpenEhr.Api/README.md (Resource Governor plus the executor caps).
       OpenEhr__Api__Aql__Enabled: "true"
 
+      # --- Simplified formats: operator-owned openEHR terms -------------------------------------------------------
+      # The server bundles no terminology. A generated example (GET .../template/adl1.4/{template_id}/example) needs a
+      # display for every openEHR code it writes that the template does not label, such as the composition category;
+      # without a row it is 400 unresolved-term. These are the openEHR `composition category` rubrics in English.
+      OpenEhr__Application__Sdt__TerminologyRows__0__Group: "composition category"
+      OpenEhr__Application__Sdt__TerminologyRows__0__Language: en
+      OpenEhr__Application__Sdt__TerminologyRows__0__Code: "431"
+      OpenEhr__Application__Sdt__TerminologyRows__0__Display: persistent
+      OpenEhr__Application__Sdt__TerminologyRows__1__Group: "composition category"
+      OpenEhr__Application__Sdt__TerminologyRows__1__Language: en
+      OpenEhr__Application__Sdt__TerminologyRows__1__Code: "433"
+      OpenEhr__Application__Sdt__TerminologyRows__1__Display: event
+      OpenEhr__Application__Sdt__TerminologyRows__2__Group: "composition category"
+      OpenEhr__Application__Sdt__TerminologyRows__2__Language: en
+      OpenEhr__Application__Sdt__TerminologyRows__2__Code: "451"
+      OpenEhr__Application__Sdt__TerminologyRows__2__Display: episodic
+
       # --- FHIR integration: tenant 1 only (tenant 2 has none, so its FHIR Connect routes answer 501) ------------
       # The engine is bootstrapped at startup from the read-only tree mounted above. SourceBaseUrl is the fhir
       # service's tenant 1 in canonical form (no final slash); it is also the namespace of the EHR subjects the sync

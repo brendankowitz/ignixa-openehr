@@ -13,6 +13,7 @@ namespace Ignixa.OpenEhr.E2ETests;
 public sealed partial class DeployEnvExampleTests
 {
     private const string PasswordVariable = "MSSQL_SA_PASSWORD";
+    private const string PurgeKeyVariable = "OPENEHR_PURGE_KEY_MATERIAL";
 
     [Fact]
     public void GivenEnvExample_WhenReadSaPassword_ThenItIsEmptySoTheOperatorMustChooseOne()
@@ -44,14 +45,29 @@ public sealed partial class DeployEnvExampleTests
 
     // A compose default that .env.example does not document, or documents with another value, would make the example
     // describe a stack other than the one that starts. Commented-out assignments (#NAME=value) count as documented.
-    [Fact]
-    public void GivenCompose_WhenReadDefaultedVariables_ThenEnvExampleDocumentsEachWithTheSameDefault()
+    [Theory]
+    [InlineData("compose.yaml")]
+    [InlineData("compose.purge.yaml")]
+    public void GivenCompose_WhenReadDefaultedVariables_ThenEnvExampleDocumentsEachWithTheSameDefault(string composeFile)
     {
-        string compose = File.ReadAllText(RepoFile("deploy", "compose.yaml"));
+        string compose = File.ReadAllText(RepoFile("deploy", composeFile));
         string[] defaults = [.. DefaultedVariable().Matches(compose).Select(match => match.Groups["name"].Value + "=" + match.Groups["default"].Value).Distinct()];
 
         defaults.ShouldNotBeEmpty();
         defaults.Except(ExampleAssignments()).ShouldBeEmpty();
+    }
+
+    // The purge key's material is a secret like the password: the example ships none and the overlay refuses to start without one.
+    [Fact]
+    public void GivenPurgeOverlay_WhenReadKeyMaterial_ThenTheExampleIsEmptyAndAnEmptyValueIsRefused()
+    {
+        string overlay = File.ReadAllText(RepoFile("deploy", "compose.purge.yaml"));
+
+        overlay.ShouldContain("${" + PurgeKeyVariable + ":?");
+        overlay.ShouldNotContain("${" + PurgeKeyVariable + ":-");
+        File.ReadAllLines(RepoFile("deploy", ".env.example"))
+            .Where(line => line.TrimStart('#').StartsWith(PurgeKeyVariable + "=", StringComparison.Ordinal))
+            .ShouldHaveSingleItem().Trim().ShouldBe(PurgeKeyVariable + "=");
     }
 
     [GeneratedRegex(@"(?<!\$)\$\{(?<name>[A-Z][A-Z0-9_]*):-(?<default>[^}]*)\}")]
