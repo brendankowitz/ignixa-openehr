@@ -63,7 +63,7 @@ Every method takes a `CancellationToken`. Each call sends exactly one request, w
 
 Simplified writes send the template id in the `openehr-template-id` header. The client sends only printable-ASCII template
 ids, because `HttpClient` refuses non-ASCII header values by default; this is a client limit, not the server's. See
-[Simplified formats](/ignixa-openehr/reference/client/#simplified-formats).
+[Simplified formats](#simplified-formats).
 
 ## Canonical XML
 
@@ -90,6 +90,151 @@ the other format is still read, and `OpenEhrResponse.MediaType` reports what was
   (`OpenEhrJsonException` with `Json`, `OpenEhrXmlException` with `Xml`). Only `Xml` also refuses a control character
   other than tab, line feed or carriage return, or U+FFFE or U+FFFF: the write throws `OpenEhrXmlException`, where JSON
   sends it escaped.
+
+## Simplified formats
+
+Compositions can also be read and written in the two simplified data template formats, FLAT
+(`application/openehr.wt.flat+json`) and STRUCTURED (`application/openehr.wt.structured+json`), which name each value by
+its path in the template's Web Template. The server converts them to and from canonical compositions; the client never
+interprets their keys or values. A composition in either format is an `OpenEhrSimplifiedComposition`: an immutable
+snapshot of its UTF-8 JSON and its `Format`, made with `FromJson(format, json)` or `FromUtf8Json(format, bytes)` and read
+with `ToJsonString()` or `ToJsonElement()`. It is sent byte for byte as given. Creation refuses, with an
+`ArgumentException` that never quotes the JSON, anything but one JSON object in valid UTF-8, nested at most 128 levels
+deep (the server's limit), whose strings and property names are valid Unicode.
+
+The snippets below are excerpts of the client's round-trip tests against the Ignixa server
+(`test/Ignixa.OpenEhr.Web.Tests/ClientRoundTrip/SimplifiedFormatRoundTripTests.cs` and
+`SimplifiedFormatRefusalRoundTripTests.cs`), where `templateId` is an uploaded template's id and `format` is
+`OpenEhrSimplifiedFormat.Flat` or `OpenEhrSimplifiedFormat.Structured`.
+
+### Web Template and examples
+
+```csharp
+OpenEhrResponse<JsonElement> webTemplate = await client.GetWebTemplateAsync(templateId);
+OpenEhrSimplifiedComposition example = (await client.GetTemplateExampleAsync(templateId, format)).Value;
+```
+
+- `GetWebTemplateAsync(templateId)` sends `GET definition/template/adl1.4/{template_id}` with
+  `Accept: application/openehr.wt+json` and returns the Web Template as a `JsonElement` object, read only from that media
+  type. The server answers 404 for an unknown template and 422 for one it cannot express as a Web Template.
+- `GetTemplateExampleAsync(templateId)` reads `.../{template_id}/example`, a generated COMPOSITION that is not stored, as
+  a canonical `Composition` in the client's `Format` (JSON or XML); `GetTemplateExampleAsync(templateId, format)` reads it
+  in FLAT or STRUCTURED. No `type` or `detail_level` is sent: the server's defaults (`input`, `required`) are the only
+  values it supports.
+- An example needs a display for every term it uses. The Ignixa server bundles no terminology, so a template whose example
+  needs one, such as the composition category, is a 400 (`unresolved-term`) until the operator configures
+  `OpenEhr:Application:Sdt:TerminologyRows`.
+
+### Read, create and update
+
+```csharp
+OpenEhrWriteResponse<OpenEhrSimplifiedComposition> created = await client.CreateSimplifiedCompositionAsync(
+    ehrId, templateId, example, returnPreference: OpenEhrReturn.Representation);
+string versionUid = created.ETag!;                                      // {object_id}::{system}::1
+string versionedObjectUid = versionUid[..versionUid.IndexOf("::", StringComparison.Ordinal)];
+
+OpenEhrResponse<OpenEhrSimplifiedComposition?> read = await client.GetSimplifiedCompositionAsync(ehrId, versionedObjectUid, format);
+string json = read.Value!.ToJsonString().Replace("Example composer", "Dr. Revised", StringComparison.Ordinal);
+OpenEhrSimplifiedComposition revised = OpenEhrSimplifiedComposition.FromJson(format, json);
+OpenEhrWriteResponse<OpenEhrSimplifiedComposition> updated = await client.UpdateSimplifiedCompositionAsync(
+    ehrId, versionedObjectUid, read.ETag!, templateId, revised, returnPreference: OpenEhrReturn.Representation);
+```
+
+- `GetSimplifiedCompositionAsync(ehrId, uidBasedId, format, versionAtTime?)` sends the format's media type as `Accept` and
+  reads the body only from it. `Value` is null when the server answers 204 because the selected version is a deletion.
+- `CreateSimplifiedCompositionAsync` (201) and `UpdateSimplifiedCompositionAsync` send the snapshot with the format's
+  `Content-Type` and the template id in `openehr-template-id`. An update sends `If-Match: "{precedingVersionUid}"` and is
+  answered 204 under `Minimal` and 200 otherwise; a stale one is a 412 whose `ETag` is the latest version.
+- With `OpenEhrReturn.Representation`, the answer is the stored composition in the format that was sent, whatever the
+  client's `Format`. `Identifier` answers are JSON, and `Minimal` has no body.
+
+### Simplified contributions
+
+```csharp
+var contribution = new OpenEhrNewSimplifiedContribution(
+    format,
+    [
+        new OpenEhrSimplifiedVersion(example, Code("complete", "532"), Audit("creation", "249")),
+        new OpenEhrSimplifiedVersion(revised, Code("complete", "532"), Audit("modification", "251")) { PrecedingVersionUid = toUpdate },
+        OpenEhrSimplifiedVersion.Delete(toDelete, Code("deleted", "523"), Audit("deleted", "523")),
+    ],
+    Audit("creation", "249"));
+OpenEhrWriteResponse<Contribution> committed = await client.CreateSimplifiedContributionAsync(
+    ehrId, templateId, contribution, OpenEhrReturn.Representation);
+```
+
+`Code(value, code)` is a `DvCodedText` in the `openehr` terminology and `Audit(changeType, code)` an `OpenEhrUpdateAudit`
+with that change type and a committer, as for `OpenEhrNewContribution`.
+
+- A simplified contribution has one format, sent as its `Content-Type`, and one template id for every composition in it.
+  A version whose composition is in another format is refused by the constructor (`ArgumentException` for `versions`).
+- Each version carries a composition, with `PrecedingVersionUid` for an update, or, made with
+  `OpenEhrSimplifiedVersion.Delete`, no data. A delete needs change type and lifecycle state 523 in the `openehr`
+  terminology, checked when it is made and again when the contribution is written.
+- The body is the canonical `NewContribution` JSON with each composition embedded as `data`, as JSON. The answer is the
+  CONTRIBUTION's version references in the client's `Format`. After the commit above, reading the deleted composition with
+  `GetSimplifiedCompositionAsync` gives a null `Value` (204).
+
+### Template ids
+
+The server requires exactly one valid `openehr-template-id` value and otherwise answers one 400,
+`Supply exactly one valid openehr-template-id header value.` The client sends only that header name, never the deprecated alias
+`openEHR-TEMPLATE_ID`, and refuses before anything is sent, with an `ArgumentException` for `templateId` whose fixed text
+does not quote the id:
+
+- a blank id, `.` or `..`, or one holding a comma (intermediaries join repeated header values with commas), `/`, `\` or a
+  control character, which the server would refuse with its 400;
+- leading or trailing white space, which HTTP strips in transit, so the server would read another id. Interior spaces are
+  sent as given;
+- **non-ASCII characters, a client limit.** The server accepts a UTF-8 template id in the header, but `HttpClient`
+  refuses non-ASCII header values by default, so the client sends only printable-ASCII template ids. Write compositions of
+  such a template as canonical JSON or XML. Reads take the template id as an escaped path segment, so any valid Unicode id
+  can be read with `GetWebTemplateAsync` and `GetTemplateExampleAsync`.
+
+The client does not check the length: the server's limit is configured (256 UTF-8 bytes by default).
+
+### Warnings
+
+```csharp
+OpenEhrWriteResponse<OpenEhrSimplifiedComposition> created = await client.CreateSimplifiedCompositionAsync(ehrId, templateId, withoutStartTime);
+long defaulted = created.SdtWarnings?.GetCount(OpenEhrSdtWarningCodes.DefaultedTime) ?? 0;   // 1: the server supplied the start time
+```
+
+The server may send the non-standard `OpenEhr-Sdt-Warnings` header (`code=count` pairs, at most 14) on a successful
+simplified write, a FLAT or STRUCTURED read, a Web Template read or an example; canonical reads and the 204 of a deleted
+composition do not have it. Every response exposes it as `OpenEhrResponse.SdtWarnings`, null when it is absent.
+`Warnings` lists the `OpenEhrSdtWarning(Code, Count)` pairs in the order received, `GetCount(code)` sums a code's counts
+(0 when absent), and `OpenEhrSdtWarningCodes` names the codes the server knows, including `other`; an unknown code is
+kept verbatim. The header is advisory: a malformed pair is skipped, parsing is bounded, and nothing in it fails a
+response or appears in an exception.
+
+### Outcomes
+
+```csharp
+OpenEhrApiException refused = await Should.ThrowAsync<OpenEhrApiException>(
+    () => client.CreateSimplifiedCompositionAsync(ehrId, templateId, withoutComposer));
+OpenEhrErrorDetail reason = refused.Errors.Single();   // "A field the template requires is missing. (missing-required)", Code "422"
+```
+
+A refused simplified write is an `OpenEhrApiException` with `Reason` `Rejected`; as always, the server's text is in
+`ServerMessage` and `Errors`, never in `Message`.
+
+| Status | Meaning |
+| --- | --- |
+| 400 | The format cannot read the body (malformed field names, an unknown field, a duplicate field), or the template id header is not one valid value. `ServerMessage` is `The request is not valid.` |
+| 406 | The answer cannot be produced as asked: either the `Accept` could not be met before the request was handled, or the composition cannot be represented in the format (the generic `The requested media type is not supported.`). Neither has items in `Errors`. |
+| 415 | The server does not read the body's media type, for example a server or endpoint without FLAT or STRUCTURED support. |
+| 422 | The template refuses the composition (a missing required field, a wrong value). `ServerMessage` is `The request content is not acceptable openEHR content.` |
+
+- Each reason is one item of `Errors`: a fixed sentence ending with the format's code in parentheses, such as
+  `A field the template requires is missing. (missing-required)`. The item's `Code` is the HTTP status (`"400"` or
+  `"422"`), not the format's code.
+- **A 406 on a create, update or contribution means nothing was committed**: the server renders a FLAT or STRUCTURED
+  answer before it commits.
+- **A contribution answers 400 where a composition answers 422**, because `contribution_create` lists no 422. Its errors
+  are prefixed with the version, such as `versions[1]: A field the template requires is missing. (missing-required)`,
+  and nothing of the contribution is committed. A delete whose preceding version is the EHR's directory is also a 400: a
+  simplified contribution carries compositions only.
 
 ## Stored queries
 
