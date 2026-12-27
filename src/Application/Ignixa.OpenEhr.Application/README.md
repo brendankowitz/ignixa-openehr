@@ -776,9 +776,9 @@ the FHIR Connect bootstrap does not depend on it, answering the new metadata; a 
 storage can replace templates, the whole decision is the store's, atomic: `ReplaceAsync` answers `Unchanged` (the stored
 record, nothing written) for the stored text before it checks references, so concurrent uploads of one new text write it
 once and all answer the first's metadata, even after a composition was committed against it. The route never answers 501.
-The openEHR conformance suite (CNF) expects 201 for some identical re-uploads (NE-013, 33 tests; NE-010 `has_composition`
-and `has_contribution`) and for a different, unreferenced OPT under an existing id (NE-010 `validate_opt` "Removed Optional
-Elements"); the default answers 409 to them, as those named exceptions record. The CNF
+The openEHR conformance suite (CNF) expects 201 for some identical re-uploads and for a different, unreferenced OPT
+under an existing id (the NE-010 and NE-013 entries in `test/conformance/named-exceptions.json`); the default answers
+409 to them, as those entries record. The CNF
 `upload_opt-valid_opt_twice_conflict` suite expects the 409.
 
 | Upload of a taken template id | Problem | HTTP | Text |

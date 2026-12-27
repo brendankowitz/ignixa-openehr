@@ -21,6 +21,10 @@ Both base routes serve the same endpoints. See [Tenancy](/ignixa-openehr/server/
 `OPTIONS /` requires an authenticated caller authorized for the tenant; see
 [Authentication](/ignixa-openehr/server/authentication/).
 
+Every response from an endpoint that can carry patient data, including errors, carries `Cache-Control: no-store`.
+This includes EHR, EHR_STATUS, COMPOSITION, CONTRIBUTION, DIRECTORY, item tags, AQL query execution, FHIR Connect
+operations and physical delete. The SQL readiness gate also sends `no-store` on every 503 it returns before routing.
+
 ## v0.1 endpoints
 
 This is the v0.1 CORE endpoint set from ADR 2612, decision 5. Paths are relative to the base route.
@@ -158,8 +162,8 @@ Templates are provisioned per tenant as OPT 1.4 XML and parsed with
 `GET /definition/template/adl1.4/{template_id}/example` generates a composition without a UID and does not store it.
 Only `type=input` and `detail_level=required` are supported, and they are the defaults when omitted. Repeated,
 unrecognized or unsupported selectors return 400. A 200 defaults to canonical JSON; `Accept` can select canonical
-XML, FLAT or STRUCTURED. Responses from the route carry `Cache-Control: no-store`, and negotiated responses vary
-by `Accept`. A `503` from the SQL readiness gate can precede the route and omit `Cache-Control: no-store`.
+XML, FLAT or STRUCTURED. The route also sends `Cache-Control: no-store` on all responses, and negotiated
+responses vary by `Accept`.
 
 An unacceptable `Accept` is 406 before the selector values are validated. An unknown template is 404. If the
 example cannot be constructed or validated, including when a required term cannot be resolved from the template
@@ -273,6 +277,8 @@ carry no `ETag` or `Last-Modified`, because their spec responses define none.
   committed. Findings are
   reported as fixed sentences with RM paths, never quoting submitted values; the work, findings and templates one
   request may use are bounded (see [Configuration](/ignixa-openehr/server/configuration/#application)).
+  An update must also keep the root archetype and persistence of the latest version with content. A mismatch returns
+  422 on a direct update or 400 with the `versions[i]` label in a contribution, without committing anything.
 - **Committers are client-asserted.** A version's `committer` is what the client sends (or
   `OpenEhr:Application:DefaultCommitterName`); it is not derived from the authenticated principal.
 
@@ -294,8 +300,8 @@ template header where required.
 | --- | --- | --- |
 | Direct COMPOSITION GET (latest, at time, or by version UID) | No body; no template header needed. | Canonical JSON (default), XML, FLAT or STRUCTURED. A simplified read uses the tenant's current Web Template for the selected version's template ID. A deleted version remains 204 with no body. |
 | COMPOSITION POST and PUT | Canonical JSON or XML, or FLAT or STRUCTURED selected by `Content-Type`. | With `Prefer: return=representation`, a simplified input can return any of the four formats independently of the input format. With canonical input, a simplified-only `Accept` returns 406 before the write; read it back with GET to get a simplified representation. |
-| CONTRIBUTION POST | Canonical JSON or XML, or a JSON NewContribution envelope under the selected FLAT or STRUCTURED `Content-Type`. Simplified contributions change only compositions: all `versions[i].data` payloads use the same shape and template, and deletion entries omit `data`. | With `return=representation`, the response contains version references, not the version data. If a simplified `Accept` is selected, the response is canonical JSON (`application/json`), not 406. |
-| CONTRIBUTION GET | No body. | Same representation rule as CONTRIBUTION POST: canonical JSON (default) or XML, with canonical JSON for a selected FLAT or STRUCTURED `Accept`. |
+| CONTRIBUTION POST | Canonical JSON or XML, or a JSON NewContribution envelope under the selected FLAT or STRUCTURED `Content-Type`. Simplified contributions change only compositions: all `versions[i].data` payloads use the same shape and template, and deletion entries omit `data`. | With `return=representation`, the response contains version references, not the version data, so it has no simplified form. A selected FLAT or STRUCTURED `Accept` gets canonical JSON (`application/json`), unless `Accept` excludes JSON (the most specific range matching it has `q=0`). The response is then canonical XML if acceptable, and otherwise 406, before anything is committed. |
+| CONTRIBUTION GET | No body. | Canonical JSON (default) or XML. A selected FLAT or STRUCTURED `Accept` follows the CONTRIBUTION POST rule. |
 
 Writes retain their canonical success statuses, versioning and headers: create and contribution commit are 201;
 composition update is 204 for minimal and 200 for identifier or representation. `Prefer: return=minimal` is the default and does not
@@ -458,7 +464,7 @@ a parameter name or a value; a 400's reason is an item in `errors`, under the me
 | Status | When |
 | --- | --- |
 | 200 | The RESULT_SET (below). |
-| 400 | The request is malformed or over a bound; the query does not parse (`The AQL query is not valid (line L, column C).`); `ehr_id` is given for a query it does not apply to; or the store cannot execute the query or its result is over a cap (`The AQL query uses a construct, value or result size this server cannot execute.`). |
+| 400 | The request is malformed or over a bound; the query does not parse (`The AQL query is not valid (line L, column C).`); `ehr_id` is given for a query it does not apply to; or the executor refuses the query or result (see below). |
 | 404 | The `ehr_id` EHR does not exist in the tenant. |
 | 406 | `Accept` excludes JSON. |
 | 413 | The `POST` body is over `OpenEhr:Api:MaxJsonBodyBytes`. |
@@ -481,6 +487,30 @@ A `200` is `application/json; charset=utf-8`:
 - `_schema_version` is `1.1.0`. `_executed_aql` and `name` are not written.
 - Cells are JSON null, strings (temporal values included), Booleans, exact numbers or JSON values.
 - `columns[].path` is omitted for an aggregate column.
+
+### Whole objects in SQL Server AQL
+
+`SELECT` can return a whole COMPOSITION, contained LOCATABLE, EHR_STATUS or FOLDER. It also supports single
+object-valued paths within EHR_STATUS and FOLDER, and the whole EHR attributes `e/ehr_id`, `e/system_id`
+and `e/ehr_status`. `e/ehr_status` returns the current status document, not a reference. The
+current EHR_STATUS decides whether the EHR is queryable even when selecting historical versions.
+
+`CONTAINS` accepts abstract classes such as `ENTRY`, `CARE_ENTRY`, `EVENT` and `CONTENT_ITEM`, matching their
+concrete stored descendants. `LOCATABLE` directly under `EHR` or `VERSION` is not supported. Whole documents and
+contained objects use the selected version's stored canonical JSON, including the concrete `_type`. That JSON
+need not use the spelling in the original request. See [Whole objects](/ignixa-openehr/reference/sqlserver/#whole-objects).
+
+`COUNT(c)` counts bound compositions. A query can select an object and order by a scalar path such as `c/name/value`.
+SQL Server does not select a whole EHR, VERSION, VERSIONED_OBJECT or repeated attribute. On a whole-object
+operand it refuses `SELECT DISTINCT`, `ORDER BY`, comparisons, `MIN`, `MAX`, `SUM`, `AVG` and scalar functions.
+`COUNT(DISTINCT ...)` is supported for a COMPOSITION or contained LOCATABLE, but not for objects read from a
+document, such as EHR_STATUS and FOLDER. In `WHERE`, `=`, `!=`, `LIKE` and `MATCHES` on a whole LOCATABLE now
+return 400. Previously, these silently matched no rows, or every candidate row when negated with `NOT`.
+
+Structured values under composition nodes, such as `c/context` or a DV_QUANTITY, can also be selected as JSON.
+They keep their existing query rules and are not subject to the whole-object restrictions above. Use a scalar
+path when ordering by values under composition nodes. `e/time_created` is also a structured value: it can be
+selected as a DV_DATE_TIME and ordered chronologically.
 
 ### AQL limits
 
@@ -508,11 +538,15 @@ enforces them independently; they are not cluster-wide.
 | `MaxProjectedPaths` | 32 | SELECT columns plus ORDER BY paths. |
 | `MaxPredicateTerms` | 64 | Predicate terms, Boolean nodes and `MATCHES` values included. |
 | `MaxRows` | 1000 | Rows one execution returns. |
-| `MaxResultBytes` | 8388608 | Bytes of returned values one execution reads. |
+| `MaxResultBytes` | 8388608 | Bytes of returned values one execution reads. A whole object counts as the UTF-8 byte length of its JSON text plus 64 bytes. Other JSON objects and arrays, including structured values under composition nodes, count as 16 bytes per character of JSON text. This is a materialization budget, not the size of the HTTP response. |
 | `CommandTimeout` | `00:00:30` | SQL command timeout, rounded up to whole seconds. The admission wait, compilation and opening the connection come before the command, so it is not an end-to-end deadline. |
 
-A shape budget or a result cap that is exceeded answers 400 (the query is not executable); a query the command timeout
-stops is answered with the generic 500, not the spec's 408.
+The executor refuses an over-limit result rather than truncating it. The 400 `errors` item for a result above
+`MaxRows` or `MaxResultBytes` is `The result of the AQL query is above this server's row or size limit; select fewer or smaller values, or page with a smaller LIMIT or fetch.`
+For an unsupported query or a shape budget refusal it is `The AQL query uses a construct, value or result size this server cannot execute.`
+The SQL Server executor exposes `unsupportedFeature` only for refusals involving a whole object or a value that
+may be one, not for result limits or other unsupported constructs. The field names the feature, not any part of the
+query. A query the command timeout stops is answered with the generic 500, not the spec's 408.
 
 ### SQL workload isolation
 
@@ -568,7 +602,7 @@ gives the reasons.
 
 | Area | Deviation |
 | --- | --- |
-| Representations | Canonical COMPOSITION writes cannot directly return FLAT or STRUCTURED; use a subsequent GET. Contributions use canonical JSON when negotiated as FLAT or STRUCTURED. See [Simplified formats](#simplified-formats). |
+| Representations | Canonical COMPOSITION writes cannot directly return FLAT or STRUCTURED; use a subsequent GET. CONTRIBUTION responses have no simplified form. See [Simplified formats](#simplified-formats). |
 | Template list | The optional `template_id`, `concept`, `version`, `offset` and `fetch` parameters are ignored, and every stored template is returned, not only the latest version of each. |
 | EHR resource | `ehr_access` is omitted: the server has no EHR_ACCESS. |
 | EHR resource `ehr_status` | Opt-in `Api:Compatibility:EmbedEhrStatusInEhr`: off by default; it embeds the current EHR_STATUS where the spec has an OBJECT_REF, for the openEHR CNF conformance (Robot) suite. Spec clients leave it off. |
