@@ -63,5 +63,8 @@ internal sealed class WorkDeadline
         _optionsToken.ThrowIfCancellationRequested();
     }
 
-    private bool HasExpired() => _clock.GetElapsedTime(_start, _clock.GetTimestamp()) >= _maxElapsedTime;
+    /// <summary>Time left at a timestamp already read from the work clock.</summary>
+    internal TimeSpan RemainingAt(long timestamp) => _maxElapsedTime - _clock.GetElapsedTime(_start, timestamp);
+
+    private bool HasExpired() => RemainingAt(_clock.GetTimestamp()) <= TimeSpan.Zero;
 }

@@ -366,6 +366,10 @@ request's token (see the Application README, "Simplified formats"). Its configur
 - **Expiry** (elapsed time at or past `MaxElapsedTime` at a poll) is the existing typed refusal `work-limit` at `/`
   with the existing fixed text: `Format limit exceeded.` for a read, write or example, `The web template work limit
   was exceeded.` for a generation. It never yields a partial result, and it carries no ordinal or span.
+- **Pattern time.** A read, write or example shares one 10-second cumulative Templates pattern allowance across
+  slot assertions and example text checks. Cache access (including construction or a wait) and matches count against
+  it on the same work clock. The operation's elapsed deadline still applies; cache waits use the smaller remaining
+  allowance. Either limit yields the same fixed `work-limit` refusal.
 - **Cancellation is not expiry.** A canceled token throws `OperationCanceledException` carrying that token, never a
   refusal, also when it lands while a refusal is being raised (each refusal handler checks the token). When the token
   is canceled and the time has run out at the same poll, cancellation wins. An example observes its explicit token
@@ -432,7 +436,7 @@ work), or remains:
 | Examples | `ExampleOccurrence` children, `Satisfy` | bounded by the charge before them; `Satisfy` polled |
 | Examples | `ExampleTemporals` pattern, bounds, candidates | bounded by the 9-character pattern and the bound charge; candidates polled |
 | Examples | values encoded, then decoded (`TemplateExampleGenerator`) | encode polled per field; the decode polled immediately before and after (`TemplateExampleGenerator.cs:185`, `:98`), bounded by the 10 MiB example cap |
-| Examples | pattern compilation (alone, then wrapped) and match (`Regex`) | polled immediately before each compilation (`ExampleValues.cs:216`, `:222`), before the match whether the matcher is new or cached (`:204`), and after it (`:206`); the call itself remains |
+| Formats and examples | shared Templates pattern cache access and match | polled before and after cache access and before and after matching, whether the pattern is new or cached; a single cache construction contains the regex compilations |
 | Outside both meters | OPT parsing and the template's indexes | remains: bounded by the parser's character limit and the upload size, once per stored revision (cached) |
 | Outside both meters | web template serialization (`WebTemplateJsonWriter`) | remains: bounded by `WebTemplateJsonOptions.MaxOutputBytes` and the generation's node and text charges; it has no clock or token |
 
@@ -927,10 +931,9 @@ work and text before the value is built:
   `example-identifier`) where neither a closed list nor the pattern forbids it; otherwise `unsatisfiable-constraint`.
   Ordinary text is constrained by its input (its list, `list_open`, pattern and default, a template default included);
   `|other`, whose input carries no constraint, by the text branch's OPT constraint. A pattern admits a text as the
-  template validator decides it: only if the pattern compiles on its own, then wrapped as a whole-string match; one that
-  compiles only inside the wrapper (`a)(b`) admits no text, so such a text is `unsatisfiable-constraint`. Each match is
-  charged two scans of the pattern and one of the text, but a pattern is compiled (on its own, then wrapped) once per
-  generation and the outcome kept, however many texts it is matched against. An explicit
+  template validator decides it, using the same cache and whole-string matcher. An unsupported pattern (including
+  one longer than 4,096 UTF-16 code units) admits no text and can yield `unsatisfiable-constraint`; exhausting a time
+  limit instead refuses with `work-limit`. Each check still charges two scans of the pattern and one of the text. An explicit
   empty pattern, which the web template does not write, is kept from the source `C_STRING`: the validator admits only
   the empty text against it, so no other text is chosen. URIs, media types and formalisms are fixed synthetic values (`https://example.org/example`,
   `text/plain`), and a required party other than the composer is named `Example party`.

@@ -896,7 +896,8 @@ checking its rows.
 reads and writes alike use (every request below calls it once per command): a clock fixed at the attempt's captured UTC
 instant, the settings' rows, and the settings' `MaxElapsedTime` measured on the host's `TimeProvider` (the factory's
 second constructor argument), with the Sdt default limits; `CreateWebTemplate(cancellationToken)` gives a web template
-generation the same elapsed-time limit and clock, and the request's token. For `N` payloads of one attempt (a contribution's
+generation the same base elapsed-time limit and clock, and the request's token. Write attempts replace the base limit
+with the time remaining before each SDT operation. For `N` payloads of one attempt (a contribution's
 compositions, processed one after another) each gets the lesser of the default and its share of 8,000,000 work units,
 400,000 nodes, 64 Mi UTF-16 code units of text and 64 MiB of output (`MaxOutputBytes`, which also bounds the canonical
 JSON a write takes of each decoded composition), divided by `N` and rounded down, with no floor, so the payloads together
@@ -906,22 +907,34 @@ implementation and does not supply one.
 
 ### Elapsed time and cancellation
 
-`MaxElapsedTime` is a **safety net polled at charges; it does not interrupt running work.** Each simplified-format
-operation of a request (a web template generation, a read, a render, an example) gets it, measured on the host's
-`TimeProvider` (the registered one, `TimeProvider.System` by default; not the fixed clinical clock), from that
-operation's own start: per operation, not per request, so it bounds neither a whole contribution nor its retries. The
-codecs poll it at their charges (calls 1, 64, 128, …, and before success) and immediately before and after each opaque call; what
-remains blind is listed in the Sdt README ("Blind intervals").
+`MaxElapsedTime` is a **cooperative limit, not a hard wall-clock cutoff.** An SDT write attempt starts one allowance on
+the host's monotonic `TimeProvider` (`TimeProvider.System` by default; not the fixed clinical clock). Web template
+generation, all payload decodes and any FLAT or STRUCTURED response encode get only the time left when they start.
+Elapsed time between these operations counts; if none is left, the next SDT operation is not entered. This does not
+add deadline checks to admission, canonical serialization, validation or the store. The template gate still enforces
+its own cooperative 10-second pattern allowance per attempt, independently of the SDT deadline.
+
+Create, update and contribution commits make at most two attempts (one retry on a template revision conflict), each with
+a new SDT allowance. At the 30-second default, the two attempts therefore have at most 80 seconds of nominal
+allowances combined (2 × (30 seconds for SDT + 10 seconds for template patterns)), not counting cooperative overruns
+or unmetered work. FHIR source commits do not use the SDT allowance and may make up to three attempts, for 30 seconds
+of nominal template-pattern allowance combined. These figures are not bounds on total request duration.
+The template example request likewise shares one allowance across web-template generation, example generation and any
+FLAT or STRUCTURED encode. It does not enforce the SDT deadline during validation or canonical serialization; time
+spent validating reduces the allowance left for any subsequent SDT encode. Other requests still get the full allowance
+per SDT operation. The codecs poll at charges (calls 1, 64, 128, …, and before success) and before and after opaque calls.
+See “Blind intervals” in the Sdt README for work that can run past a poll.
 
 - **Expiry vs cancellation.** Expiry is the codec's existing typed `work-limit` refusal, mapped as each request already
-  maps that refusal (below). Cancellation is not expiry: the request's token reaches each generation, read and render (through a
+  maps that refusal (below). Expiry at entry uses the same mapping, including a contribution's `versions[i]` label.
+  Cancellation takes precedence over expiry: the request's token reaches each generation, read and render (through a
   per-call copy of the options; a render's copy is the renderer's, so a write's render before submit and a read's
   render observe it alike), which throw `OperationCanceledException` carrying it at their next charge, never a
   problem, also when it lands while a refusal is raised; the handlers also check it between the codecs, as before.
 - **Expiry only before commit.** On every write path (create, update, contribution) the codecs run before the store
   commits: decoding in planning, and the render of a FLAT or STRUCTURED response in the committer's `beforeSubmit`. An
-  expired operation therefore refuses the write with nothing committed, and a clock that expires once the store has
-  committed cannot turn the committed write into a refusal (`SdtDeadlineTests` pins both).
+  expiry detected in or before an SDT operation therefore refuses the write with nothing committed. Expiry after the
+  store commits cannot turn the committed write into a refusal (`SdtDeadlineTests` pins both).
 - The 256-character identifier cap of the Sdt and OPT parsers and the template-id limit in UTF-8 bytes
   (`OpenEhrApplicationOptions.TemplateIdMaxUtf8Bytes`, `Invalid` 400 `The template id is longer than the server
   accepts.`) are separate checks; neither replaces the other.

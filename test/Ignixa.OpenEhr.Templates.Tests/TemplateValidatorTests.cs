@@ -259,6 +259,71 @@ public class TemplateValidatorTests
     }
 
     [Fact]
+    public void GivenTwoPatternMatches_WhenTheirCombinedTimeExhaustsTheAllowance_ThenOnlyTheTypedRefusalIsReported()
+    {
+        var template = Fixtures.ParseXml(Template(Content(Branch("batch-apple|batch-pear"))
+            .Replace(Occurrences("1", "1"), Occurrences("1", "2"), StringComparison.Ordinal)));
+        var composition = Root();
+        composition.Content = [NamedSection("batch-apple"), NamedSection("batch-pear")];
+        var options = new TemplateValidationOptions { PatternClock = new SteppingPatternClock() };
+
+        var issue = TemplateValidator.Validate(composition, template, options).ShouldHaveSingleItem();
+
+        issue.LimitReason.ShouldBe(TemplateValidationLimitReason.WorkBudgetExceeded);
+        issue.Path.ShouldBe("/content[at0001][2]/name/value");
+        issue.Message.ShouldBe("The template validation work budget was exceeded.");
+    }
+
+    [Fact]
+    public void GivenABatchAllowance_WhenValidatingTwice_ThenOnlyCallsWithTheSharedBudgetAccumulatePatternTime()
+    {
+        var template = Fixtures.ParseXml(Template(Content(Branch("single-pattern-budget"))));
+        var composition = Root();
+        composition.Content = [NamedSection("single-pattern-budget")];
+        var clock = new SteppingPatternClock();
+        var options = new TemplateValidationOptions { PatternClock = clock };
+        var sharedBudget = new TemplateValidationWorkBudget(100_000, clock);
+
+        TemplateValidator.Validate(composition, template, options).ShouldBeEmpty();
+        TemplateValidator.Validate(composition, template, options).ShouldBeEmpty();
+        TemplateValidator.Validate(sharedBudget, composition, template, options).ShouldBeEmpty();
+        TemplateValidator.Validate(sharedBudget, composition, template, options).ShouldHaveSingleItem()
+            .LimitReason.ShouldBe(TemplateValidationLimitReason.WorkBudgetExceeded);
+    }
+
+    [Fact]
+    public void GivenAnOversizedPatternOnOptionalContent_WhenTheValueIsAbsent_ThenValidationDoesNotReachThePattern()
+    {
+        var pattern = "(?#" + new string('x', 4092) + ")a";
+        var template = Fixtures.ParseXml(Template(Content(Branch(pattern))));
+        var reads = new List<string>();
+
+        template.Issues.ShouldBeEmpty();
+        TemplateValidator.ValidateCore(Root(), template, new(), null, CancellationToken.None, observeOptText: reads.Add)
+            .ShouldBeEmpty();
+        reads.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenCancellationInTheColdReadHook_WhenCheckingAPattern_ThenTheCallerTokenPropagates()
+    {
+        const string pattern = "cancel-during-cold-pattern-read";
+        var template = Fixtures.ParseXml(Template(Content(Branch(pattern))));
+        var composition = Root();
+        composition.Content = [NamedSection(pattern)];
+        using var source = new CancellationTokenSource();
+
+        Should.Throw<OperationCanceledException>(() => TemplateValidator.ValidateCore(
+            composition, template, new(), null, source.Token, observeOptText: text =>
+            {
+                if (text == pattern)
+                {
+                    source.Cancel();
+                }
+            })).CancellationToken.ShouldBe(source.Token);
+    }
+
+    [Fact]
     public void GivenAWorkBudgetSharedByTwoValidations_WhenTheirCombinedWorkExceedsIt_ThenTheSecondStops()
     {
         var template = Fixtures.ParseXml(Template(Attribute("name", "") + Attribute("content", "")));
@@ -333,7 +398,11 @@ public class TemplateValidatorTests
             ArchetypeDetails = new Archetyped { ArchetypeId = new ArchetypeId { Value = id }, RmVersion = "1.1.0" },
         }];
 
-        var issues = ValidateWithoutOptText(composition, template);
+        var reads = new List<string>();
+        var issues = TemplateValidator.ValidateCore(composition, template, new(), null, CancellationToken.None,
+            observeOptText: reads.Add).Select(finding => (finding.Path, finding.Code));
+        // Only cold slot regexes may be read; which ones are cold depends on the process cache.
+        reads.ShouldAllBe(text => text == include || text == exclude);
         if (issue is null)
         {
             issues.ShouldBeEmpty();
@@ -724,6 +793,15 @@ public class TemplateValidatorTests
     };
 
     private static Section NamedSection(string name) => new() { ArchetypeNodeId = "at0001", Name = new DvText { Value = name } };
+
+    private sealed class SteppingPatternClock : TimeProvider
+    {
+        private long _ticks;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => _ticks += TimeSpan.FromSeconds(3).Ticks;
+    }
 
     private static Composition CnfComposition(string fixture) =>
         OpenEhrJson.Deserialize<Composition>(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "cnf-json", fixture + ".json")));
