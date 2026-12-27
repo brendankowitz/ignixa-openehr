@@ -23,6 +23,8 @@ public sealed class StoredQueryE2ETests
         string name = "org.ignixa.e2e::q" + Guid.NewGuid().ToString("N");
         string ehrId = await E2EStack.CreateEhrAsync();
         string versionUid = await E2EStack.CreateCompositionAsync(ehrId);
+        string otherEhrId = await E2EStack.CreateEhrAsync();
+        string otherVersionUid = await E2EStack.CreateCompositionAsync(otherEhrId);
 
         OpenEhrResponse<OpenEhrStoredQueryVersion> stored = await Client.StoreQueryAsync(name, CompositionUidByEhr, "1.0.0", timeout.Token);
         OpenEhrResponse<OpenEhrStoredQuery> definition = await Client.GetStoredQueryAsync(name, "1.0.0", timeout.Token);
@@ -36,7 +38,9 @@ public sealed class StoredQueryE2ETests
         definition.Value.Name.ShouldBe(name);
         definition.Value.Version.ShouldBe("1.0.0");
         definition.Value.Query.ShouldBe(CompositionUidByEhr);
-        Cells(result.Value).ShouldBe([[versionUid]]);
+        List<string?> row = Cells(result.Value).ShouldHaveSingleItem();
+        row.ShouldNotContain(otherVersionUid);
+        row.ShouldBe([versionUid]);
     }
 
     private static List<List<string?>> Cells(OpenEhrResultSet resultSet)
