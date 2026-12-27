@@ -166,6 +166,29 @@ truncation from ordinary validation findings without comparing display messages.
   unchanged and take precedence: a map's entry count is debited to the shared budget only after the
   local limit has admitted it. Outside a uniqueness check, unrelated
   RM fields are not visited; cycles or excessive depth in constrained data are reported.
+- An OPT can constrain an RM *function* as if it were an attribute. A stored attribute of the same name is used
+  first (`DV_QUANTITY.magnitude`). See [RM functions](#rm-functions).
+
+### RM functions
+
+`DV_PROPORTION.is_integral` is the only function the validator evaluates. The value then goes through the same
+existence, scalar and budget checks as a stored Boolean. The rules are those of RM 1.1.0 `DV_PROPORTION`
+(`vendor/openehr-bmm/openehr_rm_1.1.0.bmm.json`: `precision`, `is_integral`, and the invariants
+`Is_integral_validity`, `Fraction_validity` and `Precision_validity`):
+
+| Kind | `precision` | `is_integral` | Operands must be whole |
+|---|---|---|---|
+| `pk_fraction`, `pk_integer_fraction` | any | true | yes |
+| other | `0` | true | yes |
+| other | absent or `-1` (no limit) | true exactly when both operands are whole | no |
+| other | any other value | false | no |
+
+When operands that must be whole are not, no Boolean is correct, so the result is `rm-invariant` whatever the OPT permits.
+
+For registered RM types, any other function that RM 1.1.0 or BASE 1.2.0 declares for the type, inherited ones
+included, reports `unsupported-rm-function` and never passes. A name that is neither stored nor a function reports
+`unknown-attribute`. Constraints on function names for scalar values instead report `unsupported-constraint`.
+The function names are a static table; a test compares them with the vendored BMM, which is not read at run time.
 
 ### Code references (`C_CODE_REFERENCE`)
 
@@ -252,6 +275,13 @@ produces an `archetype-id` finding at that entry's path.
 All four `minimal_instruction` query fixtures pass unchanged: the activity's `action_archetype_id`
 stores the exact escaped pattern (`openEHR-EHR-ACTION\.minimal\.v1`). The corresponding unescaped
 archetype id also passes by regex match; an unrelated id fails at that attribute.
+
+`minimal_action_2_with_proportion_is_integral.opt` permits only `is_integral = false`, and only kinds 3 and 4
+(fraction and integer fraction), which the RM defines as integral. No proportion can satisfy both. The proportion is
+optional, so a composition that omits it passes this OPT; one that includes it is refused. EHRbase accepts seven captured
+compositions (`vendor/ehrbase-oracle/captures/variants/compositions/minimal_action*`) that hold whole-number
+fractions, six with precision 1 and one with none. This validator refuses all seven with one `primitive` finding at
+`is_integral`: strict RM gives true where the OPT requires false. This difference from EHRbase is deliberate.
 
 The `all_types` query fixture against `Test_all_types.opt` accepts the count, quantity, and date-time
 interval bounds and the action's `ISM_TRANSITION`. The `terminology:SNOMED-CT` reference on the observation's
