@@ -498,7 +498,9 @@ EHR_STATUS body on an EHR create still gets the default status). See [Problem ma
   representation the route produces (406) and a request body of a content type the route does not consume (415) are
   answered first. For COMPOSITION POST and PUT, the filter negotiates `Accept` only with `return=representation`.
   A 415 is given before the `return=identifier` 406 below, whatever `Prefer` and `Accept` say. Then
-  for RM writes, a `return=identifier` that `Accept` refuses (406), then route identifiers, then
+  for RM writes, a `return=identifier` that `Accept` refuses (406), then for a CONTRIBUTION a `return=representation`
+  whose `Accept` leaves no representation (see [Simplified formats](#simplified-formats); 406), then route identifiers,
+  then
   `If-Match`, then the audit headers, then the body
   (over `Api:MaxJsonBodyBytes`: 413); the first that fails is the answer (400 otherwise), before
   anything reaches Medino. `version_at_time` is read only where the spec declares it: on
@@ -637,7 +639,10 @@ representation"; the EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION pages at spec
   remains JSON.
 - **CONTRIBUTION.** With simplified input, the JSON envelope is unchanged and each `versions[i].data` is a simplified
   COMPOSITION in the indicated format; deletions omit `data`. POST representations and GET return only version
-  references. A simplified `Accept` selects canonical JSON for those responses.
+  references, which have no simplified form. A simplified `Accept` selects canonical JSON for those responses unless it
+  rules JSON out (the most specific range matching `application/json` has `q=0`). Then the answer is canonical XML if
+  `Accept` allows it, and otherwise 406 `The requested media type is not supported; this resource produces
+  application/json, application/xml.`, which a POST with `return=representation` gets before anything is committed.
 - **406 on writes.** A 406 from COMPOSITION create or update or CONTRIBUTION commit means nothing was committed.
   Representation negotiation and any required simplified rendering happen before commit.
 - **Example negotiation.** The example route negotiates `Accept` before validating `type` and `detail_level`: if both
