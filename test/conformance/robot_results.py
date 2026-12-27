@@ -7,6 +7,8 @@ from robot.api import ExecutionResult
 from robot.errors import DataError
 
 from aql_difference import DIFF_MESSAGE, verified_difference
+from aql_missing_fixture import verified_missing_fixture
+from aql_syntax_error import SYNTAX_ERROR_FAIL_MESSAGE, verified_syntax_error
 from errors import ConformanceError
 
 _PASS_EXECUTION = "Pass Execution"
@@ -55,7 +57,7 @@ class KeywordEvidence(NamedTuple):
     status: str
     message: str
     parents: tuple[str, ...]
-    difference_exception: str | None = None
+    proved_exception: str | None = None
 
 
 def keyword_evidence(test, setup_failures: dict[str, tuple[KeywordEvidence, ...]]) -> tuple[bool, tuple[KeywordEvidence, ...]]:
@@ -92,8 +94,18 @@ def _failed_keywords(item, parents=()):
         yield from descendants
     elif keyword and item.status == "FAIL":
         messages = [msg.message for msg in item.messages if msg.level == "FAIL"]
-        difference = verified_difference(item) if messages == [DIFF_MESSAGE] else None
-        yield KeywordEvidence(item.name, item.status, "\n".join(messages), parents, difference)
+        yield KeywordEvidence(item.name, item.status, "\n".join(messages), parents, _proved_exception(item, messages))
+
+
+def _proved_exception(item, messages: list[str]) -> str | None:
+    """The exception ID that a structural proof of this failed keyword establishes, if its message is one we prove."""
+    if messages == [DIFF_MESSAGE]:
+        return verified_difference(item)
+    if messages == ["OSError"]:
+        return verified_missing_fixture(item)
+    if messages == [SYNTAX_ERROR_FAIL_MESSAGE]:
+        return verified_syntax_error(item)
+    return None
 
 
 def _pass_execution_keywords(items):

@@ -315,6 +315,44 @@
           "context": "load valid query test-data-set"
         }
       ]
+    },
+    {
+      "id": "NSV-005",
+      "title": "Loaded-DB B-104 places LIMIT before ORDER BY",
+      "category": "upstream-defect",
+      "reason": "B/104_get_compositions_top_5_ordered_by_starttime_asc.json sends SELECT c FROM COMPOSITION c LIMIT 5 ORDER BY c/context/start_time ASC. AQL 1.1 section 3.13.1 puts ORDER BY before LIMIT, so Ignixa answers 400 with a syntax diagnostic at line 1, column 37 (the ORDER keyword after LIMIT 5) before the query runs. The report waives the test only when the request file, the sent body and the 400 reply all carry exactly this query and diagnostic and the status assertion is the only failure.",
+      "reference": "https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html",
+      "approval": "approved",
+      "tests": [
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-104 Get Compositions (filtered: top 5, ordered by: start_time ASC)"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "REST.Integer",
+          "status": "FAIL",
+          "message": "400 is not one of \\[200\\]",
+          "context": "POST /query/aql (REST)"
+        }
+      ]
+    },
+    {
+      "id": "NSV-006",
+      "title": "Loaded-DB B-105 places LIMIT before ORDER BY",
+      "category": "upstream-defect",
+      "reason": "B/105_get_compositions_top_5_ordered_by_starttime_desc.json sends SELECT c FROM COMPOSITION c LIMIT 5 ORDER BY c/context/start_time DESC. AQL 1.1 section 3.13.1 puts ORDER BY before LIMIT, so Ignixa answers 400 with a syntax diagnostic at line 1, column 37 (the ORDER keyword after LIMIT 5) before the query runs. The report waives the test only when the request file, the sent body and the 400 reply all carry exactly this query and diagnostic and the status assertion is the only failure.",
+      "reference": "https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html",
+      "approval": "approved",
+      "tests": [
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-105 Get Compositions (filtered: top 5, ordered by: start_time DESC)"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "REST.Integer",
+          "status": "FAIL",
+          "message": "400 is not one of \\[200\\]",
+          "context": "POST /query/aql (REST)"
+        }
+      ]
     }
   ]
 }

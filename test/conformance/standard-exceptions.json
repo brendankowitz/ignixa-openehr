@@ -231,6 +231,63 @@
       ]
     },
     {
+      "id": "NS-012",
+      "title": "Empty-DB B-100 template lists a query file upstream does not contain",
+      "category": "upstream-defect",
+      "reason": "The empty-DB B-100 template lists B/101_get_compositions_top_5.json (I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot line 135), but _resources/test_data_sets/query/aql_queries_valid/B/ goes from 100 to 102 and has no such file, so JSONLibrary.Load JSON From File raises OSError before any request is made. The other two iterations, SELECT c FROM COMPOSITION c and SELECT c FROM COMPOSITION c ORDER BY c/name/value ASC, were sent, answered 200 and returned rows [] as expected. The report waives only that load failure, and only when those two requests were sent and passed.",
+      "reference": "https://github.com/openEHR/specifications-CNF/blob/239dfb4ed2c634ca713aee95df074604a6f5ab56/tests/platform/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot#L135",
+      "approval": "approved",
+      "tests": [
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::B-100 Execute Ad-Hoc Query - Get Composition(s)"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "JSONLibrary.Load JSON From File",
+          "status": "FAIL",
+          "message": "OSError",
+          "context": "load valid query test-data-set"
+        }
+      ]
+    },
+    {
+      "id": "NS-013",
+      "title": "Empty-DB D-311 expects a quoted AQL parameter",
+      "category": "upstream-defect",
+      "reason": "The request file aql_queries_valid/D/311_select_data_values_from_all_ehrs_contains_composition_with_archetype.json sends WHERE c/archetype_node_id=$archetype_id with query_parameters archetype_id openEHR-EHR-COMPOSITION.minimal.v1, and the server echoes that q. Only expected_results/empty_db/D/311_... expects the quoted echo c/archetype_node_id='$archetype_id'; expected_results/loaded_db/D/311_... and the empty_db D/309 and D/310 files use the unquoted form. AQL 1.1 Parameters (https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html#_parameters) define $name as a parameter reference substituted by its value, not a quoted string. The columns and rows are identical on both sides (three columns, rows []), so q is the only difference; the report waives it only for exactly these two q texts.",
+      "reference": "https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html#_parameters; https://github.com/openEHR/specifications-CNF/blob/239dfb4ed2c634ca713aee95df074604a6f5ab56/tests/platform/robot/_resources/test_data_sets/query/expected_results/empty_db/D/311_select_data_values_from_all_ehrs_contains_composition_with_archetype.json#L7",
+      "approval": "approved",
+      "tests": [
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::D-311 Execute Ad-Hoc Query - Get Data"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Empty",
+          "status": "FAIL",
+          "message": "DIFF DETECTED!",
+          "context": "check response (EMPTY DB): returns correct content for"
+        }
+      ]
+    },
+    {
+      "id": "NS-014",
+      "title": "Smoke B-102 keeps an empty expected result for a seed it loads",
+      "category": "upstream-defect",
+      "reason": "Keyword B/102 (aql_query_keywords.robot lines 1136-1171) fills B/102.tmp.json only when ehr_index == 2 and compo_index == 18, and documents that these must be adjusted when the precondition changes. The smoke preconditions load one EHR, so B/102.tmp.json keeps the template's empty blueprint (rows []), while SELECT c FROM COMPOSITION c ORDER BY c/name/value ASC returns the tenant's five whole compositions A_Minimal, C_Minimal, E_Minimal, G_Minimal and I_Minimal, in that order; the smoke tenant holds exactly those five: the expected operand of the smoke B-100 test, which passes immediately before B-102 in the same suite, compares them in full, and the report requires the five B-102 rows to be equal in every nested field to that B-100 expected operand (row order aside, as B-100 ignores it for its independent source). The comparator ignores meta and columns[*].path, so the recorded column spelling (name:#0 against name:#0,path:/) is invisible to it. The report waives only that rows difference, for exactly those five compositions.",
+      "reference": "https://github.com/openEHR/specifications-CNF/blob/239dfb4ed2c634ca713aee95df074604a6f5ab56/tests/platform/robot/_resources/keywords/aql_query_keywords.robot#L1136-L1171",
+      "approval": "approved",
+      "tests": [
+        "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::B-102 Execute Ad-Hoc Query - Get Compositions (ordered by: name)"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Empty",
+          "status": "FAIL",
+          "message": "DIFF DETECTED!",
+          "context": "check response (LOADED DB): returns correct content"
+        }
+      ]
+    },
+    {
       "id": "NS-005",
       "title": "Loaded DB and smoke seeds violate their OPT date precision",
       "category": "upstream-defect",
