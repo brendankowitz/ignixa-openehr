@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Sdt.Formats.Fields;
 using Ignixa.OpenEhr.Sdt.Formats.Values;
 
 namespace Ignixa.OpenEhr.Sdt.Formats.Context;
@@ -44,7 +45,11 @@ internal static class SdtContextTerms
 
         if (CodeInput(node) is { } input)
         {
-            WebTemplateInputValue? item = scope.Find(input, input.List, value => value.Value, text)
+            // A template code is an identifier (at most SdtIdentifiers.MaxLength), so longer text can only be a display:
+            // the code lookup is not made, though its unit and key are still paid.
+            WebTemplateInputValue? item = (text.Length <= SdtIdentifiers.MaxLength
+                    ? scope.Find(input, input.List, value => value.Value, text)
+                    : Unmatched(text, scope))
                 ?? scope.Find(input.List, input.List, value => Label(value, scope, inDefaultLanguage) ?? string.Empty, text);
             if (item is not null)
             {
@@ -92,8 +97,23 @@ internal static class SdtContextTerms
         return display is null ? null : Coded(terminology, item.Value, display);
     }
 
-    public static DvCodedText Coded(string terminology, string code, string display) =>
-        new() { Value = display, DefiningCode = new CodePhrase { TerminologyId = new TerminologyId { Value = terminology }, CodeString = code } };
+    /// <summary>
+    /// A coded text of a resolved term. The code and terminology may come from the caller's rows, which are trusted but not
+    /// identifier-bounded: one past the identifier limit is refused (<c>value-limit</c>), as it would be read.
+    /// </summary>
+    public static DvCodedText Coded(string terminology, string code, string display)
+    {
+        SdtIdentifiers.CheckValue(terminology, ordinal: null);
+        SdtIdentifiers.CheckValue(code, ordinal: null);
+        return new() { Value = display, DefiningCode = new CodePhrase { TerminologyId = new TerminologyId { Value = terminology }, CodeString = code } };
+    }
+
+    private static WebTemplateInputValue? Unmatched(string text, SdtValueScope scope)
+    {
+        scope.Ledger.ChargeWork(1);
+        scope.Ledger.ChargeKey(text);
+        return null;
+    }
 
     private static WebTemplateInput? CodeInput(WebTemplateNode? node) =>
         node?.Inputs.FirstOrDefault(input => input.Suffix == CodeSuffix && input.List.Count > 0);

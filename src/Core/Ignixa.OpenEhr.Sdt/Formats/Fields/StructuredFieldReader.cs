@@ -75,23 +75,33 @@ internal static class StructuredFieldReader
     private static SdtField? Property(StructuredFrame frame, JsonProperty property, int ordinal, Stack<StructuredFrame> frames, SdtContext context)
     {
         string name = SdtJsonGuards.Name(property, context, ordinal);
+
+        // The name is parsed, and so its segment or suffixes bounded, before the frame hashes it to refuse a repeat.
+        StructuredPropertyName? parsed = frame.Kind switch
+        {
+            StructuredFrameKind.Document when name == ContextProperty => null,
+            StructuredFrameKind.Document => Parse(name, StructuredPropertyRole.Root, context, ordinal),
+            StructuredFrameKind.Occurrence => Parse(name, StructuredPropertyRole.Segment, context, ordinal),
+            StructuredFrameKind.Context => Parse(name, StructuredPropertyRole.ContextField, context, ordinal),
+            _ when name is ['|', ..] => Parse(name, StructuredPropertyRole.Segment, context, ordinal),
+            _ => throw SdtRefusals.Shape(ordinal),
+        };
         frame.AddName(name, context, ordinal);
         JsonElement value = property.Value;
         int depth = frame.Depth + 1;
         switch (frame.Kind)
         {
-            case StructuredFrameKind.Document when name == ContextProperty:
+            case StructuredFrameKind.Document when parsed is null:
                 Enter(value, depth, context, ordinal);
                 frames.Push(StructuredFrame.ForObject(value, StructuredFrameKind.Context, path: null, depth, ordinal));
                 return null;
             case StructuredFrameKind.Document:
-                FlatSegment root = Parse(name, StructuredPropertyRole.Root, context, ordinal).Segment!;
+                FlatSegment root = parsed!.Segment!;
                 Enter(value, depth, context, ordinal);
                 frames.Push(StructuredFrame.ForObject(value, StructuredFrameKind.Occurrence, new StructuredPath(null, root, ordinal, IsIndexImplied: false), depth, ordinal));
                 return null;
             case StructuredFrameKind.Occurrence:
-                StructuredPropertyName parsed = Parse(name, StructuredPropertyRole.Segment, context, ordinal);
-                if (parsed.Segment is not { } segment)
+                if (parsed!.Segment is not { } segment)
                 {
                     return Leaf(frame.Path!, parsed.Suffixes, value, ordinal, depth, isContext: false, context);
                 }
@@ -101,16 +111,11 @@ internal static class StructuredFieldReader
                 frames.Push(Items(value, StructuredFrameKind.SegmentItems, frame.Path, segment, depth, context, ordinal));
                 return null;
             case StructuredFrameKind.Context:
-                FlatSegment field = Parse(name, StructuredPropertyRole.ContextField, context, ordinal).Segment!;
+                FlatSegment field = parsed!.Segment!;
                 frame.AddEncoding(field, context, ordinal);
                 return ContextValue(field, value, ordinal, depth, frames, context);
             default:
-                if (name is not ['|', ..])
-                {
-                    throw SdtRefusals.Shape(ordinal);
-                }
-
-                return Leaf(frame.Path!, Parse(name, StructuredPropertyRole.Segment, context, ordinal).Suffixes, value, ordinal, depth, isContext: true, context);
+                return Leaf(frame.Path!, parsed!.Suffixes, value, ordinal, depth, isContext: true, context);
         }
     }
 

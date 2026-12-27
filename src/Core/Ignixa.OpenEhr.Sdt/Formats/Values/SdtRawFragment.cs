@@ -67,6 +67,9 @@ internal static class SdtRawFragment
             throw SdtRefusals.Raw(field.Ordinal, input.Path);
         }
 
+        // The one decode was prepaid by Admit; its typed members are walked, each charged, before anything routes or
+        // compares them, so every identifier the fragment holds is bounded as a field's would be (value-limit).
+        SdtRmGraph.Check(value, scope.Ledger, SerializerCeiling, field.Ordinal);
         return SdtLogicalTypes.Conforms(value, expected, scope.Ledger) ? value : throw SdtRefusals.Raw(field.Ordinal, input.Path);
     }
 
@@ -120,7 +123,7 @@ internal static class SdtRawFragment
             }
         }
 
-        return type is { } name ? SdtScalars.String(field with { Value = name }, input, scope) : null;
+        return type is { } name ? SdtScalars.Identifier(field with { Value = name }, input, scope) : null;
     }
 
     /// <summary>

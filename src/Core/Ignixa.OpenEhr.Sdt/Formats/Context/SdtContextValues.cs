@@ -78,7 +78,7 @@ internal sealed class SdtContextValues
                 ?? throw Unresolved(fields.Ordinal("setting"));
         return new SdtContextValues
         {
-            Territory = fields.Text("territory", scope),
+            Territory = fields.Identifier("territory", scope),
             Composer = ReadComposer(fields, scope, self),
             ComposerSelf = self,
             WorkflowId = fields.Input("work_flow_id") is { } workflow ? (ObjectRef)SdtValueCodec.Read(workflow, Slot("ENTRY", "workflow_id", "OBJECT_REF"), scope) : null,

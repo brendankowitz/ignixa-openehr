@@ -68,6 +68,9 @@ public sealed record WebTemplateOptions
 
     /// <summary>Gets the language to use when the template declares none, or <see langword="null"/> to derive one.</summary>
     /// <exception cref="ArgumentException">The value is empty or white space.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// The value is longer than an identifier may be (256 UTF-16 code units, the OPT parser's limit for a language).
+    /// </exception>
     public string? DefaultLanguage
     {
         get;
@@ -76,6 +79,7 @@ public sealed record WebTemplateOptions
             if (value is not null)
             {
                 ArgumentException.ThrowIfNullOrWhiteSpace(value);
+                ArgumentOutOfRangeException.ThrowIfGreaterThan(value.Length, Templates.ConstraintReader.MaxIdentifierLength, nameof(value));
             }
 
             field = value;

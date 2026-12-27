@@ -59,12 +59,15 @@ public class SdtLanguageLookupWorkTests
     }
 
     [Fact]
-    public void GivenALongCompositionLanguageAndManyElements_WhenEachIsNamed_ThenLookingTheLanguageUpInItsNamesIsChargedPerElement()
+    public void GivenACompositionLanguageAtTheIdentifierLimitAndManyElements_WhenEachIsNamed_ThenLookingItUpCostsWhatAShortOnesDoesAndOneMoreCharacterIsRefused()
     {
-        // Each event and element occurrence takes its name from its node's localized names in the composition's language.
-        long extra = (Work(16, Long) - Work(8, Long)) - (Work(16, Short) - Work(8, Short));
+        // Each event and element occurrence takes its name from its node's localized names in the composition's language,
+        // charged one unit per whole KiB of it: ctx/language is an identifier of at most 256 characters, which has none.
+        string atLimit = new('x', 256);
+        long extra = (Work(16, atLimit) - Work(8, atLimit)) - (Work(16, Short) - Work(8, Short));
 
-        extra.ShouldBeGreaterThanOrEqualTo(8 * (Length / 1024));
+        extra.ShouldBe(0);
+        Should.Throw<SdtRefusalException>(() => Work(8, new string('x', 257))).Issue.Code.ShouldBe("value-limit");
     }
 
     [Fact]

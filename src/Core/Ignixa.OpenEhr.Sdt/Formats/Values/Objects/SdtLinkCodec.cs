@@ -86,13 +86,13 @@ internal static class SdtLinkCodec
             throw input.Missing();
         }
 
-        string code = SdtScalars.String(input, MeaningCode, scope) ?? throw input.Missing();
+        string code = SdtScalars.Identifier(input, MeaningCode, scope) ?? throw input.Missing();
         return new DvCodedText
         {
             Value = SdtScalars.String(input, MeaningValue, scope) ?? throw input.Unresolved(),
             DefiningCode = new CodePhrase
             {
-                TerminologyId = new TerminologyId { Value = SdtScalars.String(input, MeaningTerminology, scope) ?? throw input.Unresolved() },
+                TerminologyId = new TerminologyId { Value = SdtScalars.Identifier(input, MeaningTerminology, scope) ?? throw input.Unresolved() },
                 CodeString = code,
                 PreferredTerm = SdtScalars.String(input, MeaningPreferredTerm, scope),
             },

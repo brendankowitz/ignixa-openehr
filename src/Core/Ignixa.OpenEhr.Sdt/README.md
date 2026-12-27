@@ -325,9 +325,13 @@ Constraints an input cannot express are never dropped silently; each one is a wa
   document to the stream only when it is complete.
 
 The template parser has its own limits (see the Templates README); they are separate from these. Among them, every
-`rm_type_name` and `rm_attribute_name` is at most 256 characters as written, so no web template, FLAT or STRUCTURED
-read or write, or example ever reads a longer type or attribute name: a template with one is refused when it is
-parsed, before any of them runs, and each later lookup, normalization or hash of such a name is a small constant cost.
+`rm_type_name` and `rm_attribute_name`, and every OPT identifier (node ids, archetype ids, codes, terminology ids,
+languages, term keys, target path segments), is at most 256 characters as written, so no web template, FLAT or
+STRUCTURED read or write, or example ever reads a longer type name, attribute name or identifier from a template: a
+template with one is refused when it is parsed, before any of them runs, and each later lookup, normalization or hash
+of one is a small constant cost. `WebTemplateOptions.DefaultLanguage` is held to the same 256 (a longer one is an
+`ArgumentOutOfRangeException` when set). A generated node id derived from a longer name is still generated; only its
+use as a wire key is refused (see Limits).
 
 ## Diagnostics
 
@@ -586,13 +590,26 @@ reader's limits.
 | `MaxNodes`, `MaxTextCharacters` | 200,000 staged objects, the objects materialized from them and every canonical fragment object; 32 Mi UTF-16 units | `node-limit`, `text-limit` |
 | `MaxWorkUnits`, `MaxIssues` | 4,000,000 units; 1,024 issues including the reserved last | `work-limit`, `diagnostic-limit` |
 | `MaxOutputBytes` | 64 MiB of written UTF-8 JSON | `output-limit` |
+| (fixed) identifier width | 256 UTF-16 units, the OPT parser's identifier limit: each key segment (the root, a path segment without its `_` marker, a context field) and suffix, without its index; each code, terminology, `ctx/language` and `ctx/territory` value (even one an explicit field overrides), and every `archetype_node_id`, archetype id, terminology id and `code_string` a canonical fragment or a written composition holds, at any depth | `key-length-limit` for key parts, `value-limit` for values |
+
+Identifiers are checked before anything looks them up, hashes or copies them: a key part on its span while the key is
+parsed (in STRUCTURED, before the member name is hashed to refuse a repeat); a value's JSON string token, refused unread
+when it is longer than six bytes per allowed unit plus its quotes, then its decoded length; a fragment's top-level
+`_type` before it is resolved, and every identifier of its RM objects right after its one charged decode, walked by RM
+type (never by JSON member name) with one unit per object, member and item, before it is routed. The writer walks the
+composition the same way before planning, and checks each emitted root, segment and suffix before grouping or writing
+them, as an example checks the keys it builds, so nothing is written that the reader refuses. A term chosen from the
+caller's rows (a context setting or state, a participation mode) whose code is past the width is refused `value-limit`;
+the rows themselves stay length-metered. Text longer than the width can still be a display (`ctx/setting`): it is not
+looked up among the template's codes, which cannot match it, and is still looked up among their labels. Free text,
+names, `|value` and identifiers held as clinical data (`DV_IDENTIFIER`) are not bounded by it.
 
 Work is charged before it is done: one unit per property, item, token, segment, suffix, template step, lookup,
 occurrence, attribute, default target, term row, issue and emitted field, plus one per KiB of every text or byte scan,
 hash, comparison or copy. Looking a key up in a template list (a context short form among a list's codes or labels,
 a value's code among its listed codes) and looking the composition's language up in a listed value's localized labels,
 a node's localized names or an archetype's terms each charge one more unit per whole KiB of the key before it is hashed,
-so the language, which only `MaxValueBytes` bounds, is paid each time a lookup hashes it; it is compared with the
+so the language (an identifier, at most 256 units, so under a KiB) adds no unit to a lookup; it is compared with the
 template's default language once per read, and a coded value whose display is given and whose terminology is derived
 looks no label up. Telling same-id siblings apart by name (writing, or checking a fragment) compares an element's name
 with every sibling's; each comparison of names of equal length is charged one more unit per whole KiB of the name

@@ -3,11 +3,11 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Collections;
 using System.Text.Json;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Sdt.Formats.Binding;
 using Ignixa.OpenEhr.Sdt.Formats.Fields;
+using Ignixa.OpenEhr.Sdt.Formats.Values;
 using Ignixa.OpenEhr.Serialization;
 using Ignixa.OpenEhr.Templates;
 
@@ -60,7 +60,7 @@ internal static class SdtWriter
             throw SdtRefusals.Refuse(SdtIssueCodes.TemplateMismatch, SdtIssueCodes.TemplateMismatchMessage, ordinal: null);
         }
 
-        CheckGraph(composition, ledger);
+        SdtRmGraph.Check(composition, ledger, ledger.Options.MaxDepth, ordinal: null);
         if (RmValidator.CheckMandatory(composition) is [var first, ..])
         {
             bool cardinality = first.Rule == RmValidationRules.Cardinality;
@@ -80,67 +80,4 @@ internal static class SdtWriter
             throw SdtRefusals.Refuse(SdtIssueCodes.Unrepresentable, SdtIssueCodes.UnrepresentableMessage, ordinal: null, "/context");
         }
     }
-
-    /// <summary>
-    /// Walks every RM object reachable through registered attributes with an explicit stack: each must be of a
-    /// registered type (an unknown subclass would be lost), none may be its own ancestor (<c>cycle</c>) and none deeper
-    /// than <see cref="SdtFormatOptions.MaxDepth"/>. Shared subgraphs are walked, and charged, once per path.
-    /// </summary>
-    private static void CheckGraph(Composition composition, SdtLedger ledger)
-    {
-        var active = new HashSet<object>(ReferenceEqualityComparer.Instance);
-        var pending = new Stack<(object Value, int Depth, bool Exit)>();
-        pending.Push((composition, 1, false));
-        while (pending.TryPop(out (object Value, int Depth, bool Exit) current))
-        {
-            if (current.Exit)
-            {
-                active.Remove(current.Value);
-                continue;
-            }
-
-            ledger.ChargeWork(1);
-            if (current.Depth > ledger.Options.MaxDepth)
-            {
-                throw SdtLedger.Exceeded(SdtIssueCodes.DepthLimit, ordinal: null);
-            }
-
-            if (!RmTypeRegistry.TryGetByClrType(current.Value.GetType(), out RmTypeInfo? info))
-            {
-                throw SdtRefusals.Refuse(SdtIssueCodes.Unrepresentable, SdtIssueCodes.UnrepresentableMessage, ordinal: null);
-            }
-
-            if (!active.Add(current.Value))
-            {
-                throw SdtRefusals.Refuse(SdtIssueCodes.Cycle, SdtIssueCodes.CycleMessage, ordinal: null);
-            }
-
-            pending.Push((current.Value, current.Depth, true));
-            foreach (RmAttributeInfo attribute in info.Attributes)
-            {
-                ledger.ChargeWork(1);
-                if (attribute.Get(current.Value) is not { } member || IsLeaf(member))
-                {
-                    continue;
-                }
-
-                IEnumerable items = member switch
-                {
-                    IDictionary dictionary => dictionary.Values,
-                    IEnumerable enumerable => enumerable,
-                    _ => new[] { member },
-                };
-                foreach (object? item in items)
-                {
-                    ledger.ChargeWork(1);
-                    if (item is not null && !IsLeaf(item))
-                    {
-                        pending.Push((item, current.Depth + 1, false));
-                    }
-                }
-            }
-        }
-    }
-
-    private static bool IsLeaf(object member) => member is string or byte[] || member.GetType().IsValueType;
 }

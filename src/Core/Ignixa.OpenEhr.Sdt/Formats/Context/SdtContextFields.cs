@@ -75,6 +75,22 @@ internal sealed class SdtContextFields
         return SdtScalars.String(input, SdtValueShape.Bare, scope) ?? throw input.Missing();
     }
 
+    /// <summary>
+    /// Returns the identifier of a family that takes a bare value only (<c>ctx/language</c>, <c>ctx/territory</c>), or
+    /// <see langword="null"/> when it was not supplied; one past the identifier limit is refused (<c>value-limit</c>), whether
+    /// or not an explicit field later overrides it.
+    /// </summary>
+    public string? Identifier(string name, SdtValueScope scope)
+    {
+        if (Input(name) is not { } input)
+        {
+            return null;
+        }
+
+        input.Expect(Bare);
+        return SdtScalars.Identifier(input, SdtValueShape.Bare, scope) ?? throw input.Missing();
+    }
+
     /// <summary>Returns the boolean of a family that takes a bare value only, or <see langword="null"/> when it was not supplied.</summary>
     public bool? Flag(string name, SdtValueScope scope)
     {
