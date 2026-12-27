@@ -141,6 +141,56 @@ public class CompositionFragmentAdmissionTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenTwoSlotChecksIndividuallyWithinThePatternAllowance_WhenWritten_ThenTheirCombinedTimeRefuses(bool structured)
+    {
+        var (template, composition) = SingleSlotFiller();
+        SdtIssue expected = new("/", "work-limit", "Format limit exceeded.", SdtIssueSeverity.Error, SdtIssueKind.Limit);
+
+        Write(template, composition, structured, SlotPatternOptions());
+        Tree(composition).Items!.Add(Filler(Good));
+
+        Should.Throw<SdtWriteException>(() => Write(template, composition, structured, SlotPatternOptions())).Issue.ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenTwoSlotChecksIndividuallyWithinThePatternAllowance_WhenRead_ThenTheirCombinedTimeRefuses(bool structured)
+    {
+        var (template, composition) = SingleSlotFiller();
+        var frozen = new SdtFormatOptions { WorkClock = ScriptedClock.Frozen() };
+        string single = Write(template, composition, structured, frozen);
+        ReadWithClock(single).IsSuccess.ShouldBeTrue();
+
+        Tree(composition).Items!.Add(Filler(Good));
+        ReadWithClock(Write(template, composition, structured, frozen)).Refused()
+            .ShouldBe(new SdtIssue("/", "work-limit", "Format limit exceeded.", SdtIssueSeverity.Error, SdtIssueKind.Limit));
+
+        SdtReadResult ReadWithClock(string document) => structured
+            ? ReadStructured(template, document, SlotPatternOptions())
+            : ReadFlat(template, document, SlotPatternOptions());
+    }
+
+    private static (WebTemplate Template, Rm.Composition Composition) SingleSlotFiller()
+    {
+        WebTemplate template = Generate(OptXml.Multiple("items", OptXml.Element("at0002") + OptXml.Slot("CLUSTER", "at0003", Includes, [])));
+        Rm.Composition composition = RoutedComposition();
+        Tree(composition).Items!.Add(Filler(Good));
+        return (template, composition);
+    }
+
+    private static SdtFormatOptions SlotPatternOptions() => new()
+    {
+        WorkClock = new ScriptedClock(read => read * TimeSpan.FromSeconds(3).Ticks),
+        MaxElapsedTime = TimeSpan.FromHours(1),
+    };
+
+    private static string Write(WebTemplate template, Rm.Composition composition, bool structured, SdtFormatOptions options) =>
+        structured ? WriteStructured(template, composition, options) : WriteFlat(template, composition, options);
+
+    [Theory]
     [InlineData(Bad, false)]
     [InlineData(Bad, true)]
     [InlineData(Other, false)]

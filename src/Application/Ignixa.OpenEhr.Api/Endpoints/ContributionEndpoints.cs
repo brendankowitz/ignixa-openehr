@@ -11,6 +11,7 @@ using Ignixa.OpenEhr.Api.Headers;
 using Ignixa.OpenEhr.Api.Tenancy;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.Contributions;
+using Ignixa.OpenEhr.Application.Sdt;
 using Medino;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -33,12 +34,15 @@ internal static class ContributionEndpoints
     private const string Xml = OpenEhrMediaTypes.Xml;
     private const string ContributionSegment = "contribution";
 
+    private static readonly string[] Representations =
+        [Json, Xml, OpenEhrMediaTypes.FlatWebTemplate, OpenEhrMediaTypes.StructuredWebTemplate];
+
     /// <summary>Maps <c>POST /ehr/{ehr_id}/contribution</c> and <c>GET /ehr/{ehr_id}/contribution/{contribution_uid}</c>.</summary>
     public static void MapContributionEndpoints(this RouteGroupBuilder group)
     {
         string contributions = $"/ehr/{{{EhrRouteParameters.EhrId}}}/{ContributionSegment}";
-        group.MapPost(contributions, CommitContributionAsync).WithOpenEhrMediaTypes([Json, Xml], [Json, Xml]);
-        group.MapGet($"{contributions}/{{{EhrRouteParameters.ContributionUid}}}", GetContributionAsync).WithOpenEhrMediaTypes([], [Json, Xml]);
+        group.MapPost(contributions, CommitContributionAsync).WithOpenEhrMediaTypes(Representations, Representations);
+        group.MapGet($"{contributions}/{{{EhrRouteParameters.ContributionUid}}}", GetContributionAsync).WithOpenEhrMediaTypes([], Representations);
     }
 
     // POST: 201 with the contribution's Location and its uid as the ETag (the spec's ETag_CONTRIBUTION); the body follows
@@ -49,6 +53,7 @@ internal static class ContributionEndpoints
         TenantContext tenant,
         IMediator mediator,
         IOptions<OpenEhrApiOptions> options,
+        [FromServices] OpenEhrApplicationOptions applicationOptions,
         CancellationToken cancellationToken)
     {
         if (OpenEhrRmContent.IdentifierNotAcceptable(context.Request) is { } notAcceptable)
@@ -62,8 +67,37 @@ internal static class ContributionEndpoints
             return CommitProblem(ehrId.Problem);
         }
 
-        byte[] body = await OpenEhrJsonContent.ReadBodyAsync(context.Request, options.Value, cancellationToken);
         int maxVersions = options.Value.MaxContributionVersions;
+        if (OpenEhrSdtContent.InputShape(context.Request) is SdtShape shape)
+        {
+            OpenEhrResult<string> templateId = OpenEhrTemplateId.From(context.Request, applicationOptions);
+            if (!templateId.IsSuccess)
+            {
+                return CommitProblem(templateId.Problem);
+            }
+
+            byte[] simplifiedBody = await OpenEhrJsonContent.ReadBodyAsync(context.Request, options.Value, cancellationToken);
+            OpenEhrResult<ContributionRequest.Simplified> simplified = ContributionRequest.ParseSdt(
+                simplifiedBody, maxVersions, templateId.Value, shape);
+            if (!simplified.IsSuccess)
+            {
+                return CommitProblem(simplified.Problem);
+            }
+
+            ContributionRequest.Simplified envelope = simplified.Value;
+            OpenEhrResult<SdtContributionView> committed = await mediator.SendAsync(
+                new CommitSdtContributionCommand(tenant.TenantId, ehrId.Value, templateId.Value, shape, envelope.Versions, envelope.Audit, envelope.Uid),
+                cancellationToken);
+            if (!committed.IsSuccess)
+            {
+                return CommitProblem(committed.Problem);
+            }
+
+            OpenEhrSdtWarnings.Set(context.Response, committed.Value.Warnings);
+            return Created(context, committed.Value.Contribution);
+        }
+
+        byte[] body = await OpenEhrJsonContent.ReadBodyAsync(context.Request, options.Value, cancellationToken);
         OpenEhrResult<ContributionRequest> request = OpenEhrRmContent.IsXml(context.Request)
             ? ContributionRequest.ParseXml(body, maxVersions)
             : ContributionRequest.Parse(body, maxVersions);
@@ -102,7 +136,7 @@ internal static class ContributionEndpoints
         OpenEhrResult<ContributionView> result = await mediator.SendAsync(
             new GetContributionQuery(tenant.TenantId, ehrId.Value, contributionUid.Value), cancellationToken);
 
-        return result.IsSuccess ? OpenEhrRmContent.Result(context, OpenEhrRmResources.Contribution(result.Value)) : Problem(result.Problem);
+        return result.IsSuccess ? Representation(context, result.Value, StatusCodes.Status200OK) : Problem(result.Problem);
     }
 
     private static IResult Created(HttpContext context, ContributionView contribution)
@@ -117,10 +151,18 @@ internal static class ContributionEndpoints
         return prefer.Return switch
         {
             OpenEhrReturnPreference.Identifier => TypedResults.Json(new ResourceIdentifier(uid), statusCode: StatusCodes.Status201Created),
-            OpenEhrReturnPreference.Representation => OpenEhrRmContent.Result(
-                context, OpenEhrRmResources.Contribution(contribution), StatusCodes.Status201Created, minimal),
+            OpenEhrReturnPreference.Representation => Representation(context, contribution, StatusCodes.Status201Created, minimal),
             _ => minimal,
         };
+    }
+
+    private static IResult Representation(HttpContext context, ContributionView contribution, int statusCode, IResult? committed = null)
+    {
+        var resource = OpenEhrRmResources.Contribution(contribution);
+        // A CONTRIBUTION contains only version references, so simplified Accept types select canonical JSON.
+        return OpenEhrAccept.Select(context.Request, Representations) is OpenEhrMediaTypes.FlatWebTemplate or OpenEhrMediaTypes.StructuredWebTemplate
+            ? OpenEhrJsonContent.Result(resource, statusCode)
+            : OpenEhrRmContent.Result(context, resource, statusCode, committed);
     }
 
     private static OpenEhrErrorResult Problem(OpenEhrProblem problem) => OpenEhrProblemResults.ToResult(problem, OpenEhrProblemContext.None);

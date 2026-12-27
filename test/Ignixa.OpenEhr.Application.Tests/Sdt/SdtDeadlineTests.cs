@@ -8,6 +8,7 @@ using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.Sdt;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Application.Tests.Compositions;
+using Ignixa.OpenEhr.Application.Tests.Templates;
 using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Rm;
@@ -207,6 +208,62 @@ public sealed class SdtDeadlineTests
         App.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
+    [Theory]
+    [InlineData(SdtShape.Flat)]
+    [InlineData(SdtShape.Structured)]
+    public async Task GivenDecodeSpendsThreeOfFiveSeconds_WhenResponseEncodingSpendsTheRemainingTwo_ThenTheStoreIsNotSubmitted(SdtShape shape)
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        int commits = App.UnitOfWork.Commits.Count;
+        var flat = new RecordingFlat
+        {
+            BeforeRead = () => _clock.AdvanceOnNextPoll(TimeSpan.FromSeconds(3)),
+            BeforeWrite = () => _clock.AdvanceOnNextPoll(TimeSpan.FromSeconds(2)),
+        };
+        var structured = new RecordingStructured(() => _clock.AdvanceOnNextPoll(TimeSpan.FromSeconds(2)));
+        var handler = new CreateFormattedCompositionHandler(
+            App.Store, App.Store, App.UnitOfWork, App.SystemIds, App.Options, App.Time,
+            App.Templates, App.CodeMemberships, flat, structured, _fixture.SdtOptions);
+        CompositionOutput output = shape == SdtShape.Flat ? new CompositionOutput.Flat() : new CompositionOutput.Structured();
+
+        OpenEhrResult<FormattedCompositionView> result = await handler.HandleAsync(
+            new CreateFormattedCompositionCommand(Tenant, ehr.EhrId, FlatBody(FlatFields()), AuditInput.Empty, output),
+            CancellationToken.None);
+
+        (shape == SdtShape.Flat ? flat.Writes : structured.Writes).ShouldHaveSingleItem().MaxElapsedTime.ShouldBe(TimeSpan.FromSeconds(2));
+        result.Problem.ShouldBeOfType<OpenEhrProblem.NotAcceptable>().Message.ShouldBe(
+            "The composition cannot be represented in the requested format; nothing was committed.");
+        App.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenThreeVersionsEachTakingTwoSeconds_WhenCommittedWithFiveSeconds_ThenTheThirdIsRefusedAndNothingIsStored()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        int commits = App.UnitOfWork.Commits.Count;
+        var uid = Guid.NewGuid();
+        var flat = new RecordingFlat
+        {
+            BeforeRead = () => _clock.AdvanceOnNextPoll(TimeSpan.FromSeconds(2)),
+        };
+        var command = new CommitSdtContributionCommand(
+            Tenant, ehr.EhrId, SdtTemplateId, SdtShape.Flat,
+            [
+                new SdtContributionVersion(FlatBody(FlatFields("One")), null, ApplicationHarness.ChangeType(Creation)),
+                new SdtContributionVersion(FlatBody(FlatFields("Two")), null, ApplicationHarness.ChangeType(Creation)),
+                new SdtContributionVersion(FlatBody(FlatFields("Three")), null, ApplicationHarness.ChangeType(Creation)),
+            ],
+            AuditInput.Empty) with { ContributionUid = uid };
+
+        OpenEhrResult<SdtContributionView> result = await ContributionHandler(flat).HandleAsync(command, CancellationToken.None);
+
+        result.IsSuccess.ShouldBeFalse("the three decodes share one five-second allowance");
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe(
+            ["versions[2]: The body exceeds a limit of the simplified format. (work-limit)"]);
+        App.UnitOfWork.Commits.Count.ShouldBe(commits);
+        (await App.Store.ExistsAsync(Tenant, uid, CancellationToken.None)).ShouldBeFalse();
+    }
+
     [Fact]
     public async Task GivenTheLimitPassingAsAStoredCompositionIsRendered_WhenItIsReadAsFlat_ThenItIsTheExistingNotAcceptable()
     {
@@ -229,13 +286,31 @@ public sealed class SdtDeadlineTests
         (await WebTemplateHandler().HandleAsync(new GetWebTemplateQuery(Tenant, SdtTemplateId), CancellationToken.None)).IsSuccess.ShouldBeTrue();
         int generation = _clock.Reads - start;
         start = _clock.Reads;
-        _clock.OnRead = read => _clock.Racing |= read > start + generation;
+        // The example coordinator reads the attempt's start and remaining time before entering web-template generation.
+        _clock.OnRead = read => _clock.Racing |= read > start + 2 + generation;
 
         OpenEhrResult<TemplateExampleDocument> result = await ExampleHandler().HandleAsync(
             new GetTemplateExampleQuery(Tenant, SdtTemplateId, null, null, new CompositionOutput.CanonicalJson()), CancellationToken.None);
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(
             ["The template's example cannot be constructed: the example exceeds a limit of the server. (work-limit)"]);
+    }
+
+    [Fact]
+    public async Task GivenGenerationAndEncodingEachTakeThreeSeconds_WhenAFlatExampleHasFiveSeconds_ThenEncodingIsRefused()
+    {
+        await _fixture.ProvisionAsync(ExampleOpt.Template(SdtTemplateId));
+        // After the coordinator's two reads and the generator's start, advance at the generator's first poll.
+        _clock.AdvanceAfterReads(4, TimeSpan.FromSeconds(3));
+        var flat = new RecordingFlat { BeforeWrite = () => _clock.AdvanceOnNextPoll(TimeSpan.FromSeconds(3)) };
+
+        OpenEhrResult<TemplateExampleDocument> result = await ExampleHandler(flat).HandleAsync(
+            new GetTemplateExampleQuery(Tenant, SdtTemplateId, null, null, new CompositionOutput.Flat()), CancellationToken.None);
+
+        result.IsSuccess.ShouldBeFalse("generation and encoding share one five-second allowance");
+        result.Problem.ShouldBeOfType<OpenEhrProblem.NotAcceptable>().Message.ShouldBe(
+            "The example cannot be represented in the requested format.");
+        flat.Writes.ShouldHaveSingleItem().MaxElapsedTime.ShouldBe(TimeSpan.FromSeconds(2));
     }
 
     [Theory]
@@ -336,8 +411,8 @@ public sealed class SdtDeadlineTests
 
     private GetWebTemplateHandler WebTemplateHandler() => new(App.Templates, _fixture.SdtOptions);
 
-    private GetTemplateExampleHandler ExampleHandler() =>
-        new(App.Templates, App.CodeMemberships, App.Options, App.SystemIds, App.Time, new FlatFormat(), new StructuredFormat(), _fixture.SdtOptions);
+    private GetTemplateExampleHandler ExampleHandler(IFlatFormat? flat = null) =>
+        new(App.Templates, App.CodeMemberships, App.Options, App.SystemIds, App.Time, flat ?? new FlatFormat(), new StructuredFormat(), _fixture.SdtOptions);
 
     private CommitSdtContributionHandler ContributionHandler(IFlatFormat? flat) =>
         new(
@@ -358,6 +433,8 @@ public sealed class SdtDeadlineTests
     private sealed class RacingClock : TimeProvider
     {
         private long _now;
+        private int _advanceAt;
+        private TimeSpan _advanceBy;
 
         public bool Racing { get; set; }
 
@@ -367,6 +444,11 @@ public sealed class SdtDeadlineTests
 
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
+        // The codec reads its start first, then polls. Move the clock at that poll, not at the start.
+        public void AdvanceOnNextPoll(TimeSpan elapsed) => AdvanceAfterReads(2, elapsed);
+
+        public void AdvanceAfterReads(int reads, TimeSpan elapsed) => (_advanceAt, _advanceBy) = (Reads + reads, elapsed);
+
         public override long GetTimestamp()
         {
             Reads++;
@@ -374,6 +456,11 @@ public sealed class SdtDeadlineTests
             if (Racing)
             {
                 _now += Limit.Ticks;
+            }
+
+            if (Reads == _advanceAt)
+            {
+                _now += _advanceBy.Ticks;
             }
 
             return _now;
@@ -416,6 +503,23 @@ public sealed class SdtDeadlineTests
                 WriteCanceled = canceled;
                 throw;
             }
+        }
+    }
+
+    private sealed class RecordingStructured(System.Action beforeWrite) : IStructuredFormat
+    {
+        private readonly StructuredFormat _inner = new();
+
+        public List<SdtFormatOptions> Writes { get; } = [];
+
+        public SdtReadResult Read(System.Text.Json.JsonElement input, WebTemplate webTemplate, SdtFormatOptions? options = null) =>
+            _inner.Read(input, webTemplate, options);
+
+        public System.Text.Json.JsonElement Write(Composition composition, WebTemplate webTemplate, SdtFormatOptions? options = null)
+        {
+            Writes.Add(options!);
+            beforeWrite();
+            return _inner.Write(composition, webTemplate, options);
         }
     }
 }
