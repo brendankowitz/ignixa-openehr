@@ -515,7 +515,9 @@ Structured values under composition nodes, such as `c/context` or a DV_QUANTITY,
 Where supported, `DISTINCT` and `COUNT(DISTINCT ...)` identify duplicate structured values by identical stored
 JSON text. Neither form of `DISTINCT` is supported on whole data values in FOLDER or EHR_STATUS documents.
 `ORDER BY` uses chronological order for statically typed whole DV_DATE_TIME values in compositions and
-folders, and for `e/time_created`. EHR_STATUS's `feeder_audit/originating_system_audit/time` cannot be
+folders, for VERSION's `v/commit_audit/time_committed`, and for EHR's `e/time_created`. Composition paths
+and those VERSION and EHR paths also support this order with `DISTINCT`. For VERSIONED_OBJECT creation
+time, use `time_created/value`. EHR_STATUS's `feeder_audit/originating_system_audit/time` cannot be
 ordered, and its `/value` is not supported. Other structured operands are refused. For a mixed or open
 composition path, the sort (including with `DISTINCT`) refuses if any matched row holds an object or array,
 even outside the requested page. Mixed FOLDER and EHR_STATUS document paths are refused at compile time

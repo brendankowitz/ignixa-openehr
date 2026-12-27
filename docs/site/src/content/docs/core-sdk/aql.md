@@ -122,8 +122,10 @@ is not a supported projection.
 
 Structured composition values such as `c/context` and DV_QUANTITY can be selected as JSON. Where structured
 `DISTINCT` and `COUNT(DISTINCT ...)` are supported, they identify duplicates by identical stored JSON text.
-Whole DV_DATE_TIME ordering uses the instant for statically typed composition and FOLDER paths and for
-`e/time_created`, not for EHR_STATUS paths. A mixed or open composition sort refuses if any matched row
+Whole DV_DATE_TIME ordering uses the instant for statically typed composition and FOLDER paths,
+VERSION's `v/commit_audit/time_committed`, and EHR's `e/time_created`, not for EHR_STATUS paths.
+Composition paths and those VERSION and EHR paths also support this order with `DISTINCT`.
+A mixed or open composition sort refuses if any matched row
 holds an object or array, even outside the requested page. See the [REST API query rules](/ignixa-openehr/server/rest-api/#whole-objects-in-sql-server-aql)
 for document path restrictions. For other structured operations, use a supported scalar path such as
 `c/context/start_time/value` or a composition quantity's `/magnitude`.
