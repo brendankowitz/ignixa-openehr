@@ -58,22 +58,31 @@ public static class TemplateExampleGenerator
     /// </summary>
     /// <param name="webTemplate">The web template of the template.</param>
     /// <param name="options">
-    /// The limits (capped as above), the clock read once for every time, and the terminology rows a coded value of an
-    /// openEHR group (category, setting, ISM state) takes its code or display from where the template has none.
+    /// The limits (capped as above), the clock read once for every time, the terminology rows a coded value of an
+    /// openEHR group (category, setting, ISM state) takes its code or display from where the template has none, and the
+    /// elapsed-time limit, work clock and token of <see cref="SdtFormatOptions.MaxElapsedTime"/>, measured from the
+    /// start of this call across planning, staging and materialization.
     /// </param>
-    /// <param name="cancellationToken">Observed between occurrences and pipeline stages, and before the example or a refusal is returned.</param>
-    /// <returns>The example and its warnings, or one refusal.</returns>
+    /// <param name="cancellationToken">
+    /// Observed on every charge (before the options token), between occurrences and pipeline stages, and before the
+    /// example or a refusal is returned.
+    /// </param>
+    /// <returns>The example and its warnings, or one refusal; an expired elapsed time is the <c>work-limit</c> refusal.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    /// <exception cref="OperationCanceledException">
+    /// <paramref name="cancellationToken"/> or <see cref="SdtFormatOptions.CancellationToken"/> was canceled; it carries that token.
+    /// </exception>
     public static SdtReadResult Generate(WebTemplate webTemplate, SdtFormatOptions options, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(webTemplate);
         ArgumentNullException.ThrowIfNull(options);
         cancellationToken.ThrowIfCancellationRequested();
-        var ledger = new SdtLedger(Capped(options));
+        var ledger = new SdtLedger(Capped(options), cancellationToken);
         SdtReadResult result;
         try
         {
+            ledger.ThrowIfCanceled();
+
             // The reader's root rule: a template without its source, or one whose root is the context prefix, has no example.
             SdtRootAdmission.Admit(webTemplate, ledger);
 
@@ -86,9 +95,12 @@ public static class TemplateExampleGenerator
             IReadOnlyList<ExampleField> fields = new ExampleBuilder(webTemplate, ledger, cancellationToken).Build();
             cancellationToken.ThrowIfCancellationRequested();
             result = Read(webTemplate, fields, ledger, cancellationToken);
+            ledger.Poll();
         }
         catch (SdtRefusalException refusal)
         {
+            ledger.ThrowIfCanceled();
+
             // The refusal is about the template, not a field anyone supplied: no field ordinal or key span is reported,
             // and it is always at the root, since a reading path (an RM path, or a key built from the template's ids)
             // can quote the template.

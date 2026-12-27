@@ -36,14 +36,18 @@ internal static class SdtWriter
             SdtRootAdmission roots = SdtRootAdmission.Admit(template, ledger);
             Preflight(composition, template, ledger);
             SdtEmitter emission = SdtEmitter.Emit(composition, template, ledger);
-            return SdtJsonOutput.Write(emission, roots.TemplateRoot, shape, ledger);
+            JsonElement written = SdtJsonOutput.Write(emission, roots.TemplateRoot, shape, ledger);
+            ledger.Poll();
+            return written;
         }
         catch (SdtRefusalException refusal)
         {
+            ledger.ThrowIfCanceled();
             throw new SdtWriteException(refusal.Issue);
         }
         catch (OpenEhrJsonException)
         {
+            ledger.ThrowIfCanceled();
             // A member with no canonical form (an unpaired surrogate, a non-finite real); its message may quote data.
             throw new SdtWriteException(new SdtIssue(SdtIssueCodes.RootPath, SdtIssueCodes.Unrepresentable, SdtIssueCodes.UnrepresentableMessage, SdtIssueSeverity.Error));
         }

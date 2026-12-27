@@ -67,6 +67,37 @@ public sealed record WebTemplateOptions
     /// <summary>Gets the source of openEHR terminology rubrics, or <see langword="null"/> to leave them out.</summary>
     public IOpenEhrTermRubrics? OpenEhrTermRubrics { get; init; }
 
+    /// <summary>
+    /// Maximum elapsed time of one generation, measured on <see cref="WorkClock"/> from its start, before the ontologies
+    /// are indexed (<c>work-limit</c>). A safety net behind the deterministic limits, not a timer: it is polled when work
+    /// is charged (the first charge and every 64th after it), inside large batches and before success, and never
+    /// interrupts running work. Default 30 seconds (<see cref="SdtFormatOptions.DefaultMaxElapsedTime"/>).
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is not positive (including <see cref="Timeout.InfiniteTimeSpan"/>).</exception>
+    public TimeSpan MaxElapsedTime
+    {
+        get;
+        init
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(value, TimeSpan.Zero);
+            field = value;
+        }
+    } = SdtFormatOptions.DefaultMaxElapsedTime;
+
+    /// <summary>Gets the monotonic clock <see cref="MaxElapsedTime"/> is measured on. Default <see cref="TimeProvider.System"/>.</summary>
+    /// <exception cref="ArgumentNullException">The value is <see langword="null"/>.</exception>
+    public TimeProvider WorkClock
+    {
+        get;
+        init => field = value ?? throw new ArgumentNullException(nameof(value));
+    } = TimeProvider.System;
+
+    /// <summary>
+    /// Gets the token of the generation, observed on every charge; when it is canceled generation throws
+    /// <see cref="OperationCanceledException"/> carrying it, never a refusal. Default <see cref="CancellationToken.None"/>.
+    /// </summary>
+    public CancellationToken CancellationToken { get; init; }
+
     /// <summary>Gets the language to use when the template declares none, or <see langword="null"/> to derive one.</summary>
     /// <exception cref="ArgumentException">The value is empty or white space.</exception>
     /// <exception cref="ArgumentOutOfRangeException">

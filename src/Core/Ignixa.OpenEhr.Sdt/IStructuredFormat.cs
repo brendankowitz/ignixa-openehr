@@ -22,7 +22,11 @@ public interface IStructuredFormat
     /// <param name="input">The STRUCTURED JSON object, borrowed for the call.</param>
     /// <param name="webTemplate">The web template the document is read against.</param>
     /// <param name="options">The limits, clock and terminology rows; <see cref="SdtFormatOptions.Default"/> when <see langword="null"/>.</param>
+    /// <returns>The composition and its warnings, or one refusal; reaching <see cref="SdtFormatOptions.MaxElapsedTime"/> is the <c>work-limit</c> refusal.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="webTemplate"/> is <see langword="null"/>.</exception>
+    /// <exception cref="OperationCanceledException">
+    /// <see cref="SdtFormatOptions.CancellationToken"/> was canceled, even while a refusal was being raised; it carries that token.
+    /// </exception>
     SdtReadResult Read(JsonElement input, WebTemplate webTemplate, SdtFormatOptions? options = null);
 
     /// <summary>
@@ -34,6 +38,11 @@ public interface IStructuredFormat
     /// <param name="options">The limits; <see cref="SdtFormatOptions.Default"/> when <see langword="null"/>.</param>
     /// <returns>An independent JSON value owned by the caller.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="composition"/> or <paramref name="webTemplate"/> is <see langword="null"/>.</exception>
-    /// <exception cref="SdtWriteException">The composition cannot be written; nothing is returned.</exception>
+    /// <exception cref="SdtWriteException">
+    /// The composition cannot be written, or <see cref="SdtFormatOptions.MaxElapsedTime"/> was reached (<c>work-limit</c>); nothing is returned.
+    /// </exception>
+    /// <exception cref="OperationCanceledException">
+    /// <see cref="SdtFormatOptions.CancellationToken"/> was canceled, even while a refusal was being raised; it carries that token.
+    /// </exception>
     JsonElement Write(Composition composition, WebTemplate webTemplate, SdtFormatOptions? options = null);
 }

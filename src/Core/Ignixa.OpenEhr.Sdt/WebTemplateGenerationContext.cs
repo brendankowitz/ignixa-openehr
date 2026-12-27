@@ -10,7 +10,9 @@ namespace Ignixa.OpenEhr.Sdt;
 /// <summary>
 /// The state shared by one web template generation: the effective languages, term lookup, the warnings and the
 /// node, work and text budgets. Every charge happens before the work or text it pays for, and a charge that would
-/// pass a limit throws <see cref="WebTemplateGenerationException"/> instead, so no partial result escapes.
+/// pass a limit throws <see cref="WebTemplateGenerationException"/> instead, so no partial result escapes. Every charge
+/// also checks <see cref="WebTemplateOptions.CancellationToken"/> and, on the first and every 64th, the elapsed time
+/// since the context was created (<see cref="WorkDeadline"/>).
 /// Not thread-safe: one generation owns one context.
 /// </summary>
 internal sealed class WebTemplateGenerationContext
@@ -23,13 +25,16 @@ internal sealed class WebTemplateGenerationContext
     // archetype id are merged, first definition winning, so a lookup costs one probe however the OPT is shaped.
     private readonly Dictionary<(string ArchetypeId, string Language), IReadOnlyDictionary<string, ArchetypeTerm>> _ontologyTerms = [];
 
+    private readonly WorkDeadline _deadline;
+
     /// <summary>
-    /// Creates the context and records <c>no-template-language</c> when the template declares no language. Indexing
-    /// the ontologies is charged as work before it runs (see <see cref="AddOntologyTerms"/>), so an OPT with more
-    /// ontology entries than the work limit allows is refused here, at <c>/</c>.
+    /// Creates the context and records <c>no-template-language</c> when the template declares no language. The
+    /// elapsed-time budget starts first; indexing the ontologies is charged as work before it runs (see
+    /// <see cref="AddOntologyTerms"/>), so an OPT with more ontology entries than the work limit allows is refused here, at <c>/</c>.
     /// </summary>
     public WebTemplateGenerationContext(OperationalTemplate template, WebTemplateOptions options)
     {
+        _deadline = new WorkDeadline(options.WorkClock, options.MaxElapsedTime, options.CancellationToken);
         Template = template;
         Options = options;
 
@@ -88,6 +93,7 @@ internal sealed class WebTemplateGenerationContext
     /// <summary>Records entering nesting level <paramref name="depth"/> (the root is 1); a level past <see cref="WebTemplateOptions.MaxDepth"/> is refused.</summary>
     public void EnterDepth(int depth, string path)
     {
+        Tick();
         if (depth > Options.MaxDepth)
         {
             throw Refusal(path, WebTemplateIssueCodes.DepthLimit, WebTemplateIssueCodes.DepthLimitMessage);
@@ -99,6 +105,7 @@ internal sealed class WebTemplateGenerationContext
     /// <summary>Counts <paramref name="count"/> created nodes (web template nodes or input list items) against <see cref="WebTemplateOptions.MaxNodes"/>.</summary>
     public void ChargeNodes(int count, string path)
     {
+        Tick();
         if (count > Options.MaxNodes - NodesUsed)
         {
             throw Refusal(path, WebTemplateIssueCodes.NodeLimit, WebTemplateIssueCodes.NodeLimitMessage);
@@ -107,9 +114,13 @@ internal sealed class WebTemplateGenerationContext
         NodesUsed += count;
     }
 
-    /// <summary>Counts <paramref name="units"/> of work against <see cref="WebTemplateOptions.MaxWorkUnits"/>; call before doing the work.</summary>
+    /// <summary>
+    /// Counts <paramref name="units"/> of work against <see cref="WebTemplateOptions.MaxWorkUnits"/>; call before doing the
+    /// work. Zero units still count as a charge, so a loop can poll the elapsed time and the token with them.
+    /// </summary>
     public void ChargeWork(int units, string path)
     {
+        Tick();
         if (units > Options.MaxWorkUnits - WorkUsed)
         {
             throw Refusal(path, WebTemplateIssueCodes.WorkLimit, WebTemplateIssueCodes.WorkLimitMessage);
@@ -140,6 +151,7 @@ internal sealed class WebTemplateGenerationContext
     /// </summary>
     public bool TryChargeTextLength(long length)
     {
+        Tick();
         if (length > Options.MaxTextCharacters - TextUsed)
         {
             return false;
@@ -147,6 +159,20 @@ internal sealed class WebTemplateGenerationContext
 
         TextUsed += length;
         return true;
+    }
+
+    /// <summary>
+    /// Checks the token and the elapsed time whatever the number of charges: before generation succeeds, and before a
+    /// batch whose own steps are not charged.
+    /// </summary>
+    /// <exception cref="OperationCanceledException">The token is canceled.</exception>
+    /// <exception cref="WebTemplateGenerationException">The elapsed time reached <see cref="WebTemplateOptions.MaxElapsedTime"/> (<c>work-limit</c>).</exception>
+    public void Poll()
+    {
+        if (_deadline.Poll())
+        {
+            throw Expired();
+        }
     }
 
     /// <summary>Records a warning at <paramref name="path"/> (the root's empty path is reported as <c>/</c>).</summary>
@@ -237,6 +263,18 @@ internal sealed class WebTemplateGenerationContext
         new(ChargeText(language, path), ChargeText(value, path));
 
     private static string IssuePath(string path) => path.Length == 0 ? "/" : path;
+
+    // Expiry is the generation's, reported at the root whatever node was being generated.
+    private static WebTemplateGenerationException Expired() =>
+        Refusal(string.Empty, WebTemplateIssueCodes.WorkLimit, WebTemplateIssueCodes.WorkLimitMessage);
+
+    private void Tick()
+    {
+        if (_deadline.Charge())
+        {
+            throw Expired();
+        }
+    }
 
     /// <summary>
     /// Indexes <paramref name="terms"/> under <paramref name="key"/>. The first terms for a key are kept as they are, at
