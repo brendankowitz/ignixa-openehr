@@ -641,9 +641,9 @@ from the host the application still answers 501. A SQL store must:
 - take the application's `ISourceKeyDigester` and a clock on construction, digest in the process with it (no secret reaches
   SQL; the digest input encoding, length-prefixed UTF-16 code units for every part, is part of the cross-store contract, so
   SQL never recomputes a digest itself and a key with an unpaired surrogate digests as any other),
-  and stamp `PurgeTombstone.DeletionTimeOf` (a `datetime2(3)` column keeps it exactly);
-- keep `ContributionWrite.IngestedSource` with the committed contribution (a nullable source endpoint, resource type and
-  logical id on the contribution row, indexed by tenant and source), delete it with the contribution and clear it when a
+  and stamp `PurgeTombstone.DeletionTimeOf` (truncated to the millisecond, which a `datetime2(7)` column holds exactly);
+- keep `ContributionWrite.IngestedSource` with the committed contribution (a source endpoint, resource type and
+  logical id in `dbo.ContributionSource`, one row per contribution that has one and none otherwise, so the contribution row carries no source column; indexed by tenant and source), delete it with the contribution and clear it when a
   purge trims the contribution, all in the purge's transaction; it is not a row of its own in `PurgeCounts`;
 - enforce the ingestion refusals above in `CommitAsync`'s and `RecordFailureAsync`'s own transactions, under the same
   tenant lock, by the indexed digest lookup (the digests computed in the process with the shared digester, one per kind
