@@ -62,11 +62,15 @@ def _canonical_inputs(profile: str) -> dict:
     return json.loads(_git("show", f"HEAD:test/conformance/{filename}"))
 
 
-def _matches_canonical(canonical: dict, vendor_root: object, overlays: object, compatibility: object) -> bool:
+def _matches_canonical(
+    canonical: dict, vendor_root: object, overlays: object, compatibility: object, named_exceptions: object,
+) -> bool:
+    """Official evidence needs the committed inputs and the committed exceptions registry (it classifies failures)."""
     return (
         vendor_root == canonical["vendorRoot"]
         and overlays == canonical["overlays"]
         and compatibility == canonical["compatibility"]
+        and named_exceptions == canonical["namedExceptions"]
     )
 
 
@@ -84,7 +88,7 @@ def _check_stage(config: RunnerConfig, metadata: dict) -> None:
         raise ConformanceError("Stage lacks overlay provenance; re-run the suite for official evidence.")
     if not _matches_canonical(
         _canonical_inputs(profile), metadata["cnf"].get("vendorPath"),
-        metadata["cnf"]["overlays"], metadata["server"].get("compatibility"),
+        metadata["cnf"]["overlays"], metadata["server"].get("compatibility"), config.named_exceptions,
     ):
         raise ConformanceError("Stage inputs differ from the committed profile; use a supplementary reporting configuration.")
 
@@ -145,7 +149,8 @@ def _effective_config(args: argparse.Namespace) -> RunnerConfig:
         aql_enabled=True if args.enable_aql else None,
     )
     if not config.supplementary and not _matches_canonical(
-        _canonical_inputs(config.profile), config.vendor_root, list(config.overlays), config.compatibility
+        _canonical_inputs(config.profile), config.vendor_root, list(config.overlays), config.compatibility,
+        config.named_exceptions,
     ):
         config = replace(config, supplementary=True)
     return config

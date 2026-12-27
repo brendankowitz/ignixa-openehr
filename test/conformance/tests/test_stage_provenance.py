@@ -1,6 +1,7 @@
 """Official evidence is restricted to matching, canonical stages (INV-1)."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -164,3 +165,43 @@ def test_given_noncanonical_inputs_when_runner_writes_metadata_then_stage_is_mar
     assert metadata["cnf"]["overlays"] == document["overlays"]
     assert metadata["supplementary"] is True
     assert written[0]["supplementary"] is True
+
+
+_CONFORMANCE = Path(__file__).resolve().parent.parent
+_OFFICIAL = {"CORE": "conformance.json", "STANDARD": "standard.json"}
+_VARIANTS = ["conformance-supplementary-core-variant-config.json", "conformance-supplementary-standard-variant-config.json"]
+
+
+def _supplementary(config_path):
+    return runner._effective_config(run_cnf.parse_args(["--config", str(config_path)])).supplementary
+
+
+@pytest.mark.parametrize("profile", sorted(_OFFICIAL))
+def test_given_committed_official_configs_when_effective_config_checked_then_they_stay_official(profile):
+    assert not _supplementary(_CONFORMANCE / _OFFICIAL[profile])
+
+
+@pytest.mark.parametrize("variant", _VARIANTS)
+def test_given_committed_variant_configs_when_effective_config_checked_then_they_are_supplementary(variant):
+    assert _supplementary(_CONFORMANCE / variant)
+
+
+@pytest.mark.parametrize("profile", sorted(_OFFICIAL))
+@pytest.mark.parametrize("registry", [
+    "test/conformance/conformance-supplementary-standard-variant-exceptions.json",
+    "test/conformance/conformance-supplementary-core-variant-exceptions.json",
+    "test/conformance/standard-exceptions.json",
+    "test/conformance/named-exceptions.json",
+    "test/conformance/other-exceptions.json",
+])
+def test_given_official_inputs_when_the_named_exceptions_registry_is_not_the_committed_one_then_it_is_supplementary(
+    tmp_path, profile, registry,
+):
+    document = json.loads((_CONFORMANCE / _OFFICIAL[profile]).read_text(encoding="utf-8"))
+    if registry == document["namedExceptions"]:
+        assert not _supplementary(_CONFORMANCE / _OFFICIAL[profile])  # the committed registry itself stays official
+        return
+    document["namedExceptions"] = registry
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    assert _supplementary(path)
