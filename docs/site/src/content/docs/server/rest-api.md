@@ -197,10 +197,14 @@ See [Simplified formats](#simplified-formats) for FLAT and STRUCTURED media type
 payloads, warnings and terminology.
 
 - **Route identifiers.** `ehr_id`, a versioned object uid and a `contribution_uid` must be a canonical hyphenated UUID
-  (8-4-4-4-12 hexadecimal digits, nothing around it); a version uid must be an `OBJECT_VERSION_ID`. Anything else is
-  400, naming the parameter.
-- **Order of checks.** Route identifiers, then `If-Match`, then the audit headers, then the body (413 over
-  `OpenEhr:Api:MaxJsonBodyBytes`); the first that fails is the answer, before anything reaches the Application.
+  (8-4-4-4-12 hexadecimal digits, nothing around it); a version uid must be an `OBJECT_VERSION_ID`. Malformed
+  identifiers normally return 400, naming the parameter. A malformed `ehr_id` returns 404 on the versioned
+  EHR_STATUS and versioned COMPOSITION GETs; on the versioned COMPOSITION GETs a malformed `versioned_object_uid`
+  also returns the same 404 as an unknown UID.
+- **Order of checks.** For writes: route identifiers, then `If-Match`, then the audit headers, then the body (413 over
+  `OpenEhr:Api:MaxJsonBodyBytes`); the first that fails is the answer, before anything reaches the Application. On
+  versioned COMPOSITION GETs a malformed `versioned_object_uid` is handled before the version selector. If `ehr_id`
+  is well formed, the endpoint checks whether the caller can see that EHR before choosing the fixed EHR or COMPOSITION 404.
 - **EHR create.** The body is an optional EHR_STATUS (none: the default status). 201 with `Location` `ehr/{ehr_id}` and
   the EHR id as `ETag`. A supplied EHR_STATUS without `subject` is 400 with the fixed message
   `EHR_STATUS.subject is mandatory.` and nothing is committed, on `POST /ehr`, `PUT /ehr/{ehr_id}`,
