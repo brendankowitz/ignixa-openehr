@@ -161,6 +161,7 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
         private bool _closing;
         private int _admitted;
         private int _lossShutdownStarted;
+        private int _recoveryLogPending;
         private volatile string _notReadyReason = GenericNotReady;
 
         /// <summary>
@@ -430,7 +431,7 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
                     await store.ReconcileTemplateProtectionAsync(served, cancellationToken);
                     return;
                 }
-                catch (Exception exception) when (IsReconciliationContention(exception)
+                catch (Exception exception) when (SqlTemplateAuthority.IsVerificationContention(exception)
                     && authority.IsHeld && !cancellationToken.IsCancellationRequested)
                 {
                     // Yield the owning session to renewal while an existing tenant writer finishes.
@@ -454,6 +455,8 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
                 while (await timer.WaitForNextTickAsync(cancellationToken))
                 {
                     await authority.RenewAsync(cancellationToken);
+                    ReportRecovery();
+
                     if (authority.IsHeld)
                     {
                         using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -465,10 +468,41 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
             }
-            catch (Exception)
+            catch (Exception exception)
             {
+                authority.FenceAfterMonitorFailure(exception);
                 await StopForLossAsync(running);
             }
+        }
+
+        private void ReportRecovery()
+        {
+            if (Interlocked.Exchange(ref _recoveryLogPending, 1) != 0)
+            {
+                return;
+            }
+
+            if (!authority.IsHeld || authority.TakeRecoveryDiagnostic() is not { } recovery)
+            {
+                Volatile.Write(ref _recoveryLogPending, 0);
+                return;
+            }
+
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    if (authority.IsHeld)
+                    {
+                        ReportSafely(log => AuthorityRecovered(
+                            log, recovery.Reason, recovery.Stage, recovery.SqlErrors, recovery.RenewalAge.TotalMilliseconds, recovery.Attempts));
+                    }
+                }
+                finally
+                {
+                    Volatile.Write(ref _recoveryLogPending, 0);
+                }
+            });
         }
 
         private async Task WatchExpiryAsync(CancellationToken cancellationToken)
@@ -508,7 +542,10 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
             // Cancel SQL sync through its local linked token even if a host-stopping callback blocks.
             Task canceled = running.CancelAsync();
             // A synchronous sink may block indefinitely. Don't await it during loss handling or shutdown.
-            _ = Task.Run(() => ReportSafely(AuthorityLost));
+            var diagnostic = authority.LossDiagnostic;
+            _ = Task.Run(() => ReportSafely(log => AuthorityLost(
+                log, diagnostic?.Reason ?? "monitor-failed", diagnostic?.Stage ?? "renew", diagnostic?.ProbeStage ?? "none",
+                diagnostic?.SqlErrors ?? string.Empty, diagnostic?.RenewalAge.TotalMilliseconds, diagnostic?.Attempts ?? 0)));
             lifetime.StopApplication();
             await canceled;
         }
@@ -534,9 +571,6 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
         private static bool IsAttemptFailure(Exception exception, CancellationToken cancellationToken) =>
             !cancellationToken.IsCancellationRequested
             && exception is SqlException or InvalidOperationException or OperationCanceledException or TimeoutException;
-
-        private static bool IsReconciliationContention(Exception exception) =>
-            exception is OperationCanceledException or TimeoutException or SqlException { Number: -2 or 1205 or 1222 };
 
         [LoggerMessage(Level = LogLevel.Warning, Message = "SQL template authority held by another instance.")]
         private static partial void AuthorityHeld(ILogger logger);
@@ -574,8 +608,12 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
         [LoggerMessage(Level = LogLevel.Warning, Message = "SQL template protection reconciliation is unavailable; it will retry.")]
         private static partial void ReconciliationUnavailable(ILogger logger);
 
-        [LoggerMessage(Level = LogLevel.Error, Message = "SQL template authority was lost; admission is closed and the host is stopping.")]
-        private static partial void AuthorityLost(ILogger logger);
+        [LoggerMessage(Level = LogLevel.Error, Message = "SQL template authority was lost; admission is closed and the host is stopping. Reason={Reason} Stage={Stage} ProbeStage={ProbeStage} SqlErrors={SqlErrors} RenewalAgeMs={RenewalAgeMs} Attempts={Attempts}.")]
+        private static partial void AuthorityLost(
+            ILogger logger, string reason, string stage, string probeStage, string sqlErrors, double? renewalAgeMs, int attempts);
+
+        [LoggerMessage(Level = LogLevel.Information, Message = "SQL template authority verification recovered. Reason={Reason} Stage={Stage} SqlErrors={SqlErrors} RenewalAgeMs={RenewalAgeMs} Attempts={Attempts}.")]
+        private static partial void AuthorityRecovered(ILogger logger, string reason, string stage, string sqlErrors, double renewalAgeMs, int attempts);
 
         [LoggerMessage(Level = LogLevel.Error, Message = "SQL template authority initialization failed; the host is stopping.")]
         private static partial void InitializationFailed(ILogger logger);

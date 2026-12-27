@@ -61,6 +61,12 @@ internal static class ContributionEndpoints
             return notAcceptable;
         }
 
+        if (OpenEhrPrefer.From(context.Request).Return == OpenEhrReturnPreference.Representation
+            && RulesOutEveryRepresentation(context.Request))
+        {
+            return OpenEhrRmContent.NotAcceptable();
+        }
+
         OpenEhrResult<Guid> ehrId = EhrRouteParameters.Uuid(ehrIdText, EhrRouteParameters.EhrId);
         if (!ehrId.IsSuccess)
         {
@@ -159,11 +165,17 @@ internal static class ContributionEndpoints
     private static IResult Representation(HttpContext context, ContributionView contribution, int statusCode, IResult? committed = null)
     {
         var resource = OpenEhrRmResources.Contribution(contribution);
-        // A CONTRIBUTION contains only version references, so simplified Accept types select canonical JSON.
+        // A CONTRIBUTION contains only version references, so it has no simplified form: a simplified Accept selects
+        // canonical JSON, unless it rules JSON out, which leaves canonical XML or 406.
         return OpenEhrAccept.Select(context.Request, Representations) is OpenEhrMediaTypes.FlatWebTemplate or OpenEhrMediaTypes.StructuredWebTemplate
+            && !OpenEhrAccept.Excludes(context.Request, Json)
             ? OpenEhrJsonContent.Result(resource, statusCode)
             : OpenEhrRmContent.Result(context, resource, statusCode, committed);
     }
+
+    // Representation answers 406 for such a request; a commit asks first, so that nothing is left behind.
+    private static bool RulesOutEveryRepresentation(HttpRequest request) =>
+        OpenEhrAccept.Excludes(request, Json) && !OpenEhrAccept.Allows(request, Xml);
 
     private static OpenEhrErrorResult Problem(OpenEhrProblem problem) => OpenEhrProblemResults.ToResult(problem, OpenEhrProblemContext.None);
 

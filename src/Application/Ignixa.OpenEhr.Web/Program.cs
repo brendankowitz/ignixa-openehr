@@ -97,6 +97,8 @@ if (app.Services.GetService<OpenEhrServerModule.SqlAuthorityService>() is { } sq
             return;
         }
 
+        // The gate refuses before routing, so no endpoint policy applies: the refused path may carry patient data.
+        context.Response.Headers.CacheControl = "no-store";
         await OpenEhrProblemResults.ToResult(
             new OpenEhrProblem.ServiceUnavailable(
                 context.Request.Path.Equals("/health/ready", StringComparison.OrdinalIgnoreCase)

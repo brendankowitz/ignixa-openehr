@@ -5,6 +5,7 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Text;
 using System.Xml.Linq;
 using Microsoft.Data.SqlClient;
 
@@ -138,6 +139,7 @@ internal static class AqlBenchmarkPlan
         command.Parameters.AddRange([.. compiled.Parameters]);
         string? planXml = null;
         long resultRows = 0;
+        long resultTextBytes = 0;
         await using (SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken))
         {
             do
@@ -152,6 +154,7 @@ internal static class AqlBenchmarkPlan
                     else
                     {
                         resultRows++;
+                        resultTextBytes += TextBytes(reader);
                     }
                 }
             }
@@ -165,7 +168,7 @@ internal static class AqlBenchmarkPlan
         }
 
         XDocument document = XDocument.Parse(planXml);
-        List<string> lines = Summarize(document, resultRows);
+        List<string> lines = Summarize(document, resultRows, resultTextBytes);
         if (compiled.JsonControl is not null)
         {
             lines.Add("  " + IndexedProof(document));
@@ -174,7 +177,7 @@ internal static class AqlBenchmarkPlan
         return lines;
     }
 
-    private static List<string> Summarize(XDocument document, long resultRows)
+    private static List<string> Summarize(XDocument document, long resultRows, long resultTextBytes)
     {
         XElement? statement = document.Descendants(Plan + "StmtSimple").FirstOrDefault();
         var lines = new List<string>
@@ -184,7 +187,11 @@ internal static class AqlBenchmarkPlan
 
         long reads = document.Descendants(Plan + "RelOp").Sum(op => Counter(op, "ActualLogicalReads"));
         int spills = document.Descendants(Plan + "SpillToTempDb").Count();
-        lines.Add(FormattableString.Invariant($"  logical reads={reads}; spill warnings={spills}"));
+        long lobReads = document.Descendants(Plan + "RelOp").Sum(op => Counter(op, "ActualLobLogicalReads"));
+        lines.Add(FormattableString.Invariant($"  logical reads={reads}; LOB logical reads={lobReads}; spill warnings={spills}; result text={resultTextBytes:N0} UTF-8 bytes"));
+        XElement? grant = document.Descendants(Plan + "MemoryGrantInfo").FirstOrDefault();
+        string Grant(string attribute) => grant?.Attribute(attribute)?.Value is { } kilobytes ? kilobytes + " KB" : "none";
+        lines.Add($"  memory grant={Grant("GrantedMemory")}; max used={Grant("MaxUsedMemory")}");
         var nodeOperators = new List<NodeOperator>();
         foreach (XElement op in document.Descendants(Plan + "RelOp"))
         {
@@ -216,6 +223,21 @@ internal static class AqlBenchmarkPlan
 
         lines.Add("  VERIFY every Node access is a seek keyed on TenantId and EhrId: " + (scoped ? "YES" : nodeOperators.Count == 0 ? "NO (no Node operator in the plan)" : "NO"));
         return lines;
+    }
+
+    /// <summary>The size of the current row's text columns as UTF-8, which is how the result budget counts an object.</summary>
+    private static long TextBytes(SqlDataReader reader)
+    {
+        long bytes = 0;
+        for (int column = 0; column < reader.FieldCount; column++)
+        {
+            if (reader.GetValue(column) is string text)
+            {
+                bytes += Encoding.UTF8.GetByteCount(text);
+            }
+        }
+
+        return bytes;
     }
 
     /// <summary>Objects read by this operator itself, not by the operators beneath it.</summary>

@@ -607,7 +607,9 @@ public sealed class SqlServerAqlExecutorTests(SqlServerTestDatabases databases) 
         Values(await ExecuteAsync(database, Aql, offset: 1, options: cap)).ShouldBe([["c2"], ["c3"], ["c4"]]);
         Values(await ExecuteAsync(database, Aql, fetch: 3, options: cap)).ShouldBe([["c1"], ["c2"], ["c3"]]);
         Values(await ExecuteAsync(database, Aql + " LIMIT 3", options: cap)).ShouldBe([["c1"], ["c2"], ["c3"]]);
-        (await ExecuteAsync(database, Aql, options: cap)).ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("3");
+        AqlExecutionResult.NotSupported overflow = (await ExecuteAsync(database, Aql, options: cap)).ShouldBeOfType<AqlExecutionResult.NotSupported>();
+        overflow.Reason.ShouldContain("3");
+        overflow.IsResultLimit.ShouldBeTrue();
         (await ExecuteAsync(database, Aql + " LIMIT 4", options: cap)).ShouldBeOfType<AqlExecutionResult.NotSupported>();
     }
 

@@ -109,18 +109,12 @@ public sealed class StartupFailureStackTests : IDisposable
     [InlineData("bootstrap")]
     public async Task GivenTheHostIsStoppedWhileAStartupServiceRuns_WhenItStops_ThenTheCancellationSurfacesAndNoLogEntryNamesASourceFile(string service)
     {
-        TaskCompletionSource<IHostApplicationLifetime> running = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        async Task RunUntilCanceledAsync(IHostApplicationLifetime lifetime, CancellationToken cancellationToken)
-        {
-            running.TrySetResult(lifetime);
-            await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken);
-        }
-
-        await using WebFactory factory = service == "schema deployment"
+        StartupCancellationProbe probe = new();
+        WebFactory CreateFactory() => service == "schema deployment"
             ? SchemaDeploymentOnStartup().WithContainer(builder => builder.Register<SchemaDeployment>(context =>
             {
                 IHostApplicationLifetime lifetime = context.Resolve<IHostApplicationLifetime>();
-                return (_, cancellationToken) => RunUntilCanceledAsync(lifetime, cancellationToken);
+                return (_, cancellationToken) => probe.WaitForHostCancellationAsync(lifetime, cancellationToken);
             }))
             : _folder.Configure(Tracing(new WebFactory()), withBootstrapPath: false, 3).WithContainer(builder => builder.Register(context =>
             {
@@ -128,20 +122,18 @@ public sealed class StartupFailureStackTests : IDisposable
                 IMediator mediator = Substitute.For<IMediator>();
                 mediator.SendAsync(Arg.Any<BootstrapFhirConnectCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
                 {
-                    await RunUntilCanceledAsync(lifetime, call.ArgAt<CancellationToken>(1));
+                    await probe.WaitForHostCancellationAsync(lifetime, call.ArgAt<CancellationToken>(1));
                     return new OpenEhrResult<FhirConnectBootstrapView>(FhirConnectBootstrapView.NoEngine);
                 });
                 return mediator;
             }).As<IMediator>());
-        Task starting = Task.Run(() => factory.CreateClient().Dispose());
-
-        (await running.Task.WaitAsync(TimeSpan.FromSeconds(30))).StopApplication();
-
-        Exception exception = await Should.ThrowAsync<Exception>(starting);
-        exception.ShouldBeAssignableTo<OperationCanceledException>();
-        factory.Logs.Entries.ShouldContain(entry =>
-            entry.Category == "Microsoft.Extensions.Hosting.Internal.Host" && entry.EventId.Id == 11 && entry.Exception != null);
-        ShouldNameNoSourceFile(factory);
+        await probe.RunAsync(CreateFactory, (factory, exception) =>
+        {
+            exception.ShouldBeAssignableTo<OperationCanceledException>();
+            factory.Logs.Entries.ShouldContain(entry =>
+                entry.Category == "Microsoft.Extensions.Hosting.Internal.Host" && entry.EventId.Id == 11 && entry.Exception != null);
+            ShouldNameNoSourceFile(factory);
+        }, CancellationToken.None);
     }
 
     public void Dispose() => _folder.Dispose();

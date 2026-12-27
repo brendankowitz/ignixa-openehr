@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Ignixa.OpenEhr.Aql;
 using Ignixa.OpenEhr.Domain.Aql;
@@ -117,14 +118,32 @@ public sealed partial class SqlServerAqlOracleTests(OracleSeededDatabase seeded)
     {
         AqlExecutionResult.Rows actual = RowsOrFail(decision, await RunAsync(database, capture.Query, capture));
 
-        IReadOnlyList<IReadOnlyList<object?>> pinned = ParseRows(decision.ExpectedIgnixaRowsJson!);
+        IReadOnlyList<int> columns = [.. Enumerable.Range(0, capture.ColumnNames.Count)];
+        List<IReadOnlyList<object?>> oracle = ExpectedRows(capture, columns, database.Identities);
+        List<IReadOnlyList<object?>> pinned = decision.ExpectedIgnixaRowsJson is { } json
+            ? ParseRows(json)
+            : [.. oracle.Select(row => WithOmittedTypes(row, decision))];
         string? driftFromPinned = OracleRows.Diff(pinned, actual.Values, capture.Ordered, null, null);
         driftFromPinned.ShouldBeNull($"{decision.Id}: Ignixa no longer returns the pinned rows. {driftFromPinned}");
 
         // If EHRbase and Ignixa now agree, the entry is stale and the case belongs among the plain comparisons.
-        IReadOnlyList<int> columns = [.. Enumerable.Range(0, capture.ColumnNames.Count)];
-        OracleRows.Diff(ExpectedRows(capture, columns, database.Identities), actual.Values, capture.Ordered, null, null)
+        OracleRows.Diff(oracle, actual.Values, capture.Ordered, null, null)
             .ShouldNotBeNull($"{decision.Id}: the oracle now agrees with Ignixa, so this is no longer a known difference.");
+    }
+
+    // Adding a member that the capture already has, or to an object it does not have, throws: the pin is then stale.
+    private static IReadOnlyList<object?> WithOmittedTypes(IReadOnlyList<object?> row, OracleCase decision)
+    {
+        JsonNode root = JsonNode.Parse(row[0].ShouldBeOfType<JsonElement>(decision.Id).GetRawText())!;
+        foreach ((string path, string type) in decision.OmittedTypes)
+        {
+            JsonNode owner = path.Split('/').Aggregate(
+                root, (node, step) => int.TryParse(step, out int index) ? node[index]! : node[step].ShouldNotBeNull($"{decision.Id}: {path}"));
+            owner.AsObject().Add("_type", type);
+        }
+
+        using JsonDocument document = JsonDocument.Parse(root.ToJsonString());
+        return [document.RootElement.Clone(), .. row.Skip(1)];
     }
 
     private static async Task AssertNotSupportedAsync(OracleCase decision, OracleCapture capture, OracleSeededDatabase.Seeded database)

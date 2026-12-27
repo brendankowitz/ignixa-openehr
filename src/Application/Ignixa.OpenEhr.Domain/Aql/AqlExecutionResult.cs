@@ -44,10 +44,23 @@ public abstract record AqlExecutionResult
         public AqlNotSupportedScope Scope { get; init; } = AqlNotSupportedScope.Query;
 
         /// <summary>
-        /// Gets the first (in <see cref="AqlFeature"/> order) feature the store does not support, or <see langword="null"/>
-        /// when the refusal is not about a feature.
+        /// Gets the feature the refusal is about, or <see langword="null"/> when it is not about a feature: either the first
+        /// (in <see cref="AqlFeature"/> order) feature the store does not support at all, or a supported one the query
+        /// applies to something the store cannot use it on, such as ordering by a whole object.
         /// </summary>
         public AqlFeature? Feature { get; init; }
+
+        /// <summary>
+        /// Gets a value indicating whether <see cref="Feature"/> may be named to the caller; <see langword="false"/> by
+        /// default, when it is for diagnostics like the reason.
+        /// </summary>
+        public bool IsFeaturePublic { get; init; }
+
+        /// <summary>
+        /// Gets a value indicating whether the query was refused because its result, or the number of rows it asks for, is
+        /// above the store's configured limit. The same query with a smaller result can succeed.
+        /// </summary>
+        public bool IsResultLimit { get; init; }
     }
 
     /// <summary>

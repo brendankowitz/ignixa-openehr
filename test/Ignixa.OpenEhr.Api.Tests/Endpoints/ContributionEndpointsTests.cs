@@ -757,6 +757,69 @@ public sealed class ContributionEndpointsTests
     }
 
     [Theory]
+    [InlineData("application/openehr.wt.flat+json, application/json;q=0")]
+    [InlineData("application/openehr.wt.structured+json, application/json;q=0, application/xml;q=0")]
+    [InlineData("application/openehr.wt.flat+json, application/*;q=0")]
+    [InlineData("application/openehr.wt.structured+json, */*;q=0")]
+    public async Task GivenAnAcceptThatExcludesJsonAndAllowsNoXml_WhenARepresentationIsAsked_Then406AndNothingIsCommitted(string accept)
+    {
+        const string NoRepresentation = "The requested media type is not supported; this resource produces application/json, application/xml.";
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        string body = Contributions.Body([Contributions.Create(Compositions.Evaluation)], uid: ContributionUid);
+        string contribution = $"{Base}/ehr/{ehrId}/contribution/{ContributionUid}";
+
+        using HttpResponseMessage refused = await PostAsync(client, ehrId, body, Header("Prefer", "return=representation"), Header("Accept", accept));
+        using HttpResponseMessage nothing = await client.SendJsonAsync(HttpMethod.Get, contribution);
+        using HttpResponseMessage retried = await PostAsync(client, ehrId, body, Header("Prefer", "return=representation"));
+        using HttpResponseMessage read = await client.SendJsonAsync(HttpMethod.Get, contribution, null, Header("Accept", accept));
+
+        (await refused.ShouldBeOpenEhrErrorAsync(406)).ShouldBe(NoRepresentation);
+        nothing.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        retried.StatusCode.ShouldBe(HttpStatusCode.Created);
+        (await read.ShouldBeOpenEhrErrorAsync(406)).ShouldBe(NoRepresentation);
+    }
+
+    [Fact]
+    public async Task GivenASimplifiedAcceptThatExcludesJsonButNotXml_WhenAContributionIsPostedAndRead_ThenItIsCanonicalXml()
+    {
+        const string Accept = "application/openehr.wt.flat+json, application/json;q=0, application/xml;q=0.5";
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+
+        using HttpResponseMessage posted = await PostAsync(
+            client, ehrId, Contributions.Body([Contributions.Create(Compositions.Evaluation)], uid: ContributionUid),
+            Header("Prefer", "return=representation"), Header("Accept", Accept));
+        using HttpResponseMessage read = await client.SendJsonAsync(
+            HttpMethod.Get, $"{Base}/ehr/{ehrId}/contribution/{ContributionUid}", null, Header("Accept", Accept));
+
+        posted.StatusCode.ShouldBe(HttpStatusCode.Created);
+        read.StatusCode.ShouldBe(HttpStatusCode.OK);
+        foreach (HttpResponseMessage response in new[] { posted, read })
+        {
+            response.Content.Headers.ContentType.ShouldNotBeNull().MediaType.ShouldBe("application/xml");
+            XDocument.Parse(await response.Content.ReadAsStringAsync()).Root.ShouldNotBeNull().Name.LocalName.ShouldBe("contribution");
+        }
+    }
+
+    [Fact]
+    public async Task GivenAnAcceptThatExcludesJsonAndAllowsNoXml_WhenPostedWithoutARepresentation_Then201()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+
+        using HttpResponseMessage response = await PostAsync(
+            client, ehrId, Contributions.Body([Contributions.Create(Compositions.Evaluation)]),
+            Header("Accept", "application/openehr.wt.flat+json, application/json;q=0"));
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Created);
+        (await response.Content.ReadAsByteArrayAsync()).ShouldBeEmpty();
+    }
+
+    [Theory]
     [InlineData("application/openehr.wt.flat+json")]
     [InlineData("application/openehr.wt.structured+json")]
     [InlineData("application/xml;q=0.2, application/openehr.wt.flat+json;q=0.8")]

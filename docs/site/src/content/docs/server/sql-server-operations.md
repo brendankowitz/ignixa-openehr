@@ -102,7 +102,8 @@ before it admits traffic. An unclean stop can delay takeover until the previous 
 | Database unreachable or probe timed out | `SQL storage is not ready: the database is unreachable.` |
 
 The first successful probe ends schema checking for that process. Readiness is not a continuous schema check:
-a later downgrade or ledger change is not detected by the probe, even if the host later reacquires authority.
+the probe does not detect later downgrades or ledger changes while the process runs. Losing authority stops the
+host. A restarted host probes again before admitting traffic.
 `/health/live` remains independent of SQL readiness. Use readiness, not liveness, to route traffic.
 
 ## Roll back

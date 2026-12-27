@@ -139,10 +139,11 @@ Templates are provisioned per tenant as OPT 1.4 XML and parsed with
 - **Upload** (`POST`, `application/xml`) answers 201 with a `Location` and no `ETag`. The body follows `Prefer`: none
   (`return=minimal`, the default), `{"template_id": "..."}` (`return=identifier`) or the OPT (`return=representation`).
   It is 400 for a body that is not a valid OPT or cannot be decoded, 413 over `OpenEhr:Api:MaxTemplateUploadBytes`,
-  and 415 for another content type. With the default `OpenEhr:Application:TemplateUpload:Reupload` policy
-  (`ReplaceUnreferenced`), re-uploading identical OPT text returns 201 without changing the stored template; different
-  text replaces an unreferenced, unprotected template when storage supports replacement. A conflicting re-upload
-  returns 409, including when a different OPT cannot replace the stored template or `Reject` disallows any re-upload.
+  and 415 for another content type. An upload of a `template_id` the tenant already has returns 409, identical text
+  included, as the ITS-REST 1.1.0 ADL 1.4 template upload does. Setting
+  `OpenEhr:Application:TemplateUpload:Reupload` to `ReplaceUnreferenced` opts in to a deviation from it: identical OPT
+  text returns 201 without changing the stored template, and different text replaces an unreferenced, unprotected
+  template when storage supports replacement (otherwise 409).
   Use the tenant-admin routes above for explicit replacement or deletion.
 - **Encoding.** An upload is decoded strictly (byte order mark, then the `charset` of `Content-Type`, then the XML
   declaration, then UTF-8) and stored exactly. A read serves it in the encoding its XML declaration names, so the
@@ -600,7 +601,7 @@ gives the reasons.
 | EHR resource | `ehr_access` is omitted: the server has no EHR_ACCESS. |
 | EHR resource `ehr_status` | Opt-in `Api:Compatibility:EmbedEhrStatusInEhr`: off by default; it embeds the current EHR_STATUS where the spec has an OBJECT_REF, for the openEHR CNF conformance (Robot) suite. Spec clients leave it off. |
 | `openehr-audit-details` | `committer.external_ref.id` must be a `HIER_OBJECT_ID`; any other `OBJECT_ID` subtype is 400. |
-| Malformed identifiers | A malformed `ehr_id`, versioned object uid, version uid or `contribution_uid` is 400, also on reads whose spec lists only 200 and 404. |
+| Malformed identifiers | A malformed `ehr_id` returns 404 on the versioned EHR_STATUS and versioned COMPOSITION GETs; on other routes it returns 400. A malformed versioned object uid, version uid or `contribution_uid` still returns 400. |
 | Tags | RM reads and writes ignore `openehr-item-tag` and `openehr-version-item-tag`; use the standalone `/tags` routes instead. |
 | Contributions | `signature` and non-empty `attestations` are 400. Only on a version whose `_type` is `ORIGINAL_VERSION`, its `uid` and `contribution` are accepted: they must be a well-formed `OBJECT_VERSION_ID` and `OBJECT_REF` (else 400), and are then ignored, since the server assigns both and never stores or echoes the client's values. Elsewhere they are 400, as unknown attributes. The ORIGINAL_VERSION-only `other_input_version_uids` is 400. A version without `change_type` is 400; other missing required audit fields take the defaults. |
 | EHR_STATUS update | A new status whose `subject` another EHR of the tenant already has is 409 (`The EHR_STATUS subject already has an EHR.`, no `ETag`, nothing committed), although the spec's `ehr_status_update` lists only 200, 204, 400, 404 and 412. |

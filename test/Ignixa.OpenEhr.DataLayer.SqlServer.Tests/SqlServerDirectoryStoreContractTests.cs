@@ -157,9 +157,9 @@ public sealed class SqlServerDirectoryStoreContractTests(SqlServerContractDataba
         (await folders.GetDirectoryUidAsync(Tenant, ehr.EhrId, CancellationToken.None)).ShouldBe(folderUid);
     }
 
-    // VERSION and VERSIONED_OBJECT cover every stored kind, so a directory adds its rows to those queries and to no others.
+    // VERSION and VERSIONED_OBJECT cover every stored kind, so a directory adds its rows to those queries and to the FOLDER ones.
     [SqlServerFact]
-    public async Task GivenADirectoryCreatedUpdatedAndDeleted_WhenQueryingWithAql_ThenOnlyItsEhrsGenericVersionQueriesGainItsMetadata()
+    public async Task GivenADirectoryCreatedUpdatedAndDeleted_WhenQueryingWithAql_ThenOnlyItsEhrsFolderAndGenericVersionQueriesGainIt()
     {
         await using var databases = new SqlServerTestDatabases();
         (string connectionString, OpenEhrStoreSet stores, _) = await CreatePrivateStoresAsync(databases);
@@ -198,15 +198,42 @@ public sealed class SqlServerDirectoryStoreContractTests(SqlServerContractDataba
         string created = Row(folderUid, 1, OpenEhrTerms.Complete, OpenEhrTerms.Creation);
         await CommitAsync(stores, Tenant, TestWrites.CreateFolder(ehr.EhrId, folderUid, TestRm.At(3)));
         await ShouldHaveGainedAsync(latest: created, all: [created]);
+        await ShouldHaveFoldersAsync(latest: 1, "root");
 
         string updated = Row(folderUid, 2, OpenEhrTerms.Complete, OpenEhrTerms.Modification);
         await CommitAsync(stores, Tenant, TestWrites.UpdateFolder(ehr.EhrId, folderUid, 2, TestRm.At(4), "changed"));
         await ShouldHaveGainedAsync(latest: updated, all: [created, updated]);
+        await ShouldHaveFoldersAsync(latest: 2, "root", "changed");
 
         // The same row a deleted composition has: a deletion is a version, and the object stays.
         string deleted = Row(folderUid, 3, OpenEhrTerms.LifecycleDeleted, OpenEhrTerms.Deleted);
         await CommitAsync(stores, Tenant, TestWrites.DeleteFolder(ehr.EhrId, folderUid, 3, TestRm.At(5)));
         await ShouldHaveGainedAsync(latest: deleted, all: [created, updated, deleted]);
+        await ShouldHaveFoldersAsync(latest: null, "root", "changed");
+
+        // One name per version that has a FOLDER; latest is null once the latest version is a deletion, which has none.
+        async Task ShouldHaveFoldersAsync(int? latest, params string[] names)
+        {
+            const string Folder = " CONTAINS FOLDER f";
+            string[] versions = [.. names.Select((name, i) => $"{VersionText(folderUid, i + 1)}|{name}")];
+            string[] current = latest is { } trunk ? [versions[trunk - 1]] : [];
+            (await RowsAsync(Tenant, "SELECT f/uid/value, f/name/value FROM EHR e" + Folder)).ShouldBe(current);
+            (await RowsAsync(Tenant, "SELECT v/uid/value, f/name/value" + Latest + Folder)).ShouldBe(current);
+            (await RowsAsync(Tenant, "SELECT v/uid/value, f/name/value" + All + Folder)).ShouldBe(versions, ignoreOrder: true);
+            (await RowsAsync(OtherTenant, "SELECT f/uid/value FROM EHR e" + Folder, "SELECT v/uid/value" + All + Folder)).ShouldBeEmpty();
+
+            // The whole object is the version's stored document, byte for byte.
+            IReadOnlyList<string> stored = await TestSql.StringsAsync(
+                connectionString,
+                "SELECT DataJson FROM dbo.ObjectVersion WHERE TenantId = @tenantId AND ObjectUid = @uid AND DataJson IS NOT NULL ORDER BY TrunkVersion;",
+                ("@tenantId", Tenant.Value),
+                ("@uid", folderUid));
+            (await ObjectsAsync("SELECT f FROM EHR e" + Folder)).ShouldBe(latest is { } t ? [stored[t - 1]] : []);
+            (await ObjectsAsync("SELECT f" + All + Folder)).ShouldBe(stored, ignoreOrder: true);
+        }
+
+        async Task<string[]> ObjectsAsync(string aql) =>
+            [.. AqlTestData.RowsOf(await QueryAsync(Tenant, aql)).Select(row => AqlTestData.TextOf(row.ShouldHaveSingleItem()))];
 
         async Task ShouldHaveGainedAsync(string latest, string[] all)
         {
@@ -223,8 +250,6 @@ public sealed class SqlServerDirectoryStoreContractTests(SqlServerContractDataba
             (await RowsAsync(Tenant, $"SELECT o/uid/value FROM EHR e[ehr_id/value='{sibling.EhrId}'] CONTAINS VERSIONED_OBJECT o"))
                 .ShouldBe([$"{sibling.StatusUid}"]);
 
-            await ShouldBeRefusedAsync("SELECT f/name/value FROM EHR e CONTAINS FOLDER f", "FOLDER");
-            await ShouldBeRefusedAsync("SELECT f/name/value FROM EHR e CONTAINS VERSION v CONTAINS FOLDER f", "FOLDER");
             await ShouldBeRefusedAsync("SELECT v/data/name/value FROM EHR e CONTAINS VERSION v", "data");
         }
 

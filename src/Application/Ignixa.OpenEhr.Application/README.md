@@ -14,6 +14,55 @@ request checks (such as the supplied `uid`) still report alongside it. An absent
 without an external reference). All EHR_STATUS writes share one validation path (`VersionPlan`), so the rule has one
 implementation.
 
+## VERSIONED_COMPOSITION invariants
+
+The RM (1.1.0) requires every version of a composition to keep the first version's `archetype_node_id`
+(`Archetype_node_id_valid`) and its persistence (`Persistent_validity`: `COMPOSITION.is_persistent`, true exactly when
+the category is `431|persistent|` of the `openehr` terminology). Every update that carries a COMPOSITION is checked
+(`VersionedCompositionRules`), in one place, the `ContributionCommitter`'s planning against the store, which every
+update path goes through: `PUT .../composition/{uid}` in canonical JSON or XML (`UpdateCompositionCommand`) and FLAT or
+STRUCTURED (`UpdateFormattedCompositionCommand`), a contribution's update version (`CommitContributionCommand` and
+`CommitSdtContributionCommand`), FHIR `$commit` and the FHIR sync job's updates. A create has nothing to compare with;
+a delete carries no content.
+
+- **What is compared.** The new COMPOSITION with the version it follows: the latest version, already read by planning
+  (no extra read). For a restore (an update whose preceding version is a deletion) it is the composition that deletion
+  deleted (the version the deletion names as its predecessor; when the store has no version under that exact uid, the
+  newest version with content from the version listing), which costs one more read, two for that fallback, on restores
+  only. Only the root `archetype_node_id`, ordinally (as stored and
+  parsed: no case folding or other normalisation, so `openEHR-EHR-COMPOSITION.Test.v1` is not
+  `openEHR-EHR-COMPOSITION.test.v1`), and the persistence are compared: an update may change its template (its
+  `archetype_details.template_id`) as long as the root archetype stays. A category that is missing or in another
+  terminology is normally refused before this check (a missing one by the RM rule, another terminology by the template's
+  category constraint); otherwise it counts as not persistent, as `is_persistent` defines it.
+- **Why the latest with content, not the first.** The RM states the rule against the first version. For data written
+  under the rule the latest version with content has the first's archetype and persistence, by induction, so the answer
+  is the same; the server compares with that version because an object whose versions already drifted (stored before
+  the rule was enforced, or written straight to the store) must not be locked: an update that keeps the latest
+  version's archetype is accepted, and one going back to the first version's archetype is refused. For a restore, whose
+  latest version is a deletion, the compared version is the newest version with content (the one the deletion deleted).
+- **When.** After the other store checks of the update (the object found, its kind, the preceding version the latest,
+  not the last version number), so a stale update is the conflict it is (412 or 409) and never refused against a version
+  it does not follow. The template check (b2) runs before it, so a COMPOSITION that does not conform to its template gets
+  those findings, not this refusal. Two versions of one composition in one contribution remain a request error of the
+  second (`versions[i]: its versioned object is already changed by versions[j]; ...`), so a version is never compared
+  with another version of the same contribution.
+- **The answer.** `Unprocessable` with one or both fixed texts, in this order, naming no value:
+  `The composition's archetype differs from that of its latest version with content: an update keeps the archetype.`
+  and `The composition's category differs in persistence from that of its latest version with content: an update keeps a composition persistent, or keeps it not persistent.`
+  The composition routes answer 422; a contribution answers 400 (`UnprocessableAsBadRequest`) and prefixes each text with
+  the version's label (`versions[i]: `), canonical or simplified-format alike, like a template finding (unlike the
+  request errors found against the store, which the canonical contribution leaves unlabelled); the whole contribution
+  is refused and nothing is written. FHIR `$commit` answers 422; the sync job fails the entry with the same text on its
+  receipt (**Entries**), retried as any failure: correcting the mapping (or the stored composition) lets the next
+  attempt commit it. A committed FHIR receipt is replayed before anything is planned, so an otherwise valid replay
+  bypasses these invariants.
+- **Concurrency.** Stored versions are immutable and the store re-checks atomically that the preceding version is still
+  the latest (the in-memory store's gate, the SQL Server store's tenant lock), so a concurrent update that changes the
+  latest version makes this one a conflict, and two updates can never both commit against the same compared version.
+  No store change is needed.
+- **Not checked.** EHR_STATUS and FOLDER have no cross-version invariant in the RM.
+
 ## AQL execution
 
 `ExecuteAqlQuery` serves ITS-REST `GET /query/aql` and `POST /query/aql` (`q`, `query_parameters`, `offset`, `fetch`,
@@ -37,7 +86,8 @@ implementation.
 | `fetch` or `LIMIT` above a configured maximum | `Invalid` | 400 | see "AQL guardrails" |
 | `ehr_id` with a FROM that is not an EHR, or names an EHR id | `Invalid` | 400 | `ehr_id applies only to a query whose FROM starts with an EHR that names no EHR id.` |
 | `ehr_id` is not an EHR of the tenant | `EhrNotFound` | 404 | (the Api's) |
-| Executor `NotSupported`, scope `Query` | `AqlUnsupported` | 400 | `The AQL query uses a construct, value or result size this server cannot execute.` |
+| Executor `NotSupported`, scope `Query`, `IsResultLimit` | `Invalid` | 400 | `The result of the AQL query is above this server's row or size limit; select fewer or smaller values, or page with a smaller LIMIT or fetch.` |
+| Executor `NotSupported`, scope `Query`, otherwise | `AqlUnsupported`, with the feature when `IsFeaturePublic` | 400 | `The AQL query uses a construct, value or result size this server cannot execute.` |
 | Executor `NotSupported`, scope `Store` (the in-memory store) | `NotSupported` | 501 | `This server's storage does not execute AQL queries.` |
 | Executor `Busy` (admission refused) | `ServiceUnavailable` | 503 | `The server cannot run the query now; retry later.` |
 
@@ -46,28 +96,35 @@ Every text is fixed. None quotes the query, a parameter name or value, the parse
 
 **Deviation from ADR 2612 §7.** The ADR says input outside the subset "is rejected with a 400 that names the construct".
 The handler answers a 400 with one fixed sentence instead, because the parser's messages and the executor's reasons can
-quote identifiers, literals and parameter values from the query. `AqlUnsupported` can carry a typed `AqlFeature`;
-the API emits `unsupportedFeature` only for a defined feature. The current executor contract cannot supply one,
-so existing refusals omit the field.
+quote identifiers, literals and parameter values from the query. The one detail it can add is a typed `AqlFeature`, which
+the API emits as `unsupportedFeature`. The executor decides whether it may be named (`NotSupported.IsFeaturePublic`): the
+SQL Server executor allows it when a supported feature is applied to a whole object it cannot work on, such as
+`ORDER BY c` or `MAX(c)`. A feature it does not support at all stays in the diagnostics, and the field is omitted.
 
 **Paging.** The query's own `LIMIT`/`OFFSET` select a window of rows; the REST `offset` and `fetch` slice that window
 (`offset` rows of the window are skipped, then at most `fetch` are returned). The executor does the slicing; the handler
 neither slices nor truncates. The SQL Server executor's row and byte limits are configurable
 (`SqlServerAqlOptions.MaxRows`, default 1,000, the most rows one execution returns; and `SqlServerAqlOptions.MaxResultBytes`,
 default 8 MiB, the most bytes of returned values it reads). The byte budget measures the materialised cell values (strings
-as UTF-16 (2 bytes per char), numbers as 16 bytes, a COUNT as 8, a boolean as 1, an object or array as 16 bytes per char
-of its JSON text), not the serialised RESULT_SET. It is a materialisation budget, not only the sum of the returned
+as UTF-16 (2 bytes per char), numbers as 16 bytes, a COUNT as 8, a boolean as 1, a whole object such as
+`SELECT c` as the UTF-8 size of its text plus 64 bytes, and any other object or array as 16 bytes per char of its JSON
+text), not the serialised RESULT_SET. So 100 compositions of 30 KB, or one of 4 MiB, fit the default.
+It is a materialisation budget, not only the sum of the returned
 cells: a `MIN` or `MAX` also charges its encoded comparison keys, at 2 bytes per character as they are read and before
 they are decoded (the text key includes its terminator and escapes, the date-time key its timestamp prefix; a numeric
 result adds its 16 bytes after them), so such a query can be refused although its returned cell fits the per-cell sizes above.
-A result above either limit is answered as `NotSupported` (scope `Query`, so 400 here), never by truncating it.
+A result above either limit is answered as `NotSupported` with `IsResultLimit`, so 400 with its own sentence here, never
+by truncating it.
 
 **RESULT_SET.** `AqlResultSetJson.Write` writes `meta` (`_type` `RESULT_SET`, `_created` in UTC with milliseconds,
 `_generator`, `fetch` when the query ran with one (the request's, or the configured default applied when the request and
 the query gave none), `offset` when the request gave one, and `resultsize`, the number of rows written), `q` (the
 query as submitted), `columns` (`name`, and `path` unless the column is an aggregate) and
 `rows`. Cells are written as JSON null, strings (temporal values are strings), booleans, exact numbers and JSON values;
-any other CLR type is a programmer error and throws. The optional meta `_executed_aql` (the query after parameter
+any other CLR type is a programmer error and throws. A whole object (`AqlJsonObject`) is written as its stored text,
+unchanged: number lexemes, escapes, whitespace, member order and duplicate names. It was validated when it was created, so
+it is not parsed again.
+The optional meta `_executed_aql` (the query after parameter
 replacement) is omitted: the submitted text is not it, and parameter values are never expanded into the response. The meta `_href` and `_schema_version` are the Api's to add, since
 it knows the request URL. `name` (the qualified name) is written at the top level, before `q`, as the ITS-REST Query API
 places it, only for the result of a stored query (`AqlResultSet.Name`, set by `ExecuteStoredQuery`; ad-hoc results have
@@ -694,11 +751,11 @@ until every COMPOSITION version naming it is physically deleted. The store decid
 **Protected (FHIR Connect bootstrap).** A template the tenant's FHIR Connect bootstrap depends on (every OPT of the
 tenant's bootstrap files the installed engine was built over, mapped or not, and every one a running reload has just
 provisioned or found unchanged, from the moment the reload stores it) cannot be replaced or deleted by any path while it
-is a dependency: an upload of different text, `ReplaceTemplateCommand` and `DeleteTemplateCommand` answer 409
-with the same texts as for a referenced template, and the stored template and the installed engine are kept, so the
-operator's reload keeps working. An upload of the stored text still succeeds unchanged (201) under the default
-`ReplaceUnreferenced` policy, whether or not the storage can replace templates (`Reject` refuses it, 409, as for any taken
-id). The bootstrap holds this
+is a dependency: an upload of different text (under `ReplaceUnreferenced`), `ReplaceTemplateCommand` and
+`DeleteTemplateCommand` answer 409 with the same texts as for a referenced template, and the stored template and the
+installed engine are kept, so the operator's reload keeps working. An upload of the stored text is 409 under the default
+`Reject` policy, as for any taken id; under the opt-in `ReplaceUnreferenced` it succeeds unchanged (201), whether or not
+the storage can replace templates. The bootstrap holds this
 as owner `fhir-connect` of `ITemplateLifecycle.ProtectAsync`, and each reload holds what it provisions as a pending owner
 of its own until it has published or given up (`ITemplateLifecycle.ProvisionAsync`), which the store checks in the same
 lock or transaction as the references. The 409 texts name stored compositions, but `Referenced` covers both reasons, a
@@ -709,16 +766,20 @@ template a stored composition uses stays refused whatever the bootstrap does; us
 
 **Re-upload.** An upload of a template id the tenant already has follows `TemplateUploadOptions.Reupload`
 (`TemplateReuploadPolicy`), bound at Web startup from `OpenEhr:Application:TemplateUpload:Reupload`.
-The default, `ReplaceUnreferenced`: the stored text uploaded again (ordinal-equal) succeeds
+The default, `Reject`: every upload of a taken id is refused (409), identical text included, and the stored template is
+kept, as the ITS-REST 1.1.0 ADL 1.4 template upload answers 409 when a template with the same `template_id` already
+exists. `ReplaceUnreferenced` is an opt-in that deviates from it, for intentional replacement of unreferenced templates:
+the stored text uploaded again (ordinal-equal) succeeds
 and changes nothing, answering the stored template's metadata (its first `created_timestamp`); different text replaces
 the template through `ITemplateLifecycle.ReplaceAsync` when the storage can (below), no stored composition uses it and
 the FHIR Connect bootstrap does not depend on it, answering the new metadata; a template deleted between the add and the replacement is added again, once. When the
 storage can replace templates, the whole decision is the store's, atomic: `ReplaceAsync` answers `Unchanged` (the stored
 record, nothing written) for the stored text before it checks references, so concurrent uploads of one new text write it
-once and all answer the first's metadata, even after a composition was committed against it. `Reject` is the
-v0.1 behaviour: every upload of a taken id is refused. The route never answers 501. The openEHR conformance suite (CNF)
-expects 201 for some identical re-uploads and for a different, unreferenced OPT under an existing id (the NE-010 and
-NE-013 entries in `test/conformance/named-exceptions.json`); the default answers 409 to them, as those entries record.
+once and all answer the first's metadata, even after a composition was committed against it. The route never answers 501.
+The openEHR conformance suite (CNF) expects 201 for some identical re-uploads and for a different, unreferenced OPT
+under an existing id (the NE-010 and NE-013 entries in `test/conformance/named-exceptions.json`); the default answers
+409 to them, as those entries record. The CNF
+`upload_opt-valid_opt_twice_conflict` suite expects the 409.
 
 | Upload of a taken template id | Problem | HTTP | Text |
 | --- | --- | --- | --- |
@@ -1457,6 +1518,7 @@ commits one (**Entries**). Recorded as F218.
 | Resource associated with another EHR | `Unprocessable` | 422 | `The FHIR resource is already associated with another EHR.` |
 | Source version already committed, but not for this Patient or not in their EHR | `Unprocessable` | 422 | `The FHIR resource version was committed for another Patient.` |
 | COMPOSITION breaks an RM rule, or a template gate finding | `Unprocessable` | 422 | as for the composition routes |
+| An update of the associated composition whose COMPOSITION has another archetype, or a category of the other persistence, than the latest version with content (**VERSIONED_COMPOSITION invariants**; a mapping change that maps the resource to another root archetype, say). A committed receipt is replayed before anything is planned, so an otherwise valid replay bypasses these invariants | `Unprocessable` | 422 | `The composition's archetype differs from that of its latest version with content: an update keeps the archetype.` / `The composition's category differs in persistence from that of its latest version with content: an update keeps a composition persistent, or keeps it not persistent.` |
 | The Patient's EHR is not modifiable | `NotModifiable` | 409 | (the Api's) |
 | Still invalidated by concurrent writers after 3 attempts | `AlreadyExists` | 409 | `Concurrent commits of the same FHIR resource or Patient kept conflicting with this one; retry the request.` |
 | Source version already committed and its receipt's contribution found in the requesting Patient's EHR, but it does not hold exactly one composition version with content (another writer recorded it; `$commit` never makes one). The order is fixed: the receipt's contribution is looked up in the requesting Patient's EHR first, and one not found there is the 422 above, so this 409 only ever concerns a contribution in that Patient's own EHR (a replayable one whose composition names another Patient in its FEEDER_AUDIT is again the 422) | `AlreadyExists` | 409 | `The committed FHIR resource version cannot be replayed.` |
@@ -2068,7 +2130,12 @@ Entries are handled oldest first.
   subject the sync job does not read from its source.`, `The FHIR resource version maps nothing, and its conversion
   reports source data it did not carry.`, `The stored composition's FHIR source version cannot be
   ordered against this one.`, `The stored composition names no FHIR source version of this resource to order this one
-  against.` or (a deletion) `The deleted FHIR resource's
+  against.`, `The composition's archetype differs from that of its latest version with content: an update keeps the
+  archetype.` or `The composition's category differs in persistence from that of its latest version with content: an
+  update keeps a composition persistent, or keeps it not persistent.` (an update the committer refuses under the
+  VERSIONED_COMPOSITION invariants, **VERSIONED_COMPOSITION invariants** above: the first rule it breaks, so an operator
+  can tell it from a generic refusal; it follows the normal bounded retry: `Failed`/`Poison` after `MaxAttempts`, and
+  with `MaxAttempts` 1 the first refusal is terminal) or (a deletion) `The deleted FHIR resource's
   EHR is no longer linked to the Patient its composition was committed for.` or `The deleted FHIR resource's
   composition got a newer version after the deletion was planned.` (never a problem's or the engine's text).
   While the receipt is `Pending` the checkpoint stays, so the next run tries the entry again; once it is `Failed` it no
@@ -2121,7 +2188,9 @@ order (resource type, logical id, version id, each ordinal), one keyset page at 
 - `Limit`: 1 to 1000, else `Invalid` (400) `The limit must be from 1 to 1000.`
 - `After`: null for the first page, else the previous page's `Next` (a `SourceVersionKey`; its endpoint is always the
   tenant's `SourceBaseUrl`, so the Api can carry it as resource type, id and version).
-- `FailedFhirReceiptsView`: `Receipts`, each `Key`, `Attempts` and `LastError` (one of the fixed sentences above), and
+- `FailedFhirReceiptsView`: `Receipts`, each `Key`, `Attempts` and `LastError` (one of the fixed sentences above; a
+  version refused under the VERSIONED_COMPOSITION invariants shows the rule it broke, the archetype or the persistence
+  text, never the content), and
   `Next`, set when the page is full (there may be more) and null on the last page.
 - `NotSupported` (501) `This server's storage cannot list FHIR ingestion receipts.` when the ingestion store does not
   implement `IIngestionReceiptQuery`; `NotSupported` (501) `FHIR Connect is not configured for this tenant.` for a

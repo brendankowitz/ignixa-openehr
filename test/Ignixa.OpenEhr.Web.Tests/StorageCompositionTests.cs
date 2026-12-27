@@ -404,27 +404,22 @@ public sealed class StorageCompositionTests
     [Fact]
     public async Task GivenApplySchemaOnStartup_WhenTheHostIsStoppedWhileDeploying_ThenTheCancellationSurfacesAndNoFailureIsLogged()
     {
-        await using WebFactory factory = SqlServer().WithSetting("OpenEhr:Storage:SqlServer:ApplySchemaOnStartup", "true");
-        TaskCompletionSource<IHostApplicationLifetime> deploying = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        factory.WithContainer(container => container.Register<SchemaDeployment>(context =>
-        {
-            IHostApplicationLifetime lifetime = context.Resolve<IHostApplicationLifetime>();
-            return async (_, cancellationToken) =>
+        StartupCancellationProbe probe = new();
+        WebFactory CreateFactory() => SqlServer().WithSetting("OpenEhr:Storage:SqlServer:ApplySchemaOnStartup", "true")
+            .WithContainer(container => container.Register<SchemaDeployment>(context =>
             {
-                deploying.SetResult(lifetime);
-                await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken);
-            };
-        }));
-        Task starting = Task.Run(() => factory.CreateClient().Dispose());
+                IHostApplicationLifetime lifetime = context.Resolve<IHostApplicationLifetime>();
+                return (_, cancellationToken) => probe.WaitForHostCancellationAsync(lifetime, cancellationToken);
+            }));
 
-        (await deploying.Task.WaitAsync(TimeSpan.FromSeconds(30))).StopApplication();
-
-        Exception exception = await Should.ThrowAsync<Exception>(starting);
-        exception.ShouldBeAssignableTo<OperationCanceledException>();
-        factory.Logs.Entries.ShouldNotContain(entry =>
-            entry.Category == "Ignixa.OpenEhr.Web.Composition.SqlServerSchemaDeploymentService"
-            && entry.Level == LogLevel.Error
-            && entry.EventId.Id == 3);
+        await probe.RunAsync(CreateFactory, (factory, exception) =>
+        {
+            exception.ShouldBeAssignableTo<OperationCanceledException>();
+            factory.Logs.Entries.ShouldNotContain(entry =>
+                entry.Category == "Ignixa.OpenEhr.Web.Composition.SqlServerSchemaDeploymentService"
+                && entry.Level == LogLevel.Error
+                && entry.EventId.Id == 3);
+        }, CancellationToken.None);
     }
 
     [Theory]

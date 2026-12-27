@@ -20,7 +20,8 @@ namespace Ignixa.OpenEhr.Application.Tests.FhirIntegration;
 /// The FHIR integration over one <see cref="InMemoryOpenEhrStore"/> and a bootstrap folder in a fresh temporary
 /// directory, deleted on <see cref="Dispose"/>. <see cref="Tenant"/> is configured; <see cref="Unconfigured"/> is not.
 /// <see cref="CopyBloodPressure"/> lays out the vendored blood pressure OPT and ported mappings as a tenant's
-/// bootstrap folder.
+/// bootstrap folder. <see cref="Upload"/> opts in to <see cref="TemplateReuploadPolicy.ReplaceUnreferenced"/>, so tests
+/// can show which templates the bootstrap protects from replacement.
 /// </summary>
 public sealed class FhirIntegrationHarness : IDisposable
 {
@@ -95,7 +96,8 @@ public sealed class FhirIntegrationHarness : IDisposable
         Store = purgeKeys is null ? new InMemoryOpenEhrStore() : new InMemoryOpenEhrStore(new HmacSourceKeyDigester(purgeKeys), TimeProvider.System);
         Time = new ManualTimeProvider(new DateTimeOffset(2026, 12, 15, 4, 5, 6, 789, TimeSpan.Zero));
         var applicationOptions = new OpenEhrApplicationOptions();
-        Upload = new UploadTemplateHandler(Store, Store, Time, new TemplateCatalog(Store, applicationOptions), applicationOptions, new TemplateUploadOptions());
+        var uploadOptions = new TemplateUploadOptions { Reupload = TemplateReuploadPolicy.ReplaceUnreferenced };
+        Upload = new UploadTemplateHandler(Store, Store, Time, new TemplateCatalog(Store, applicationOptions), applicationOptions, uploadOptions);
         Bootstrap = new BootstrapFhirConnectHandler(Settings, Store, Upload, Registry, applicationOptions, Time);
     }
 

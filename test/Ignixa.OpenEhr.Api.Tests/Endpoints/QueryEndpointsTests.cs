@@ -28,6 +28,8 @@ public sealed class QueryEndpointsTests
     private const string NotExecutable = "The AQL query uses a construct, value or result size this server cannot execute.";
     private const string RefusalJson =
         """{"message":"The request is not valid.","code":400,"errors":[{"_type":"DV_CODED_TEXT","value":"The AQL query uses a construct, value or result size this server cannot execute.","defining_code":{"terminology_id":{"value":"local"},"code_string":"400"}}]}""";
+    private const string ResultLimitJson =
+        """{"message":"The request is not valid.","code":400,"errors":[{"_type":"DV_CODED_TEXT","value":"The result of the AQL query is above this server\u0027s row or size limit; select fewer or smaller values, or page with a smaller LIMIT or fetch.","defining_code":{"terminology_id":{"value":"local"},"code_string":"400"}}]}""";
     private const string Busy = "The server cannot run the query now; retry later.";
     private const string NotJsonObject = "The request body is not a JSON object.";
     private const string UnknownAttribute = "The request body has an attribute other than q, offset, fetch and query_parameters.";
@@ -332,6 +334,35 @@ public sealed class QueryEndpointsTests
 
         (await response.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldBe([NotExecutable]);
         (await response.Content.ReadAsByteArrayAsync()).ShouldBe(Encoding.UTF8.GetBytes(RefusalJson));
+    }
+
+    [Fact]
+    public async Task GivenAResultAboveTheStoresLimit_WhenGet_Then400WithItsOwnFixedMessageNotTheReason()
+    {
+        await using OpenEhrFactory factory = Enabled(
+            new FakeAqlExecutor(new AqlExecutionResult.NotSupported("Zq7Secret is larger than 8388608 bytes.") { IsResultLimit = true }));
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, $"/openehr/v1/query/aql?q={EncodedQuery}");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).ShouldBe(ResultLimitJson);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GivenTheStoreRefusesAFeature_WhenGet_ThenItIsNamedOnlyWhenPublic(bool isPublic)
+    {
+        await using OpenEhrFactory factory = Enabled(new FakeAqlExecutor(
+            new AqlExecutionResult.NotSupported("Zq7Secret") { Feature = AqlFeature.OrderBy, IsFeaturePublic = isPublic }));
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, $"/openehr/v1/query/aql?q={EncodedQuery}");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).ShouldBe(
+            isPublic ? RefusalJson[..^1] + ""","unsupportedFeature":"OrderBy"}""" : RefusalJson);
     }
 
     [Theory]

@@ -48,14 +48,11 @@ internal static class FhirConnectEndpoints
     public static void MapFhirConnectEndpoints(this RouteGroupBuilder group)
     {
         group.MapPost("/$toopenehr", ToOpenEhrAsync)
-            .WithOpenEhrMediaTypes([FhirConnectContent.FhirJson, Json], [FhirConnectContent.FhirJson, Json])
-            .WithMetadata(OpenEhrNoStoreMetadata.Instance);
+            .WithOpenEhrMediaTypes([FhirConnectContent.FhirJson, Json], [FhirConnectContent.FhirJson, Json]);
         group.MapPost("/$commit", CommitAsync)
-            .WithOpenEhrMediaTypes([FhirConnectContent.FhirJson, Json], [FhirConnectContent.FhirJson, Json])
-            .WithMetadata(OpenEhrNoStoreMetadata.Instance);
+            .WithOpenEhrMediaTypes([FhirConnectContent.FhirJson, Json], [FhirConnectContent.FhirJson, Json]);
         group.MapPost("/$tofhir", ToFhirAsync)
-            .WithOpenEhrMediaTypes([FhirConnectContent.FhirJson, Json], [FhirConnectContent.FhirJson, Json])
-            .WithMetadata(OpenEhrNoStoreMetadata.Instance);
+            .WithOpenEhrMediaTypes([FhirConnectContent.FhirJson, Json], [FhirConnectContent.FhirJson, Json]);
     }
 
     private static async Task<IResult> ToOpenEhrAsync(
