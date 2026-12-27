@@ -36,13 +36,15 @@ public sealed class FhirSyncSqlServerTests : IAsyncLifetime, IDisposable
         await using WebFactory factory = await SqlServerHostAsync(syncEnabled: false);
         using HttpClient client = factory.CreateClient();
 
-        using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+        await SqlHostWait.ObserveAsync(factory, DatabaseConnection, async stopping =>
         {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             try
             {
                 while (true)
                 {
                     using HttpResponseMessage readiness = await client.GetAsync("/health/ready", deadline.Token);
+                    stopping.ThrowIfCancellationRequested();
                     if (readiness.StatusCode == HttpStatusCode.OK)
                     {
                         break;
@@ -55,7 +57,7 @@ public sealed class FhirSyncSqlServerTests : IAsyncLifetime, IDisposable
             {
                 throw new TimeoutException("The SQL host did not return 200 from /health/ready within 30 seconds.", exception);
             }
-        }
+        });
 
         using HttpResponseMessage response = await client.GetAsync($"/tenant/{Tenant}/admin/fhir-sync/failed-receipts");
 
@@ -73,9 +75,12 @@ public sealed class FhirSyncSqlServerTests : IAsyncLifetime, IDisposable
             .WithContainer(builder => builder.RegisterInstance(source).As<IFhirSourceClient>());
         using HttpClient client = factory.CreateClient();
 
-        int runs = await factory.Logs.WaitForAsync(IsRunSummary, 1, TimeSpan.FromSeconds(30));
-
-        runs.ShouldBe(1);
+        await SqlHostWait.ObserveAsync(factory, DatabaseConnection, async stopping =>
+        {
+            int runs = await factory.Logs.WaitForAsync(IsRunSummary, 1, TimeSpan.FromSeconds(30));
+            stopping.ThrowIfCancellationRequested();
+            runs.ShouldBe(1);
+        });
         string summary = factory.Logs.Entries.First(IsRunSummary).Message;
         summary.ShouldStartWith($"FHIR sync run of tenant {Tenant}: Completed,");
         summary.ShouldContain("checkpoint advanced True");
@@ -93,6 +98,8 @@ public sealed class FhirSyncSqlServerTests : IAsyncLifetime, IDisposable
     }
 
     public void Dispose() => _bootstrap.Dispose();
+
+    private string DatabaseConnection => ForDatabase(SqlServerFactAttribute.ServerConnection!, _database!);
 
     private static bool IsRunSummary(RecordedLogEntry entry) =>
         entry.Category == typeof(FhirSyncHostedService).FullName && entry.EventId.Id == 1;
