@@ -149,12 +149,14 @@ public sealed partial class SqlServerOpenEhrStore
             c.LogicalId, DATALENGTH(c.LogicalId);
         """;
 
+    private const string UnreadableStatusMessage = "A stored EHR_STATUS cannot be read, so the purge cannot tell which sources it erases.";
+
     private const string SelectPurgeStatusesSql =
         """
         SELECT v.DataJson
         FROM #PurgeObject AS o
         INNER JOIN dbo.ObjectVersion AS v ON v.TenantId = @tenantId AND v.EhrId = @ehrId AND v.ObjectUid = o.ObjectUid
-        WHERE o.Kind = 2 AND v.DataJson IS NOT NULL;
+        WHERE o.Kind = 2;
         """;
 
     private const string InsertPurgeSourceSql =
@@ -364,8 +366,8 @@ public sealed partial class SqlServerOpenEhrStore
     /// <remarks>
     /// It runs in one transaction under the tenant's write lock: the audit is written and everything planned goes, or
     /// nothing changes. Like every ordinary write it waits for the lock up to the command timeout, and it never takes
-    /// the template authority. A stored EHR_STATUS that cannot be read fails the purge of its EHR, whose former subjects
-    /// it may name.
+    /// the template authority. A stored EHR_STATUS that cannot be read, or that has no document, fails the purge of its
+    /// EHR, whose former subjects it may name.
     /// </remarks>
     public async Task<PurgeResult> PurgeAsync(
         TenantId tenantId, PurgeTarget target, PurgeAudit audit, int maxRows, CancellationToken cancellationToken)
@@ -477,15 +479,21 @@ public sealed partial class SqlServerOpenEhrStore
     private static async Task StagePatientSourcesAsync(PurgeScope scope, CancellationToken cancellationToken)
     {
         List<SourceResourceKey?> patients = await scope.ReadAsync(
-            SelectPurgeStatusesSql, static reader => ReadPatientSource(reader.GetString(0)), cancellationToken);
+            SelectPurgeStatusesSql, static reader => ReadPatientSource(reader.IsDBNull(0) ? null : reader.GetString(0)), cancellationToken);
         foreach (SourceResourceKey patient in patients.OfType<SourceResourceKey>().Distinct())
         {
             await scope.ExecuteAsync(InsertPurgeSourceSql, cancellationToken, ResourceKeyParameters(patient));
         }
     }
 
-    private static SourceResourceKey? ReadPatientSource(string statusJson)
+    private static SourceResourceKey? ReadPatientSource(string? statusJson)
     {
+        // An EHR_STATUS version is never deleted, so a missing document is damage, as an unparsable one is.
+        if (statusJson is null)
+        {
+            throw new InvalidOperationException(UnreadableStatusMessage);
+        }
+
         EhrStatus status;
         try
         {
@@ -494,7 +502,7 @@ public sealed partial class SqlServerOpenEhrStore
         catch (OpenEhrJsonException)
         {
             // Do not expose parser details from stored data, not even as an inner exception.
-            throw new InvalidOperationException("A stored EHR_STATUS cannot be read, so the purge cannot tell which sources it erases.");
+            throw new InvalidOperationException(UnreadableStatusMessage);
         }
 
         return SubjectLinkIdentity.TryFromEhrStatus(status, out SubjectLinkIdentity? link) ? link?.FhirPatientSource : null;

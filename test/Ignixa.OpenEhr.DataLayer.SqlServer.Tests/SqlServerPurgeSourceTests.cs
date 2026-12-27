@@ -277,6 +277,27 @@ public sealed class SqlServerPurgeSourceTests(SqlServerTestDatabases databases) 
     }
 
     [SqlServerFact]
+    public async Task GivenAStoredStatusWithoutItsDocument_WhenItsEhrIsPurged_ThenThePurgeFailsAndNothingIsDeleted()
+    {
+        PurgeTestDatabase database = await CreateAsync(databases);
+        PurgeSeed ids = await database.SeedEhrAsync(Tenant);
+        await TestSql.ExecuteAsync(
+            database.Database,
+            "UPDATE dbo.ObjectVersion SET DataJson = NULL WHERE ObjectUid = @uid AND TrunkVersion = 1;",
+            ("@uid", ids.StatusUid));
+        SortedDictionary<string, IReadOnlyList<string>> before = await database.SnapshotAsync();
+
+        InvalidOperationException failure = await Should.ThrowAsync<InvalidOperationException>(
+            () => database.PurgeAsync(PurgeTarget.Ehr(ids.EhrId)));
+
+        failure.Message.ShouldStartWith("A stored EHR_STATUS cannot be read");
+        await database.ShouldHoldAsync(before);
+
+        // A composition's purge does not depend on the subject history.
+        (await database.PurgeAsync(PurgeTarget.Composition(ids.EhrId, ids.CompositionUid))).ShouldBeOfType<PurgeResult.Purged>();
+    }
+
+    [SqlServerFact]
     public async Task GivenNoCurrentKey_WhenPurged_ThenItFailsBeforeTheTargetIsLookedUpAndNothingChanges()
     {
         PurgeTestDatabase database = await CreateAsync(databases);
