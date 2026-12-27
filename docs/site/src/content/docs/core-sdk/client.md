@@ -275,7 +275,8 @@ when the other cells are readable. This applies to ad-hoc and stored queries ali
 
 A query the server refuses is an `OpenEhrApiException` with status 400. When the error body names the unsupported AQL
 feature in its `unsupportedFeature` string, it is exposed as `OpenEhrApiException.UnsupportedFeature`; otherwise it is
-null. Ignixa names the unsupported feature for whole-object AQL refusals but not for every 400.
+null. Ignixa can name the unsupported feature for AQL operations refused on whole objects or structured values, but
+not for every 400.
 
 ## Item tags
 

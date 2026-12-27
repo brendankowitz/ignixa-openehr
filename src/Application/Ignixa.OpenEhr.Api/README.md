@@ -949,8 +949,9 @@ ALTER RESOURCE GOVERNOR RECONFIGURE;
   `The AQL query is not valid (line L, column C).`; `ehr_id` on a query it does not apply to; a query the store cannot
   execute: `The AQL query uses a construct, value or result size this server cannot execute.`, never the store's
   reason. That refusal adds `unsupportedFeature` to the error object, containing only the name of a defined
-  `AqlFeature`, when the executor marks the feature as public: a supported feature applied to a whole object, such as
-  `OrderBy` for `ORDER BY c`. For any other refusal the field is omitted. A result above the store's row or byte limit
+  `AqlFeature`, when the executor marks it as public. SQL Server does this when it refuses an operation on a whole
+  object or structured value, such as `OrderBy` for `ORDER BY c` or `ORDER BY c/context`. For other refusals the field
+  is omitted. A result above the store's row or byte limit
   has its own sentence, see [AQL limits](#aql-limits)); 404 the `ehr_id` EHR; 406 an `Accept` without JSON;
   413 and 415 (`POST`); 501 the store executes no AQL;
   503 the store did not admit the query now (`The server cannot run the query now; retry later.`, `Retry-After: 1`).
@@ -1299,7 +1300,7 @@ and what its response set allows: `IfMatchUpdate`, `DirectDelete`, `Unprocessabl
 | `Unprocessable` | 422, `errors[]` from the problem (bounded, below); 400 with the same message and `errors[]` (`UnprocessableAsBadRequest`) on `POST /ehr`, `PUT /ehr/{ehr_id}`, `PUT /ehr/{ehr_id}/ehr_status`, `POST /ehr/{ehr_id}/contribution`, and directory POST/PUT |
 | `NotSupported` | 501 |
 | `ServiceUnavailable` | 503 with `Retry-After: 1` (a short fixed back-off: the store refuses only after a brief admission wait) |
-| `AqlUnsupported` | 400, fixed `errors[]` item; `unsupportedFeature` only for a defined feature the executor marks as public |
+| `AqlUnsupported` | 400, fixed `errors[]` item; `unsupportedFeature` only for a defined feature the executor marks as public, such as a refused whole-object or structured operation in SQL Server |
 
 Messages are fixed per kind, except `NotFound`, `AlreadyExists`, `VersionConflict`, `NotLatest`, `NotSupported` and
 `ServiceUnavailable`, whose handler messages never quote client values. An `Unprocessable` answered 400 keeps its own
