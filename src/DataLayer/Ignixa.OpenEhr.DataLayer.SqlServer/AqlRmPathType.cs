@@ -50,6 +50,12 @@ internal sealed class AqlRmPathType
     /// <summary>True when the value, if present, is certainly an RM object rather than a primitive.</summary>
     public bool IsObject => !IsOpen && !_mayBePrimitive && !_types.IsEmpty;
 
+    /// <summary>
+    /// True when the value, if present, is certainly a primitive. A value can be neither this nor
+    /// <see cref="IsObject"/>, when its owners disagree or nothing is known about it.
+    /// </summary>
+    public bool IsPrimitive => !IsOpen && _types.IsEmpty;
+
     /// <summary>The type of a containment variable of a concrete class: exactly its class expression's type.</summary>
     public static AqlRmPathType Of(RmTypeInfo declared) => Of([declared]);
 

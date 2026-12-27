@@ -21,6 +21,8 @@ public sealed class AqlSqlCompilerObjectProjectionTests
     private const string FromC = " FROM EHR e CONTAINS COMPOSITION c";
     private const string FromO = " FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o";
     private const string Item = "o/data[at0001]/events[at0006]/data[at0003]/items[at0004]";
+    private const string Mixed = "f/details/item/value/accuracy";
+    private const string FromF = " FROM EHR e CONTAINS FOLDER f";
     private const string FolderKind =
         "EXISTS (SELECT 1 FROM dbo.VersionedObject AS {0} WHERE {0}.TenantId = @tenantId AND {0}.EhrId = {1}.EhrId AND {0}.ObjectUid = {1}.ObjectUid AND {0}.Kind = 3)";
 
@@ -189,9 +191,57 @@ public sealed class AqlSqlCompilerObjectProjectionTests
     [Fact]
     public void GivenAnAttributeThatMayBePrimitive_WhenCompiling_ThenItIsNotReadAsAnObject()
     {
-        Kinds(Compile("SELECT f/details/item/value/accuracy FROM EHR e CONTAINS FOLDER f")).ShouldBe([Scalar]);
+        Kinds(Compile("SELECT " + Mixed + FromF)).ShouldBe([Scalar]);
         Should.Throw<AqlNotSupportedException>(() => Compile("SELECT s/other_details/item/value/accuracy FROM EHR_STATUS s"))
             .Message.ShouldContain("is not lowered to SQL");
+    }
+
+    // It is not proven to be a scalar either, so an operation that needs one would run on the JSON of a DV_DURATION.
+    [Theory]
+    [InlineData("SELECT DISTINCT " + Mixed + FromF, AqlFeature.SelectDistinct)]
+    [InlineData("SELECT DISTINCT f/name/value, " + Mixed + FromF, AqlFeature.SelectDistinct)]
+    [InlineData("SELECT f/name/value" + FromF + " ORDER BY " + Mixed, AqlFeature.OrderBy)]
+    [InlineData("SELECT DISTINCT f/name/value" + FromF + " ORDER BY " + Mixed, AqlFeature.OrderBy)]
+    [InlineData("SELECT f/name/value" + FromF + " WHERE " + Mixed + " > 5", AqlFeature.Comparison)]
+    [InlineData("SELECT f/name/value" + FromF + " WHERE NOT " + Mixed + " = 'zq-secret'", AqlFeature.Comparison)]
+    [InlineData("SELECT f/name/value" + FromF + " WHERE " + Mixed + " LIKE 'zq-secret*'", AqlFeature.Like)]
+    [InlineData("SELECT f/name/value" + FromF + " WHERE " + Mixed + " matches {'zq-secret', 5}", AqlFeature.MatchesValues)]
+    [InlineData("SELECT f/name/value" + FromF + " WHERE LENGTH('zq-secret') = " + Mixed, AqlFeature.FunctionComparison)]
+    [InlineData("SELECT LENGTH(" + Mixed + ")" + FromF, AqlFeature.StringFunction)]
+    [InlineData("SELECT ABS(" + Mixed + ")" + FromF, AqlFeature.NumericFunction)]
+    [InlineData("SELECT MIN(" + Mixed + ")" + FromF, AqlFeature.Min)]
+    [InlineData("SELECT MAX(" + Mixed + ")" + FromF, AqlFeature.Max)]
+    [InlineData("SELECT SUM(" + Mixed + ")" + FromF, AqlFeature.Sum)]
+    [InlineData("SELECT AVG(" + Mixed + ")" + FromF, AqlFeature.Avg)]
+    [InlineData("SELECT COUNT(DISTINCT " + Mixed + ")" + FromF, AqlFeature.CountDistinct)]
+    public void GivenAValueThatMayBeAnObjectAsAnOperand_WhenCompiling_ThenTheRefusalNamesTheFeature(string aql, AqlFeature feature)
+    {
+        AqlNotSupportedException error = Should.Throw<AqlNotSupportedException>(() => Compile(aql));
+
+        error.Feature.ShouldBe(feature, error.Message);
+        error.Message.ShouldContain("bare object");
+        error.Message.ShouldNotContain("zq-secret");
+    }
+
+    [Fact]
+    public void GivenAValueThatMayBeAnObject_WhenTestingPresence_ThenItIsCountedAndTestedByItsTypeCode()
+    {
+        Compile("SELECT COUNT(" + Mixed + ")" + FromF).Sql
+            .ShouldMatch(@"^SELECT COUNT_BIG\(CASE WHEN (a\d+)\.t IS NOT NULL AND \1\.t <> 0 THEN 1 END\) FROM ");
+        Compile("SELECT f/name/value" + FromF + " WHERE EXISTS " + Mixed).Sql
+            .ShouldMatch(@"\(CASE WHEN (a\d+)\.t IS NOT NULL AND \1\.t <> 0 THEN 1 ELSE 0 END = 1\)");
+    }
+
+    // A value certain to be a primitive stays an operand inside a directory, and a node's data value path keeps the
+    // reading it had before whole objects were supported, even where its type is as uncertain.
+    [Theory]
+    [InlineData("f/details/item/value/magnitude", FromF)]
+    [InlineData(Item + "/value/accuracy", FromO)]
+    public void GivenAScalarReading_WhenUsedAsAnOperand_ThenItStillCompiles(string path, string from)
+    {
+        Compile("SELECT DISTINCT " + path + from + " ORDER BY " + path).Sql.ShouldContain(" GROUP BY ");
+        Compile("SELECT " + path + from + " WHERE " + path + " > 5 ORDER BY " + path).Sql.ShouldContain(".t = 2 AND ");
+        Compile("SELECT MAX(" + path + "), COUNT(DISTINCT " + path + ")" + from).Sql.ShouldContain("COUNT_BIG(DISTINCT ");
     }
 
     [Fact]
@@ -293,7 +343,38 @@ public sealed class AqlSqlCompilerObjectProjectionTests
         error.Message.ShouldNotContain("zq-secret");
     }
 
-    // The refusals above print the path, which is safe only because a predicate holding a value is refused before them.
+    // A node id predicate is written by the caller, so the refusal names the attribute and never the predicate.
+    [Theory]
+    [InlineData("SELECT DISTINCT {0}" + FromO, AqlFeature.SelectDistinct)]
+    [InlineData("SELECT o" + FromO + " ORDER BY {0}", AqlFeature.OrderBy)]
+    [InlineData("SELECT o" + FromO + " WHERE {0} = 'x'", AqlFeature.Comparison)]
+    [InlineData("SELECT o" + FromO + " WHERE {0} LIKE 'x*'", AqlFeature.Like)]
+    [InlineData("SELECT o" + FromO + " WHERE NOW() = {0}", AqlFeature.FunctionComparison)]
+    [InlineData("SELECT LENGTH({0})" + FromO, AqlFeature.StringFunction)]
+    [InlineData("SELECT MIN({0})" + FromO, AqlFeature.Min)]
+    [InlineData("SELECT SUM({0})" + FromO, AqlFeature.Sum)]
+    public void GivenAPredicatedObjectAsAnOperand_WhenCompiling_ThenTheRefusalNamesTheAttributeAndNotThePredicate(string aql, AqlFeature feature) =>
+        ShouldNameTheAttributeOnly(Format(aql, "o/data[openEHR-EHR-ITEM_TREE.zq_secret.v1]"), feature, "'data'");
+
+    [Theory]
+    [InlineData("SELECT {0}" + FromO, AqlFeature.PathColumn)]
+    [InlineData("SELECT COUNT({0})" + FromO, AqlFeature.CountPath)]
+    [InlineData("SELECT COUNT(DISTINCT {0})" + FromO, AqlFeature.CountDistinct)]
+    public void GivenARepeatedAttributeBelowAPredicate_WhenCompiling_ThenTheRefusalNamesTheAttributeAndNotThePredicate(string aql, AqlFeature feature) =>
+        ShouldNameTheAttributeOnly(Format(aql, "o/data[openEHR-EHR-HISTORY.zq_secret.v1]/events"), feature, "'events'");
+
+    private static void ShouldNameTheAttributeOnly(string aql, AqlFeature feature, string attribute)
+    {
+        AqlNotSupportedException error = Should.Throw<AqlNotSupportedException>(() => Compile(aql));
+
+        error.Feature.ShouldBe(feature, error.Message);
+        error.Message.ShouldNotContain("zq_secret");
+        error.Message.ShouldContain("bare object");
+        error.Message.ShouldContain(attribute);
+        error.Message.ShouldNotContain("[");
+    }
+
+    // A predicate on anything but a node id is refused before the operation is.
     [Theory]
     [InlineData("SELECT DISTINCT o/data[at0001 and name/value='zq-secret']" + FromO)]
     [InlineData("SELECT o" + FromO + " WHERE o/data[at0001 and name/value='zq-secret'] = 'x'")]

@@ -1101,7 +1101,9 @@ internal sealed partial class AqlSqlCompiler
             }
         }
 
-        return current.IsObject ? ValueShape.Object : ValueShape.Scalar;
+        return current.IsObject ? ValueShape.Object
+            : current.IsPrimitive ? ValueShape.Scalar
+            : ValueShape.Mixed;
     }
 
     /// <summary>
@@ -1270,15 +1272,15 @@ internal sealed partial class AqlSqlCompiler
         ValueShape.Object,
         $"CONCAT({node}.EhrId, N'/', {node}.ObjectUid, N'/', {node}.TrunkVersion, N'/', {node}.Ordinal)");
 
-    /// <summary>Resolves a selected path: a scalar or, unless rows are made distinct by it, a whole object.</summary>
+    /// <summary>Resolves a selected path: a scalar or, unless rows are made distinct by it, a value that is or may be a whole object.</summary>
     private ValueRef Selected(ref LoweringState state, AqlIdentifiedPath path)
     {
         ValueRef reference = Resolve(ref state, path);
         return reference.Shape switch
         {
             ValueShape.Scalar => reference,
-            ValueShape.Object when !_query.Select.Distinct => reference,
-            ValueShape.Object => throw BareObject(path, AqlFeature.SelectDistinct),
+            ValueShape.Object or ValueShape.Mixed when !_query.Select.Distinct => reference,
+            ValueShape.Object or ValueShape.Mixed => throw BareObject(path, AqlFeature.SelectDistinct),
             _ => throw BareObject(path, AqlFeature.PathColumn),
         };
     }
@@ -1294,17 +1296,23 @@ internal sealed partial class AqlSqlCompiler
     }
 
     /// <summary>
-    /// Resolves a path that <paramref name="feature"/> compares in WHERE. A whole object is refused; a repeated
-    /// attribute is an array, whose type equals no operand's, so its comparison is false as for any other type.
+    /// Resolves a path that <paramref name="feature"/> compares in WHERE. A value that is or may be a whole object is
+    /// refused; a repeated attribute is an array, whose type equals no operand's, so its comparison is false as for any
+    /// other type.
     /// </summary>
     private ValueRef Compared(ref LoweringState state, AqlIdentifiedPath path, AqlFeature feature)
     {
         ValueRef reference = Resolve(ref state, path);
-        return reference.Shape == ValueShape.Object ? throw BareObject(path, feature) : reference;
+        return reference.Shape is ValueShape.Object or ValueShape.Mixed ? throw BareObject(path, feature) : reference;
     }
 
+    /// <summary>
+    /// The refusal of an operation over a path that is not a scalar. It names the last attribute, which typing the path
+    /// has matched to the RM, and never the path itself: its predicates hold text the caller wrote.
+    /// </summary>
     private static AqlNotSupportedException BareObject(AqlIdentifiedPath path, AqlFeature feature) =>
-        new($"{path.Variable}{(path.Path is null ? string.Empty : "/" + path.Path)} is a bare object (a whole RM object or a repeated attribute), "
+        new($"{(path.Path is null ? "A whole variable" : $"'{path.Path.Segments[^1].Attribute}'")} is a bare object "
+            + "(a whole RM object, a value that may be one, or a repeated attribute), "
             + $"which {feature} does not support; use a scalar or data value path inside it.", feature);
 
     private string PredicateNodeId(AqlPathSegment segment, AqlPredicate predicate)
@@ -1960,7 +1968,8 @@ internal sealed partial class AqlSqlCompiler
         }
 
         ValueRef reference = Resolve(ref state, argument);
-        return reference.Shape == ValueShape.Scalar || (reference.Shape == ValueShape.Object && (!count.Distinct || reference.NodeKey is not null))
+        return reference.Shape == ValueShape.Scalar
+            || (reference.Shape is ValueShape.Object or ValueShape.Mixed && (!count.Distinct || reference.NodeKey is not null))
             ? reference
             : throw BareObject(argument, count.Distinct ? AqlFeature.CountDistinct : AqlFeature.CountPath);
     }
@@ -2067,6 +2076,12 @@ internal sealed partial class AqlSqlCompiler
 
         /// <summary>A whole RM object; it can be selected, counted and tested, but its JSON is not a value to compare or order by.</summary>
         Object,
+
+        /// <summary>
+        /// A value inside a document that may be a primitive or a whole RM object, as its owners declare it differently.
+        /// It is selected like a scalar and otherwise has only the uses of an <see cref="Object"/>.
+        /// </summary>
+        Mixed,
 
         /// <summary>A whole repeated attribute, or a locatable inside a commit audit, which only WHERE can test.</summary>
         Bare,
