@@ -28,14 +28,25 @@ internal static class E2EPurgeStack
     });
 
     /// <summary>
-    /// A client of the purge server for tenant 1 that sends <paramref name="token"/>, or no token when it is null. The
-    /// token goes over plain HTTP to the loopback port only (deploy/compose.purge.yaml publishes it on 127.0.0.1).
+    /// A client of the purge server for tenant 1 that sends <paramref name="token"/>, or no token when it is null.
+    /// Plain HTTP is allowed for bearer tokens only on loopback, where the purge overlay publishes its port.
     /// </summary>
-    public static OpenEhrClient Client(string? token) => new(
-        E2EStack.Http,
-        OpenEhrServiceAddress.ForTenant(E2EEnvironment.RequireHealthyPurgeBaseUri(), Tenant),
-        _ => ValueTask.FromResult(token),
-        allowInsecureCredentialTransport: true);
+    public static OpenEhrClient Client(string? token) => Client(E2EEnvironment.RequireHealthyPurgeBaseUri(), token);
+
+    internal static OpenEhrClient Client(Uri purgeBaseUri, string? token)
+    {
+        OpenEhrServiceAddress address = OpenEhrServiceAddress.ForTenant(purgeBaseUri, Tenant);
+        bool isHttp = purgeBaseUri.Scheme == Uri.UriSchemeHttp;
+        bool allowLoopbackHttp = isHttp && purgeBaseUri.IsLoopback;
+        if (token is not null && isHttp && !allowLoopbackHttp)
+        {
+            throw new InvalidOperationException(
+                $"{E2EEnvironment.PurgeBaseUrlVariable} must use HTTPS or loopback HTTP when sending a bearer token.");
+        }
+
+        // The shared transport bypasses proxies and does not follow redirects away from the checked URL.
+        return new(E2EStack.Http, address, _ => ValueTask.FromResult(token), allowInsecureCredentialTransport: allowLoopbackHttp);
+    }
 
     /// <summary>A fresh access token from the mock issuer: subject <c>e2e-purge-admin</c>, tenant 1, role <c>openehr.admin</c>.</summary>
     public static async Task<string> TokenAsync(CancellationToken cancellationToken)

@@ -294,6 +294,7 @@ The purge API checks (`PurgeE2ETests`) use the [purge overlay](#purge-overlay). 
 `IGNIXA_OPENEHR_E2E_PURGE_BASEURL` (default `http://localhost:18083`) and `IGNIXA_OPENEHR_E2E_OIDC_BASEURL` (default
 `http://localhost:18082`); change them with `OPENEHR_PURGE_HTTP_PORT` and `OIDC_HTTP_PORT`. Overlay checks skip only
 when both endpoints are unreachable. A partial overlay, a failed probe, or an invalid URL fails the checks.
+When sending a bearer token, the purge client requires HTTPS or a loopback HTTP URL. It does not follow redirects.
 The E2E tests check HTTP statuses and subsequent reads, not physical row removal or audit rows. The SQL-backed Web tests
 in [`SqlServerPurgeHostTests`](../test/Ignixa.OpenEhr.Web.Tests/ClientRoundTrip/SqlServerPurgeHostTests.cs), added in
 [#125](https://github.com/brendankowitz/ignixa-openehr/pull/125), verify row removal and the purge audit tombstone.
