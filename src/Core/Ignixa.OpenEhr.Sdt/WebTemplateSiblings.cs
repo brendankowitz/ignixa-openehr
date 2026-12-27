@@ -19,7 +19,7 @@ internal static class WebTemplateSiblings
     {
         var children = drafts.Nodes;
         context.ChargeWork(children.Count, path);
-        var ids = WebTemplateIds.MakeUnique([.. children.Select(child => child.IdSource)]);
+        var ids = WebTemplateIds.MakeUnique([.. children.Select(child => child.IdSource)], context, path);
         foreach (var id in ids)
         {
             context.ChargeText(id, path);

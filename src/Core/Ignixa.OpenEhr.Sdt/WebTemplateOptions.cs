@@ -40,7 +40,8 @@ public sealed record WebTemplateOptions
 
     /// <summary>
     /// Maximum work units: one per constraint object or attribute visited, ontology entry indexed, reference step, term lookup, name
-    /// alternative, sibling id assignment and binding, charged before the work. Default 2,000,000.
+    /// alternative, sibling id assignment, unique-id candidate tried and binding, charged before the work; generating,
+    /// hashing or building an id also pays one unit per whole KiB of it. Default 2,000,000.
     /// </summary>
     public int MaxWorkUnits
     {
