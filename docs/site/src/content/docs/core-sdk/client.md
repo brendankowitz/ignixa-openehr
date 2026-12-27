@@ -105,7 +105,10 @@ deep (the server's limit), whose strings and property names are valid Unicode.
 The snippets below are excerpts of the client's round-trip tests against the Ignixa server
 (`test/Ignixa.OpenEhr.Web.Tests/ClientRoundTrip/SimplifiedFormatRoundTripTests.cs` and
 `SimplifiedFormatRefusalRoundTripTests.cs`), where `templateId` is an uploaded template's id and `format` is
-`OpenEhrSimplifiedFormat.Flat` or `OpenEhrSimplifiedFormat.Structured`.
+`OpenEhrSimplifiedFormat.Flat` or `OpenEhrSimplifiedFormat.Structured`. `toUpdate` and `toDelete` are the version uids of
+two stored compositions, `withoutComposer` and `withoutStartTime` are the example with that field removed, and
+`Should.ThrowAsync<OpenEhrApiException>` stands for a try/catch of `OpenEhrApiException`. The test
+`SimplifiedFormatDocsTests` fails when a snippet is not a verbatim excerpt of those tests, so the two cannot drift apart.
 
 ### Web Template and examples
 
@@ -229,9 +232,10 @@ A refused simplified write is an `OpenEhrApiException` with `Reason` `Rejected`;
 - Each reason is one item of `Errors`: a fixed sentence ending with the format's code in parentheses, such as
   `A field the template requires is missing. (missing-required)`. The item's `Code` is the HTTP status (`"400"` or
   `"422"`), not the format's code.
-- **A 406 on a create, update or contribution means nothing was committed**: the server renders a FLAT or STRUCTURED
-  answer before it commits.
-- **A contribution answers 400 where a composition answers 422**, because `contribution_create` lists no 422. Its errors
+- **A 406 on a create, update or contribution means nothing was committed**: representation negotiation and any required
+  simplified rendering happen before the commit.
+- **A contribution answers 400 where a composition answers 422**, because `contribution_create` lists no 422. Its
+  `ServerMessage` is the 422's, `The request content is not acceptable openEHR content.`, and its errors
   are prefixed with the version, such as `versions[1]: A field the template requires is missing. (missing-required)`,
   and nothing of the contribution is committed. A delete whose preceding version is the EHR's directory is also a 400: a
   simplified contribution carries compositions only.

@@ -8,6 +8,7 @@ using System.Text.Json;
 using Ignixa.OpenEhr.Client;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Serialization;
+using static Ignixa.OpenEhr.Web.Tests.ClientRoundTrip.ContributionParts;
 using static Ignixa.OpenEhr.Web.Tests.ClientRoundTrip.SimplifiedFields;
 
 namespace Ignixa.OpenEhr.Web.Tests.ClientRoundTrip;
@@ -16,7 +17,7 @@ namespace Ignixa.OpenEhr.Web.Tests.ClientRoundTrip;
 /// The simplified-format calls of the client against the real host: the Web Template, template examples, FLAT and STRUCTURED
 /// compositions created, read and updated, a simplified contribution, and the server's warnings header. The C# snippets of the
 /// "Simplified formats" section of <c>docs/site/src/content/docs/core-sdk/client.md</c> are verbatim excerpts of these tests;
-/// change both together.
+/// <see cref="SimplifiedFormatDocsTests"/> fails when one is not, so change both together.
 /// </summary>
 public sealed class SimplifiedFormatRoundTripTests
 {
@@ -259,12 +260,4 @@ public sealed class SimplifiedFormatRoundTripTests
         flat.SdtWarnings.ShouldNotBeNull().Warnings.ShouldBe([new OpenEhrSdtWarning(OpenEhrSdtWarningCodes.DuplicateTermBinding, 1)]);
         canonical.SdtWarnings.ShouldBeNull();
     }
-
-    private static OpenEhrUpdateAudit Audit(string changeType, string code) => new(Code(changeType, code), new PartySelf());
-
-    private static DvCodedText Code(string value, string code) => new()
-    {
-        Value = value,
-        DefiningCode = new CodePhrase { TerminologyId = new TerminologyId { Value = "openehr" }, CodeString = code },
-    };
 }

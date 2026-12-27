@@ -19,6 +19,9 @@ internal static class ClientFixtures
 
     private static readonly Lazy<string> RepositoryRoot = new(FindRepositoryRoot);
 
+    /// <summary>The repository root: the folder above the test output that holds <c>All.slnx</c>.</summary>
+    public static string Root => RepositoryRoot.Value;
+
     /// <summary>The OPT of <see cref="EvaluationTemplateId"/>, which <see cref="Evaluation"/> and <see cref="EvaluationRevised"/> conform to.</summary>
     public static string EvaluationTemplate => ReadTemplate("minimal_evaluation.opt");
 

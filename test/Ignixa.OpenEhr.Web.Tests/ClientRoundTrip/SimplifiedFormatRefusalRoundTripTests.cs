@@ -9,6 +9,7 @@ using Autofac;
 using Ignixa.OpenEhr.Client;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Sdt;
+using static Ignixa.OpenEhr.Web.Tests.ClientRoundTrip.ContributionParts;
 using static Ignixa.OpenEhr.Web.Tests.ClientRoundTrip.SimplifiedFields;
 
 namespace Ignixa.OpenEhr.Web.Tests.ClientRoundTrip;
@@ -17,7 +18,7 @@ namespace Ignixa.OpenEhr.Web.Tests.ClientRoundTrip;
 /// Simplified-format writes the real host refuses, as the client surfaces them: a composition the template refuses (422), the
 /// same composition in a contribution (400, nothing of the contribution committed), and a write whose representation cannot be
 /// produced (406, nothing committed). The C# snippet of the "Outcomes" part of the client docs' "Simplified formats" section is
-/// a verbatim excerpt of these tests.
+/// a verbatim excerpt of these tests, which <see cref="SimplifiedFormatDocsTests"/> enforces.
 /// </summary>
 public sealed class SimplifiedFormatRefusalRoundTripTests
 {
@@ -44,7 +45,6 @@ public sealed class SimplifiedFormatRefusalRoundTripTests
         refused.ServerMessage.ShouldBe("The request content is not acceptable openEHR content.");
         refused.Code.ShouldBe(422);
         reason.Message.ShouldBe("A field the template requires is missing. (missing-required)");
-        reason.Message.ShouldEndWith("(missing-required)");
         reason.Code.ShouldBe("422");
         refused.Message.ShouldNotContain("missing");
         refused.Message.ShouldNotContain("acceptable");
@@ -82,7 +82,6 @@ public sealed class SimplifiedFormatRefusalRoundTripTests
         refused.Code.ShouldBe(400);
         OpenEhrErrorDetail reason = refused.Errors.ShouldHaveSingleItem();
         reason.Message.ShouldBe("versions[1]: A field the template requires is missing. (missing-required)");
-        reason.Message.ShouldEndWith("(missing-required)");
         reason.Code.ShouldBe("400");
         unchanged.ETag.ShouldBe(existing);
         ComposerName(unchanged.Value.ShouldNotBeNull()).ShouldBe("Example composer");
@@ -123,6 +122,8 @@ public sealed class SimplifiedFormatRefusalRoundTripTests
             ehrId, ClientFixtures.ObjectIdOf(existing), existing, templateId, example, returnPreference: OpenEhrReturn.Representation));
         clock.Expiring = false;
         codec.BeforeWrite = null;
+        proposed.Count.ShouldBe(2);
+        proposed[0].ShouldNotBeNullOrEmpty();
         OpenEhrApiException neverStored = await Should.ThrowAsync<OpenEhrApiException>(() => client.GetCompositionAsync(ehrId, proposed[0]!));
         OpenEhrResponse<OpenEhrSimplifiedComposition?> latest = await client.GetSimplifiedCompositionAsync(
             ehrId, ClientFixtures.ObjectIdOf(existing), OpenEhrSimplifiedFormat.Flat);
@@ -136,20 +137,10 @@ public sealed class SimplifiedFormatRefusalRoundTripTests
             refused.Errors.ShouldBeEmpty();
         }
 
-        proposed.Count.ShouldBe(2);
-        proposed[0].ShouldNotBeNullOrEmpty();
         proposed[1].ShouldBe(existing[..^1] + "2");
         neverStored.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         latest.ETag.ShouldBe(existing);
     }
-
-    private static OpenEhrUpdateAudit Audit(string changeType, string code) => new(Code(changeType, code), new PartySelf());
-
-    private static DvCodedText Code(string value, string code) => new()
-    {
-        Value = value,
-        DefiningCode = new CodePhrase { TerminologyId = new TerminologyId { Value = "openehr" }, CodeString = code },
-    };
 
     // The SDT deadline is measured with GetTimestamp: while Expiring, every reading is a minute later than the one before.
     private sealed class DeadlineClock : TimeProvider

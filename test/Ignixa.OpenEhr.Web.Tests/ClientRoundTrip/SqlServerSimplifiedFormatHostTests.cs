@@ -9,6 +9,7 @@ using System.Net;
 using Ignixa.OpenEhr.Client;
 using Ignixa.OpenEhr.Rm;
 using Microsoft.Data.SqlClient;
+using static Ignixa.OpenEhr.Web.Tests.ClientRoundTrip.ContributionParts;
 using static Ignixa.OpenEhr.Web.Tests.ClientRoundTrip.SimplifiedFields;
 
 namespace Ignixa.OpenEhr.Web.Tests.ClientRoundTrip;
@@ -66,6 +67,11 @@ public sealed class SqlServerSimplifiedFormatHostTests : IAsyncLifetime
         afterDelete.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         afterDelete.Value.ShouldBeNull();
         ComposerName(secondVersion.Value.ShouldNotBeNull()).ShouldBe("Dr. Revised");
+        // Tenant 1 is the shipped single tenant. Its rows are the EHR_STATUS's first version and the composition's created,
+        // updated and deleted versions; the deletion is the one version without data.
+        (int versions, int deletions) = await ObjectVersionsAsync();
+        versions.ShouldBe(4);
+        deletions.ShouldBe(1);
     }
 
     public async Task InitializeAsync()
@@ -99,13 +105,17 @@ public sealed class SqlServerSimplifiedFormatHostTests : IAsyncLifetime
     private string DatabaseConnection =>
         new SqlConnectionStringBuilder(SqlServerFactAttribute.ServerConnection) { InitialCatalog = _database }.ConnectionString;
 
-    private static OpenEhrUpdateAudit Audit(string changeType, string code) => new(Code(changeType, code), new PartySelf());
-
-    private static DvCodedText Code(string value, string code) => new()
+    private async Task<(int Versions, int Deletions)> ObjectVersionsAsync()
     {
-        Value = value,
-        DefiningCode = new CodePhrase { TerminologyId = new TerminologyId { Value = "openehr" }, CodeString = code },
-    };
+        await using var connection = new SqlConnection(DatabaseConnection);
+        await connection.OpenAsync();
+        await using var command = new SqlCommand(
+            "SELECT COUNT(*), COUNT(CASE WHEN DataJson IS NULL THEN 1 END) FROM dbo.ObjectVersion WHERE TenantId = 1;",
+            connection);
+        await using SqlDataReader reader = await command.ExecuteReaderAsync();
+        (await reader.ReadAsync()).ShouldBeTrue();
+        return (reader.GetInt32(0), reader.GetInt32(1));
+    }
 
     // The SQL host refuses requests until it has applied the schema and holds the template authority.
     private static async Task<HttpClient> ReadyClientAsync(WebFactory factory)
