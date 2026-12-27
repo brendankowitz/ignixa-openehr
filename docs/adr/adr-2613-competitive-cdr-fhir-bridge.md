@@ -123,10 +123,11 @@ and each closes with integrated acceptance at the main head.
    - ITS-REST 1.1.0 requires `409 Conflict` when a template with the same `template_id` already exists,
      identical content included (`definition_template_adl1.4_upload` in the
      [published Definition OpenAPI](https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/computable/OAS/definition-validation.openapi.yaml)).
-   - CNF contradicts itself: the `upload_opt-valid_opt_twice_conflict` suite expects that 409, while some
-     preconditions expect 201 for an identical re-upload.
+   - CNF contradicts itself: the `upload_opt-valid_opt_twice_conflict` suite expects that 409, while
+     `Removed Optional Elements` expects 201 for a different, unreferenced OPT under an existing id
+     (NE-010), and some preconditions expect 201 for an identical re-upload (NE-013).
 
-   The default is therefore 409, and NE-013 remains as a cited upstream CNF defect.
+   The default is therefore 409. The erratum retains NE-010 and NE-013 as cited upstream CNF defects.
 4. **ITS-REST 1.1.0 completeness.**
    - DIRECTORY (FOLDER) as a versioned object, with `If-Match` and RM validation.
    - Stored queries, under `definition/query`: store, list, get, and execute by qualified name and
@@ -410,8 +411,9 @@ Every check is observed at the integrated main head of its milestone.
      primary-spec citation and is then recorded as an upstream CNF issue. NE-011 is tracked
      separately as harness configuration. The API author (m1-10a) owns NE-008.
 
-     **Erratum (2026-12-28), pending the project owner's agreement at M1 acceptance:** NE-013 is not
-     resolved but kept, cited as an upstream CNF defect (see the erratum under M1 goal 3).
+     **Erratum (2026-12-28), pending the project owner's agreement at M1 acceptance:** keep NE-010 and
+     NE-013 as cited upstream CNF defects, not server exceptions (see the erratum under M1 goal 3).
+     NE-010 covers the different, unreferenced OPT. Its two former precondition tests moved to NE-013.
    - The re-run shows 0 failures, with pass counts going up by the resolved tests.
    - STANDARD-profile suites that cover M1 features are added and pass, or carry named exceptions
      that are upstream or fixture defects only.
