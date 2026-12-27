@@ -17,7 +17,8 @@ namespace Ignixa.OpenEhr.Client;
 
 /// <summary>
 /// A typed client for the openEHR REST API 1.1: system options, ADL 1.4 templates, EHR, EHR_STATUS, compositions, the EHR
-/// directory, contributions, item tags, ad-hoc AQL and stored queries, and the tenant-admin physical delete.
+/// directory, contributions, item tags, ad-hoc AQL and stored queries, and the tenant-admin physical delete; compositions
+/// also in the FLAT and STRUCTURED simplified formats, with Web Templates and template examples.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -96,7 +97,7 @@ public sealed class OpenEhrClient(
     /// <summary><c>GET /definition/template/adl1.4/{template_id}</c>: the operational template XML.</summary>
     public Task<OpenEhrResponse<string>> GetTemplateAsync(string templateId, CancellationToken cancellationToken = default)
         => SendAsync(
-            Request(HttpMethod.Get, "definition/template/adl1.4/" + Segment(templateId, nameof(templateId)), Xml),
+            Request(HttpMethod.Get, TemplatePath(templateId), Xml),
             Ok,
             (metadata, body, contentType) => new OpenEhrResponse<string>(metadata, XmlText.Read(body, contentType)),
             cancellationToken);
@@ -295,6 +296,138 @@ public sealed class OpenEhrClient(
     /// <summary><c>GET /ehr/{ehr_id}/contribution/{contribution_uid}</c>.</summary>
     public Task<OpenEhrResponse<Contribution>> GetContributionAsync(string ehrId, string contributionUid, CancellationToken cancellationToken = default)
         => GetRmAsync<Contribution>(EhrPath(ehrId) + "/contribution/" + Segment(contributionUid, nameof(contributionUid)), cancellationToken);
+
+    /// <summary>
+    /// <c>GET /definition/template/adl1.4/{template_id}</c> with <c>Accept: application/openehr.wt+json</c>: the template's Web
+    /// Template, the description of its FLAT and STRUCTURED fields. The value is the JSON object as sent, detached from any
+    /// document; every string and property name in it is checked to be valid Unicode first, so reading it never throws.
+    /// </summary>
+    /// <remarks>
+    /// The body is read only from <c>application/openehr.wt+json</c>, as one JSON object nested at most 128 levels deep; anything
+    /// else is <see cref="OpenEhrFailureReason.UnreadableBody"/>. The server answers 404 for an unknown template and 422 for one it
+    /// cannot express as a Web Template, and may report generation warnings in <see cref="OpenEhrResponse.SdtWarnings"/>.
+    /// </remarks>
+    /// <exception cref="ArgumentException"><paramref name="templateId"/> is empty, <c>.</c>, <c>..</c> or holds an unpaired surrogate. Nothing is sent.</exception>
+    public Task<OpenEhrResponse<JsonElement>> GetWebTemplateAsync(string templateId, CancellationToken cancellationToken = default)
+        => SendAsync(
+            Request(HttpMethod.Get, TemplatePath(templateId), ResponseBody.WebTemplateMediaType),
+            Ok,
+            (metadata, body, contentType) => new OpenEhrResponse<JsonElement>(metadata, ResponseBody.ReadWebTemplate(body, contentType)),
+            cancellationToken);
+
+    /// <summary>
+    /// <c>GET /definition/template/adl1.4/{template_id}/example</c>: a generated example COMPOSITION of the template, not
+    /// stored, in canonical JSON or, with <see cref="OpenEhrContentFormat.Xml"/>, canonical XML. The server's defaults select a
+    /// minimal input example (<c>type=input</c>, <c>detail_level=required</c>, the only combination it supports), so no
+    /// selectors are sent.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="templateId"/> is empty, <c>.</c>, <c>..</c> or holds an unpaired surrogate. Nothing is sent.</exception>
+    public Task<OpenEhrResponse<Composition>> GetTemplateExampleAsync(string templateId, CancellationToken cancellationToken = default)
+        => GetRmAsync<Composition>(TemplatePath(templateId) + "/example", cancellationToken);
+
+    /// <summary>
+    /// <c>GET /definition/template/adl1.4/{template_id}/example</c> in a simplified format: as
+    /// <see cref="GetTemplateExampleAsync(string, CancellationToken)"/>, read only from the format's own media type.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="templateId"/> is empty, <c>.</c>, <c>..</c> or holds an unpaired surrogate. Nothing is sent.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="format"/> is not a defined format. Nothing is sent.</exception>
+    public Task<OpenEhrResponse<OpenEhrSimplifiedComposition>> GetTemplateExampleAsync(string templateId, OpenEhrSimplifiedFormat format, CancellationToken cancellationToken = default)
+    {
+        string path = TemplatePath(templateId) + "/example";
+        return SendAsync(
+            Request(HttpMethod.Get, path, OpenEhrSimplifiedComposition.MediaTypeOf(format)),
+            Ok,
+            (metadata, body, contentType) => new OpenEhrResponse<OpenEhrSimplifiedComposition>(metadata, ResponseBody.ReadSimplified(body, contentType, format)),
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// <c>GET /ehr/{ehr_id}/composition/{uid_based_id}</c> in a simplified format, otherwise as <see cref="GetCompositionAsync"/>:
+    /// <see cref="OpenEhrResponse{T}.Value"/> is null when the server answers 204 because the composition was deleted.
+    /// </summary>
+    /// <remarks>
+    /// The body is read only from the format's own media type, as one JSON object nested at most 128 levels deep with valid
+    /// Unicode throughout; anything else is <see cref="OpenEhrFailureReason.UnreadableBody"/>. A stored composition the format
+    /// cannot represent, or whose template is no longer available, is the server's 406; read it in canonical JSON or XML instead.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="format"/> is not a defined format. Nothing is sent.</exception>
+    public Task<OpenEhrResponse<OpenEhrSimplifiedComposition?>> GetSimplifiedCompositionAsync(string ehrId, string uidBasedId, OpenEhrSimplifiedFormat format, DateTimeOffset? versionAtTime = null, CancellationToken cancellationToken = default)
+    {
+        string path = EhrPath(ehrId) + "/composition/" + Segment(uidBasedId, nameof(uidBasedId)) + VersionAtTime(versionAtTime);
+        return SendAsync(
+            Request(HttpMethod.Get, path, OpenEhrSimplifiedComposition.MediaTypeOf(format)),
+            OkOrNoContent,
+            (metadata, body, contentType) => new OpenEhrResponse<OpenEhrSimplifiedComposition?>(
+                metadata, metadata.StatusCode == HttpStatusCode.NoContent ? null : ResponseBody.ReadSimplified(body, contentType, format)),
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// <c>POST /ehr/{ehr_id}/composition</c> with a simplified-format body, read by the server against
+    /// <paramref name="templateId"/>, sent as the <c>openehr-template-id</c> header. The body is the snapshot's bytes exactly, with
+    /// the format's media type. With <see cref="OpenEhrReturn.Representation"/> the stored composition comes back in the same
+    /// format; with <see cref="OpenEhrReturn.Identifier"/>, its version uid.
+    /// </summary>
+    /// <remarks>
+    /// A 406 means nothing was committed: the composition could not be represented as asked. A body the format cannot read is
+    /// 400 and one the template refuses 422, their reasons in <see cref="OpenEhrApiException.Errors"/>.
+    /// </remarks>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="templateId"/> cannot be sent as the header's one value (see the README), or <paramref name="ehrId"/> is not a
+    /// path segment. Nothing is sent.
+    /// </exception>
+    public Task<OpenEhrWriteResponse<OpenEhrSimplifiedComposition>> CreateSimplifiedCompositionAsync(string ehrId, string templateId, OpenEhrSimplifiedComposition composition, OpenEhrCommitMetadata? commit = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
+    {
+        HttpRequestMessage request = SimplifiedWriteRequest(HttpMethod.Post, EhrPath(ehrId) + "/composition", templateId, composition, returnPreference);
+        Commit(request, commit);
+        return SendAsync(request, Created, (metadata, body, contentType) => ReadSimplifiedWrite(metadata, body, contentType, composition.Format), cancellationToken);
+    }
+
+    /// <summary>
+    /// <c>PUT /ehr/{ehr_id}/composition/{versioned_object_uid}</c> with <c>If-Match: "{precedingVersionUid}"</c> and a
+    /// simplified-format body, as <see cref="CreateSimplifiedCompositionAsync"/>. The server answers 204 under
+    /// <see cref="OpenEhrReturn.Minimal"/> and 200 otherwise; a stale <paramref name="precedingVersionUid"/> is a 412 whose
+    /// <see cref="OpenEhrApiException.ETag"/> is the latest version.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="templateId"/> cannot be sent as the header's one value, or <paramref name="precedingVersionUid"/> is not an
+    /// <c>OBJECT_VERSION_ID</c> of visible ASCII without quotes or backslashes. Nothing is sent.
+    /// </exception>
+    public Task<OpenEhrWriteResponse<OpenEhrSimplifiedComposition>> UpdateSimplifiedCompositionAsync(string ehrId, string versionedObjectUid, string precedingVersionUid, string templateId, OpenEhrSimplifiedComposition composition, OpenEhrCommitMetadata? commit = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
+    {
+        string path = EhrPath(ehrId) + "/composition/" + Segment(versionedObjectUid, nameof(versionedObjectUid));
+        HttpRequestMessage request = SimplifiedWriteRequest(HttpMethod.Put, path, templateId, composition, returnPreference);
+        IfMatch(request, precedingVersionUid);
+        Commit(request, commit);
+        return SendAsync(request, OkOrNoContent, (metadata, body, contentType) => ReadSimplifiedWrite(metadata, body, contentType, composition.Format), cancellationToken);
+    }
+
+    /// <summary>
+    /// <c>POST /ehr/{ehr_id}/contribution</c> with a simplified-format body: the canonical <c>NewContribution</c> JSON envelope,
+    /// each version's <c>data</c> its composition's JSON embedded as given, sent with the contribution's format as its media type
+    /// and <paramref name="templateId"/>, for every composition, as the <c>openehr-template-id</c> header. Committed all or nothing.
+    /// The response is the CONTRIBUTION's version references, which follow <see cref="OpenEhrClientOptions.Format"/>.
+    /// </summary>
+    /// <remarks>
+    /// <c>contribution_create</c> lists no 422, so a version the format or template refuses is a 400, its reasons, prefixed with
+    /// <c>versions[i]</c>, in <see cref="OpenEhrApiException.Errors"/>. A delete whose preceding version is the EHR's directory is
+    /// also the server's 400: a simplified contribution carries compositions only.
+    /// </remarks>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="templateId"/> cannot be sent as the header's one value, or a delete's codes were changed after it was made
+    /// (parameter <c>contribution</c>). Nothing is sent.
+    /// </exception>
+    public Task<OpenEhrWriteResponse<Contribution>> CreateSimplifiedContributionAsync(string ehrId, string templateId, OpenEhrNewSimplifiedContribution contribution, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
+    {
+        string path = EhrPath(ehrId) + "/contribution";
+        string template = TemplateIdHeader.Require(templateId, nameof(templateId));
+        ArgumentNullException.ThrowIfNull(contribution);
+        ByteArrayContent content = JsonContent(contribution.WriteTo, OpenEhrSimplifiedComposition.MediaTypeOf(contribution.Format));
+        HttpRequestMessage request = WriteRequest(HttpMethod.Post, path, returnPreference, RmWriteAccept(returnPreference));
+        request.Headers.TryAddWithoutValidation(TemplateIdHeader.Name, template);
+        request.Content = content;
+        return SendAsync(request, Created, ReadRmWrite<Contribution>, cancellationToken);
+    }
 
     /// <summary>
     /// <c>POST /ehr/{ehr_id}/directory</c>: creates the EHR's directory, its root FOLDER. An EHR has one directory for good: the
@@ -652,6 +785,8 @@ public sealed class OpenEhrClient(
 
     private static string EhrPath(string ehrId) => "ehr/" + Segment(ehrId, nameof(ehrId));
 
+    private static string TemplatePath(string templateId) => "definition/template/adl1.4/" + Segment(templateId, nameof(templateId));
+
     private static string DirectoryPath(string ehrId) => EhrPath(ehrId) + "/directory";
 
     private static string VersionedCompositionPath(string ehrId, string versionedObjectUid)
@@ -737,7 +872,7 @@ public sealed class OpenEhrClient(
         }
     }
 
-    private static ByteArrayContent JsonContent(Action<Utf8JsonWriter> write)
+    private static ByteArrayContent JsonContent(Action<Utf8JsonWriter> write, string mediaType = Json)
     {
         var buffer = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer, WriterOptions))
@@ -745,7 +880,7 @@ public sealed class OpenEhrClient(
             write(writer);
         }
 
-        return Content(buffer.WrittenSpan.ToArray(), Json);
+        return Content(buffer.WrittenSpan.ToArray(), mediaType);
     }
 
     private static ByteArrayContent Content(byte[] bytes, string mediaType)
@@ -806,6 +941,35 @@ public sealed class OpenEhrClient(
     private T ReadRm<T>(byte[] body, MediaTypeHeaderValue? contentType)
         where T : class
         => ResponseBody.ReadRm<T>(body, contentType, _httpClient.MaxResponseContentBufferSize);
+
+    // Simplified writes answer with nothing (minimal), {"uid": "..."} as JSON (identifier) or the stored composition in the
+    // format that was sent (representation). The format's own media type is checked first: it is a +json type too, so the
+    // identifier reader would otherwise look inside a composition for a "uid".
+    private static OpenEhrWriteResponse<OpenEhrSimplifiedComposition> ReadSimplifiedWrite(OpenEhrResponse metadata, byte[] body, MediaTypeHeaderValue? contentType, OpenEhrSimplifiedFormat format)
+    {
+        if (body.Length == 0)
+        {
+            return new OpenEhrWriteResponse<OpenEhrSimplifiedComposition>(metadata, null, null);
+        }
+
+        return !ResponseBody.IsMediaType(contentType, OpenEhrSimplifiedComposition.MediaTypeOf(format))
+            && ResponseBody.TryReadIdentifier(body, contentType, "uid") is { } identifier
+                ? new OpenEhrWriteResponse<OpenEhrSimplifiedComposition>(metadata, null, identifier)
+                : new OpenEhrWriteResponse<OpenEhrSimplifiedComposition>(metadata, ResponseBody.ReadSimplified(body, contentType, format), null);
+    }
+
+    // Everything is checked before the request exists. A representation is asked for in the format that was sent; minimal
+    // and identifier answers are JSON or empty, whatever the client's Format.
+    private HttpRequestMessage SimplifiedWriteRequest(HttpMethod method, string path, string templateId, OpenEhrSimplifiedComposition composition, OpenEhrReturn returnPreference)
+    {
+        string template = TemplateIdHeader.Require(templateId, nameof(templateId));
+        ArgumentNullException.ThrowIfNull(composition);
+        string mediaType = OpenEhrSimplifiedComposition.MediaTypeOf(composition.Format);
+        HttpRequestMessage request = WriteRequest(method, path, returnPreference, returnPreference == OpenEhrReturn.Representation ? mediaType : Json);
+        request.Headers.TryAddWithoutValidation(TemplateIdHeader.Name, template);
+        request.Content = Content(composition.Utf8Json.ToArray(), mediaType);
+        return request;
+    }
 
     // RM reads and representation writes prefer the configured format. Identifier and minimal answers are JSON or empty.
     private string RmAccept() => _options.Format == OpenEhrContentFormat.Xml ? XmlPreferred : Json;

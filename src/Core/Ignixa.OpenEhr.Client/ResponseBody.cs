@@ -11,11 +11,14 @@ namespace Ignixa.OpenEhr.Client;
 /// <summary>
 /// Decodes a success body by the media type the server labelled it with, never by what the client asked for: JSON
 /// (<c>application/json</c> or <c>+json</c>) or, for RM objects, canonical XML (<c>application/xml</c>, <c>text/xml</c> or
-/// <c>+xml</c>). Any other or missing media type, and any body its decoder refuses, throws <see cref="JsonException"/> or
+/// <c>+xml</c>). The simplified formats and the Web Template are read only from their own media type. Any other or missing
+/// media type, and any body its decoder refuses, throws <see cref="JsonException"/> or
 /// <see cref="System.Xml.XmlException"/> with a fixed message, which the client reports as an unreadable body.
 /// </summary>
 internal static class ResponseBody
 {
+    public const string WebTemplateMediaType = "application/openehr.wt+json";
+
     /// <summary>An RM object in canonical JSON or canonical XML, in either XML namespace.</summary>
     /// <param name="maxDocumentSize">
     /// The XML reader's size budget, in decoded characters: the client's body limit in bytes. It is a backstop the byte limit
@@ -49,6 +52,23 @@ internal static class ResponseBody
     /// </summary>
     public static string? TryReadIdentifier(byte[] body, MediaTypeHeaderValue? contentType, string name)
         => IsJsonMediaType(contentType?.MediaType) ? RestJson.TryReadIdentifier(body, name) : null;
+
+    /// <summary>
+    /// A COMPOSITION in <paramref name="format"/>, only from that format's own media type: a FLAT body is never read as
+    /// STRUCTURED, nor canonical JSON as either, though all are JSON.
+    /// </summary>
+    public static OpenEhrSimplifiedComposition ReadSimplified(byte[] body, MediaTypeHeaderValue? contentType, OpenEhrSimplifiedFormat format)
+        => IsMediaType(contentType, OpenEhrSimplifiedComposition.MediaTypeOf(format))
+            ? OpenEhrSimplifiedComposition.Read(format, body)
+            : throw UnsupportedMediaType();
+
+    /// <summary>A Web Template, only from <c>application/openehr.wt+json</c>, as a detached JSON object.</summary>
+    public static JsonElement ReadWebTemplate(byte[] body, MediaTypeHeaderValue? contentType)
+        => IsMediaType(contentType, WebTemplateMediaType) ? JsonObjectBody.ParseDetached(body) : throw UnsupportedMediaType();
+
+    /// <summary>Whether <paramref name="contentType"/> names exactly <paramref name="mediaType"/>, parameters aside.</summary>
+    public static bool IsMediaType(MediaTypeHeaderValue? contentType, string mediaType)
+        => string.Equals(contentType?.MediaType, mediaType, StringComparison.OrdinalIgnoreCase);
 
     private static bool IsJsonMediaType(string? mediaType)
         => mediaType is not null

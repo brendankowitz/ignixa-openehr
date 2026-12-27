@@ -15,8 +15,6 @@ namespace Ignixa.OpenEhr.Client;
 /// </summary>
 public sealed class OpenEhrUpdateVersion
 {
-    private const string PrecedingVersionUidMessage = "The preceding version uid must be an OBJECT_VERSION_ID.";
-
     private readonly string? _precedingVersionUid;
 
     /// <exception cref="ArgumentException"><paramref name="data"/> is not a COMPOSITION, EHR_STATUS or FOLDER.</exception>
@@ -51,9 +49,7 @@ public sealed class OpenEhrUpdateVersion
     public string? PrecedingVersionUid
     {
         get => _precedingVersionUid;
-        init => _precedingVersionUid = value is null || ObjectVersionId.TryParse(value, out _)
-            ? value
-            : throw new ArgumentException(PrecedingVersionUidMessage, nameof(value));
+        init => _precedingVersionUid = ContributionJson.CheckPrecedingVersionUid(value, nameof(value));
     }
 
     /// <summary>
@@ -72,11 +68,7 @@ public sealed class OpenEhrUpdateVersion
         ArgumentNullException.ThrowIfNull(precedingVersionUid);
         ArgumentNullException.ThrowIfNull(lifecycleState);
         ArgumentNullException.ThrowIfNull(commitAudit);
-        if (!ObjectVersionId.TryParse(precedingVersionUid, out _))
-        {
-            throw new ArgumentException(PrecedingVersionUidMessage, nameof(precedingVersionUid));
-        }
-
+        ContributionJson.CheckPrecedingVersionUid(precedingVersionUid, nameof(precedingVersionUid));
         DeleteCodes.Require(lifecycleState, commitAudit.ChangeType, nameof(lifecycleState), nameof(commitAudit));
         return new OpenEhrUpdateVersion(lifecycleState, commitAudit) { PrecedingVersionUid = precedingVersionUid };
     }
@@ -92,25 +84,8 @@ public sealed class OpenEhrUpdateVersion
             DeleteCodes.Require(LifecycleState, CommitAudit.ChangeType, "contribution", "contribution");
         }
 
-        writer.WriteStartObject();
-        if (PrecedingVersionUid is not null)
-        {
-            writer.WriteStartObject("preceding_version_uid");
-            writer.WriteString("_type", "OBJECT_VERSION_ID");
-            writer.WriteString("value", PrecedingVersionUid);
-            writer.WriteEndObject();
-        }
-
-        writer.WritePropertyName("lifecycle_state");
-        OpenEhrJson.Serialize(writer, LifecycleState);
-        if (Data is not null)
-        {
-            writer.WritePropertyName("data");
-            OpenEhrJson.Serialize(writer, Data);
-        }
-
-        writer.WritePropertyName("commit_audit");
-        CommitAudit.WriteTo(writer);
-        writer.WriteEndObject();
+        Locatable? data = Data;
+        ContributionJson.WriteVersion(
+            writer, PrecedingVersionUid, LifecycleState, data is null ? null : w => OpenEhrJson.Serialize(w, data), CommitAudit);
     }
 }
