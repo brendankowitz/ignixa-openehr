@@ -5,6 +5,7 @@
 
 using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Purge;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 
@@ -29,11 +30,14 @@ public sealed class SqlServerContractDatabase : IAsyncLifetime
     public Task DisposeAsync() => _databases.DisposeAsync();
 
     /// <summary>Returns the shared store with two tenants that are empty and belong to the caller alone.</summary>
-    public async Task<OpenEhrStoreSet> AllocateStoresAsync()
+    public Task<OpenEhrStoreSet> AllocateStoresAsync() => AllocateStoresAsync(NoPurgeKeys.Instance);
+
+    /// <summary>As <see cref="AllocateStoresAsync()"/>, with a store that digests erased sources under <paramref name="purgeKeys"/>.</summary>
+    public async Task<OpenEhrStoreSet> AllocateStoresAsync(IPurgeKeyProvider purgeKeys)
     {
         string database = await _database.Value;
         int allocation = Interlocked.Increment(ref _allocations);
-        var store = new SqlServerOpenEhrStore(_ => database);
+        var store = new SqlServerOpenEhrStore(_ => database, new HmacSourceKeyDigester(purgeKeys), TimeProvider.System);
         return new OpenEhrStoreSet(
             store, store, store, store, store, store, store, new TenantId((2 * allocation) - 1), new TenantId(2 * allocation))
         {

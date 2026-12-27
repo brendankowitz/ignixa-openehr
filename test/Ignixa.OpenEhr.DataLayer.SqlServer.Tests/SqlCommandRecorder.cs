@@ -24,6 +24,7 @@ internal sealed class SqlCommandRecorder : IObserver<DiagnosticListener>, IObser
     private readonly bool _disableFactWrites;
     private readonly ConcurrentQueue<(string Text, int Timeout)> _commands = new();
     private readonly ConcurrentQueue<object?[]> _parameterValues = new();
+    private readonly ConcurrentQueue<(string Text, SqlParameter[] Parameters)> _executions = new();
     private readonly ConcurrentBag<IDisposable> _subscriptions = [];
     private readonly IDisposable _allListeners;
 
@@ -36,6 +37,9 @@ internal sealed class SqlCommandRecorder : IObserver<DiagnosticListener>, IObser
 
     /// <summary>Gets the commands recorded so far, in the order SqlClient was about to run them.</summary>
     public IReadOnlyList<(string Text, int Timeout)> Commands => [.. _commands];
+
+    /// <summary>Gets the text of each command recorded so far with a copy of its parameters, so a test can run it again.</summary>
+    public IReadOnlyList<(string Text, SqlParameter[] Parameters)> Executions => [.. _executions];
 
     /// <summary>
     /// Counts the recorded commands that bind <paramref name="value"/> as one of their parameter values, by value
@@ -72,6 +76,9 @@ internal sealed class SqlCommandRecorder : IObserver<DiagnosticListener>, IObser
         {
             _commands.Enqueue((command.CommandText, command.CommandTimeout));
             _parameterValues.Enqueue([.. command.Parameters.Cast<SqlParameter>().Select(p => p.Value)]);
+            _executions.Enqueue((
+                command.CommandText,
+                [.. command.Parameters.Cast<SqlParameter>().Select(p => (SqlParameter)((ICloneable)p).Clone())]));
             // Benchmark control only: keep the production extraction, payload, transaction and round trip.
             // Match the entire statement in this disposable database; never mark an unwritten version complete.
             if (_disableFactWrites && command.CommandText == SqlNumericPathIndex.InsertSql)

@@ -40,6 +40,14 @@ internal static class WebTemplateInputBuilder
     /// <param name="context">The generation context.</param>
     public static WebTemplateValueInputs Build(string rmType, CObject? constraint, CArchetypeRoot owner, string path, WebTemplateGenerationContext context)
     {
+        // The switch hashes the whole RM type name, which the OPT supplies at any length. No case is longer than the
+        // longest registered name, so a longer name (charged where the generator took its object) goes to the cases that
+        // do not hash it.
+        if (rmType.Length > WebTemplateRmTypes.MaxNameLength)
+        {
+            return Unlisted(rmType, constraint, path, context);
+        }
+
         switch (rmType)
         {
             case "DV_TEXT":
@@ -76,16 +84,27 @@ internal static class WebTemplateInputBuilder
                 return Inputs(TextParts(constraint, path, context, "code", "value"));
             case "String" or "STRING":
                 return Inputs(StringValue(constraint, path, context));
-            case "DV_INTERVAL":
-            case var generic when generic.StartsWith("DV_INTERVAL<", StringComparison.Ordinal):
-                // The lower and upper constraints belong to its child nodes, which have the inputs (design C.6).
-                return NoInputs;
-            case var party when IsPartyProxy(party):
-                return Inputs(TextParts(constraint, path, context, "id", "id_scheme", "id_namespace", "name"));
             default:
-                new WebTemplateValueConstraint(constraint, path, context).ReportUnread();
-                return NoInputs;
+                return Unlisted(rmType, constraint, path, context);
         }
+    }
+
+    /// <summary>The inputs of a type no case of <see cref="Build"/> names: an interval's (none), a party's, else none.</summary>
+    private static WebTemplateValueInputs Unlisted(string rmType, CObject? constraint, string path, WebTemplateGenerationContext context)
+    {
+        if (WebTemplateRmTypes.IsInterval(rmType))
+        {
+            // The lower and upper constraints belong to its child nodes, which have the inputs (design C.6).
+            return NoInputs;
+        }
+
+        if (IsPartyProxy(rmType))
+        {
+            return Inputs(TextParts(constraint, path, context, "id", "id_scheme", "id_namespace", "name"));
+        }
+
+        new WebTemplateValueConstraint(constraint, path, context).ReportUnread();
+        return NoInputs;
     }
 
     /// <summary>
@@ -141,7 +160,7 @@ internal static class WebTemplateInputBuilder
     private static WebTemplateValueInputs Inputs(IReadOnlyList<WebTemplateInput> inputs) => new(inputs, []);
 
     private static bool IsPartyProxy(string rmType) =>
-        RmTypeRegistry.TryGet(rmType, out var type) && RmTypeConformance.ConformsTo(type, PartyProxy);
+        WebTemplateRmTypes.Find(rmType) is { } type && RmTypeConformance.ConformsTo(type, PartyProxy);
 
     private static string? Text(string? value, string path, WebTemplateGenerationContext context) =>
         value is null ? null : context.ChargeText(value, path);
@@ -368,6 +387,8 @@ internal static class WebTemplateInputBuilder
             value.Unrepresented("value");
         }
 
+        // Normalizing the pattern copies and scans it a fixed number of times: one unit per whole KiB beyond the duration's own.
+        context.ChargeWork((duration?.Pattern?.Length ?? 0) / 1024, path);
         var (dateSide, timeSide) = DurationSides(duration?.Pattern);
         var nonNegative = WebTemplateIntervals.Validation(new WebTemplateInterval(WebTemplateScalar.FromInteger(0), true, null, false));
         return

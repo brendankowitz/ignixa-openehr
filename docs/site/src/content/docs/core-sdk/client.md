@@ -177,20 +177,22 @@ checked by the constructor.
 
 ## Physical delete (admin)
 
-Only the `InMemory` store supports physical delete today. See [Purge keys](/ignixa-openehr/server/configuration/#purge-keys)
-for the host setup and storage limitations.
+Both shipped stores support physical delete: `InMemory` and `SqlServer` (from schema `0008`). Both need a current
+[purge key](/ignixa-openehr/server/configuration/#purge-keys). SQL Server keeps audit tombstones across restarts;
+`InMemory` does not.
 
 `PurgeEhrAsync(ehrId, reason?)` and `PurgeCompositionAsync(ehrId, versionedObjectUid, reason?)` call the Ignixa
 tenant-admin routes `DELETE {root}/tenant/{tenantId}/admin/ehr/{ehr_id}` and `.../composition/{uid}`, which remove the
-data and its version history for good. The `OpenEhrPurgeReason` is `GdprErasure` (the default) or
+data and its version history from the live store. See the [limits of physical delete](/ignixa-openehr/server/rest-api/#what-physical-delete-removes).
+The `OpenEhrPurgeReason` is `GdprErasure` (the default) or
 `AdministrativeCorrection`, and is always sent. They need an address from `OpenEhrServiceAddress.ForTenant` and an
 administrator of the tenant whose token carries an `oid` or `sub`; 403 covers a caller without either. `ehrId` must be the
 EHR's UUID in its canonical hyphenated form, and a composition uid must be one too, not a version uid; anything else is
 an `ArgumentException` before anything is sent. This also keeps `all` out: the server's bulk route
 `DELETE .../admin/ehr/all` is not reachable through the client. The only success is 204; 404, 409 (a pending ingestion
-receipt or a purge over the synchronous limit) and 501 (no purge key, or a store that cannot physically delete) are
-`Rejected` exceptions. A purge is irreversible, but a repeat of a completed one is also 204, so after a transport failure
-it is safe to call again. There is no bulk method.
+receipt or a purge over the synchronous limit) and 501 (current purge key unavailable, or unsupported storage capability)
+are `Rejected` exceptions. There is no undo or bulk method. If a transport failure leaves the outcome unknown, retrying
+a completed purge returns 204 while its tombstone is retained.
 
 ## Addressing
 

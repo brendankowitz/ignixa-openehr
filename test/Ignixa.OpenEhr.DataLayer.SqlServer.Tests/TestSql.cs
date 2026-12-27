@@ -49,6 +49,9 @@ internal static class TestSql
     public static Task<IReadOnlyList<string>> StringsAsync(string connectionString, string sql, params (string Name, object? Value)[] parameters) =>
         QueryAsync(connectionString, sql, reader => reader.GetString(0), parameters);
 
+    /// <summary>The UTF-16LE code units of <paramref name="text"/>, unpaired surrogates included, to bind text SQL Server must keep exactly.</summary>
+    public static byte[] CodeUnits(string text) => [.. text.SelectMany(unit => new[] { (byte)unit, (byte)(unit >> 8) })];
+
     [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Test-only helper; every caller passes constant SQL and binds values as parameters.")]
     private static SqlCommand Create(SqlConnection connection, string sql, (string Name, object? Value)[] parameters)
     {

@@ -6,6 +6,7 @@
 using System.Collections.Concurrent;
 using System.Data;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Purge;
 using Ignixa.OpenEhr.Domain.Templates;
 using Microsoft.Data.SqlClient;
 
@@ -18,9 +19,23 @@ public sealed partial class SqlServerOpenEhrStore
     private readonly ConcurrentQueue<(TenantId Tenant, string Owner)> _pendingReleases = new();
     private int _reconciled;
 
-    /// <summary>Creates a hosted store whose protection writes can only use the authority's session.</summary>
+    /// <summary>
+    /// Creates a hosted store whose protection writes can only use the authority's session, with no purge key: it
+    /// refuses every physical delete.
+    /// </summary>
     public SqlServerOpenEhrStore(SqlTemplateAuthority authority, Action pendingReleaseFailed)
-        : this(_ => authority.ConnectionString)
+        : this(authority, pendingReleaseFailed, new HmacSourceKeyDigester(NoPurgeKeys.Instance), TimeProvider.System)
+    {
+    }
+
+    /// <summary>Creates a hosted store whose protection writes can only use the authority's session.</summary>
+    /// <param name="authority">The template authority, whose database holds every tenant's data.</param>
+    /// <param name="pendingReleaseFailed">Called when releasing a pending protection fails.</param>
+    /// <param name="sourceKeyDigester">Digests the sources a physical delete erases, and those a write is checked for.</param>
+    /// <param name="timeProvider">Dates the tombstones.</param>
+    public SqlServerOpenEhrStore(
+        SqlTemplateAuthority authority, Action pendingReleaseFailed, ISourceKeyDigester sourceKeyDigester, TimeProvider timeProvider)
+        : this(_ => authority.ConnectionString, sourceKeyDigester, timeProvider)
     {
         ArgumentNullException.ThrowIfNull(authority);
         ArgumentNullException.ThrowIfNull(pendingReleaseFailed);

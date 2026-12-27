@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { assertLinear } from './assert-linear.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -464,19 +465,22 @@ describe('srcsetUrls', () => {
 
   // A trailing-run regex retries at every position of an interior comma run, which is quadratic in its length.
   it('reads a long interior comma run in linear time', () => {
-    const started = performance.now();
-    const urls = srcsetUrls(`a${','.repeat(100_000)}b`);
-    const took = performance.now() - started;
-    assert.deepEqual(urls, [`a${','.repeat(100_000)}b`]);
-    assert.ok(took < 1000, `took ${Math.round(took)} ms`);
+    const srcset = (size) => `a${','.repeat(size)}b`;
+    assert.deepEqual(srcsetUrls(srcset(100_000)), [srcset(100_000)]);
+    assertLinear((size) => {
+      const value = srcset(size);
+      return () => srcsetUrls(value);
+    }, 100_000, 'interior srcset commas');
   });
 
   it('reads a long trailing comma run in linear time', () => {
-    const started = performance.now();
-    const urls = srcsetUrls(`a${','.repeat(100_000)} 1x`);
-    const took = performance.now() - started;
+    const srcset = (size) => `a${','.repeat(size)} 1x`;
+    const urls = srcsetUrls(srcset(100_000));
     assert.deepEqual(urls, ['a', '1x']);
-    assert.ok(took < 1000, `took ${Math.round(took)} ms`);
+    assertLinear((size) => {
+      const value = srcset(size);
+      return () => srcsetUrls(value);
+    }, 100_000, 'trailing srcset commas');
   });
 });
 
@@ -1134,10 +1138,12 @@ describe('transformMarkdown links', () => {
 
       // A trailing-run regex retries at every position of an interior run, which is quadratic in its length.
       it('trims an attribute in linear time: a long interior whitespace run with nothing to trim is quick', () => {
-        const body = `<a href="https://example.org/a${' '.repeat(100_000)}b">x</a>\n`;
-        const started = performance.now();
-        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
-        assert.ok(performance.now() - started < 1000, `took ${Math.round(performance.now() - started)} ms`);
+        const body = (size) => `<a href="https://example.org/a${' '.repeat(size)}b">x</a>\n`;
+        assert.ok(transform(`# T\n\n${body(100_000)}`).endsWith(body(100_000)));
+        assertLinear((size) => {
+          const markdown = `# T\n\n${body(size)}`;
+          return () => transform(markdown);
+        }, 100_000, 'interior Markdown href whitespace');
       });
 
       // A meta refresh navigates and a CSS url() loads, both resolved against the page like a URL attribute, so they get
@@ -1251,10 +1257,12 @@ describe('transformMarkdown links', () => {
       // of the first, so the first reads the CSS once; reading it again for every later one is quadratic.
       it('reads the CSS after many unclosed <style> nodes in linear time', () => {
         const body = 'x <style> y\n\n'.repeat(5_000);
-        const started = performance.now();
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
         assert.throws(() => transform(`# T\n\n${body}p{background:url(MARKER.png)}\n`), rejectedAs('style URL', 'MARKER', RELATIVE));
-        assert.ok(performance.now() - started < 2000, `took ${Math.round(performance.now() - started)} ms`);
+        assertLinear((size) => {
+          const markdown = `# T\n\n${'x <style> y\n\n'.repeat(size)}`;
+          return () => transform(markdown);
+        }, 5_000, 'unclosed style nodes');
       });
 
       it('reads on from the first unclosed <style> past later ones, and from an unclosed <style> after an end tag', () => {
@@ -1389,12 +1397,14 @@ describe('transformMarkdown links', () => {
 
         it('scans a 200k adversarial attribute value in linear time', () => {
           const piece = "//a/ https:x/ http:/y ///z data:;base64,QQ== data:,%41 url(c\\41) 'd' \\\\e ";
-          const value = piece.repeat(Math.ceil(200_000 / piece.length)).slice(0, 200_000);
-          const started = performance.now();
-          const body = `<p title="${value}">x</p>\n`;
+          const attribute = (size) => piece.repeat(Math.ceil(size / piece.length)).slice(0, size);
+          const body = `<p title="${attribute(200_000)}">x</p>\n`;
           assert.ok(transform(`# T\n\n${body}`).endsWith(body));
-          assert.throws(() => transform(`# T\n\n<p title="${value}//MARKER@example.org/">x</p>\n`), refusedAs('title', HAS));
-          assert.ok(performance.now() - started < 2000, `took ${Math.round(performance.now() - started)} ms`);
+          assert.throws(() => transform(`# T\n\n<p title="${attribute(200_000)}//MARKER@example.org/">x</p>\n`), refusedAs('title', HAS));
+          assertLinear((size) => {
+            const markdown = `# T\n\n<p title="${attribute(size)}">x</p>\n`;
+            return () => transform(markdown);
+          }, 200_000, 'Markdown attribute scan');
         });
 
         it('accepts a clean page, an @ that is not in an authority, and clean data: URLs, leaving the HTML byte-identical', () => {

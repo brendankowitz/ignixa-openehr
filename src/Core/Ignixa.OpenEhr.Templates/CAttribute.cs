@@ -16,7 +16,8 @@ namespace Ignixa.OpenEhr.Templates;
 public sealed class CAttribute
 {
     private static readonly FrozenDictionary<string, string> KnownNames = RmTypeRegistry.All
-        .SelectMany(type => type.Attributes).Select(attribute => attribute.Name).Distinct(StringComparer.Ordinal)
+        .SelectMany(type => type.Attributes).Select(attribute => attribute.Name)
+        .Concat(RmFunctionCatalog.Names).Distinct(StringComparer.Ordinal)
         .ToFrozenDictionary(name => name, StringComparer.Ordinal);
 
     internal CAttribute(string rmAttributeName, Interval<int> existence, Cardinality? cardinality, bool? matchNegated, IReadOnlyList<CObject> children)

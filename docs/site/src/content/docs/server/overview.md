@@ -46,14 +46,14 @@ case-insensitively; anything else fails startup.
 | `InMemory` (default) | `InMemoryOpenEhrStore`: not durable; everything is lost when the process stops. The host logs a warning at startup. | Executes none: a query that parses and passes the `ehr_id` checks is 501. | Development and tests. |
 | `SqlServer` | Durable `SqlServerOpenEhrStore`. | `SqlServerAqlExecutor`. | Durable deployments; see [SQL Server operations](/ignixa-openehr/server/sql-server-operations/). |
 
-| Capability | `InMemory` | `SqlServer` (schema `0007`) |
+| Capability | `InMemory` | `SqlServer` (schema `0008`) |
 | --- | --- | --- |
 | Stored query definitions | Yes | Yes |
 | AQL execution (ad hoc and stored; opt-in) | No | Yes, for [supported queries](/ignixa-openehr/core-sdk/aql/#execution) |
 | Item tags | Yes | Yes |
 | Template lifecycle (replace or delete if unreferenced and unprotected) | Yes | Yes |
 | DIRECTORY | Yes | Yes |
-| Physical delete | Yes, with [tenant admin and purge-key setup](/ignixa-openehr/server/rest-api/#physical-delete-tenant-admin) | Not yet |
+| [Physical delete](/ignixa-openehr/server/rest-api/#physical-delete-tenant-admin) | Yes, with [purge keys](/ignixa-openehr/server/configuration/#purge-keys); tombstones are lost on restart | Yes, from [schema `0008`](/ignixa-openehr/server/sql-server-operations/#upgrade-to-schema-0008), with purge keys; tombstones survive restart |
 
 With `SqlServer`:
 

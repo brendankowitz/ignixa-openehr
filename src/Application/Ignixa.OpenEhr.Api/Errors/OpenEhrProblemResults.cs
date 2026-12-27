@@ -102,6 +102,7 @@ public static class OpenEhrProblemResults
                 Error(StatusCodes.Status503ServiceUnavailable, unavailable.Message, retryAfterSeconds: RetryAfterSeconds),
             OpenEhrProblem.AqlUnsupported unsupported => Error(
                 StatusCodes.Status400BadRequest, InvalidMessage, [OpenEhrProblem.AqlUnsupported.Error], unsupportedFeature: unsupported.Feature),
+            OpenEhrProblem.NotAcceptable => Error(StatusCodes.Status406NotAcceptable, OpenEhrErrors.GenericMessage(StatusCodes.Status406NotAcceptable)),
             _ => throw new ArgumentOutOfRangeException(nameof(problem), problem.GetType().Name, "The Api does not map this kind of problem."),
         };
     }

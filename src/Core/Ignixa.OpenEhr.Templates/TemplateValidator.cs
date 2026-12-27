@@ -392,9 +392,21 @@ public static class TemplateValidator
 
         private void CheckAttribute(object owner, RmTypeInfo type, TemplateNode node, CAttribute attribute, DiagnosticPath path, Findings issues)
         {
-            if (attribute.ValidationName is not { } name || type.FindAttribute(name) is not { } member)
+            // A stored attribute wins: a subtype can store what its ancestor computes.
+            var name = attribute.ValidationName;
+            var member = name is null ? null : type.FindAttribute(name);
+            var proportion = member is null && name == "is_integral" ? owner as DvProportion : null;
+            if (member is null && proportion is null)
             {
-                issues.Add(path, "unknown-attribute", $"No such RM attribute exists on {type.RmName}.");
+                if (name is not null && RmFunctionCatalog.Contains(type, name))
+                {
+                    issues.Add(path, "unsupported-rm-function", "Constraints on this RM function are not supported.");
+                }
+                else
+                {
+                    issues.Add(path, "unknown-attribute", $"No such RM attribute exists on {type.RmName}.");
+                }
+
                 return;
             }
 
@@ -404,7 +416,13 @@ public static class TemplateValidator
                 return;
             }
 
-            var value = member.Get(owner);
+            var value = proportion is null ? member!.Get(owner) : IsIntegral(proportion);
+            if (proportion is not null && value is null)
+            {
+                issues.Add(path, "rm-invariant", "The proportion kind or precision requires a whole numerator and denominator.");
+                return;
+            }
+
             if (!ConstraintValue.InRange(value is null ? 0 : 1, attribute.Existence))
             {
                 issues.Add(path, "existence", value is null ? "The OPT requires this attribute." : "The OPT does not allow this attribute.");
@@ -424,7 +442,7 @@ public static class TemplateValidator
             }
 
             // The RM determines the actual shape. Some OPTs describe lists using C_SINGLE_ATTRIBUTE.
-            if (!member.IsContainer)
+            if (member is not { IsContainer: true })
             {
                 if (attribute.IsMultiple)
                 {
@@ -434,7 +452,7 @@ public static class TemplateValidator
                 {
                     var valuePath = PathId(value, path) is { } id ? path.Predicate(id) : path;
                     Match(value, descent.Nodes, valuePath, single: true, issues,
-                        acceptPatternText: owner is Activity && member.Name == "action_archetype_id");
+                        acceptPatternText: owner is Activity && name == "action_archetype_id");
                 }
 
                 return;
@@ -447,6 +465,22 @@ public static class TemplateValidator
             }
 
             issues.Add(path, "unsupported-constraint", "OPT constraints on keyed RM containers are not supported.");
+        }
+
+        /// <summary>
+        /// Evaluates RM 1.1.0 <c>DV_PROPORTION.is_integral</c>, or returns <see langword="null"/> when the kind or
+        /// precision requires whole operands and they are not.
+        /// </summary>
+        private static bool? IsIntegral(DvProportion proportion)
+        {
+            var whole = double.IsInteger(proportion.Numerator) && double.IsInteger(proportion.Denominator);
+            if (proportion.Type is (int)ProportionKind.PkFraction or (int)ProportionKind.PkIntegerFraction || proportion.Precision is 0)
+            {
+                return whole ? true : null;
+            }
+
+            // Precision -1 means no limit, the same as absent.
+            return proportion.Precision is null or -1 && whole;
         }
 
         private void CheckCollection(
