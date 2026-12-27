@@ -347,6 +347,14 @@ digits; time spans are `[d.]hh:mm:ss[.fffffff]`. A result that would exceed a re
   Web Template, FLAT and STRUCTURED for applicable resources; the OPTIONS response itself remains JSON only.
 - Every endpoint calls Medino requests only, with the request's `CancellationToken`, and passes the resolved
   `TenantContext.TenantId` (the Domain `TenantId`) on every request.
+- **Patient data is never cached.** Every answer of the EHR, EHR status, composition, directory, contribution, item tag
+  and query execution routes, the FHIR Connect operations and physical delete, successful or not, carries exactly one
+  `Cache-Control: no-store`; `ETag` and `Last-Modified` are unchanged. `MapOpenEhrApi` maps them on groups carrying
+  `OpenEhrNoStoreMetadata`, so a route added there inherits it. A step right after routing sets the header when the
+  response starts, so it covers the refusals of authorization and content negotiation and survives the exception
+  middleware clearing a failed response's headers. Template and stored query definitions are not patient data and are
+  not marked (the template example route, and the FHIR Connect and FHIR sync admin operations, ask for `no-store`
+  themselves); an unmatched request is not marked either.
 
 ## Definition endpoints
 
@@ -931,9 +939,9 @@ ALTER RESOURCE GOVERNOR RECONFIGURE;
   Every request carries the route's tenant to Medino (`ExecuteAqlQuery`).
 - **`Cache-Control: no-store`** on every answer of both endpoints, the RESULT_SET and every error alike, whichever
   component writes it: the handler, the content negotiation filter (406, 415), authorization (401, 403, the unknown
-  tenant's 404) or the exception middleware (413, 500). The endpoints carry `OpenEhrNoStoreMetadata`; a step right
-  after routing sets the header when the response starts, so the exception middleware clearing a failed response's
-  headers does not drop it. An unmatched route (AQL disabled, a method other than `GET`/`POST`) is not marked.
+  tenant's 404) or the exception middleware (413, 500), as for every patient data route (see
+  [Routes and tenants](#routes-and-tenants)). An unmatched route (AQL disabled, a method other than `GET`/`POST`) is
+  not marked.
 
 ### RESULT_SET
 
