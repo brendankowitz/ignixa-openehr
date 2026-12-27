@@ -15,6 +15,11 @@ public sealed class AqlEndpointTests
 
     private const int WideCount = 100_000;
 
+    // Array levels of a deep cell. With the result object, rows and row around it the body is 63 levels deep, within
+    // JsonDocument's default MaxDepth of 64, so the cell parses and reaches the Unicode check's frames at full depth; at 100
+    // levels the parser alone refused it, and the check was never exercised.
+    private const int DeepCellLevels = 60;
+
     private const string ResultSetJson =
         """{"meta":{"_href":"https://ehr.example.org/openehr/v1/query/aql","_type":"RESULTSET","_schema_version":"1.0.4"},"q":"SELECT e/ehr_id/value FROM EHR e","columns":[{"name":"#0","path":"/ehr_id/value"},{"name":"total"}],"rows":[["7d44b88c-4199-4bad-97dc-d78268e01398",3],[null,0]]}""";
 
@@ -192,13 +197,31 @@ public sealed class AqlEndpointTests
     [Fact]
     public async Task GivenAnUnpairedSurrogateAtTheDeepestLevelOfADeepCell_WhenExecuteAql_ThenUnreadableBody()
     {
-        string cell = new string('[', 100) + "\"\\ud800\"" + new string(']', 100);
+        string cell = new string('[', DeepCellLevels) + "\"\\ud800\"" + new string(']', DeepCellLevels);
         var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, "{\"rows\":[[" + cell + "]]}");
 
         OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(
             () => TestClient.Create(handler).ExecuteAqlAsync(new OpenEhrAqlQuery("SELECT e FROM EHR e")));
 
         exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+    }
+
+    // The valid twin of the test above: the same depth parses, so only the Unicode check can refuse the surrogate there.
+    [Fact]
+    public async Task GivenAValidStringAtTheDeepestLevelOfADeepCell_WhenExecuteAql_ThenTheStringIsExposed()
+    {
+        string cell = new string('[', DeepCellLevels) + "\"\\ud83d\\ude00\"" + new string(']', DeepCellLevels);
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, "{\"rows\":[[" + cell + "]]}");
+
+        OpenEhrResponse<OpenEhrResultSet> response = await TestClient.Create(handler).ExecuteAqlAsync(new OpenEhrAqlQuery("SELECT e FROM EHR e"));
+
+        JsonElement element = response.Value.Rows.ShouldHaveSingleItem().ShouldHaveSingleItem();
+        for (int level = 0; level < DeepCellLevels; level++)
+        {
+            element = element.EnumerateArray().ShouldHaveSingleItem();
+        }
+
+        element.GetString().ShouldBe("\U0001F600");
     }
 
     [Fact]
