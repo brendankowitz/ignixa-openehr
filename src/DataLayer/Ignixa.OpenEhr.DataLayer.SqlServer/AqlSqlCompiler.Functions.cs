@@ -124,7 +124,7 @@ internal sealed partial class AqlSqlCompiler
         if (call.Arguments.IsEmpty && right is AqlIdentifiedPath path)
         {
             var literal = new AqlStringLiteral(Clock(call.Function), call.Position);
-            return Comparison(ref state, path, Mirror(op), AqlScalar.FromLiteral(literal), AqlFeature.FunctionComparison);
+            return Comparison(ref state, path, Mirror(op), literal, AqlFeature.FunctionComparison);
         }
 
         if (IsInstantClock(call) || right is AqlFunctionCall other && IsInstantClock(other))

@@ -51,6 +51,20 @@ internal sealed class AqlRmPathType
     public bool IsObject => !IsOpen && !_mayBePrimitive && !_types.IsEmpty;
 
     /// <summary>
+    /// The attribute the RM orders the value by, when every value the path can hold is of one type that has one: the instant
+    /// of a DV_DATE_TIME or the magnitude of a DV_COUNT. Null otherwise. A DV_QUANTITY has none, because its magnitudes only
+    /// compare within one unit, and neither has a value of several possible types.
+    /// </summary>
+    public string? OrderScalar => IsObject && _types is [var only]
+        ? only.RmName switch
+        {
+            "DV_DATE_TIME" => "value",
+            "DV_COUNT" => "magnitude",
+            _ => null,
+        }
+        : null;
+
+    /// <summary>
     /// True when the value, if present, is certainly a primitive. A value can be neither this nor
     /// <see cref="IsObject"/>, when its owners disagree or nothing is known about it.
     /// </summary>

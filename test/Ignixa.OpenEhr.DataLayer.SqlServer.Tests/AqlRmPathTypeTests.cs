@@ -43,6 +43,26 @@ public sealed class AqlRmPathTypeTests
     public void GivenAttributeTheDeclaredGenericArgumentLacks_WhenAdvancing_ThenNamedNotSupported(string owner, string path, string named) =>
         Should.Throw<AqlNotSupportedException>(() => Walk(owner, path)).Message.ShouldContain(named);
 
+    /// <summary>
+    /// The one scalar a whole value sorts by. No AQL path is typed as exactly a DV_COUNT today, because the RM only offers one
+    /// where other data types are allowed too, so its rule is pinned here.
+    /// </summary>
+    [Theory]
+    [InlineData("DV_DATE_TIME", "value")]
+    [InlineData("DV_COUNT", "magnitude")]
+    [InlineData("DV_QUANTITY", null)]
+    [InlineData("DV_DATE", null)]
+    [InlineData("DV_DURATION", null)]
+    [InlineData("DV_TEXT", null)]
+    [InlineData("EVENT_CONTEXT", null)]
+    [InlineData("COMPOSITION", null)]
+    public void GivenAnRmType_WhenOrderingItWhole_ThenOnlyAnInstantOrACountHasAnOrderScalar(string type, string? scalar) =>
+        AqlRmPathType.Of(RmTypeRegistry.Get(type)).OrderScalar.ShouldBe(scalar);
+
+    [Fact]
+    public void GivenAValueOfSeveralTypes_WhenOrderingItWhole_ThenItHasNoOrderScalar() =>
+        AqlRmPathType.Of(RmTypeRegistry.Get("ELEMENT")).Advance("value", predicated: false).Next.OrderScalar.ShouldBeNull();
+
     private static void Walk(string owner, string path)
     {
         RmTypeRegistry.TryGet(owner, out RmTypeInfo? type).ShouldBeTrue();

@@ -131,7 +131,7 @@ internal sealed partial class AqlSqlCompiler
             Leaf(context, node, Comparison);
 
         private string Comparison(ref LoweringState state, AqlComparison node) =>
-            compiler.Comparison(ref state, node.Left, node.Operator, compiler.Operand(node.Right), AqlFeature.Comparison);
+            compiler.Comparison(ref state, node.Left, node.Operator, node.Right, AqlFeature.Comparison);
 
         public override Lowered<string> VisitFunctionComparison(AqlFunctionComparison node, LoweringState context) =>
             Leaf(context, node, compiler.FunctionComparison);

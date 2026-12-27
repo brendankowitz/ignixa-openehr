@@ -16,6 +16,12 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 /// returned canonical objects, as digests taken from commit 9c342ed0. Object support must not move any of them: a
 /// changed digest is a changed plan-cache key and possibly a changed answer, so it needs its own explanation.
 /// </summary>
+/// <remarks>
+/// "legacy EHR time" is the one digest retaken since: ORDER BY a whole DV_DATE_TIME now sorts by its value, not by its
+/// JSON, which gives the same order for the fixed-width UTC text of an EHR's creation time. Ordering by a data value of
+/// unknown type and comparing a whole one were pinned here and are now refused; see
+/// <see cref="AqlSqlCompilerStructuredValueTests"/>.
+/// </remarks>
 public sealed partial class AqlSqlCompilerStatementPinTests
 {
     private const string Pair = "FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o";
@@ -27,9 +33,7 @@ public sealed partial class AqlSqlCompilerStatementPinTests
     {
         ["legacy data value"] = $"SELECT {Item}/value {Pair}",
         ["legacy distinct data value"] = $"SELECT DISTINCT {Item}/value {Pair}",
-        ["legacy ordered data value"] = $"SELECT c/name/value {Pair} ORDER BY {Item}/value",
         ["legacy composition objects"] = $"SELECT c/name, c/composer, c/context, c/language {Pair}",
-        ["legacy object comparison"] = $"SELECT c/name/value {Pair} WHERE c/composer = 'x' AND c/name LIKE 'x*'",
         ["legacy EHR time"] = "SELECT e/time_created FROM EHR e ORDER BY e/time_created",
         ["legacy audit object"] = "SELECT v/commit_audit/committer FROM EHR e CONTAINS VERSION v",
         ["count nodes"] = $"SELECT COUNT(c), COUNT(DISTINCT o), COUNT({Item}) {Pair}",
@@ -237,10 +241,8 @@ public sealed partial class AqlSqlCompilerStatementPinTests
         ["unscoped: anonymous version and uid test"] = "21ABB9728F254D66",
         ["extra: legacy data value"] = "B79A9C33355FE1DE",
         ["extra: legacy distinct data value"] = "95C3D47A152C8738",
-        ["extra: legacy ordered data value"] = "2C26FEDACCC7ED0C",
         ["extra: legacy composition objects"] = "5C3DC5D73BBF7718",
-        ["extra: legacy object comparison"] = "0FB7BC7D12B2614A",
-        ["extra: legacy EHR time"] = "F2561BAC808CDEB4",
+        ["extra: legacy EHR time"] = "69B6A733A331DC83",
         ["extra: legacy audit object"] = "60DC2FD8343B4703",
         ["extra: count nodes"] = "95CCFA3D5CA554D0",
         ["extra: exists nodes"] = "08D4C287BBEC80D1",
