@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Data;
 using Microsoft.Data.SqlClient;
 
 namespace Ignixa.OpenEhr.Web.Tests;
@@ -67,9 +68,8 @@ internal static class SqlLoginSupport
     /// <summary>
     /// A connection string for <paramref name="login"/> on the database <paramref name="databaseConnection"/> names, built as
     /// SQL authentication explicitly: whatever the administrative connection used (Windows, Entra ID, an access token) is
-    /// cleared so that the restricted login is the identity the server sees. Pooling is off, so closing a connection ends its
-    /// server session at once and nothing of the login outlives its consumers: <c>DROP LOGIN</c> then needs no pool cleanup,
-    /// which is asynchronous for a connection still in use and would also touch other tests' pools.
+    /// cleared so that the restricted login is the identity the server sees. Pooling is off so the session is not retained
+    /// for reuse, but SQL Server may still be ending it when the client close returns.
     /// </summary>
     public static string ConnectionFor(string databaseConnection, string login, string password) =>
         new SqlConnectionStringBuilder(databaseConnection)
@@ -80,4 +80,32 @@ internal static class SqlLoginSupport
             Password = password,
             Pooling = false,
         }.ConnectionString;
+
+    /// <summary>Drops the test login, allowing up to five seconds for SQL Server to finish ending its sessions.</summary>
+    public static async Task DropLoginAsync(string server, string login)
+    {
+        await using var connection = new SqlConnection(server);
+        await connection.OpenAsync();
+        await using var command = new SqlCommand(
+            """
+            DECLARE @sql nvarchar(max) = N'DROP LOGIN ' + QUOTENAME(@login);
+            DECLARE @until datetime2 = DATEADD(second, 5, SYSUTCDATETIME());
+            WHILE EXISTS (SELECT 1 FROM sys.server_principals WHERE name = @login)
+            BEGIN
+                BEGIN TRY
+                    EXEC sys.sp_executesql @sql;
+                    BREAK;
+                END TRY
+                BEGIN CATCH
+                    IF ERROR_NUMBER() <> 15434 OR SYSUTCDATETIME() >= @until
+                        THROW;
+                    WAITFOR DELAY '00:00:00.100';
+                END CATCH;
+            END;
+            """,
+            connection);
+        command.CommandTimeout = 10;
+        command.Parameters.Add("@login", SqlDbType.NVarChar, 128).Value = login;
+        await command.ExecuteNonQueryAsync();
+    }
 }
