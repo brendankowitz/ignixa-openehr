@@ -18,6 +18,14 @@ public sealed partial class SqlServerOpenEhrStore
         WHERE TenantId = @tenantId AND EhrId = @ehrId AND ObjectUid = @objectUid;
         """;
 
+    // The object whose kind is VersionedObjectKind.Folder. The literal is what lets the filtered directory index answer.
+    private const string SelectDirectoryUidSql =
+        """
+        SELECT ObjectUid
+        FROM dbo.VersionedObject
+        WHERE TenantId = @tenantId AND EhrId = @ehrId AND Kind = 3;
+        """;
+
     // The versions of one object; the statements below append their filter and order. Column order is ReadVersion's.
     private const string SelectObjectVersionsSql =
         """
@@ -138,6 +146,15 @@ public sealed partial class SqlServerOpenEhrStore
             SqlParameters.UniqueIdentifier("@ehrId", ehrId),
             SqlParameters.UniqueIdentifier("@objectUid", uid));
 
+    /// <inheritdoc />
+    public Task<Guid?> GetDirectoryUidAsync(TenantId tenantId, Guid ehrId, CancellationToken cancellationToken) =>
+        QueryFirstOrDefaultAsync<Guid?>(
+            tenantId,
+            SelectDirectoryUidSql,
+            static reader => reader.GetGuid(0),
+            cancellationToken,
+            SqlParameters.UniqueIdentifier("@ehrId", ehrId));
+
     /// <summary>Maps a row of <see cref="SelectObjectVersionsSql"/> to a record of fresh RM objects.</summary>
     /// <exception cref="OpenEhrJsonException">The stored audit or data is not valid canonical JSON.</exception>
     private static VersionRecord ReadVersion(SqlDataReader reader, Guid ehrId)
@@ -164,6 +181,7 @@ public sealed partial class SqlServerOpenEhrStore
         {
             VersionedObjectKind.Composition => OpenEhrJson.Deserialize<Composition>(json),
             VersionedObjectKind.EhrStatus => OpenEhrJson.Deserialize<EhrStatus>(json),
+            VersionedObjectKind.Folder => OpenEhrJson.Deserialize<Folder>(json),
             _ => throw new InvalidOperationException("Unknown versioned object kind."),
         };
 }

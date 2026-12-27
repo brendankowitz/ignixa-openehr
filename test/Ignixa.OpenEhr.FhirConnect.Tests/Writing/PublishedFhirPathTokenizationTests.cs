@@ -20,15 +20,14 @@ public class PublishedFhirPathTokenizationTests
     private const string Text = "meta.security.code";
 
     [Theory]
-    [InlineData("$", "resource./* gap */\"meta\".tag")]
-    [InlineData("$", " \t resource.meta.tag")]
-    [InlineData("$", "/* gap */FHIRROOT.meta.tag")]
-    [InlineData(" /* lead */ $", "resource./* gap */\"meta\".tag")]
-    [InlineData("", " /* gap */ meta.tag")]
-    public void GivenARefusedTargetWithABadTail_WhenResolving_ThenTheWriterSharesOneTokenizationAndOneRecovery(string lead, string prefix)
+    [InlineData("$", "resource./* gap */\"meta\".tag", "")]
+    [InlineData("$", " \t resource.meta.tag", "")]
+    [InlineData("$", "/* gap */FHIRROOT.meta.tag", "")]
+    [InlineData(" /* lead */ $", "resource./* gap */\"meta\".tag", " /* lead */ ")]
+    [InlineData("", " /* gap */ meta.tag", " /* gap */ meta.tag")]
+    public void GivenARefusedTargetWithABadTail_WhenResolving_ThenItTokenizesOnceWithOneRecoveryAndOnceToClassifyTheRefusal(string lead, string prefix, string recovered)
     {
-        var suffix = prefix + "#bad";
-        var path = lead + suffix;
+        var path = lead + prefix + "#bad";
         var session = new WriterSession();
         var writer = session.Create("Observation");
         session.Write(writer, writer.Root, "status", "final");
@@ -36,20 +35,20 @@ public class PublishedFhirPathTokenizationTests
 
         // Wrap the actual per-thread published tokenizer caches, without exposing a writer configuration hook.
         var dialect = typeof(PublishedFhirPathParser).GetField("_publishedTokenizer", BindingFlags.Static | BindingFlags.NonPublic)!;
-        var navigation = typeof(RefusedResourceNavigation).GetField("_tokenize", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var significant = typeof(PublishedFhirPathParser).GetField("_significantTokenizer", BindingFlags.Static | BindingFlags.NonPublic)!;
         var previousDialect = dialect.GetValue(null);
-        var previousNavigation = navigation.GetValue(null);
+        var previousSignificant = significant.GetValue(null);
         try
         {
             dialect.SetValue(null, Count(FhirPathTokenizer.CreateWithTrivia().TryTokenize));
-            navigation.SetValue(null, Count(FhirPathTokenizer.Create().TryTokenize));
+            significant.SetValue(null, Count(FhirPathTokenizer.Create().TryTokenize));
 
             writer.Resolve(writer.Root, path, false, WriterSession.Origin).ShouldBeNull();
         }
         finally
         {
             dialect.SetValue(null, previousDialect);
-            navigation.SetValue(null, previousNavigation);
+            significant.SetValue(null, previousSignificant);
         }
 
         session.Issues.Select(issue => (issue.Code, issue.FhirPath)).ShouldBe(
@@ -59,7 +58,7 @@ public class PublishedFhirPathTokenizationTests
         ]);
         session.Issues[0].Message.ShouldBe("mapping 'test': unsupported construct at position 0");
         writer.Build().ShouldBeNull();
-        inputs.ShouldBe([suffix, prefix]);
+        inputs.ShouldBe([path, recovered, path]);
 
         Func<string, Result<TokenList<FhirPathTokenKind>>> Count(Func<string, Result<TokenList<FhirPathTokenKind>>> tokenize) => source =>
         {

@@ -34,7 +34,7 @@ internal static class SdtContextTerms
 
     /// <summary>Resolves <paramref name="text"/>, a code or a display, through the sources in order.</summary>
     public static DvCodedText? Resolve(
-        string text, WebTemplateNode? node, string group, (string Code, string Display)? stated, SdtValueScope scope, string defaultLanguage, out bool assumedTerminology)
+        string text, WebTemplateNode? node, string group, (string Code, string Display)? stated, SdtValueScope scope, bool inDefaultLanguage, out bool assumedTerminology)
     {
         assumedTerminology = false;
         if (text.Length == 0)
@@ -44,12 +44,12 @@ internal static class SdtContextTerms
 
         if (CodeInput(node) is { } input)
         {
-            WebTemplateInputValue? item = scope.Index(input, input.List, value => value.Value).GetValueOrDefault(text)
-                ?? scope.Index(input.List, input.List, value => Label(value, scope, defaultLanguage) ?? string.Empty).GetValueOrDefault(text);
+            WebTemplateInputValue? item = scope.Find(input, input.List, value => value.Value, text)
+                ?? scope.Find(input.List, input.List, value => Label(value, scope, inDefaultLanguage) ?? string.Empty, text);
             if (item is not null)
             {
                 string terminology = input.Terminology ?? SdtTerms.Local;
-                string? display = Label(item, scope, defaultLanguage) ?? RowDisplay(terminology, group, item.Value, stated, scope);
+                string? display = Label(item, scope, inDefaultLanguage) ?? RowDisplay(terminology, group, item.Value, stated, scope);
                 assumedTerminology = display is not null && input.Terminology is null;
                 return display is null ? null : Coded(terminology, item.Value, display);
             }
@@ -76,7 +76,7 @@ internal static class SdtContextTerms
     /// list is not a single code; <paramref name="unresolved"/> is set when it is but no display is known, and
     /// <paramref name="assumedTerminology"/> when the code is returned as <c>local</c> from a list without a terminology.
     /// </summary>
-    public static DvCodedText? Fixed(WebTemplateNode? node, string group, SdtValueScope scope, string defaultLanguage, out bool unresolved, out bool assumedTerminology)
+    public static DvCodedText? Fixed(WebTemplateNode? node, string group, SdtValueScope scope, bool inDefaultLanguage, out bool unresolved, out bool assumedTerminology)
     {
         unresolved = false;
         assumedTerminology = false;
@@ -86,7 +86,7 @@ internal static class SdtContextTerms
         }
 
         string terminology = input.Terminology ?? SdtTerms.Local;
-        string? display = Label(item, scope, defaultLanguage) ?? RowDisplay(terminology, group, item.Value, null, scope);
+        string? display = Label(item, scope, inDefaultLanguage) ?? RowDisplay(terminology, group, item.Value, null, scope);
         unresolved = display is null;
         assumedTerminology = display is not null && input.Terminology is null;
         return display is null ? null : Coded(terminology, item.Value, display);
@@ -98,11 +98,13 @@ internal static class SdtContextTerms
     private static WebTemplateInput? CodeInput(WebTemplateNode? node) =>
         node?.Inputs.FirstOrDefault(input => input.Suffix == CodeSuffix && input.List.Count > 0);
 
-    /// <summary>The label of a listed value in the scope's language; the unlocalized label stands for the template's default language.</summary>
-    private static string? Label(WebTemplateInputValue item, SdtValueScope scope, string defaultLanguage) =>
-        scope.Language is { } language && item.LocalizedLabels.TryGetValue(language, out string? localized)
-            ? localized
-            : (scope.Language ?? defaultLanguage) == defaultLanguage ? item.Label : null;
+    /// <summary>
+    /// The label of a listed value in the scope's language, charged by the language's length before it is hashed; the
+    /// unlocalized label stands for the template's default language, <paramref name="inDefaultLanguage"/> when the scope's
+    /// language is that one (compared once per read, not per item).
+    /// </summary>
+    private static string? Label(WebTemplateInputValue item, SdtValueScope scope, bool inDefaultLanguage) =>
+        scope.Localized(item.LocalizedLabels) ?? (inDefaultLanguage ? item.Label : null);
 
     private static string? RowDisplay(string terminology, string group, string code, (string Code, string Display)? stated, SdtValueScope scope)
     {

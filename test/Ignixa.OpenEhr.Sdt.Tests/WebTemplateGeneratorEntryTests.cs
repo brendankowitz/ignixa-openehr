@@ -243,8 +243,9 @@ public class WebTemplateGeneratorEntryTests
             .ToArray();
 
         // Each listed careflow step costs 1, each current state given to a step 1 more, and reading the transition's states
-        // 1 per code: the step x state term makes the mixed difference exactly one unit.
-        work.ShouldBe([1893, 1936, 1936, 1980]);
+        // 1 for its defining_code attribute, 1 for its code phrase and 1 per code: the step x state term makes the mixed
+        // difference exactly one unit.
+        work.ShouldBe([1895, 1938, 1938, 1982]);
         (work[3] - work[2] - work[1] + work[0]).ShouldBe(1);
     }
 

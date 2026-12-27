@@ -27,8 +27,11 @@ internal static class XsiType
     };
 
     /// <summary>Returns the raw <c>xsi:type</c> value, or <see langword="null"/> when absent.</summary>
-    public static string? Find(XElement element) =>
-        (element.Attribute(Xsi + "type") ?? element.Attribute(MalformedXsi + "type"))?.Value;
+    public static string? Find(XElement element) => FindAttribute(element)?.Value;
+
+    /// <summary>Returns the <c>xsi:type</c> attribute, or <see langword="null"/> when absent.</summary>
+    public static XAttribute? FindAttribute(XElement element) =>
+        element.Attribute(Xsi + "type") ?? element.Attribute(MalformedXsi + "type");
 
     /// <summary>Returns the openEHR type name, failing when it is absent, malformed or not an openEHR type.</summary>
     public static string Resolve(XElement element) =>

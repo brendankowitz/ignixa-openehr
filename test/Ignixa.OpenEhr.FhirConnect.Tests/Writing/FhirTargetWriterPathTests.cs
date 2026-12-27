@@ -281,10 +281,25 @@ public class FhirTargetWriterPathTests
     }
 
     [Theory]
+    [InlineData("component[0].code")]
+    [InlineData("(code).text")]
+    [InlineData("code.where(text='a' and id='b')")]
+    [InlineData("identifier.where(system='a' and value='b')")]
+    public void GivenUnsupportedConstructAtAnOrdinaryTarget_WhenResolving_ThenPathIssueAndNoHandle(string path)
+    {
+        var writer = _session.Create("Observation");
+
+        writer.Resolve(writer.Root, path, false, WriterSession.Origin).ShouldBeNull();
+
+        var issue = _session.SingleIssue();
+        (issue.Code, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.FhirPath, "Observation." + path));
+        writer.Build().ShouldBeJson("""{"resourceType":"Observation"}""");
+    }
+
+    [Theory]
     [InlineData("subject.resolve()")]
     [InlineData("reasonReference.resolve().as(Condition).code")]
     [InlineData("code.coding.first()")]
-    [InlineData("component[0].code")]
     [InlineData("code | category")]
     [InlineData("code.text = 'x'")]
     [InlineData("$resource.code")]
@@ -295,19 +310,21 @@ public class FhirTargetWriterPathTests
     [InlineData("code..text")]
     [InlineData("where(status='final')")]
     [InlineData("identifier.where(system=1a)")]
-    [InlineData("identifier.where(system='a' and value='b')")]
     [InlineData("identifier.where(system='unterminated)")]
     [InlineData("value.ofType()")]
     [InlineData("value.ofType(Quantity")]
-    public void GivenUnsupportedConstruct_WhenResolving_ThenPathIssueAndNoHandle(string path)
+    public void GivenUnsupportedConstructAtAnUnprovenTarget_WhenResolving_ThenPathIssueAndTheResourceIsWithheld(string path)
     {
         var writer = _session.Create("Observation");
 
         writer.Resolve(writer.Root, path, false, WriterSession.Origin).ShouldBeNull();
 
-        var issue = _session.SingleIssue();
-        (issue.Code, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.FhirPath, "Observation." + path));
-        writer.Build().ShouldBeJson("""{"resourceType":"Observation"}""");
+        _session.Issues.Select(issue => (issue.Code, issue.FhirPath)).ShouldBe(
+        [
+            (FhirConnectIssueCodes.FhirPath, "Observation." + path),
+            (FhirConnectIssueCodes.ResourceWithheld, "Observation." + path),
+        ]);
+        writer.Build().ShouldBeNull();
     }
 
     [Fact]
@@ -324,7 +341,6 @@ public class FhirTargetWriterPathTests
 
     [Theory]
     [InlineData("status.value")]
-    [InlineData("contained")]
     [InlineData("code.coding.code.extension")]
     public void GivenStepThatCannotBeWrittenThrough_WhenResolving_ThenSchemaIssue(string path)
     {
@@ -381,7 +397,9 @@ public class FhirTargetWriterPathTests
     {
         var writer = _session.Create("Observation");
 
-        writer.Resolve(writer.Root, string.Empty, true, WriterSession.Origin).ShouldBeNull();
+        var code = _session.Resolve(writer, writer.Root, "code");
+
+        writer.Resolve(code, string.Empty, true, WriterSession.Origin).ShouldBeNull();
 
         _session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.FhirPath);
     }

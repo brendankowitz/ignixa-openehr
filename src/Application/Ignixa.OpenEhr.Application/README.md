@@ -147,7 +147,8 @@ The texts are fixed and never quote a submitted value. Handlers find the port by
 `ITemplateStore` (`templates as IStoredQueryStore`), as `ListTemplatesHandler` does for `ITemplateSummaryStore`: a store
 implements `Ignixa.OpenEhr.Domain.IStoredQueryStore` once it subscribes to the DataLayer test support's opt-in
 `StoredQueryStoreContractTests`, and one without it answers 501 for every stored query operation (the in-memory store
-implements it; the SQL Server store does not yet). Stored queries are tenant-scoped: a query stored in one tenant is not
+and the SQL Server store implement it; the SQL Server store needs the `DomainPorts` migration, final number `0006`,
+deployed first: see the SQL Server README's "Schema-first upgrade and rollback"). Stored queries are tenant-scoped: a query stored in one tenant is not
 found in another. The port has no delete; removing a stored query is a later capability.
 
 <a id="item-tags"></a>
@@ -226,10 +227,10 @@ The refusals are applied in this order, the first that applies being the answer:
 (`PUT` only), the EHR, the target, the key (`DELETE` only). The texts are fixed and never quote a submitted value. The
 handlers find the port by a type check on the injected `IVersionedObjectStore` (`versionedObjects as IItemTagStore`): a
 store implements `Ignixa.OpenEhr.Domain.IItemTagStore` once it subscribes to the DataLayer test support's opt-in
-`ItemTagStoreContractTests`, and one without it answers 501 for every item tag operation (the in-memory store implements
-it; the SQL Server store does not yet). The store checks, atomically with each read or write, that the EHR exists and that
-the target exists in it with that kind (and, for a version target, that the version exists), so no handler-side check races
-the write; a physical delete of a target ("Admin: physical delete" below) removes the target's tags in the same lock or
+`ItemTagStoreContractTests`, and one without it answers 501 for every item tag operation. The in-memory and SQL Server
+stores implement it; SQL Server needs the `DomainPorts` migration. The store checks, atomically with each read or write,
+that the EHR exists and that the target exists in it with that kind (and, for a version target, that the version exists),
+so no handler-side check races the write; a physical delete of a target ("Admin: physical delete" below) removes the target's tags in the same lock or
 transaction, so no tag outlives its target (and decrements the template reference count of each COMPOSITION version it
 removes). The handler checks the EHR itself only for a `uid_based_id` that can name
 no stored target. Tags are tenant-scoped.
@@ -355,12 +356,12 @@ version, the path.
 **Capability.** The handlers find it by type checks on the injected instances: a read needs the `IVersionedObjectStore` to
 be an `Ignixa.OpenEhr.Domain.IFolderStore`; a write needs the `IOpenEhrUnitOfWork` to be one too (only such a unit of work
 keeps the link). A store implements it once it subscribes to the DataLayer test support's opt-in
-`DirectoryStoreContractTests`; the in-memory store does, the SQL Server store does not yet. The committer never hands a
+`DirectoryStoreContractTests`; the in-memory and SQL Server stores do. The committer never hands a
 FOLDER version to a unit of work that is not an `IFolderStore` (a programmer error that throws, the directory and
 contribution handlers having answered 501 first). The generic versioned-object reads (`GetVersionedObjectQuery`, `GetVersionQuery`,
 `GetRevisionHistoryQuery`) and the composition and EHR_STATUS reads scope by kind, so a directory's uid is `NotFound`
 through them; the item tag requests tag compositions and EHR_STATUSes only (any other kind is a programmer error that
-throws); AQL does not reach FOLDERs.
+throws); AQL does not reach a FOLDER's content.
 
 **Contributions (`CommitContributionCommand`, CNF NE-023).** A contribution (`POST /ehr/{ehr_id}/contribution`) carries
 VERSION&lt;FOLDER&gt; and writes the directory exactly as the requests above do, through the same planners
@@ -410,37 +411,22 @@ CNF flow's creation already made (409). It is not worked around. NE-023 therefor
 as it is and with the creation's version uid injected). The
 conformance report's NE-023 entry and the named exception still describe the old 400 and need updating by their owner.
 
-**For a SQL store (`IFolderStore`).** The kind is persisted as `VersionedObjectKind.Folder` (3). Obligations before the SQL
-Server store may implement the capability:
+**SQL Server store (`IFolderStore`).** Schema migration `0007` (`Directory`) admits the kind `VersionedObjectKind.Folder`
+(3). A FOLDER's versions are stored like any other object's; it gets no node rows. How the store meets the contract:
 
-- the read switch, `SqlServerOpenEhrStore.VersionedObjects.cs:162-168` (`ReadData`, `kind switch`, which throws for an
-  unknown kind), needs a `Folder` case deserialising `OpenEhrJson.Deserialize<Folder>`;
-- the commit captures each version's snapshot through the same switch, `SqlServerOpenEhrStore.Commit.cs:703`
-  (`ReadData(write.Kind, dataJson)`), so a FOLDER write throws there until the switch has the case; FOLDERs get no node
-  rows (`SqlServerOpenEhrStore.Commit.cs:542` indexes COMPOSITIONs only), and `RequiresModifiableEhr`
-  (`SqlServerOpenEhrStore.Commit.cs:318`) already covers FOLDER versions;
-- the kind constraint `CK_VersionedObject_Kind CHECK (Kind IN (1, 2))`,
-  `Migrations/0001_BaselineStorage.sql:44` (and the comment above it), must admit 3 in a new migration;
-- the link: a table keyed by (TenantId, EhrId) holding the directory's object uid, inserted in the same transaction as
-  the FOLDER create. The SQL store serialises every write of a tenant, not of an EHR: `RunInWriteTransactionAsync` takes
-  a transaction-owned exclusive `sp_getapplock` on a per-tenant resource before any check
-  (`SqlServerOpenEhrStore.cs:80-100`, the lock at `:102-123`). Under that lock, for a FOLDER create, the store reads the
-  link first and returns the typed `CommitResult.DirectoryAlreadyExists` when the EHR has one: in `CheckVersionAsync`'s
-  create branch before the object-uid check (`VersionedObjectExistsSql`, `SqlServerOpenEhrStore.Commit.cs:397-404`), so
-  a create reusing the directory's uid answers it too, and so before the first write (`WriteContributionAsync`,
-  `SqlServerOpenEhrStore.Commit.cs:220`, runs only after every check has passed, `:193-197`). A unique key on
-  (TenantId, EhrId) is a backstop only, not an alternative to the check: the store maps no SQL exception to a typed
-  result, so a key violation throws and rolls the whole contribution back (`SqlServerOpenEhrStore.Commit.cs:15-19`)
-  instead of answering `DirectoryAlreadyExists`. `GetDirectoryUidAsync` reads the link; a
-  logical delete leaves it; a physical delete of the EHR ("Admin: physical delete") must remove the EHR's row with the
-  directory's versions and contributions in the same transaction;
-- subscribe to `DirectoryStoreContractTests` (and the port guard), whose races (two creates, two updates, update and
-  delete, two deletes, two restores, a write and an EHR_STATUS lock) pin that the per-tenant lock serialises them, and
-  whose mixed-contribution cases pin that a FOLDER create beside a version the store refuses (a stale update or delete, a
-  kind mismatch, a taken uid, or `DirectoryAlreadyExists` itself), in either order, leaves the EHR's link unchanged
-  (absent if it had none, the existing directory's if it had one) and stores none of the attempted FOLDER object or
-  version, the sibling versions or the contribution (the checks precede the first write, and any throw rolls the
-  transaction back).
+- **The link** is the FOLDER's own `dbo.VersionedObject` row, not a separate table, so it is written with the FOLDER, rolls
+  back with it and stays after a logical delete. `GetDirectoryUidAsync` reads it by tenant and EHR.
+- **The check.** Every write of a tenant runs under one transaction-owned exclusive lock. Under it, a FOLDER creation reads
+  the link before the object-uid check and before the first write, and returns the typed
+  `CommitResult.DirectoryAlreadyExists` when the EHR has one, so a creation reusing the directory's uid answers it too.
+- **The unique index** on (TenantId, EhrId) for FOLDER objects is a backstop only: the store maps no SQL exception to a
+  typed result, so a key violation throws and rolls the whole contribution back.
+- **The tests.** The store subscribes to `DirectoryStoreContractTests`, whose races pin that the lock serialises directory
+  writes and whose mixed-contribution cases pin that a refused contribution leaves the link unchanged and stores nothing.
+  SQL-only tests pin the same for a database failure after the FOLDER was written.
+
+The SQL Server store does not implement physical delete ("Admin: physical delete"). When it does, deleting an EHR must
+remove the directory's object row with its versions and contributions in the same transaction.
 
 <a id="admin-physical-delete"></a>
 
@@ -621,16 +607,15 @@ tenant, so every purge is 501) and one `HmacSourceKeyDigester` over the selected
 each unless the host registered its own; the in-memory data layer builds its store with the container's digester and
 `TimeProvider`, so the handlers and the store digest alike.
 
-- **Production** registers a provider backed by its secret store (a key vault reached with a managed identity), with a
-  current key per tenant and every earlier key retained for as long as any tombstone names it. Rotation makes a new key
-  current and keeps the old one: kept digests still match under their own key id. A retained key withdrawn while digests
-  name it makes `IsSourceTombstonedAsync` and every checked ingestion throw (`PurgeKeyUnavailableException`): ingestion
-  then fails closed rather than letting a purged source back in. With no tombstone digest in the tenant they need no key.
-- **Development** (the LocalDemo host over the in-memory store) opts into `EphemeralPurgeKeyProvider`: one random key per
-  process, matching the store's lifetime. The Web owner wires it in `OpenEhrServerModule`'s in-memory branch with
-  `builder.RegisterType<EphemeralPurgeKeyProvider>().As<IPurgeKeyProvider>().SingleInstance();` (before or after the
-  application module: its default is `IfNotRegistered`, and a later registration wins). Never with a durable store: its
-  tombstones would name a key id the next process lacks.
+- The shipped Web host uses a deployment-wide ring from protected configuration; see [Web purge key setup and
+  rotation](../Ignixa.OpenEhr.Web/README.md#physical-delete-and-purge-keys). A custom host can supply its own provider,
+  including tenant-specific rings. Rotation makes a new key current and retains earlier keys under their original IDs
+  and with their original material for as long as any tombstone names them. A missing retained key causes
+  `IsSourceTombstonedAsync` and checked ingestion to throw `PurgeKeyUnavailableException`: ingestion fails closed
+  rather than letting a purged source back in. With no tombstone digest in a tenant, those checks need no key.
+- `EphemeralPurgeKeyProvider` is an explicit option for custom development hosts whose data and tombstones do not
+  outlive the process. The shipped Web host does not enable it, and LocalDemo alone does not provide an attributable
+  purge actor.
 
 **For a SQL store (`IPhysicalDelete`).** The SQL Server store does not implement the capability yet, so the application
 answers 501 for it. Before it may:
@@ -790,6 +775,16 @@ A contribution carrying its own uid that a replay committed meanwhile is still a
 use), whichever failure, a changed template included, its own commit met; it is not retried, but the catalog entry of
 a template the store reported changed is evicted all the same.
 
+**One revision per attempt.** Each attempt of `TemplateCheckedCommit` owns a `TemplatePins` map (ordinal template id to
+catalog entry, at most `TemplateValidationMaxTemplatesPerCommand` ids, bounded before a lookup), and the `TemplateGate`
+validates against those pins, never looking a pinned id up again. The canonical writers' plans are fixed, so for them
+nothing changes; a simplified-format write ([below](#simplified-formats)) prepares its plans per attempt, decoding its
+body with the very template the attempt pinned, so the decode, the check and the stated revision are of one text. Its
+retry decodes the original body again under the current template: a body that now fails is the ordinary content refusal,
+and one that decodes to a different composition (the SHA-256 of the canonical JSON of the planned copy, before the
+server's uid, differs) is `AlreadyExists` 409 `The composition's template changed while it was being committed, and the
+body now decodes to a different composition; review the body and retry the request.`
+
 **Listing.** `ListTemplatesQuery` keeps its positional `TenantId` and gains init properties: `TemplateIdPattern` and
 `ConceptPattern` (ITS-REST `template_id` and `concept`: `*` matches any run of characters, none included, every other
 character itself, ordinally, against the whole value; only a null (omitted) pattern selects all, and an empty one
@@ -805,10 +800,10 @@ COMPOSITION that is valid under the new text, and nothing reaches the store to t
 catalog's bound, a restart, or a commit that instance validates against the old text, which the store refuses). One instance evicts its own entry on every
 replacement and deletion it handles; cross-instance invalidation is a recorded follow-up of the M3 HA work.
 
-**For a SQL store.** To declare the capabilities the SQL Server store implements `ITemplateLifecycle` (subscribing to the
+**For a SQL store.** The SQL Server store implements `ITemplateLifecycle` (subscribing to the
 DataLayer test support's opt-in `TemplateLifecycleContractTests`) and its unit of work declares
-`IEnforcesTemplateRevisions` (subscribing to `TemplateRevisionPreconditionContractTests`); until both are in place the
-store keeps the v0.1 behaviour (re-upload of different text 409, replace and delete 501). `ReplaceAsync` compares the
+`IEnforcesTemplateRevisions` (subscribing to `TemplateRevisionPreconditionContractTests`); a store that implements
+neither keeps the v0.1 behaviour (re-upload of different text 409, replace and delete 501). `ReplaceAsync` compares the
 stored text with the replacement's (ordinally, in the same transaction and under the same lock as the change) before the
 referenced check, answering `Unchanged` without writing. The referenced check needs the
 template id of every stored COMPOSITION version, read from the stored content (not the writer's objects), compared
@@ -828,13 +823,221 @@ tenant-wide exclusive lock for the transaction (for example `sp_getapplock` on t
 belongs to the port too: in one transaction under that tenant-wide lock it decides every record against the stored
 revisions, inserts the absent templates (with their revision, as an add does) and adds the absent and identical ones to
 the owner's set, never removing an id from it and never claiming a template of another revision. The protection is persistent,
-so the host must reconcile it at start (an obligation of the SQL Server store's owner, not implemented yet): release the
+so the SQL Server host reconciles it after acquiring authority and before starting FHIR Connect: release the
 `fhir-connect` owner (`BootstrapFhirConnectHandler.ProtectionOwner`) of every served tenant without a FHIR integration,
-since no bootstrap runs for it to release it, and, in every tenant, every owner whose name starts with
+since no bootstrap runs for it to release it, and, in every served tenant, every owner whose name starts with
 `BootstrapFhirConnectHandler.PendingOwnerPrefix` (`fhir-connect:pending:`): a reload's pending owner left by a crash
 between its provisioning and its release. Compare with that constant, not a copy of its value.
 
+<a id="simplified-formats"></a>
+
+## Simplified formats
+
+The FLAT and STRUCTURED simplified data formats (`Ignixa.OpenEhr.Sdt`, C-SDT@1) are registered by
+`OpenEhrApplicationModule`: `FlatFormat` as `IFlatFormat` and `StructuredFormat` as `IStructuredFormat` (stateless,
+single instances), `SdtSettings` (below) and the `SdtFormatOptionsFactory` over it, each a single instance unless the
+host registered its own. The Application serves the web template, the template example, the simplified-format composition writes and read,
+and the simplified-format contribution (the [requests and outcomes](#simplified-formats-requests) below); the Api maps
+them to HTTP by the [wire rules](#simplified-formats-wire-rules), and its routes for them are still pending.
+
+> **Operator terminology interop dependency.** The server bundles no openEHR terminology (the terminology is CC BY-SA 3.0,
+> and the package must not carry its share-alike terms). A text-only `|mode` of a participation, which EHRbase writes
+> (for example `"not specified"`), and the other context short forms given by their display text (`setting`,
+> composition `category`, instruction `states`) resolve only through the template's own terms and the rows the operator
+> configures below. **With no rows configured, a text-only participation mode is refused with `unresolved-term`**
+> (the rest of the composition is unaffected), so an EHRbase-written document that carries one does not import until the
+> operator adds the rows. Operators who need that interoperability must configure them, and own the rights to the text.
+
+### Configuration (`OpenEhr:Application:Sdt`)
+
+`SdtOptions` is a mutable bag for binding; `SdtSettings` validates it (`SdtOptionsValidator`) and snapshots it as an
+immutable `ImmutableArray<SdtTerminologyRow>` when the container is built, so malformed configuration fails startup with
+the failures listed, each naming the row index, the field and the rule and never a configured value. Changes take effect
+on restart. The Web host does not bind this section yet (it currently rejects `Sdt` as an unknown Application section), so
+the configuration is not yet reachable from `appsettings`; that binding is pending a follow-up in the Api and Web layers.
+The module only validates what it is given. Default: no rows.
+
+| `TerminologyRows[i]` field | Rule |
+| --- | --- |
+| `Group` | exactly one of `participation mode`, `setting`, `composition category`, `instruction states` (ordinal) |
+| `Language` | non-blank, at most 16 characters |
+| `Code` | non-blank, at most 64 characters |
+| `Display` | non-blank, at most 512 characters |
+| every text field | no leading or trailing whitespace, no control characters |
+| the list | at most 4,096 rows and 1 MiB of UTF-8 in total (all four fields of all rows) |
+
+Refused: an exact duplicate row; two codes with one display in the same group and language (an ambiguous display
+lookup); one code and language in one group with two displays (a conflicting rubric); and a code that appears in more
+than one group, whatever the language. A list over 4,096 rows or over 1 MiB of UTF-8 is refused on that rule alone, without
+checking its rows.
+
+`SdtFormatOptionsFactory.Create(capturedUtc, payloadCount = 1)` builds the `SdtFormatOptions` of one read or write, which
+reads and writes alike use (every request below calls it once per command): a clock fixed at the attempt's captured UTC
+instant and the settings' rows, with the Sdt default limits. For `N` payloads of one attempt (a contribution's
+compositions, processed one after another) each gets the lesser of the default and its share of 8,000,000 work units,
+400,000 nodes, 64 Mi UTF-16 code units of text and 64 MiB of output (`MaxOutputBytes`, which also bounds the canonical
+JSON a write takes of each decoded composition), divided by `N` and rounded down, with no floor, so the payloads together
+never pass the aggregate; `N` is between 1 and 400,000. `IOpenEhrTermRubrics` (the openEHR code labels of the web
+template) is a different seam of `Ignixa.OpenEhr.Sdt`, keyed by code and language only; the Application has no
+implementation and does not supply one.
+
+<a id="simplified-formats-requests"></a>
+
+### Requests and outcomes
+
+Every request is an immutable Medino `IRequest<OpenEhrResult<T>>` record with its own handler, and its first field is the
+authenticated `TenantId` (never tenant 0). The shared types:
+
+- `SdtBody(templateId, SdtShape, utf8)`: a FLAT or STRUCTURED composition as the request carries it. It copies its bytes
+  and hands out only their `Length` and copies (`ToArray`), so no caller can change them between attempts; duplicate
+  properties are kept for the format to refuse. `TemplateId` is the template-id header's value, compared ordinally;
+  `SdtShape` (`Flat`, `Structured`) comes from the request's `Content-Type`.
+- `CompositionOutput`: the representation the Api negotiated, `None` (a minimal or identifier response), `CanonicalJson`,
+  `CanonicalXml(OpenEhrXmlNamespace)`, `Flat` or `Structured`; its `MediaType` is the `Content-Type` to answer with.
+- `CompositionDocument(MediaType, Content)`: a representation as complete UTF-8 bytes, ready to send.
+- `SdtWarningCount(Code, Count)`: warnings counted by code, never their text or paths, none with a zero count, and empty
+  when there were none. Every response counts with one allowlist, in one order, `SdtWarningCount.Codes`: the read codes
+  (`context-overridden`, `context-unused`, `assumed-reference`, `assumed-terminology`, `defaulted-time`), then the web
+  template codes (`unaddressable-children`, `unapplied-template-constraint`, `no-template-language`, `missing-term`,
+  `duplicate-term-binding`, `unrecognised-code-reference`, `unrepresented-constraint`, `diagnostic-limit`), then `other`
+  for any code the server does not know (any other template parser warning included). A code warned more than once, by
+  the reads, the web template or both, is one count, their sum, so there are at most 14 counts. `diagnostic-limit=1`
+  from a web template says the generator stopped recording warnings (it records 1,024 and then this one), so its other
+  counts are of the warnings it recorded. A write's or a contribution's warnings are its reads' and those of the pinned
+  web template they were read with, counted once per command: a contribution's payloads share one web template, which is
+  not counted per payload, and a retry reports the successful attempt's web template, never the sum of the attempts'.
+
+| Request (fields) | Success view | HTTP, as the Api maps it |
+| --- | --- | --- |
+| `GetWebTemplateQuery(TenantId, TemplateId)` | `WebTemplateDocument(MediaType, Content, ImmutableArray<SdtWarningCount> Warnings)`: the web template of the tenant's current revision of the template (exact, ordinal id), `application/openehr.wt+json`, generated per request (nothing is kept between requests), with the generation's warnings | 200 with the bytes and `OpenEhr-Sdt-Warnings` from `Warnings`. `NotFound` 404 `The tenant has no template with this template id.`; `Unprocessable` 422 `The template cannot be expressed as a web template.` |
+| `CreateFormattedCompositionCommand(TenantId, EhrId, SdtBody Body, AuditInput Audit, CompositionOutput Output)` | `FormattedCompositionView(VersionView Version, CompositionDocument? Document, ImmutableArray<SdtWarningCount> Warnings)`; `Document` is null exactly for `Output` `None` | 201 with `Location` (the new version), the version uid as weak `ETag` and `Last-Modified`, from `Version`, as the canonical create. `Prefer: return=minimal` (the default) and `return=identifier` send `Output` `None`, identifier answering `{"uid": …}` JSON; `return=representation` answers `Document` with its `MediaType`. `OpenEhr-Sdt-Warnings` from `Warnings` (the read's and the pinned web template's, once per command), on every success, minimal included. |
+| `UpdateFormattedCompositionCommand(TenantId, EhrId, Guid VersionedObjectUid, ObjectVersionId PrecedingVersionUid, SdtBody Body, AuditInput Audit, CompositionOutput Output)` | `FormattedCompositionView` | As the canonical update, with `PrecedingVersionUid` the `If-Match` value: 204 minimal, 200 identifier or representation, the same headers and `OpenEhr-Sdt-Warnings` (the read's and the pinned web template's, once per command); a stale `If-Match` is 412 with the latest version as the weak `ETag`. |
+| `GetSdtCompositionQuery(TenantId, EhrId, string UidBasedId, DateTimeOffset? VersionAtTime, CompositionOutput Output)`; `Output` is never `None` | `SdtCompositionView(VersionView Version, CompositionDocument? Document, ImmutableArray<SdtWarningCount> Warnings)`; `Document` is null exactly for a deleted version (`Version.IsDeleted`); `Warnings` are the generator warnings of the web template a FLAT or STRUCTURED document is written with (writing reports none of its own), empty for a deleted version and for canonical JSON and XML, which use no web template | 200 with `Document` (`Content-Type` its `MediaType`) and the version's weak `ETag` and `Last-Modified`, as the canonical read, and `OpenEhr-Sdt-Warnings` from `Warnings`; a deleted version is 204 with no body and no warnings header, and a canonical JSON or XML answer has no warnings header. |
+| `CommitSdtContributionCommand(TenantId, EhrId, string TemplateId, SdtShape Shape, IReadOnlyList<SdtContributionVersion> Versions, AuditInput Audit, Guid? ContributionUid)`, each version `SdtContributionVersion(SdtBody? Data, ObjectVersionId? PrecedingVersionUid, AuditInput Audit)` | `SdtContributionView(ContributionView Contribution, ImmutableArray<SdtWarningCount> Warnings)` | 201 with `Location` (the contribution) and the contribution uid as weak `ETag`, as the canonical contribution, and `Prefer` as there: minimal, `{"uid": …}`, or the CONTRIBUTION, whose versions are OBJECT_REFs without data, in canonical JSON or XML. `OpenEhr-Sdt-Warnings` from `Warnings`: the reads' counts summed over the payloads, and the pinned web template's counted once per command, not per payload. The contribution is read back with the existing `GetContributionQuery`, unchanged. **Contribution `Accept` exception, POST and GET alike:** a contribution POST answering a representation and a contribution GET (`GetContributionQuery`, `ContributionView`) under a simplified-format `Accept` (`application/openehr.wt.flat+json` or `application/openehr.wt.structured+json`) answer the canonical JSON CONTRIBUTION with `Content-Type: application/json`, not 406: the CONTRIBUTION holds only OBJECT_REFs and no composition data, so no codec runs and there is nothing to write in a simplified format. |
+| `GetTemplateExampleQuery(TenantId, TemplateId, string? Type, string? DetailLevel, CompositionOutput Output)`; `Type` and `DetailLevel` are the `type` and `detail_level` query parameters as sent (null when absent), `Output` is never `None` | `TemplateExampleDocument(CompositionDocument Document, ImmutableArray<SdtWarningCount> Warnings)`: the required input example of the tenant's current revision of the template (exact, ordinal id), generated per request with the operator's terminology rows and one read of the injected `TimeProvider`, without a uid, in `Output`; nothing is stored; `Warnings` combine the example's read warnings and its web template's generator warnings, counted once in the shared order | 200 with `Document` (`Content-Type` its `MediaType`), `Cache-Control: no-store` and `OpenEhr-Sdt-Warnings` from `Warnings`. `Invalid` 400 (see Conditions); `NotFound` 404 `The tenant has no template with this template id.`; `NotAcceptable` 406. Every response of the route, problems included, carries `Cache-Control: no-store`. |
+
+`OpenEhr-Sdt-Warnings` is a **non-standard extension header**: ITS-REST 1.1.0 does not define it and it is not part of
+the conformance statement. It carries the `Warnings` as comma-separated `code=count` pairs in their order, for example
+`OpenEhr-Sdt-Warnings: context-unused=2, defaulted-time=1`, omitted when `Warnings` is empty. Its pairs are bounded
+whatever the request: at most 14 pairs, one per code of the shared allowlist and `other`, in its order. A count is
+bounded by what it sums. A successful read has at most `SdtFormatOptions.MaxIssues` − 1 warnings (1,023 by default):
+the last slot is reserved for the read's own `diagnostic-limit` refusal, so a read that would warn once more is refused
+(`The body exceeds a limit of the simplified format. (diagnostic-limit)`, 422, or 400 for a contribution; an example
+whose read is refused so is 400 without the code) and answers no warnings. That refusal is distinct from the web
+template's `diagnostic-limit` warning, which is the only `diagnostic-limit` a count carries. A web template's warnings
+are at most the generator's 1,025, counted once per command; but a contribution's read counts are summed over its
+payloads, so one can reach the sum of the payloads' warning counts, up to `MaxIssues` − 1 times the number of payloads,
+plus the web template's. The Api sends each count as it is and must
+not clamp it at one payload's limit. The RM JSON is never changed to carry warnings.
+
+**Composition writes.** The body is parsed once (at most 64 MiB, depth 128). Each attempt decodes it with the web
+template of the template it pinned (generated and cached within the attempt only), takes the decoded composition's
+canonical JSON once under the payload's `SdtFormatOptions.MaxOutputBytes` (a create's root uid dropped first, as the
+server assigns it), compares its digest with the first attempt's on a retry, plans and validates the composition from
+that JSON as the canonical writes do, and renders the output from the copy carrying the uid the commit assigns. It
+renders once the committer has checked the EHR and the preceding version (so a missing EHR or a stale version is
+answered as such) and before the commit, so a representation that cannot be produced is refused with nothing
+committed. The codecs' clock is one read of the injected `TimeProvider` for the command, not the commit time.
+
+**Composition read.** The version is selected by the injected `GetCompositionQuery` handler, whose outcomes (an EHR or
+version not found, a malformed uid or time) are answered unchanged. Canonical JSON and XML are written by the canonical
+serializers and read no template. FLAT and STRUCTURED are written with the web template of the template the selected
+version names (`archetype_details/template_id`) at the catalog's **current** revision: the server keeps one revision
+of a template, and a template a retained version uses is protected from replacement and deletion, so that is the
+revision the version was written with unless the template changed outside those protections, when the current one is
+used, since no older text is kept. A template no longer there, or with no web template, is 406 (the canonical
+representations remain available). The writer's clock is one read of the injected `TimeProvider`.
+
+**Contribution.** One template id and one shape hold for every payload: data of another template or shape is refused.
+A creation (249) or a composition update (250, 251, 252) carries its composition as data; a deletion (523) carries none.
+The data is always a composition, so a contribution cannot update an EHR_STATUS through a simplified format. A deletion
+is always of a composition: one whose preceding version is the EHR's directory (a FOLDER) is refused with the kind
+mismatch (`versions[i]: The version's content and its preceding version are of different kinds (composition,
+directory).`, 400), and the directory is not deleted. Before any
+body is parsed: the envelope (no versions, a nil contribution uid, the audit), the data rules per version, then 64 MiB
+of data in all, then more payloads than one attempt can share its budget between (`SdtFormatOptionsFactory.MaxPayloads`,
+400,000); then every body is parsed once, in order. Each attempt decodes the payloads one after another with its
+pinned templates and each payload's `1/N` share of the budget (`N` the payloads, deletions excluded), checking
+cancellation between them, takes each payload's canonical JSON as the writes do, and plans every version through the
+canonical contribution's planning (the duplicate-object check included), template check, contribution uid replay
+precedence and atomic commit: all or nothing, so a refusal of any version, the last included, writes nothing. A retry
+after a template change decodes every original payload again, and one that now decodes to another composition is 409.
+
+<a id="simplified-formats-conditions"></a>
+
+### Conditions
+
+| Condition | `OpenEhrProblem` | HTTP |
+| --- | --- | --- |
+| A body that is not one well-formed JSON value in valid UTF-8 within 64 MiB and depth 128; key syntax, shape, a duplicate field, an unknown root, key, context field or suffix; a contribution version's data of another template or shape, a deletion with data, a creation or update without data, more than 64 MiB of data in all, more payloads than `SdtFormatOptionsFactory.MaxPayloads` (400,000; `The contribution has more compositions than the server decodes in one request.`); a contribution deletion whose preceding version is the directory (the kind mismatch; nothing is deleted); every request error of the canonical writes | `Invalid` | 400 |
+| `GetTemplateExampleQuery`: a `type` or `detail_level` ITS-REST 1.1.0 defines other than `input` and `required` (`Only the example of type input at detail level required is supported.`), or one it does not define, compared ordinally (`The example type must be input or output, and the detail level required, medium or complete.`), both before any template is read; a template with no web template, or whose example cannot be constructed (`The template's example cannot be constructed: {reason}. ({code})`, the reason and code only for an allowlisted code); an example with any RM, template or template gate finding, the gate's taken on a disposable create plan with the version uid a commit would assign (`The template's example does not validate against the template.`, no finding reported) | `Invalid` | 400 |
+| `GetTemplateExampleQuery`: a template id the tenant has no template with (another tenant's included) | `NotFound` | 404 |
+| The EHR, or the composition or version, is not found | `EhrNotFound`, `NotFound` | 404 |
+| An unknown template id (writes); a template with no web template (writes); a body that decodes to a composition of another template; every other read refusal; a decoded composition whose canonical JSON passes the payload's output ceiling; RM and template findings | `Unprocessable` | 422; 400 for `CommitSdtContributionCommand` (`UnprocessableAsBadRequest`) |
+| A contribution uid already used (a replay); the template changed during the commit and a payload now decodes to another composition (changed meaning); the template changed again on the retry | `AlreadyExists` | 409 |
+| A preceding version that is not the latest | `VersionConflict` | 412 with the latest version as the weak `ETag` on the update (`If-Match`); 409 on the contribution |
+| A contribution deletion whose preceding version is not the latest | `NotLatest` | 409 |
+| The EHR is not modifiable | `NotModifiable` | 409 |
+| The requested format cannot write the composition or the example, or canonical XML cannot carry it; the example's representation is larger than `TemplateExampleGenerator.MaxEncodedBytes` (10 MiB), or the lesser `SdtFormatOptions.MaxOutputBytes`, canonical JSON and XML measured as serialized (`The example cannot be represented in the requested format.`); on the read, the version's template is not available as a web template | `NotAcceptable` | 406 |
+| Transport only, decided by the Api before any request is sent | none | 415 for an unsupported `Content-Type`; 413 for a body over the Api's limit; 406 when no representation the request accepts exists |
+
+Each error is a fixed sentence, a read's refusal followed by its allowlisted code in parentheses (`{sentence} ({code})`),
+and a contribution version's errors are prefixed with its `versions[i]: ` label. No message repeats a key, a value, the
+template id or a codec's text. The Api answers `NotAcceptable` with its fixed negotiation sentence
+(`The requested media type is not supported.`).
+
+<a id="simplified-formats-wire-rules"></a>
+
+### Wire rules for the Api
+
+- **Media types select the format.** `Content-Type` selects the input (`application/openehr.wt.flat+json` is
+  `SdtShape.Flat`, `application/openehr.wt.structured+json` is `SdtShape.Structured`, canonical JSON and XML keep their
+  existing requests), and `Accept` selects the output (`application/json`, the default, `application/xml` and the two
+  simplified types), with `OpenEhrAccept`'s quality, specificity and exclusions and `Vary: Accept`. Input and output are
+  independent: a FLAT write can answer STRUCTURED or canonical XML. The contribution POST and GET are the exception for
+  output: a simplified-format `Accept` gets the canonical JSON CONTRIBUTION of OBJECT_REFs (see its row above).
+- **No query parameters select anything.** There is no `format` query parameter and no `templateId` query parameter:
+  ITS-REST 1.1.0 defines neither, and EHRbase's `format=` exists only on its ECIS URL and is not supported.
+- **Template id headers.** `openehr-template-id` is the canonical header; `openEHR-TEMPLATE_ID` is its deprecated
+  predecessor (a different header name, not a case variant of it), also accepted. Exactly one value is allowed across
+  both: a repeated header, a second value, or both headers present is a fixed 400. The value is the id as sent, within
+  `TemplateIdMaxUtf8Bytes` (256 UTF-8 bytes by default; the Application rechecks it and refuses a longer id as
+  `Invalid`, before any comparison or lookup of it) and the template id path rules, never trimmed, completed or
+  inferred from a previous version; ids match exactly, by ordinal comparison. A simplified-format composition POST or PUT
+  requires it, and a simplified-format contribution sends one for all its `versions[i].data`.
+- **Contribution envelope.** The NewContribution envelope is canonical JSON; only `versions[i].data` is in the simplified
+  shape of the request's `Content-Type`, kept as an owned `SdtBody` rather than deserialized as a `Locatable`.
+  `ContributionRequest`'s metadata, duplicate and count checks (`MaxContributionVersions`) apply as for the canonical
+  contribution. There is no contribution PUT.
+- **`/example`.** `GET /definition/template/adl1.4/{template_id}/example` sends `GetTemplateExampleQuery` with the
+  authenticated tenant, the path's template id and the `type` and `detail_level` query parameters exactly as sent (null
+  when absent; no other query parameter is read, and there is no `format` parameter). Only `type=input` at
+  `detail_level=required`, the defaults, is generated: any other value or combination is 400 (the error ITS-REST 1.1.0
+  permits), never a fallback to another level. `Accept` selects the representation as for a composition read
+  (`application/json`, the default, `application/xml`, `application/openehr.wt.flat+json`,
+  `application/openehr.wt.structured+json`; 406 when none is acceptable; `Vary: Accept`). The example is generated on
+  every request, has no uid and is not stored, so every response of the route carries `Cache-Control: no-store`. The
+  composition's category, and an unlisted ISM state, need the operator's terminology rows: without them the example is
+  400 (`unresolved-term`). An unlisted setting does not: without a `setting` row in the composition's language it is
+  `238` / `other care` (Simplified Formats 6.16).
+- **Operator terminology.** Interoperable reads of text-only context terms depend on the operator's rows (see the
+  [terminology note](#simplified-formats) above); without them a text-only participation mode is refused with
+  `unresolved-term`.
+
+### Limits per request and attempt
+
+| Bound | Default | Where |
+| --- | --- | --- |
+| Request body | `MaxJsonBodyBytes`, 10 MiB (413 over it) | Api |
+| Contribution versions | `MaxContributionVersions`, 500 | Api |
+| Simplified-format bytes | 64 MiB per body and 64 MiB in all per command, rechecked before anything is parsed; JSON depth 128 | Application |
+| Each payload of an attempt of `N` payloads | the lesser of the Sdt default and 8,000,000/`N` work units, 400,000/`N` nodes, 64 Mi/`N` text characters and 64 MiB/`N` output bytes, rounded down, no floor; the other Sdt limits at their defaults (100,000 keys, key length 4,096, 8 MiB per value, 1,024 issues) | Application |
+| Templates per command | `TemplateValidationMaxTemplatesPerCommand`, 16 | Application |
+| Template check work | `TemplateValidationMaxWorkUnitsPerComposition`; `TemplateValidationMaxWorkUnitsPerCommand`, 1,000,000 | Application |
+| Attempts | 2: one retry after a template changed during the commit | Application |
+
 <a id="fhir-connect-operations-api-contract-for-bison-task-23"></a>
+
 
 ## FHIR Connect operations (Api contract)
 
@@ -951,7 +1154,7 @@ differs stay stored. The reload releases its pending owner whatever happens next
 canceled or failed), after the engine's own protection step. The release removes only this reload's reservation: a
 template it added or reserved stays protected while the installed engine's owner (`fhir-connect`), another reload's
 pending owner or a stored composition still holds it, and the reload never touches the `fhir-connect` protection when it
-does not install. Without the lifecycle (the SQL Server store today, which cannot change a stored template) each OPT the tenant
+does not install. Without the lifecycle (a store that cannot change a stored template) each OPT the tenant
 does not have is provisioned through `UploadTemplateCommand`, add-only (`AddOnly`, whatever the upload route's re-upload
 policy), one another request stores with identical text between the comparison and the provisioning counts unchanged,
 one stored with other text then is the "differs" failure, and one deleted again before bootstrap reads it is added once more; if that add finds the id taken and the read finds it gone again, the OPT fails with `The OPT file {file} could not be provisioned: its template id was taken and freed again concurrently; retry the reload.` (never an exception). That provisioning is not atomic: if it is canceled, or a concurrent upload takes one of the template
@@ -969,9 +1172,14 @@ its engine, then narrows the protection to its own templates, releasing those it
 protection succeeded the installation and narrowing finish even if the request is canceled, and the wait for its turn
 is not canceled either, so cancellation does not prevent a confirmed absence from removing the engine (only a newer
 reload that has already published supersedes it, and then its result stays); a narrowing that fails
-leaves more protected than needed and surfaces as an exception, the new engine staying installed. A confirmed absence (no
-`BootstrapPath` or no tenant folder) removes the engine first, then releases its protection; a failed reload changes
-neither. A template store without `ITemplateLifecycle` cannot change templates, so nothing is protected there.
+leaves more protected than needed, with the new engine still installed. Hosted SQL tenant-lock contention returns
+`ServiceUnavailable` rather than an exception; other timeouts do not get this mapping. A confirmed absence (no
+`BootstrapPath` or no tenant folder) removes the engine first, then releases its protection; contention on that
+release can likewise leave the old protection in place after removal. Retry reload to settle protection. A template
+store without `ITemplateLifecycle` cannot change templates, so nothing is protected there.
+
+If releasing a pending reservation also throws while bootstrap is failing, the original exception still determines
+the outcome. The cleanup failure is reported with a fixed warning and no exception details.
 
 Trust model: `BootstrapPath` and everything under it is operator-owned configuration, like the configuration file that
 names it, and must be writable only by the operator. Bootstrap refuses a `BootstrapPath` that is itself a link and any
@@ -992,6 +1200,7 @@ Bootstrap results name files only by their path relative to the tenant's folder 
 | Engine installed | (none: `FhirConnectBootstrapView`: `EngineRegistered`, `TemplatesProvisioned`, `TemplatesUnchanged`, `MappingDocumentsLoaded`, `MappableTemplates`, `Warnings`, all counts) | 200 | |
 | No `BootstrapPath`, or no `{tenantId}` folder (confirmed absent: nothing at that path, and the bootstrap path confirmed again to be a folder and not a link, and the tenant folder still not found; a bootstrap path removed or replaced since its first check is `Invalid` with the `BootstrapPath` rows below, a tenant folder that appears by then is `Invalid` with the "changed during the reload" row, and one that cannot be inspected then with the "cannot be inspected" row, keeping the engine in place) | (none: `EngineRegistered` false; this reload installed no engine and removed the tenant's, then released its templates' protection, unless a newer concurrent reload has already installed one, which then stays) | 200 | |
 | Tenant not configured | `NotSupported` | 501 | `FHIR Connect is not configured for this tenant.` |
+| Hosted SQL tenant write lock is contended | `ServiceUnavailable` | 503, `Retry-After: 1` | `The server cannot reload FHIR Connect now; retry later.` Before publication the previous engine stays; after publication the new engine (or confirmed absence) stays with the wider protection. |
 | `BootstrapPath` does not exist | `Invalid` | 400 | `The FHIR integration bootstrap path does not exist.` |
 | `BootstrapPath` is a link | `Invalid` | 400 | `The FHIR integration bootstrap path is a link, which bootstrap does not follow.` |
 | The bootstrap path, tenant folder or a subfolder cannot be inspected (including a tenant folder whose existence cannot be told: access denied or an I/O error, so the engine in place is kept rather than removed) | `Invalid` | 400 | `The FHIR integration bootstrap folders cannot be read.` |

@@ -72,14 +72,19 @@ internal static class SdtTextCodec
         string? display = SdtScalars.String(input, Value, scope);
         if (terminology is null || display is null)
         {
-            bool derivable = SdtTerms.TryCoded(slot.Node, code, scope, out string derived, out string? label, out bool assumed);
+            if (!SdtTerms.TryCoded(slot.Node, code, scope, out string derived, out WebTemplateInputValue? listed, out bool assumed))
+            {
+                throw input.Unresolved();
+            }
+
             if (terminology is null)
             {
-                terminology = derivable ? derived : throw input.Unresolved();
+                terminology = derived;
                 WarnAssumed(assumed, input, scope);
             }
 
-            display ??= derivable && terminology == derived && label is not null ? label : throw input.Unresolved();
+            // The label (a lookup of the language) is taken only when the display is derived.
+            display ??= terminology == derived && SdtTerms.Label(listed, scope) is { } label ? label : throw input.Unresolved();
         }
 
         var coded = new DvCodedText { Value = display, DefiningCode = Phrase(terminology, code, SdtScalars.String(input, PreferredTerm, scope)) };

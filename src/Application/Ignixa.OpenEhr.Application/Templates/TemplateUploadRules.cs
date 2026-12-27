@@ -17,7 +17,6 @@ namespace Ignixa.OpenEhr.Application.Templates;
 internal static class TemplateUploadRules
 {
     private const string TemplateIdNotAPathSegment = "The template id cannot be used as a single URL path segment.";
-    private const string TemplateIdTooLong = "The template id is longer than the server accepts.";
 
     /// <summary>Parses <paramref name="optXml"/> as upload does and checks the template it names.</summary>
     /// <returns>
@@ -58,9 +57,9 @@ internal static class TemplateUploadRules
 
         // The same option bounds the get route's template_id segment, so no template is stored that the route refuses. The
         // parser has rejected an unpaired surrogate, so the id is valid UTF-16 and counting its bytes cannot throw.
-        if (Encoding.UTF8.GetByteCount(template.TemplateId) > options.TemplateIdMaxUtf8Bytes)
+        if (TemplateIdBound.IsTooLong(template.TemplateId, options.TemplateIdMaxUtf8Bytes))
         {
-            return new OpenEhrProblem.Invalid([TemplateIdTooLong]);
+            return new OpenEhrProblem.Invalid([TemplateIdBound.TooLong]);
         }
 
         // The parser rejects a blank template id; a blank concept is left to the caller (CNF counts it invalid).

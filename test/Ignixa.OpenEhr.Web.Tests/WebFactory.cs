@@ -6,6 +6,7 @@
 using Autofac;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -16,6 +17,7 @@ namespace Ignixa.OpenEhr.Web.Tests;
 internal sealed class WebFactory : WebApplicationFactory<Program>
 {
     private readonly Dictionary<string, string?> _settings = [];
+    private readonly Dictionary<string, string?> _appSettings = [];
     private readonly List<Action<ContainerBuilder>> _containerActions = [];
     private readonly List<Action<IServiceCollection>> _serviceActions = [];
 
@@ -25,6 +27,13 @@ internal sealed class WebFactory : WebApplicationFactory<Program>
     {
         _settings[key] = value;
 
+        return this;
+    }
+
+    /// <summary>Adds application configuration without the test host's host-setting-to-command-line conversion.</summary>
+    public WebFactory WithAppSetting(string key, string? value)
+    {
+        _appSettings[key] = value;
         return this;
     }
 
@@ -114,6 +123,11 @@ internal sealed class WebFactory : WebApplicationFactory<Program>
         foreach ((string key, string? value) in _settings)
         {
             builder.UseSetting(key, value);
+        }
+
+        if (_appSettings.Count != 0)
+        {
+            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(_appSettings));
         }
 
         builder.ConfigureLogging(logging => logging.AddProvider(Logs));

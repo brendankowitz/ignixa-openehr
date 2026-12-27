@@ -47,6 +47,14 @@ internal sealed class SdtLedger(SdtFormatOptions options)
         Work += units;
     }
 
+    /// <summary>
+    /// Debits the work of hashing or comparing <paramref name="key"/> in a lookup whose own unit the caller charges: one
+    /// unit per whole KiB, so with the lookup's unit every started KiB is paid, and a key under 1 KiB adds nothing. The
+    /// same request text (the composition language, a context short form) can be looked up once per occurrence or per
+    /// listed item, and neither it nor template text has a length bound of its own short of the value limits.
+    /// </summary>
+    public void ChargeKey(string key) => ChargeWork(key.Length / 1024);
+
     /// <summary>Debits <paramref name="length"/> code units of text (<c>text-limit</c>) and the work of scanning them.</summary>
     public void ChargeText(long length, int? ordinal = null)
     {

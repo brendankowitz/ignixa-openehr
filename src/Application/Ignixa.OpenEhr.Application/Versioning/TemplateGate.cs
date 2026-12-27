@@ -31,8 +31,9 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// <see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerComposition"/>, and all the COMPOSITIONs of one
 /// command (a direct <c>POST</c> or <c>PUT</c>, or a contribution) within one
 /// <see cref="TemplateValidationWorkBudget"/> of
-/// <see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerCommand"/>, created by each
-/// <see cref="CheckAsync"/> call and used by it alone. The validator reports a fixed work-limit
+/// <see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerCommand"/>, created by each public
+/// <c>CheckAsync</c> call and used by it alone, or (the internal overload) the caller's, which another check of the same
+/// command shares. The validator reports a fixed work-limit
 /// <c>unsupported-constraint</c> finding when a work charge is denied, replacing any other finding for that COMPOSITION,
 /// so the command is <see cref="OpenEhrProblem.Unprocessable"/> and nothing is committed; the check stops there, and
 /// the remaining versions are not checked (their templates are neither read nor validated). Once the command's budget
@@ -74,7 +75,8 @@ internal sealed partial class TemplateGate
     private const string FindingsLimit =
         "/: The template findings exceed the server's per-request limit; the remaining findings are not reported and the remaining versions are not checked.";
 
-    private const string TemplatesLimit = "/: The request names more templates than the server checks per request.";
+    /// <summary>The fixed finding of a command that names more distinct template ids than one command looks up.</summary>
+    internal const string TemplatesLimit = "/: The request names more templates than the server checks per request.";
 
     // The attribute names of every registered RM type: fixed vocabulary, the only names a reported path may contain. An
     // OPT's rm_attribute_name outside it is template text.
@@ -149,22 +151,75 @@ internal sealed partial class TemplateGate
     /// <exception cref="StoredTemplateUnparseableException">
     /// The stored text of a template looked up does not parse: a server fault, never a finding.
     /// </exception>
-    public async Task<TemplateCheck> CheckAsync(
+    public Task<TemplateCheck> CheckAsync(
         TenantId tenantId,
+        string systemId,
+        IReadOnlyList<VersionPlan> plans,
+        Func<int, string>? label,
+        CancellationToken cancellationToken) =>
+        CheckAsync(new TemplatePins(_templates, tenantId, _maxTemplatesPerCommand), systemId, plans, label, cancellationToken);
+
+    /// <summary>
+    /// As the overload that looks the templates up itself, but with the templates <paramref name="pins"/> holds: an id
+    /// already pinned (by the attempt that prepared the plans) is validated against that entry and never looked up again,
+    /// and an id not yet pinned is looked up and pinned within the pins' bound, which replaces
+    /// <see cref="OpenEhrApplicationOptions.TemplateValidationMaxTemplatesPerCommand"/> as the bound on the distinct ids.
+    /// <see cref="TemplateCheck.Revisions"/> is every pinned template the tenant has.
+    /// </summary>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    /// <exception cref="StoredTemplateUnparseableException">
+    /// The stored text of a template looked up does not parse: a server fault, never a finding.
+    /// </exception>
+    public Task<TemplateCheck> CheckAsync(
+        TemplatePins pins,
         string systemId,
         IReadOnlyList<VersionPlan> plans,
         Func<int, string>? label,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(plans);
-        var commandBudget = new TemplateValidationWorkBudget(_maxWorkUnitsPerCommand);
-        TemplateValidationOptions validation = _codeMemberships.TryGet(tenantId, out ICodeReferenceMembership? membership)
+        ArgumentNullException.ThrowIfNull(pins);
+        return CheckAsync(pins, systemId, plans, label, ValidationFor(pins.TenantId), NewCommandBudget(), cancellationToken);
+    }
+
+    /// <summary>
+    /// The validation policy the gate applies to <paramref name="tenantId"/>'s COMPOSITIONs: the per-COMPOSITION work
+    /// bound, value-set references fail-closed, and the tenant's code membership source when it has one. Resolved once
+    /// per call, so a caller that validates the same command itself resolves it once for both.
+    /// </summary>
+    internal TemplateValidationOptions ValidationFor(TenantId tenantId) =>
+        _codeMemberships.TryGet(tenantId, out ICodeReferenceMembership? membership)
             ? _perComposition with { CodeReferenceMembership = membership }
             : _perComposition;
 
-        // Each distinct template id the command names is looked up once, known or not: the catalog caches only known
-        // templates, so an unknown one named again would be read from the store again.
-        Dictionary<string, CatalogTemplate?> templates = new(StringComparer.Ordinal);
+    /// <summary>A fresh budget of <see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerCommand"/>, one command's.</summary>
+    internal TemplateValidationWorkBudget NewCommandBudget() => new(_maxWorkUnitsPerCommand);
+
+    /// <summary>
+    /// As the overload that takes the pinned templates, but under the caller's <paramref name="validation"/> policy
+    /// (<see cref="ValidationFor"/>) and spending the caller's <paramref name="commandBudget"/>, which other validation of
+    /// the same command may already have spent: so a command checked in more than one pass stays within one
+    /// <see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerCommand"/>.
+    /// </summary>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    /// <exception cref="StoredTemplateUnparseableException">
+    /// The stored text of a template looked up does not parse: a server fault, never a finding.
+    /// </exception>
+    internal async Task<TemplateCheck> CheckAsync(
+        TemplatePins pins,
+        string systemId,
+        IReadOnlyList<VersionPlan> plans,
+        Func<int, string>? label,
+        TemplateValidationOptions validation,
+        TemplateValidationWorkBudget commandBudget,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(pins);
+        ArgumentNullException.ThrowIfNull(plans);
+        ArgumentNullException.ThrowIfNull(validation);
+        ArgumentNullException.ThrowIfNull(commandBudget);
+
+        // Each distinct template id the command names is looked up once, known or not (the pins keep an unknown one too):
+        // the catalog caches only known templates, so an unknown one named again would be read from the store again.
         List<string> reported = [];
         int characters = 0;
         for (int i = 0; i < plans.Count; i++)
@@ -183,16 +238,11 @@ internal sealed partial class TemplateGate
             }
             else
             {
-                if (!templates.TryGetValue(templateId, out CatalogTemplate? template))
+                (bool withinLimit, CatalogTemplate? template) = await pins.GetAsync(templateId, cancellationToken);
+                if (!withinLimit)
                 {
-                    if (templates.Count == _maxTemplatesPerCommand)
-                    {
-                        reported.Add(TemplatesLimit);
-                        return Result(reported, templates);
-                    }
-
-                    template = await _templates.GetWithRevisionAsync(tenantId, templateId, cancellationToken);
-                    templates.Add(templateId, template);
+                    reported.Add(TemplatesLimit);
+                    return Result(reported, pins);
                 }
 
                 if (template is null)
@@ -211,7 +261,7 @@ internal sealed partial class TemplateGate
                 if (reported.Count == _maxFindingsPerCommand || text.Length > _maxFindingCharactersPerCommand - characters)
                 {
                     reported.Add(FindingsLimit);
-                    return Result(reported, templates);
+                    return Result(reported, pins);
                 }
 
                 reported.Add(text);
@@ -220,19 +270,14 @@ internal sealed partial class TemplateGate
 
             if (workLimit)
             {
-                return Result(reported, templates);
+                return Result(reported, pins);
             }
         }
 
-        return Result(reported, templates);
+        return Result(reported, pins);
     }
 
-    private static TemplateCheck Result(List<string> findings, Dictionary<string, CatalogTemplate?> templates) =>
-        new(
-            findings,
-            templates
-                .Where(entry => entry.Value is not null)
-                .ToDictionary(entry => entry.Key, entry => entry.Value!.Revision, StringComparer.Ordinal));
+    private static TemplateCheck Result(List<string> findings, TemplatePins pins) => new(findings, pins.Revisions);
 
     // The plan's COMPOSITION, with the uid the commit assigns, or null when it has none to check. It is the plan's own
     // copy, which the committer gives this same uid; so a template constraint on COMPOSITION.uid judges the stored uid.

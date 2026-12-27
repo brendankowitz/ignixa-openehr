@@ -445,6 +445,7 @@ rejects:
   `C_REAL` lists, ranges and assumed values and in `C_DV_QUANTITY` magnitudes. An unbounded side is
   written with `*_unbounded`, not an infinite bound.
 - duplicate term codes, term items or ontology languages
+- an `rm_type_name` or `rm_attribute_name` longer than 256 characters as written (surrounding whitespace included; the CNF corpus's longest is 25), including a template default value's `rm_attribute_name` and its `xsi:type` (its RM type name), refused at its element (attribute, for `xsi:type`) with a reason that does not quote it, before it is trimmed, copied or hashed. Upload, canonical validation and every other use parse the template, so they refuse such a template too, and a template already stored with such a name can no longer be loaded.
 
 DTDs are prohibited, and no external resource is resolved. Input is capped at
 `OperationalTemplateParser.DefaultMaxCharactersInDocument` (50 Mi characters; the largest CNF template

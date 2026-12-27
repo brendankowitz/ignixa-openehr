@@ -76,8 +76,8 @@ internal sealed class WebTemplateIsmTransition(WebTemplateGenerationContext cont
     private IReadOnlyList<WebTemplateInput> Inputs(
         string part, IReadOnlyList<(TemplateNode Transition, CAttribute Attribute, TemplateNode Value)> values, CArchetypeRoot owner, string path)
     {
-        // A transition with several careflow step alternatives lists its current states once.
-        var currentStates = new Dictionary<TemplateNode, string[]>(ReferenceEqualityComparer.Instance);
+        // A transition with several careflow step alternatives, or references to one transition, list its current states once.
+        var currentStates = new Dictionary<CObject, string[]>(ReferenceEqualityComparer.Instance);
         List<(WebTemplateInput[] Inputs, string[] States)> constrained =
         [
             .. values.Select(value => (
@@ -106,8 +106,9 @@ internal sealed class WebTemplateIsmTransition(WebTemplateGenerationContext cont
     /// <summary>
     /// Unites the listed codes in template order; a careflow step listed by several transitions gets all their states,
     /// each state code once, in the order first seen. Each listed item costs one work unit and each state it is given one
-    /// more, charged before the states are collected, and the length of each state code a step lists is charged as text: a
-    /// careflow step list times a state list is quadratic in the template.
+    /// more, plus one per whole KiB of the code, charged before the code is hashed (a code has no length bound of its own),
+    /// and the length of each state code a step lists is charged as text: a careflow step list times a state list is
+    /// quadratic in the template.
     /// </summary>
     private WebTemplateInput Union(List<(WebTemplateInput[] Inputs, string[] States)> constrained, string path)
     {
@@ -144,12 +145,14 @@ internal sealed class WebTemplateIsmTransition(WebTemplateGenerationContext cont
         var length = 0L;
         foreach (var alternative in alternatives)
         {
-            var transitionStates = constrained[alternative].States;
-            context.ChargeWork(transitionStates.Length, path);
-            foreach (var state in transitionStates.Where(seen.Add))
+            foreach (var state in constrained[alternative].States)
             {
-                states.Add(state);
-                length += state.Length;
+                context.ChargeWork(1 + (state.Length / 1024), path);
+                if (seen.Add(state))
+                {
+                    states.Add(state);
+                    length += state.Length;
+                }
             }
         }
 
@@ -164,28 +167,59 @@ internal sealed class WebTemplateIsmTransition(WebTemplateGenerationContext cont
 
     /// <summary>
     /// Returns the distinct <c>current_state</c> codes of <paramref name="transition"/> in template order (none when it
-    /// lists none), read once per transition into <paramref name="read"/> for one work unit per listed code.
+    /// lists none), read once per transition constraint into <paramref name="read"/>: references to one transition share
+    /// its constraint, and so its states. Each listed code costs one work unit, plus one per whole KiB of it, before it is
+    /// hashed.
     /// </summary>
-    private string[] CurrentStates(TemplateNode transition, Dictionary<TemplateNode, string[]> read, string path)
+    private string[] CurrentStates(TemplateNode transition, Dictionary<CObject, string[]> read, string path)
     {
-        if (read.TryGetValue(transition, out var states))
+        if (read.TryGetValue(transition.Effective, out var states))
         {
             return states;
         }
 
-        var phrases = references.Alternatives(transition, CurrentState, path)
-            .SelectMany(state => state.Node.Effective.FindAttributes("defining_code"))
-            .SelectMany(attribute => attribute.Children)
-            .OfType<CCodePhrase>()
-            .ToArray();
-        context.ChargeWork(phrases.Sum(phrase => phrase.CodeList.Count), path);
-        return read[transition] = [.. phrases.SelectMany(phrase => phrase.CodeList).Distinct(StringComparer.Ordinal)];
+        var codes = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var code in StateCodes(transition, path))
+        {
+            context.ChargeWork(1 + (code.Length / 1024), path);
+            if (seen.Add(code))
+            {
+                codes.Add(code);
+            }
+        }
+
+        return read[transition.Effective] = [.. codes];
     }
 
+    /// <summary>
+    /// The codes the current state constraints of <paramref name="transition"/> list, in template order. Each
+    /// <c>defining_code</c> attribute and each object of it costs one work unit, charged before its objects are visited:
+    /// an object need not list any code.
+    /// </summary>
+    private IEnumerable<string> StateCodes(TemplateNode transition, string path)
+    {
+        var attributes = references.Alternatives(transition, CurrentState, path).SelectMany(state => state.Node.Effective.FindAttributes("defining_code"));
+        foreach (var attribute in attributes)
+        {
+            context.ChargeWork(1 + attribute.Children.Count, path);
+            foreach (var code in attribute.Children.OfType<CCodePhrase>().SelectMany(phrase => phrase.CodeList))
+            {
+                yield return code;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Reports each attribute of the transitions other than the three parts, once per name. References to one transition
+    /// share its constraint, whose attributes are visited once (each for one unit) however many references there are; a
+    /// name is at most 256 characters (the OPT parser's bound), so hashing it is a constant cost.
+    /// </summary>
     private void ReportOtherAttributes(IReadOnlyList<(CAttribute Attribute, TemplateNode Node)> transitions, string path)
     {
+        var visited = new HashSet<CObject>(ReferenceEqualityComparer.Instance);
         var reported = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var attribute in transitions.SelectMany(transition => transition.Node.Effective.Children))
+        foreach (var attribute in transitions.Select(transition => transition.Node.Effective).Where(visited.Add).SelectMany(effective => effective.Children))
         {
             context.ChargeWork(1, path);
             if (attribute.RmAttributeName is not (CareflowStep or CurrentState or Transition) && reported.Add(attribute.RmAttributeName))

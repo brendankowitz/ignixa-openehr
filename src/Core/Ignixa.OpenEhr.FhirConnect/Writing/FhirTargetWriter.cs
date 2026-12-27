@@ -223,17 +223,19 @@ public sealed class FhirTargetWriter
         ArgumentNullException.ThrowIfNull(origin);
         EnsureWritable();
         var path = fhirPath.Length == 0 ? parent.Path : parent.Path + "." + fhirPath;
+
+        // Taken before the resolve below, which can fix the receiver's type even when it then refuses the path.
+        var receiver = ProvenanceOf(parent);
         if (RefusedAsDiscarded(parent, origin, path))
         {
-            CheckRefusedPath(parent, origin, path, addressesMeta: false);
+            WithholdUnlessOrdinary();
             return null;
         }
 
-        var atResourceRoot = parent.Node.Parent is null;
-        var (steps, error, refusedMeta) = PublishedFhirPathParser.ParseForResolve(fhirPath, atResourceRoot);
+        var (steps, error) = PublishedFhirPathParser.ParseForResolve(fhirPath);
         if (error is not null)
         {
-            return Refused(WriteFailure.Path(error), refusedMeta);
+            return Refused(WriteFailure.Path(error));
         }
 
         if (steps.Count == 0 && createNewOccurrence)
@@ -243,8 +245,7 @@ public sealed class FhirTargetWriter
 
         if (PathResolver.Resolve(parent.Node, steps, createNewOccurrence, out var failure) is not { } node)
         {
-            // This path parsed completely, so its writer element names are authoritative here.
-            return Refused(failure, atResourceRoot && steps.FirstOrDefault(step => step.Kind == PathStepKind.Element)?.Name == "meta");
+            return Refused(failure);
         }
 
         // The handle intends the label when its path applied a where(security...) step to the resource's Meta, or when
@@ -257,16 +258,25 @@ public sealed class FhirTargetWriter
         }
 
         var selectsSecurity = parent.SelectsSecurity
-            || (atResourceRoot && firstElement >= 0 && steps[firstElement].Name == "meta"
+            || (parent.Node.Parent is null && firstElement >= 0 && steps[firstElement].Name == "meta"
                 && steps.Skip(firstElement + 1).TakeWhile(step => step.Kind != PathStepKind.Element)
                     .Any(step => step.Kind == PathStepKind.Where && step.WherePath[0] == "security"));
         return new FhirWriteTarget(this, node, path, origin, selectsSecurity);
 
-        FhirWriteTarget? Refused(WriteFailure reason, bool addressesMeta = false)
+        FhirWriteTarget? Refused(WriteFailure reason)
         {
             Report(reason, origin, path);
-            CheckRefusedPath(parent, origin, path, addressesMeta);
+            WithholdUnlessOrdinary();
             return null;
+        }
+
+        // Every refusal passes here, so a refused path withholds its owner unless it is proven to miss the resource's Meta.
+        void WithholdUnlessOrdinary()
+        {
+            if (!RefusedTargetVisitor.IsOrdinary(fhirPath, receiver))
+            {
+                WithholdOwner(origin, path);
+            }
         }
     }
 
@@ -1538,13 +1548,10 @@ public sealed class FhirTargetWriter
         return false;
     }
 
-    private void CheckRefusedPath(FhirWriteTarget parent, FhirWriteOrigin origin, string path, bool addressesMeta)
-    {
-        if (parent.SelectsSecurity || addressesMeta || IsInResourceMeta(parent.Node))
-        {
-            WithholdOwner(origin, path);
-        }
-    }
+    // Where a path from this handle starts. A handle at or below the resource's Meta proves nothing.
+    private static TargetProvenance ProvenanceOf(FhirWriteTarget target) =>
+        target.SelectsSecurity || IsInResourceMeta(target.Node) ? default
+            : new(target.Node.Parent is null ? TargetProvenanceKind.Resource : TargetProvenanceKind.Ordinary, target.Node.DefinitionPath);
 
     private static bool IsInResourceMeta(WriteNode start)
     {
