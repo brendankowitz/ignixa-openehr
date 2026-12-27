@@ -6,6 +6,8 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
+using Ignixa.OpenEhr.Client;
+using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.E2ETests;
 
@@ -15,20 +17,31 @@ public sealed class SimplifiedFormatE2ETests
 {
     private const string Flat = "application/openehr.wt.flat+json";
     private const string OpenEhrBase = "tenant/1/openehr/v1/";
+    private const string RootUidKey = "nesting/_uid";
 
     [E2EFact]
-    public async Task GivenCommittedComposition_WhenReadAsFlatAndCommittedBackAsFlat_ThenTheCopyReadsAsTheSameFlatDocument()
+    public async Task GivenCommittedComposition_WhenReadAsFlatAndCommittedBackAsFlat_ThenTheCopyPreservesFlatFieldsAndCanonicalComposerName()
     {
+        const string composerName = "E2E FLAT round-trip composer";
         using CancellationTokenSource timeout = E2EStack.StartScenarioTimeout();
         string ehrId = await E2EStack.CreateEhrAsync();
-        string originalUid = await E2EStack.CreateCompositionAsync(ehrId);
+        Composition composition = E2EData.NewComposition();
+        composition.Composer.ShouldBeOfType<PartyIdentified>().Name = composerName;
+        string originalUid = await E2EStack.CreateCompositionAsync(ehrId, composition);
 
         JsonObject original = await GetFlatAsync(ehrId, originalUid, timeout.Token);
+        // The copy gets a new composition UID; nested UIDs are still part of the round trip.
+        original.Remove(RootUidKey);
         string copyUid = await PostFlatAsync(ehrId, original, timeout.Token);
         JsonObject copy = await GetFlatAsync(ehrId, copyUid, timeout.Token);
+        OpenEhrResponse<Composition?> canonical = await E2EStack.Client(E2EStack.TenantOne)
+            .GetCompositionAsync(ehrId, copyUid, cancellationToken: timeout.Token);
 
         copyUid.ShouldNotBe(originalUid);
+        copy.Remove(RootUidKey);
         Entries(copy).ShouldBe(Entries(original));
+        canonical.StatusCode.ShouldBe(HttpStatusCode.OK);
+        canonical.Value.ShouldNotBeNull().Composer.ShouldBeOfType<PartyIdentified>().Name.ShouldBe(composerName);
     }
 
     [E2EFact]
@@ -98,9 +111,8 @@ public sealed class SimplifiedFormatE2ETests
         return etag.Tag.Trim('"');
     }
 
-    // The FLAT entries as path=value text in path order, without the composition's own uid, which every commit assigns anew.
+    // The FLAT entries as path=value text in path order.
     private static List<string> Entries(JsonObject flat)
-        => [.. flat.Where(entry => !entry.Key.EndsWith("/_uid", StringComparison.Ordinal))
-            .OrderBy(entry => entry.Key, StringComparer.Ordinal)
+        => [.. flat.OrderBy(entry => entry.Key, StringComparer.Ordinal)
             .Select(entry => entry.Key + "=" + entry.Value?.ToJsonString())];
 }
