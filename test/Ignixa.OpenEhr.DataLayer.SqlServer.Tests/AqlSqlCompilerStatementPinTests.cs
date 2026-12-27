@@ -17,9 +17,11 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 /// changed digest is a changed plan-cache key and possibly a changed answer, so it needs its own explanation.
 /// </summary>
 /// <remarks>
-/// "legacy EHR time" is the one digest retaken since: ORDER BY a whole DV_DATE_TIME now sorts by its value, not by its
-/// JSON, which gives the same order for the fixed-width UTC text of an EHR's creation time. Ordering by a data value of
-/// unknown type and comparing a whole one were pinned here and are now refused; see
+/// "legacy EHR time" was retaken because ORDER BY now sorts by the DV_DATE_TIME's value, not its JSON, giving the same
+/// order for the fixed-width UTC text of an EHR's creation time. Nine oracle digests were retaken solely for the
+/// <c>value/value</c> sort guard: contains-admin, contains-instruction, contains-obs, like-observation-text-not,
+/// like-on-element-text, matches-integers, select-dv-ordinal-object, where-integer-ordinal-distinct and where-not-and-or.
+/// Ordering by a whole data value of unknown type and comparing a whole object were pinned here and are now refused; see
 /// <see cref="AqlSqlCompilerStructuredValueTests"/>.
 /// </remarks>
 public sealed partial class AqlSqlCompilerStatementPinTests

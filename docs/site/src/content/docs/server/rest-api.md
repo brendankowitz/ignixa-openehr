@@ -512,12 +512,16 @@ document, such as EHR_STATUS and FOLDER. In `WHERE`, `=`, `!=`, `LIKE` and `MATC
 return 400. Previously, these silently matched no rows, or every candidate row when negated with `NOT`.
 
 Structured values under composition nodes, such as `c/context` or a DV_QUANTITY, can also be selected as JSON.
-`DISTINCT` and `COUNT(DISTINCT ...)` treat structured values as duplicates only when their stored JSON text is
-identical. `ORDER BY` uses chronological order for a statically typed DV_DATE_TIME (including `e/time_created`).
-It refuses other structured operands and refuses a mixed or open path if any matched row holds a structured
-value there, even outside the requested page. Comparisons, `LIKE`, `MATCHES`, scalar functions and
-`MIN`, `MAX`, `SUM` and `AVG` refuse paths known to hold structured values. Use scalar members such as
-`c/context/start_time/value` or `/magnitude` on a quantity or count for these operations.
+Where supported, `DISTINCT` and `COUNT(DISTINCT ...)` identify duplicate structured values by identical stored
+JSON text. Neither form of `DISTINCT` is supported on whole data values in FOLDER or EHR_STATUS documents.
+`ORDER BY` uses chronological order for statically typed whole DV_DATE_TIME values in compositions and
+folders, and for `e/time_created`. EHR_STATUS's `feeder_audit/originating_system_audit/time` cannot be
+ordered, and its `/value` is not supported. Other structured operands are refused. For a mixed or open
+composition path, the sort (including with `DISTINCT`) refuses if any matched row holds an object or array,
+even outside the requested page. Mixed FOLDER and EHR_STATUS document paths are refused at compile time
+for ordering. Comparisons, `LIKE`, `MATCHES`, scalar functions and `MIN`, `MAX`, `SUM` and `AVG` refuse paths
+known to hold structured values. Use supported scalar paths such as `c/context/start_time/value` or a
+composition quantity's `/magnitude`.
 
 ### AQL limits
 
@@ -552,8 +556,8 @@ The executor refuses an over-limit result rather than truncating it. The 400 `er
 `MaxRows` or `MaxResultBytes` is `The result of the AQL query is above this server's row or size limit; select fewer or smaller values, or page with a smaller LIMIT or fetch.`
 For an unsupported query or a shape budget refusal it is `The AQL query uses a construct, value or result size this server cannot execute.`
 The SQL Server executor can expose `unsupportedFeature` for a refused operation on a whole object or structured
-value, including `ORDER BY` when a mixed path yields a structured value. It omits the field for result limits
-and other refusals that do not name a public feature.
+value, including `ORDER BY` when a mixed composition path yields a structured value. It omits the field for
+result limits and other refusals that do not name a public feature.
 The field names the feature, not any part of the query. A query the command timeout stops is answered with the
 generic 500, not the spec's 408.
 

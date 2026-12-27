@@ -120,11 +120,13 @@ for stored RM objects, including FOLDER, and abstract containment over concrete 
 whole object while ordering by a scalar path. A whole EHR, VERSION, VERSIONED_OBJECT or repeated attribute
 is not a supported projection.
 
-Structured values such as `c/context` and DV_QUANTITY can be selected as JSON. `DISTINCT` and
-`COUNT(DISTINCT ...)` identify duplicates by identical stored JSON text. Only statically typed DV_DATE_TIME
-supports whole-value ordering. If a path can hold both primitives and objects, ordering refuses when any
-matched row holds a structured value, even outside the requested page. Use scalar members such as `/value`
-or `/magnitude` to order other structured values, compare them, or pass them to functions or value aggregates.
+Structured composition values such as `c/context` and DV_QUANTITY can be selected as JSON. Where structured
+`DISTINCT` and `COUNT(DISTINCT ...)` are supported, they identify duplicates by identical stored JSON text.
+Whole DV_DATE_TIME ordering uses the instant for statically typed composition and FOLDER paths and for
+`e/time_created`, not for EHR_STATUS paths. A mixed or open composition sort refuses if any matched row
+holds an object or array, even outside the requested page. See the [REST API query rules](/ignixa-openehr/server/rest-api/#whole-objects-in-sql-server-aql)
+for document path restrictions. For other structured operations, use a supported scalar path such as
+`c/context/start_time/value` or a composition quantity's `/magnitude`.
 
 Starting with schema `0007`, generic `VERSION` and `VERSIONED_OBJECT` queries that do not restrict the object class
 also include EHR directory metadata within the same tenant and EHR scope. Counts from those queries can rise as
