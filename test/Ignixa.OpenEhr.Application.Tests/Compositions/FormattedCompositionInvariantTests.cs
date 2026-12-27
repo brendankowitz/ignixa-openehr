@@ -25,7 +25,7 @@ namespace Ignixa.OpenEhr.Application.Tests.Compositions;
 public sealed class FormattedCompositionInvariantTests
 {
     private const string PersistenceChanged =
-        "The composition's category changes its persistence: every version of a composition keeps the persistent or event category of the first.";
+        "The composition's category differs in persistence from that of its latest version with content: an update keeps a composition persistent, or keeps it not persistent.";
 
     private static readonly string AnyCategory =
         OptText.ReplaceFirst(OptXml, "<code_list>433</code_list>", "<code_list>433</code_list><code_list>431</code_list>");

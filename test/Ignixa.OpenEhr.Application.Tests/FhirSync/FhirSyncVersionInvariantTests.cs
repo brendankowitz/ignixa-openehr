@@ -20,7 +20,7 @@ public sealed class FhirSyncVersionInvariantTests : IAsyncLifetime, IDisposable
 {
     // The receipt text the README documents, as a literal.
     private const string ArchetypeChangedText =
-        "The composition's archetype is not its versioned object's: every version of a composition keeps the archetype of the first.";
+        "The composition's archetype differs from that of its latest version with content: an update keeps the archetype.";
 
     private const string OtherArchetypeId = "openEHR-EHR-COMPOSITION.other.v1";
 

@@ -35,10 +35,12 @@ a delete carries no content.
   `archetype_details.template_id`) as long as the root archetype stays. A category that is missing or in another
   terminology is normally refused before this check (a missing one by the RM rule, another terminology by the template's
   category constraint); otherwise it counts as not persistent, as `is_persistent` defines it.
-- **Why the latest, not the first.** For data written under the rule the latest version has the first's archetype and
-  persistence, by induction, so the answer is the same. An object whose versions already drifted (stored before the rule
-  was enforced, or written straight to the store) is not locked: an update that keeps the latest version's archetype is
-  accepted, and one going back to the first version's archetype is refused.
+- **Why the latest with content, not the first.** The RM states the rule against the first version. For data written
+  under the rule the latest version with content has the first's archetype and persistence, by induction, so the answer
+  is the same; the server compares with that version because an object whose versions already drifted (stored before
+  the rule was enforced, or written straight to the store) must not be locked: an update that keeps the latest
+  version's archetype is accepted, and one going back to the first version's archetype is refused. For a restore, whose
+  latest version is a deletion, the compared version is the newest version with content (the one the deletion deleted).
 - **When.** After the other store checks of the update (the object found, its kind, the preceding version the latest,
   not the last version number), so a stale update is the conflict it is (412 or 409) and never refused against a version
   it does not follow. The template check (b2) runs before it, so a COMPOSITION that does not conform to its template gets
@@ -46,14 +48,15 @@ a delete carries no content.
   second (`versions[i]: its versioned object is already changed by versions[j]; ...`), so a version is never compared
   with another version of the same contribution.
 - **The answer.** `Unprocessable` with one or both fixed texts, in this order, naming no value:
-  `The composition's archetype is not its versioned object's: every version of a composition keeps the archetype of the first.`
-  and `The composition's category changes its persistence: every version of a composition keeps the persistent or event category of the first.`
+  `The composition's archetype differs from that of its latest version with content: an update keeps the archetype.`
+  and `The composition's category differs in persistence from that of its latest version with content: an update keeps a composition persistent, or keeps it not persistent.`
   The composition routes answer 422; a contribution answers 400 (`UnprocessableAsBadRequest`) and prefixes each text with
   the version's label (`versions[i]: `), canonical or simplified-format alike, like a template finding (unlike the
   request errors found against the store, which the canonical contribution leaves unlabelled); the whole contribution
   is refused and nothing is written. FHIR `$commit` answers 422; the sync job fails the entry with the same text on its
   receipt (**Entries**), retried as any failure: correcting the mapping (or the stored composition) lets the next
-  attempt commit it. A committed FHIR receipt is replayed before anything is planned, so a replay is never refused.
+  attempt commit it. A committed FHIR receipt is replayed before anything is planned, so an otherwise valid replay
+  bypasses these invariants.
 - **Concurrency.** Stored versions are immutable and the store re-checks atomically that the preceding version is still
   the latest (the in-memory store's gate, the SQL Server store's tenant lock), so a concurrent update that changes the
   latest version makes this one a conflict, and two updates can never both commit against the same compared version.
@@ -1505,7 +1508,7 @@ commits one (**Entries**). Recorded as F218.
 | Resource associated with another EHR | `Unprocessable` | 422 | `The FHIR resource is already associated with another EHR.` |
 | Source version already committed, but not for this Patient or not in their EHR | `Unprocessable` | 422 | `The FHIR resource version was committed for another Patient.` |
 | COMPOSITION breaks an RM rule, or a template gate finding | `Unprocessable` | 422 | as for the composition routes |
-| An update of the associated composition whose COMPOSITION has another archetype, or a category of the other persistence, than the version it follows (**VERSIONED_COMPOSITION invariants**; a mapping change that maps the resource to another root archetype, say). A committed receipt is replayed before anything is planned, so a replay is never refused | `Unprocessable` | 422 | `The composition's archetype is not its versioned object's: every version of a composition keeps the archetype of the first.` / `The composition's category changes its persistence: every version of a composition keeps the persistent or event category of the first.` |
+| An update of the associated composition whose COMPOSITION has another archetype, or a category of the other persistence, than the latest version with content (**VERSIONED_COMPOSITION invariants**; a mapping change that maps the resource to another root archetype, say). A committed receipt is replayed before anything is planned, so an otherwise valid replay bypasses these invariants | `Unprocessable` | 422 | `The composition's archetype differs from that of its latest version with content: an update keeps the archetype.` / `The composition's category differs in persistence from that of its latest version with content: an update keeps a composition persistent, or keeps it not persistent.` |
 | The Patient's EHR is not modifiable | `NotModifiable` | 409 | (the Api's) |
 | Still invalidated by concurrent writers after 3 attempts | `AlreadyExists` | 409 | `Concurrent commits of the same FHIR resource or Patient kept conflicting with this one; retry the request.` |
 | Source version already committed and its receipt's contribution found in the requesting Patient's EHR, but it does not hold exactly one composition version with content (another writer recorded it; `$commit` never makes one). The order is fixed: the receipt's contribution is looked up in the requesting Patient's EHR first, and one not found there is the 422 above, so this 409 only ever concerns a contribution in that Patient's own EHR (a replayable one whose composition names another Patient in its FEEDER_AUDIT is again the 422) | `AlreadyExists` | 409 | `The committed FHIR resource version cannot be replayed.` |
@@ -2117,11 +2120,12 @@ Entries are handled oldest first.
   subject the sync job does not read from its source.`, `The FHIR resource version maps nothing, and its conversion
   reports source data it did not carry.`, `The stored composition's FHIR source version cannot be
   ordered against this one.`, `The stored composition names no FHIR source version of this resource to order this one
-  against.`, `The composition's archetype is not its versioned object's: every version of a composition keeps the
-  archetype of the first.` or `The composition's category changes its persistence: every version of a composition keeps
-  the persistent or event category of the first.` (an update the committer refuses under the VERSIONED_COMPOSITION
-  invariants, **VERSIONED_COMPOSITION invariants** above: the first rule it breaks, so an operator can tell it from a
-  generic refusal; retried like any other failure until `MaxAttempts`, never terminal at once) or (a deletion) `The deleted FHIR resource's
+  against.`, `The composition's archetype differs from that of its latest version with content: an update keeps the
+  archetype.` or `The composition's category differs in persistence from that of its latest version with content: an
+  update keeps a composition persistent, or keeps it not persistent.` (an update the committer refuses under the
+  VERSIONED_COMPOSITION invariants, **VERSIONED_COMPOSITION invariants** above: the first rule it breaks, so an operator
+  can tell it from a generic refusal; it follows the normal bounded retry: `Failed`/`Poison` after `MaxAttempts`, and
+  with `MaxAttempts` 1 the first refusal is terminal) or (a deletion) `The deleted FHIR resource's
   EHR is no longer linked to the Patient its composition was committed for.` or `The deleted FHIR resource's
   composition got a newer version after the deletion was planned.` (never a problem's or the engine's text).
   While the receipt is `Pending` the checkpoint stays, so the next run tries the entry again; once it is `Failed` it no

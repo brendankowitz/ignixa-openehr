@@ -17,17 +17,17 @@ namespace Ignixa.OpenEhr.Application.Tests.Versioning;
 
 /// <summary>
 /// The VERSIONED_COMPOSITION invariants (RM 1.1.0): every version of a composition keeps the archetype_node_id and the
-/// persistence (category 431|persistent| or not) of the first. An update is compared with the version it follows (the
-/// latest; for a restore of a deleted composition, the version the deletion deleted), and one that breaks either is
+/// persistence (category 431|persistent| or not) of the first. The server compares an update with its latest version
+/// with content (for a restore of a deleted composition, the newest version the deletion deleted), and one that breaks either is
 /// <see cref="OpenEhrProblem.Unprocessable"/> with a fixed text, nothing committed.
 /// </summary>
 public sealed class VersionedCompositionInvariantTests
 {
     private const string ArchetypeChanged =
-        "The composition's archetype is not its versioned object's: every version of a composition keeps the archetype of the first.";
+        "The composition's archetype differs from that of its latest version with content: an update keeps the archetype.";
 
     private const string PersistenceChanged =
-        "The composition's category changes its persistence: every version of a composition keeps the persistent or event category of the first.";
+        "The composition's category differs in persistence from that of its latest version with content: an update keeps a composition persistent, or keeps it not persistent.";
 
     private const string OtherArchetypeId = "openEHR-EHR-COMPOSITION.other.v1";
     private const string OtherArchetypeTemplateId = "ignixa_other.en.v1";
@@ -228,28 +228,32 @@ public sealed class VersionedCompositionInvariantTests
         await ProvisionAsync(RootedAt(OtherArchetypeTemplateId, OtherArchetypeId));
         VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
         VersionView deleted = await _app.DeleteCompositionAsync(Tenant, ehr.EhrId, first.Uid);
-        var handler = new UpdateCompositionHandler(
-            _app.Store,
-            new NoVersionByUid(_app.Store),
-            _app.UnitOfWork,
-            _app.SystemIds,
-            _app.Options,
-            _app.Time,
-            _app.Templates,
-            _app.CodeMemberships);
+        UpdateCompositionHandler handler = HandlerWithoutVersionByUid();
 
-        OpenEhrResult<VersionView> refused = await handler.HandleAsync(
-            new UpdateCompositionCommand(
-                Tenant, ehr.EhrId, Guid.Parse(deleted.Uid.ObjectIdPart), deleted.Uid, Of(OtherArchetypeTemplateId, OtherArchetypeId), AuditInput.Empty),
-            CancellationToken.None);
-        OpenEhrResult<VersionView> restored = await handler.HandleAsync(
-            new UpdateCompositionCommand(
-                Tenant, ehr.EhrId, Guid.Parse(deleted.Uid.ObjectIdPart), deleted.Uid, OpenEhrTestRm.Composition("Restored"), AuditInput.Empty),
-            CancellationToken.None);
+        OpenEhrResult<VersionView> refused = await RestoreAsync(handler, ehr, deleted.Uid, Of(OtherArchetypeTemplateId, OtherArchetypeId));
+        OpenEhrResult<VersionView> restored = await RestoreAsync(handler, ehr, deleted.Uid, OpenEhrTestRm.Composition("Restored"));
 
         ShouldBeUnprocessable(refused, ArchetypeChanged);
         restored.IsSuccess.ShouldBeTrue(restored.IsSuccess ? null : restored.Problem.ToString());
         restored.Value.Uid.TrunkVersion.ShouldBe(3);
+    }
+
+    [Fact]
+    public async Task GivenADeletedObjectWhoseVersionsDrifted_WhenTheDeletionsPredecessorCannotBeReadByUid_ThenTheRestoreIsComparedWithTheNewestVersionWithContentNotTheOldest()
+    {
+        // v1 of the test archetype, v2 of the other archetype (stored before the rule), v3 the deletion of v2.
+        (EhrView ehr, ObjectVersionId drifted) = await DriftedAsync();
+        VersionView deleted = await _app.DeleteCompositionAsync(Tenant, ehr.EhrId, drifted);
+        UpdateCompositionHandler handler = HandlerWithoutVersionByUid();
+
+        OpenEhrResult<VersionView> backToOldest = await RestoreAsync(handler, ehr, deleted.Uid, OpenEhrTestRm.Composition("Back to the first"));
+        OpenEhrResult<VersionView> keepingNewest =
+            await RestoreAsync(handler, ehr, deleted.Uid, Of(OtherArchetypeTemplateId, OtherArchetypeId));
+
+        ShouldBeUnprocessable(backToOldest, ArchetypeChanged);
+        keepingNewest.IsSuccess.ShouldBeTrue(keepingNewest.IsSuccess ? null : keepingNewest.Problem.ToString());
+        keepingNewest.Value.Uid.TrunkVersion.ShouldBe(4);
+        keepingNewest.Value.IsDeleted.ShouldBeFalse();
     }
 
     [Fact]
@@ -396,6 +400,24 @@ public sealed class VersionedCompositionInvariantTests
             });
         return (ehr, drifted);
     }
+
+    // The update handler over the store that finds no version by its exact uid (see NoVersionByUid).
+    private UpdateCompositionHandler HandlerWithoutVersionByUid() =>
+        new(
+            _app.Store,
+            new NoVersionByUid(_app.Store),
+            _app.UnitOfWork,
+            _app.SystemIds,
+            _app.Options,
+            _app.Time,
+            _app.Templates,
+            _app.CodeMemberships);
+
+    private Task<OpenEhrResult<VersionView>> RestoreAsync(
+        UpdateCompositionHandler handler, EhrView ehr, ObjectVersionId deleted, Composition composition) =>
+        handler.HandleAsync(
+            new UpdateCompositionCommand(Tenant, ehr.EhrId, Guid.Parse(deleted.ObjectIdPart), deleted, composition, AuditInput.Empty),
+            CancellationToken.None);
 
     private async Task<VersionView> CreateAsync(EhrView ehr, Composition composition)
     {

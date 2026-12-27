@@ -14,15 +14,15 @@ namespace Ignixa.OpenEhr.Application.Tests.FhirIntegration;
 
 /// <summary>
 /// The VERSIONED_COMPOSITION invariants on FHIR <c>$commit</c> (<see cref="CommitFhirHandler"/>): an update of the
-/// associated composition whose conversion has another archetype than the version it follows is
+/// associated composition whose conversion has another archetype than the latest version with content is
 /// <see cref="OpenEhrProblem.Unprocessable"/> (422), nothing written; a committed receipt is replayed before anything is
-/// planned, so a replay is never refused. The associated composition's archetype is changed straight in the store, as a
+/// planned, so an otherwise valid replay bypasses the invariants. The associated composition's archetype is changed straight in the store, as a
 /// mapping change would change the conversion's.
 /// </summary>
 public sealed class CommitFhirVersionInvariantTests : IAsyncLifetime, IDisposable
 {
     private const string ArchetypeChanged =
-        "The composition's archetype is not its versioned object's: every version of a composition keeps the archetype of the first.";
+        "The composition's archetype differs from that of its latest version with content: an update keeps the archetype.";
 
     private const string OtherArchetypeId = "openEHR-EHR-COMPOSITION.other.v1";
 

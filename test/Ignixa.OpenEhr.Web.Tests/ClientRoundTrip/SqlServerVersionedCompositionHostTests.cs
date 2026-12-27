@@ -25,7 +25,7 @@ public sealed class SqlServerVersionedCompositionHostTests : IAsyncLifetime
     private const string OtherTemplateId = "minimal_evaluation_other.en.v1";
 
     private const string ArchetypeChanged =
-        "The composition's archetype is not its versioned object's: every version of a composition keeps the archetype of the first.";
+        "The composition's archetype differs from that of its latest version with content: an update keeps the archetype.";
 
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(30);
 
