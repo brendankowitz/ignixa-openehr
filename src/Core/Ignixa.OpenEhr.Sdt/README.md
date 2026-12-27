@@ -431,7 +431,7 @@ work), or remains:
 | Examples | `ExampleOccurrence` children, `Satisfy` | bounded by the charge before them; `Satisfy` polled |
 | Examples | `ExampleTemporals` pattern, bounds, candidates | bounded by the 9-character pattern and the bound charge; candidates polled |
 | Examples | values encoded, then decoded (`TemplateExampleGenerator`) | encode polled per field; the decode polled immediately before and after (`TemplateExampleGenerator.cs:185`, `:98`), bounded by the 10 MiB example cap |
-| Examples | pattern compilation and match (`Regex`) | polled immediately before and after each (`ExampleValues.cs:190`, `:195`, `:199`); the call itself remains |
+| Examples | pattern compilation (alone, then wrapped) and match (`Regex`) | polled immediately before each compilation (`ExampleValues.cs:216`, `:222`), before the match whether the matcher is new or cached (`:204`), and after it (`:206`); the call itself remains |
 | Outside both meters | OPT parsing and the template's indexes | remains: bounded by the parser's character limit and the upload size, once per stored revision (cached) |
 | Outside both meters | web template serialization (`WebTemplateJsonWriter`) | remains: bounded by `WebTemplateJsonOptions.MaxOutputBytes` and the generation's node and text charges; it has no clock or token |
 
