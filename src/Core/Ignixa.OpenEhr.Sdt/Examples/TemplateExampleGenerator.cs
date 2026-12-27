@@ -181,6 +181,8 @@ public static class TemplateExampleGenerator
             CheckOutput(writer.BytesCommitted, limit);
         }
 
+        // The decode is opaque: polled immediately before it starts, and by the caller as soon as it returns.
+        ledger.Poll();
         return JsonDocument.Parse(buffer.WrittenMemory);
     }
 

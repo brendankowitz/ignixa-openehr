@@ -186,6 +186,23 @@ public class WebTemplateGeneratorBudgetTests
     }
 
     [Fact]
+    public void GivenAnOwnersUnmatchedTermBindings_WhenItsBindingsAreIndexed_ThenEachIsPaidOneUnitFromTheirCount()
+    {
+        static OperationalTemplate WithUnmatched(int count) =>
+            OptFixtures.Parse(OptXml.Composition(OptXml.Root(
+                "CLUSTER",
+                OptXml.ClusterId,
+                OptXml.Multiple("items", OptXml.Element("at0001")),
+                OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Text")
+                    + OptXml.TermBindings("SNOMED-CT", [("at0001", "1"), .. Enumerable.Range(0, count).Select(i => ($"at9{i:000}", "2"))]))));
+
+        // The lookup of the owner's bindings by code is built once; it is paid one unit per binding, from their count,
+        // before any binding is read (each code is at most 256 characters, so no KiB unit applies).
+        (Work(WithUnmatched(17)) - Work(WithUnmatched(1))).ShouldBe(16);
+        AssertWorkBoundary(WithUnmatched(17), Work(WithUnmatched(17)));
+    }
+
+    [Fact]
     public void GivenManyReferencesToOneTransitionWithUnreadAttributes_WhenGenerated_ThenEachAttributeIsVisitedOnceForAllOfThem()
     {
         var state = OptXml.CodePhrase("openehr", "532");

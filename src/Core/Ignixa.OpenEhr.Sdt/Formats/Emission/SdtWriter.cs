@@ -65,7 +65,12 @@ internal static class SdtWriter
         }
 
         SdtRmGraph.Check(composition, ledger, ledger.Options.MaxDepth, ordinal: null);
-        if (RmValidator.CheckMandatory(composition) is [var first, ..])
+
+        // The validator is opaque: polled immediately before it starts and as soon as it returns.
+        ledger.Poll();
+        var findings = RmValidator.CheckMandatory(composition);
+        ledger.Poll();
+        if (findings is [var first, ..])
         {
             bool cardinality = first.Rule == RmValidationRules.Cardinality;
             throw SdtRefusals.Refuse(

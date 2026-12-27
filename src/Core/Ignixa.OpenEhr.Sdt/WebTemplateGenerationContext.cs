@@ -256,7 +256,9 @@ internal sealed class WebTemplateGenerationContext
 
         ChargeWork(1, path);
 
-        // The source is the host's code, whose duration is not charged by size: it is polled as soon as it returns.
+        // The source is the host's code, whose duration is not charged by size: it is polled immediately before it is
+        // asked, so an operation already expired or canceled never calls it, and as soon as it returns.
+        Poll();
         var rubric = rubrics.Rubric(code, language);
         Poll();
         return rubric;

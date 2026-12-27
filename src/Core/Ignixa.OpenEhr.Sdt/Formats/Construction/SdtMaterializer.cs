@@ -426,7 +426,12 @@ internal sealed class SdtMaterializer
     private void CheckMandatory(Composition composition)
     {
         _ledger.ChargeWork(_ledger.Nodes);
-        if (RmValidator.CheckMandatory(composition) is [var first, ..])
+
+        // The validator is opaque: polled immediately before it starts and as soon as it returns.
+        _ledger.Poll();
+        var findings = RmValidator.CheckMandatory(composition);
+        _ledger.Poll();
+        if (findings is [var first, ..])
         {
             string code = first.Rule == RmValidationRules.Cardinality ? SdtIssueCodes.Cardinality : SdtIssueCodes.MissingRequired;
             string message = code == SdtIssueCodes.Cardinality ? SdtIssueCodes.CardinalityMessage : SdtIssueCodes.MissingRequiredMessage;

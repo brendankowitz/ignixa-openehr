@@ -186,7 +186,8 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         ledger.ChargeWork(1 + (2 * SdtLedger.ScanUnits(pattern.Length)) + SdtLedger.ScanUnits(text.Length));
 
         // Compiling and matching are opaque and their cost follows the pattern's structure, not only its charged length:
-        // each is polled as soon as it returns (a poll cannot interrupt them).
+        // each is polled immediately before it starts and as soon as it returns (a poll cannot interrupt them).
+        ledger.Poll();
         ref Regex? matcher = ref CollectionsMarshal.GetValueRefOrAddDefault(_patterns, pattern, out bool compiled);
         if (!compiled)
         {

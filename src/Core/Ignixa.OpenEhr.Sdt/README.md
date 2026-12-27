@@ -357,7 +357,8 @@ as the work clock and the request's token (see the Application README, "Simplifi
 - **Polling.** The start is read when the operation begins (a generation before it indexes the ontologies). Every
   charge, zero units included (work, text, nodes, keys, leaves, depth), checks the token first; the first charge and
   every 64th after it (counted in calls, not units) also read the clock. The clock is read again unconditionally before
-  success, and as soon as each opaque call listed below returns.
+  success, and immediately before and as soon as each opaque call listed below returns, so an operation already expired
+  or canceled never starts one; cancellation is checked first at each of these polls.
 - **Expiry** (elapsed time at or past `MaxElapsedTime` at a poll) is the existing typed refusal `work-limit` at `/`
   with the existing fixed text: `Format limit exceeded.` for a read, write or example, `The web template work limit
   was exceeded.` for a generation. It never yields a partial result, and it carries no ordinal or span.
@@ -395,7 +396,7 @@ work), or remains:
 | Phase | Interval | Status |
 |---|---|---|
 | Generation | `WebTemplateWalker` shared predicates, member maxima | bounded by the object, name and prefix charges; a predicate is at most 4096 |
-| Generation | `WebTemplateNames` binding sum and lookup build | bounded by the charge before the lookup; its sizing sum runs over the parsed bindings |
+| Generation | `WebTemplateNames` binding lookup build | bounded: prepaid from the bindings' count (each code is at most 256 characters) before the lookup is built; no sizing pass runs first |
 | Generation | ontology merge (`WebTemplateGenerationContext.AddOntologyTerms`) | bounded by the charge before the copy and merge |
 | Generation | `WebTemplateIds` id from a name; unique-id candidates | id: bounded by the name's text and width charges; candidates: polled (each is charged) |
 | Generation | `WebTemplateSiblings` grouping, ids by serial | bounded by the children charge |
@@ -403,7 +404,7 @@ work), or remains:
 | Generation | `WebTemplateDefaultValues` XML | bounded by its per-KiB charge, 1 Mi characters and depth 64 |
 | Generation | `WebTemplateDefaultPresets` apply, report | bounded by the defaults charge; their bodies charge |
 | Generation | parser warnings copied | bounded by the parser's 1,024 issues |
-| Generation | host rubric source (`IOpenEhrTermRubrics`) | polled at `WebTemplateGenerationContext.cs:261` as each call returns |
+| Generation | host rubric source (`IOpenEhrTermRubrics`) | polled immediately before and after each call (`WebTemplateGenerationContext.cs:261`, `:263`) |
 | Formats | `FlatKeyTokenizer`, `FlatKeyGrammar`, `StructuredPath` | bounded by the key's charges, `MaxKeyLength`, `MaxSegments` and `MaxSuffixes` |
 | Formats | `FlatIdentifierTokenizer` | polled (each token is charged) |
 | Formats | `SdtJsonGuards` batch walks | bounded by the property-count and length charges before them |
@@ -415,14 +416,15 @@ work), or remains:
 | Formats | `SdtHistoryTimes` | bounded by the per-time charges; fractions have at most 18 digits |
 | Formats | `SdtJsonOutput` steps, string chunks | bounded by the step charge; chunks by the charged text and `MaxValueBytes` |
 | Formats | `SdtContextResolver` path copies | polled per child visited; a copy is bounded by `MaxDepth` × (attribute + index) |
-| Formats | canonical fragment decode (`SdtRawFragment`) | polled (its walk charges each value and object) |
-| Formats | canonical serializer of a written raw fragment | polled at `SdtJsonOutput.cs:310` as it returns; its string bytes are charged only after it writes, bounded meanwhile by the output buffer |
-| Formats | `RmValidator.CheckMandatory` (`SdtMaterializer`, `SdtWriter`) | bounded by the node charge and the writer's graph walk |
+| Formats | canonical fragment decode (`SdtRawFragment`) | polled immediately before and after the decode (`SdtRawFragment.cs:62`, `:74`); the walk that follows charges each value and object |
+| Formats | canonical serializer of a written raw fragment | polled immediately before and after (`SdtJsonOutput.cs:312`, `:315`); its string bytes are charged only after it writes, bounded meanwhile by the output buffer |
+| Formats | written document parsed back (`SdtJsonOutput.Write`) | polled immediately before and after (`SdtJsonOutput.cs:74`, `:76`); the copy that follows is polled as the writer returns (`SdtWriter.cs:40`) |
+| Formats | `RmValidator.CheckMandatory` (`SdtMaterializer`, `SdtWriter`) | bounded by the node charge and the writer's graph walk; polled immediately before and after (`SdtMaterializer.cs:431`, `:433`; `SdtWriter.cs:70`, `:72`) |
 | Examples | `ExampleBuilder` truncation, emission | bounded (a binary search over charged fields); emission polled |
 | Examples | `ExampleOccurrence` children, `Satisfy` | bounded by the charge before them; `Satisfy` polled |
 | Examples | `ExampleTemporals` pattern, bounds, candidates | bounded by the 9-character pattern and the bound charge; candidates polled |
-| Examples | values encoded, then decoded (`TemplateExampleGenerator`) | encode polled per field; the decode polled at `TemplateExampleGenerator.cs:98` as it returns, bounded by the 10 MiB example cap |
-| Examples | pattern compilation and match (`Regex`) | polled at `ExampleValues.cs:194` and `:198` as each returns; the call itself remains |
+| Examples | values encoded, then decoded (`TemplateExampleGenerator`) | encode polled per field; the decode polled immediately before and after (`TemplateExampleGenerator.cs:185`, `:98`), bounded by the 10 MiB example cap |
+| Examples | pattern compilation and match (`Regex`) | polled immediately before and after each (`ExampleValues.cs:190`, `:195`, `:199`); the call itself remains |
 | Outside both meters | OPT parsing and the template's indexes | remains: bounded by the parser's character limit and the upload size, once per stored revision (cached) |
 | Outside both meters | web template serialization (`WebTemplateJsonWriter`) | remains: bounded by `WebTemplateJsonOptions.MaxOutputBytes` and the generation's node and text charges; it has no clock or token |
 

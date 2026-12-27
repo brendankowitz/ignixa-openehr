@@ -56,6 +56,10 @@ internal static class SdtRawFragment
         int length = JsonMarshal.GetRawUtf8Value(fragment).Length;
         scope.Ledger.ChargeText(length, field.Ordinal);
         scope.Ledger.ChargeWork(SdtLedger.ScanUnits(length), field.Ordinal);
+
+        // The canonical decoder is opaque: it is polled immediately before it starts and as soon as it returns. A refusal
+        // it causes is raised by the caller's handler, which observes cancellation first.
+        scope.Ledger.Poll();
         object value;
         try
         {
@@ -66,6 +70,8 @@ internal static class SdtRawFragment
             // The exception's message and path may quote the fragment; only the fixed issue is reported.
             throw SdtRefusals.Raw(field.Ordinal, input.Path);
         }
+
+        scope.Ledger.Poll();
 
         // The one decode was prepaid by Admit; its typed members are walked, each charged, before anything routes or
         // compares them, so every identifier the fragment holds is bounded as a field's would be (value-limit).

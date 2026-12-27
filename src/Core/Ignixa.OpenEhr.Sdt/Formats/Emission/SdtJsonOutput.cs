@@ -69,7 +69,11 @@ internal static class SdtJsonOutput
             throw SdtLedger.Exceeded(SdtIssueCodes.OutputLimit, ordinal: null);
         }
 
+        // Parsing the written document back is opaque work over at most the output limit: polled immediately before and
+        // after; the copy that follows is polled by the writer as soon as this returns.
+        ledger.Poll();
         using JsonDocument document = JsonDocument.Parse(buffer.WrittenSpan.ToArray(), new JsonDocumentOptions { MaxDepth = depth });
+        ledger.Poll();
         return document.RootElement.Clone();
     }
 
@@ -303,8 +307,9 @@ internal static class SdtJsonOutput
             Writer.Flush();
             int from = buffer.WrittenSpan.Length;
 
-            // The canonical serializer is opaque and its string bytes are only charged once written (below): it is polled as
-            // soon as it returns.
+            // The canonical serializer is opaque and its string bytes are only charged once written (below): it is polled
+            // immediately before it starts and as soon as it returns.
+            Ledger.Poll();
             value.WriteTo(Writer, field.Path?.ToString() ?? SdtIssueCodes.RootPath);
             Writer.Flush();
             Ledger.Poll();
