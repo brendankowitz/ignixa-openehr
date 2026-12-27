@@ -59,7 +59,7 @@ public sealed class GetTemplateExampleHandlerTests
     }
 
     [Fact]
-    public async Task GivenATemplateWhoseWebTemplateWarns_WhenItsExampleIsRequested_ThenOnlyTheExamplesOwnWarningsAreCounted()
+    public async Task GivenATemplateWhoseWebTemplateWarns_WhenItsExampleIsRequested_ThenTheWebTemplatesWarningsAreCounted()
     {
         // The entry's root bound twice in one terminology: its web template warns, its example does not.
         string count = "<term_definitions code=\"at0003\"><items id=\"text\">Count</items></term_definitions>";
@@ -75,7 +75,7 @@ public sealed class GetTemplateExampleHandlerTests
 
         TemplateExampleDocument example = (await QueryAsync(new CompositionOutput.Flat())).Value;
 
-        example.Warnings.ShouldBeEmpty();
+        example.Warnings.ShouldBe([new SdtWarningCount("duplicate-term-binding", 1)]);
     }
 
     [Theory]

@@ -5,6 +5,7 @@
 
 using System.Collections.Immutable;
 using System.Globalization;
+using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Sdt.Ast;
 using Ignixa.OpenEhr.Sdt.Formats.Fields;
 using Ignixa.OpenEhr.Sdt.Formats.Values;
@@ -36,6 +37,8 @@ internal sealed class ExampleBuilder
     private readonly WebTemplateNode? _categoryNode;
 
     // The field marks of the observations and actions planned so far: their history and action times come from ctx/time.
+    // Each is appended at the fields planned when its occurrence starts, and a rollback removes those at or past its mark
+    // with the fields, so the marks never decrease.
     private readonly List<int> _timeOwners = [];
 
     private IReadOnlyList<ExampleLeaf> _category = [];
@@ -55,6 +58,9 @@ internal sealed class ExampleBuilder
         _terms = new ExampleTerms(ledger, _language, template.DefaultLanguage);
         _values = new ExampleValues(ledger, _terms, _now);
     }
+
+    /// <summary>Time owners probed or removed by all rollbacks so far; read only by tests, which pin the rollback's cost.</summary>
+    internal long RollbackOwnersExamined { get; private set; }
 
     /// <summary>Plans every field of the example; refuses (<see cref="SdtRefusalException"/>) when a requirement has no example.</summary>
     public IReadOnlyList<ExampleField> Build()
@@ -111,9 +117,10 @@ internal sealed class ExampleBuilder
         }
 
         bool isRoot = ReferenceEquals(node, _template.Tree);
-        var occurrence = new ExampleOccurrence(_ledger, node, site, isRoot ? RootMinimum : null);
+        RmTypeInfo? type = ExampleRules.Type(_ledger, node.RmType);
+        var occurrence = new ExampleOccurrence(_ledger, node, type, site, isRoot ? RootMinimum : null);
         int mark = _fields.Count;
-        if (ExampleRules.Conforms(node.RmType, "OBSERVATION") || ExampleRules.Conforms(node.RmType, "ACTION"))
+        if (ExampleRules.Conforms(type, "OBSERVATION") || ExampleRules.Conforms(type, "ACTION"))
         {
             _timeOwners.Add(mark);
         }
@@ -139,7 +146,7 @@ internal sealed class ExampleBuilder
         }
         else if (_fields.Count == mark && path is not null)
         {
-            Name(node, path);
+            Name(node, type, path);
         }
     }
 
@@ -147,9 +154,9 @@ internal sealed class ExampleBuilder
     /// Keeps an occurrence that requires none of its children: an empty locatable has no field to be read from, so it is
     /// given its own derived name explicitly (the name its node already implies, never another).
     /// </summary>
-    private void Name(WebTemplateNode node, ExamplePath path)
+    private void Name(WebTemplateNode node, RmTypeInfo? type, ExamplePath path)
     {
-        if (!ExampleRules.Conforms(node.RmType, "LOCATABLE"))
+        if (!ExampleRules.Conforms(type, "LOCATABLE"))
         {
             return;
         }
@@ -159,9 +166,11 @@ internal sealed class ExampleBuilder
         ImmutableArray<FlatSegment> segments = ExamplePath.Segments(path).Add(new FlatSegment("name", isRmAttribute: true, index: null, new SdtSpan(0, 5), indexSpan: null));
         if (node.NameCode is { } code)
         {
+            // A coded name is its code and terminology too, charged as its text is before any of them is queued.
+            _ledger.ChargeText((long)code.Length + SdtTerms.Local.Length);
             _fields.Add(Field(segments, "code", SdtValueToken.String(code)));
             _fields.Add(Field(segments, "value", SdtValueToken.String(name)));
-            _fields.Add(Field(segments, "terminology", SdtValueToken.String("local")));
+            _fields.Add(Field(segments, "terminology", SdtValueToken.String(SdtTerms.Local)));
         }
         else
         {
@@ -169,10 +178,32 @@ internal sealed class ExampleBuilder
         }
     }
 
+    /// <summary>
+    /// Rolls the plan back to <paramref name="mark"/>: the fields planned since, and the time owners at or past it. The
+    /// owners' marks are ordered, so the first to remove is found by halving them, not by scanning every owner planned
+    /// before the failure (a failed filler or choice would otherwise pay for all of them, uncharged).
+    /// </summary>
     private void Truncate(int mark)
     {
         _fields.RemoveRange(mark, _fields.Count - mark);
-        _timeOwners.RemoveAll(owner => owner >= mark);
+        int low = 0;
+        int high = _timeOwners.Count;
+        while (low < high)
+        {
+            int middle = low + ((high - low) / 2);
+            RollbackOwnersExamined++;
+            if (_timeOwners[middle] < mark)
+            {
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+
+        RollbackOwnersExamined += _timeOwners.Count - low;
+        _timeOwners.RemoveRange(low, _timeOwners.Count - low);
     }
 
     /// <summary>The composition's event context occurs for an event composition, which reading creates it for anyway.</summary>
@@ -218,7 +249,7 @@ internal sealed class ExampleBuilder
         {
             Choice(child, path);
         }
-        else if (ExampleRules.IsStructural(child))
+        else if (ExampleRules.IsStructural(_ledger, child))
         {
             Occurrence(child, path, child.Route[Formats.Binding.SdtRmPath.ObjectStep(child)].Effective);
         }

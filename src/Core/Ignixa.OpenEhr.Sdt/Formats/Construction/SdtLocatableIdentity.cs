@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Sdt.Formats.Fields;
 using Ignixa.OpenEhr.Templates;
 using RmCodePhrase = Ignixa.OpenEhr.Rm.CodePhrase;
 
@@ -69,17 +70,17 @@ internal static class SdtLocatableIdentity
     /// <c>local</c> when a coded name constraint listed it. <see langword="null"/> when the node has no name, which the
     /// caller reports rather than falling back to a display id.
     /// </summary>
-    public static DvText? NodeName(WebTemplate template, WebTemplateNode node, string language)
+    public static DvText? NodeName(WebTemplate template, WebTemplateNode node, string language, SdtLedger ledger)
     {
-        string? text = node.LocalizedNames.GetValueOrDefault(language) ?? node.LocalizedNames.GetValueOrDefault(template.DefaultLanguage);
+        string? text = Localized(node.LocalizedNames, language, ledger) ?? Localized(node.LocalizedNames, template.DefaultLanguage, ledger);
         return Named(text, node.NameCode);
     }
 
     /// <summary>The composition's name: the term of the definition's root code, not the web template root's name (the template id).</summary>
-    public static DvText? RootName(OperationalTemplate template, string language, string defaultLanguage)
+    public static DvText? RootName(OperationalTemplate template, string language, string defaultLanguage, SdtLedger ledger)
     {
         CArchetypeRoot definition = template.Definition;
-        return definition.NodeId is { } code ? Named(Term(template, definition, code, language, defaultLanguage), null) : null;
+        return definition.NodeId is { } code ? Named(Term(template, definition, code, language, defaultLanguage, ledger), null) : null;
     }
 
     /// <summary>
@@ -87,26 +88,26 @@ internal static class SdtLocatableIdentity
     /// its own name constraint (a closed text list, or local codes), else the term of its node id in its owning archetype.
     /// <see langword="null"/> when neither is unique.
     /// </summary>
-    public static DvText? LevelName(OperationalTemplate template, WebTemplateRouteStep step, string language, string defaultLanguage)
+    public static DvText? LevelName(OperationalTemplate template, WebTemplateRouteStep step, string language, string defaultLanguage, SdtLedger ledger)
     {
         CArchetypeRoot? owner = step.UseSite as CArchetypeRoot ?? step.OwningRoot;
         string? code = (step.UseSite as CArchetypeRoot)?.NodeId ?? step.UseSite?.NodeId;
         if (step.Effective is { } effective && effective.FindAttributes(NameAttribute).Count > 0)
         {
-            return ListedName(template, effective, owner, language, defaultLanguage);
+            return ListedName(template, effective, owner, language, defaultLanguage, ledger);
         }
 
-        return owner is not null && code is not null ? Named(Term(template, owner, code, language, defaultLanguage), null) : null;
+        return owner is not null && code is not null ? Named(Term(template, owner, code, language, defaultLanguage, ledger), null) : null;
     }
 
-    private static DvText? ListedName(OperationalTemplate template, CObject effective, CArchetypeRoot? owner, string language, string defaultLanguage)
+    private static DvText? ListedName(OperationalTemplate template, CObject effective, CArchetypeRoot? owner, string language, string defaultLanguage, SdtLedger ledger)
     {
         DvText? only = null;
         foreach (CAttribute attribute in effective.FindAttributes(NameAttribute))
         {
             foreach (CObject name in attribute.Children)
             {
-                foreach (DvText candidate in Listed(template, name, owner, language, defaultLanguage))
+                foreach (DvText candidate in Listed(template, name, owner, language, defaultLanguage, ledger))
                 {
                     if (only is not null)
                     {
@@ -121,7 +122,7 @@ internal static class SdtLocatableIdentity
         return only;
     }
 
-    private static IEnumerable<DvText> Listed(OperationalTemplate template, CObject name, CArchetypeRoot? owner, string language, string defaultLanguage)
+    private static IEnumerable<DvText> Listed(OperationalTemplate template, CObject name, CArchetypeRoot? owner, string language, string defaultLanguage, SdtLedger ledger)
     {
         string attribute = name.RmTypeName == "DV_CODED_TEXT" ? "defining_code" : "value";
         foreach (CAttribute values in name.FindAttributes(attribute))
@@ -139,7 +140,7 @@ internal static class SdtLocatableIdentity
                 {
                     foreach (string code in phrase.CodeList)
                     {
-                        if (Term(template, owner, code, language, defaultLanguage) is { } label)
+                        if (Term(template, owner, code, language, defaultLanguage, ledger) is { } label)
                         {
                             yield return Named(label, code)!;
                         }
@@ -149,8 +150,25 @@ internal static class SdtLocatableIdentity
         }
     }
 
-    private static string? Term(OperationalTemplate template, CArchetypeRoot owner, string code, string language, string defaultLanguage) =>
-        template.TermText(owner, code, language) ?? template.TermText(owner, code, defaultLanguage);
+    /// <summary>The term of <paramref name="code"/> in <paramref name="language"/>, else the default language; each language is charged as a key before the lookup hashes it.</summary>
+    private static string? Term(OperationalTemplate template, CArchetypeRoot owner, string code, string language, string defaultLanguage, SdtLedger ledger)
+    {
+        ledger.ChargeKey(language);
+        if (template.TermText(owner, code, language) is { } text)
+        {
+            return text;
+        }
+
+        ledger.ChargeKey(defaultLanguage);
+        return template.TermText(owner, code, defaultLanguage);
+    }
+
+    /// <summary>The entry of <paramref name="names"/> in <paramref name="language"/>, which is charged as a key before it is hashed.</summary>
+    private static string? Localized(IReadOnlyDictionary<string, string> names, string language, SdtLedger ledger)
+    {
+        ledger.ChargeKey(language);
+        return names.GetValueOrDefault(language);
+    }
 
     private static DvText? Named(string? text, string? code) =>
         text is null

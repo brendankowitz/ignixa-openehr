@@ -5,6 +5,7 @@
 using Ignixa.OpenEhr.Application.Sdt;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Application.Versioning;
+using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Sdt;
 using Medino;
@@ -44,7 +45,9 @@ public sealed class UpdateFormattedCompositionHandler(
             request.Body,
             request.Output,
             create: false,
-            content => VersionPlan.CompositionUpdate(request.VersionedObjectUid, request.PrecedingVersionUid, content, request.Audit),
+            request.PrecedingVersionUid,
+            request.Audit,
+            (content, version) => VersionPlan.CompositionUpdate(request.VersionedObjectUid, version, content),
             cancellationToken);
     }
 }

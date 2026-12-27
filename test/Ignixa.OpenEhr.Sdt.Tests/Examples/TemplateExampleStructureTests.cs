@@ -5,6 +5,7 @@
 
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Sdt.Examples;
+using Ignixa.OpenEhr.Templates;
 using static Ignixa.OpenEhr.Sdt.Tests.Compositions.CompositionHarness;
 using static Ignixa.OpenEhr.Sdt.Tests.Examples.ExampleOpt;
 using static Ignixa.OpenEhr.Sdt.Tests.OptXml;
@@ -146,6 +147,28 @@ public class TemplateExampleStructureTests
     }
 
     [Fact]
+    public void GivenARequiredProtocolThatReferencesTheDataTreeOfTwoRequiredElements_WhenGenerated_ThenTheCollapsedReferenceHoldsBothAndIsTemplateValid()
+    {
+        // The protocol is an internal reference to the data tree: one collapsed object whose two required elements are
+        // reached through the reference, each with the reference as its use site and the data tree as its effective object.
+        string evaluation = Required(Root(
+            "EVALUATION",
+            "openEHR-EHR-EVALUATION.sdt_example.v1",
+            Single("data", Complex("ITEM_TREE", "at0001", Multiple("items", Item("at0002", Complex("DV_TEXT", string.Empty, lower: 1)) + Item("at0003", Complex("DV_COUNT", string.Empty, lower: 1))), lower: 1), 1, 1)
+            + Single("protocol", Reference("ITEM_TREE", "at0001", "/data[at0001]", lower: 1, upper: 1), 1, 1),
+            Term("at0000", "Evaluation") + Term("at0001", "Tree") + Term("at0002", "Detail") + Term("at0003", "Count")));
+        WebTemplate template = ExampleOpt.Template(evaluation);
+
+        Rm.Composition example = ExampleHarness.Generate(template).Example();
+
+        var entry = (Evaluation)example.Content!.ShouldHaveSingleItem();
+        ((ItemTree)entry.Data!).Items!.Cast<Element>().Select(element => element.Name!.Value).ShouldBe(["Detail", "Count"]);
+        ((ItemTree)entry.Protocol.ShouldNotBeNull()).Items!.Cast<Element>().Select(element => element.Name!.Value).ShouldBe(["Detail", "Count"]);
+        RmValidator.Validate(example).ShouldBeEmpty();
+        TemplateValidator.Validate(example, template.Source!).Select(issue => $"{issue.Path}: {issue.Code}").ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenAnArchetypeSlotThatMustOccur_WhenGenerated_ThenUnsupportedBranchAndNoFillerIsInvented()
     {
         string slot = Required(Slot("CLUSTER", "at0003"));
@@ -268,6 +291,21 @@ public class TemplateExampleStructureTests
         Should.Throw<OperationCanceledException>(() => TemplateExampleGenerator.Generate(Template(OptFixtures.VitalSigns), ExampleHarness.Options(), cancellation.Token));
     }
 
+    [Fact]
+    public void GivenTheRequestCanceledAsTheClockIsReadAndARefusalBeforeTheNextOccurrence_WhenGenerated_ThenOperationCanceledExceptionRatherThanTheRefusal()
+    {
+        // The clock is read once, before the plan; the unlisted category is refused without rows before the first
+        // occurrence observes the token: a refusal is not answered to a canceled request.
+        WebTemplate template = ExampleOpt.Template(Entry(Item("at0001", Complex("DV_TEXT", string.Empty, lower: 1)), Terms));
+        using var cancellation = new CancellationTokenSource();
+        var clock = new CancelingClock(cancellation, ExampleHarness.Now);
+        ExampleHarness.Generate(template, ExampleHarness.Options(rows: [])).Refusal().Code.ShouldBe("unresolved-term");
+
+        Should.Throw<OperationCanceledException>(() => TemplateExampleGenerator.Generate(template, ExampleHarness.Options(rows: []) with { Clock = clock }, cancellation.Token));
+
+        clock.Reads.ShouldBe(1);
+    }
+
     private static Rm.Composition Generate(string items, int lower = 0) =>
         ExampleHarness.Generate(ExampleOpt.Template(Entry(items, Terms, lower))).Example();
 
@@ -280,4 +318,17 @@ public class TemplateExampleStructureTests
             DvCount count => count.Magnitude.ToString(System.Globalization.CultureInfo.InvariantCulture),
             _ => "?",
         })];
+
+    /// <summary>A clock that cancels the request when it is read, as a client abandoning the request at that moment could.</summary>
+    private sealed class CancelingClock(CancellationTokenSource cancellation, DateTimeOffset now) : TimeProvider
+    {
+        public int Reads { get; private set; }
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            Reads++;
+            cancellation.Cancel();
+            return now;
+        }
+    }
 }

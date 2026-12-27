@@ -117,10 +117,9 @@ public class TemplateConstraintResolverTests
     [InlineData(4097, false)]
     public void GivenLongReferenceTarget_WhenDescending_ThenOnlyTheResolverAppliesItsLengthLimit(int length, bool resolves)
     {
-        var name = new string('a', length - 1);
-        var path = "/" + name;
-        var template = Parse(Attribute(name, Object("SECTION", "at0001")),
-            Attribute("content", Ref("SECTION", "at0002", path)));
+        var (target, path) = NestedTarget(length);
+        path.Length.ShouldBe(length);
+        var template = Parse(target, Attribute("content", Ref("SECTION", "at0002", path)));
 
         template.FindByPath(path).ShouldNotBeNull();
         var descent = TemplateConstraintResolver.Children(TemplateNode.Root(template), "content", "at0002");
@@ -133,6 +132,26 @@ public class TemplateConstraintResolverTests
         {
             descent.Issue.ShouldNotBeNull().Kind.ShouldBe(TemplateReferenceIssueKind.InvalidTargetPath);
         }
+    }
+
+    // A chain of nested SECTION objects whose /name[atNNNN] path is exactly `length` characters. The parser bounds
+    // each attribute name (ConstraintReader.MaxNameLength), so the path is spread over many maximum-length steps.
+    private static (string Attributes, string Path) NestedTarget(int length)
+    {
+        const int StepOverhead = 9; // "/" and "[at0001]"
+        var steps = new List<(string Name, string NodeId)>();
+        for (var remaining = length; remaining > 0; remaining -= StepOverhead + steps[^1].Name.Length)
+        {
+            steps.Add((new string('a', Math.Min(ConstraintReader.MaxNameLength, remaining - StepOverhead)), $"at{steps.Count + 1:D4}"));
+        }
+
+        var attributes = string.Empty;
+        for (var i = steps.Count - 1; i >= 0; i--)
+        {
+            attributes = Attribute(steps[i].Name, Object("SECTION", steps[i].NodeId, attributes));
+        }
+
+        return (attributes, string.Concat(steps.Select(step => $"/{step.Name}[{step.NodeId}]")));
     }
 
     [Theory]

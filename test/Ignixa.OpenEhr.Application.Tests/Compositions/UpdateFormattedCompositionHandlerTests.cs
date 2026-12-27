@@ -6,6 +6,7 @@ using System.Text.Json;
 using Ignixa.OpenEhr.Application.Compositions;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.Sdt;
+using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
@@ -101,6 +102,59 @@ public sealed class UpdateFormattedCompositionHandlerTests
         OpenEhrResult<FormattedCompositionView> result = await UpdateAsync(ehr, first, FlatBody(fields), new CompositionOutput.None());
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(["COMPOSITION.uid does not name the versioned object being updated."]);
+    }
+
+    [Fact]
+    public async Task GivenABodyOverTheByteLimitAndACostlyAudit_WhenUpdated_ThenMalformedBodyWithoutResolvingTheAudit()
+    {
+        (EhrView ehr, VersionView first) = await CreateFirstAsync();
+        var oversized = new SdtBody(SdtTemplateId, SdtShape.Flat, new byte[ParsedSdtBody.MaxBytes + 1]);
+        UpdateFormattedCompositionHandler handler = _fixture.UpdateHandler();
+        var plain = new UpdateFormattedCompositionCommand(
+            Tenant, ehr.EhrId, Guid.Parse(first.Uid.ObjectIdPart), first.Uid, oversized, AuditInput.Empty, new CompositionOutput.None());
+        UpdateFormattedCompositionCommand costly = plain with { Audit = CostlyAudit(1024 * 1024) };
+        _ = await handler.HandleAsync(plain, CancellationToken.None);
+
+        (_, long plainBytes) = await AllocatedAsync(() => handler.HandleAsync(plain, CancellationToken.None));
+        (OpenEhrResult<FormattedCompositionView> result, long costlyBytes) = await AllocatedAsync(() => handler.HandleAsync(costly, CancellationToken.None));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe([SdtRefusals.MalformedBody]);
+        (costlyBytes - plainBytes).ShouldBeLessThan(64 * 1024);
+    }
+
+    [Fact]
+    public async Task GivenAnOverlongTemplateId_WhenUpdated_ThenInvalidBeforeTheBodyIsParsedOrAnyTemplateIsRead()
+    {
+        (EhrView ehr, VersionView first) = await CreateFirstAsync();
+        int commits = _fixture.App.UnitOfWork.Commits.Count;
+
+        // Not JSON, so parsing the body first would be refused as malformed instead.
+        OpenEhrResult<FormattedCompositionView> result = await UpdateAsync(
+            ehr, first, RawFlatBody("not json", new string('t', 100_000)), new CompositionOutput.None());
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe([TemplateIdBound.TooLong]);
+        _fixture.App.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Theory]
+    [InlineData(16, true)]
+    [InlineData(15, false)]
+    public async Task GivenATemplateIdAtAndOneByteOverTheLimit_WhenUpdated_ThenOnlyTheOneOverIsRefused(int limit, bool accepted)
+    {
+        (EhrView ehr, VersionView first) = await CreateFirstAsync();
+        SdtTemplateId.Length.ShouldBe(16);
+        _fixture.App.Options.TemplateIdMaxUtf8Bytes = limit;
+
+        OpenEhrResult<FormattedCompositionView> result = await UpdateAsync(ehr, first, FlatBody(FlatFields("Second")), new CompositionOutput.None());
+
+        if (accepted)
+        {
+            result.IsSuccess.ShouldBeTrue();
+        }
+        else
+        {
+            result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe([TemplateIdBound.TooLong]);
+        }
     }
 
     private async Task<(EhrView Ehr, VersionView First)> CreateFirstAsync()

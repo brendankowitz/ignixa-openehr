@@ -181,6 +181,101 @@ public sealed class CommitSdtContributionHandlerTests
     }
 
     [Fact]
+    public async Task GivenAnOverlongTemplateIdAndManyVersions_WhenCommitted_ThenInvalidBeforeAnyPerVersionWork()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        var store = new CountingTemplateStore(App.Store);
+        var reads = new RecordingReadFlatFormat();
+        int commits = App.UnitOfWork.Commits.Count;
+
+        // Equal, distinct strings, so an ordinal comparison of any two reads all 100,000 characters; the bodies are not JSON,
+        // so a parse would be refused with another message.
+        const int length = 100_000;
+        CommitSdtContributionCommand command = new(
+            Tenant,
+            ehr.EhrId,
+            new string('t', length),
+            SdtShape.Flat,
+            [.. Enumerable.Range(0, 50).Select(_ => Create(new SdtBody(new string('t', length), SdtShape.Flat, "not json"u8.ToArray())))],
+            AuditInput.Empty);
+        CommitSdtContributionHandler handler = Handler(flat: reads, templates: new TemplateCatalog(store, App.Options));
+
+        (OpenEhrResult<SdtContributionView> result, long allocated) = await AllocatedAsync(() => handler.HandleAsync(command, CancellationToken.None));
+
+        ShouldBeInvalid(result, TemplateIdBound.TooLong);
+        allocated.ShouldBeLessThan(64 * 1024);
+        store.Reads.ShouldBeEmpty();
+        reads.ReadWith.ShouldBeEmpty();
+        App.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenVersionsWhoseDataNamesAnOverlongTemplateId_WhenCommitted_ThenInvalidForEachBeforeTheyAreComparedWithTheRequest()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        var store = new CountingTemplateStore(App.Store);
+        string overlong = new('t', App.Options.TemplateIdMaxUtf8Bytes + 1);
+
+        OpenEhrResult<SdtContributionView> result = await Handler(templates: new TemplateCatalog(store, App.Options)).HandleAsync(
+            Command(
+                ehr,
+                SdtShape.Flat,
+                Create(FlatBody(FlatFields())),
+                Create(FlatBody(FlatFields(), overlong)),
+                Create(FlatBody(FlatFields("Other"), "other.en.v1")),
+                Create(FlatBody(FlatFields(), overlong))),
+            CancellationToken.None);
+
+        ShouldBeInvalid(result, $"versions[1]: {TemplateIdBound.TooLong}", $"versions[3]: {TemplateIdBound.TooLong}");
+        store.Reads.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(16, true)]
+    [InlineData(15, false)]
+    public async Task GivenATemplateIdAtAndOneByteOverTheLimit_WhenCommitted_ThenOnlyTheOneOverIsRefused(int limit, bool accepted)
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        SdtTemplateId.Length.ShouldBe(16);
+        App.Options.TemplateIdMaxUtf8Bytes = limit;
+
+        OpenEhrResult<SdtContributionView> result = await Handler().HandleAsync(
+            Command(ehr, SdtShape.Flat, Create(FlatBody(FlatFields()))), CancellationToken.None);
+
+        if (accepted)
+        {
+            result.IsSuccess.ShouldBeTrue();
+        }
+        else
+        {
+            ShouldBeInvalid(result, TemplateIdBound.TooLong);
+        }
+    }
+
+    [Theory]
+    [InlineData(128, false)]
+    [InlineData(129, true)]
+    public async Task GivenAMultibyteTemplateId_WhenCommitted_ThenTheLimitCountsUtf8BytesNotCharacters(int characters, bool refused)
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        string id = new('é', characters);
+        CommitSdtContributionCommand command = new(Tenant, ehr.EhrId, id, SdtShape.Flat, [Create(FlatBody(FlatFields(), id))], AuditInput.Empty);
+
+        OpenEhrResult<SdtContributionView> result = await Handler().HandleAsync(command, CancellationToken.None);
+
+        result.IsSuccess.ShouldBeFalse();
+        if (refused)
+        {
+            ShouldBeInvalid(result, TemplateIdBound.TooLong);
+        }
+        else
+        {
+            // Within the 256-byte limit: the id is looked up, and this tenant has no template of it.
+            result.Problem.ShouldNotBeOfType<OpenEhrProblem.Invalid>();
+        }
+    }
+
+    [Fact]
     public async Task GivenNoVersions_WhenCommitted_ThenInvalid()
     {
         EhrView ehr = await _fixture.ProvisionAsync(OptXml);
@@ -355,6 +450,55 @@ public sealed class CommitSdtContributionHandlerTests
     }
 
     [Fact]
+    public async Task GivenTheCallerRewritingItsVersionsWhileTheFirstAttemptIsAtTheStore_WhenATemplateChangeIsRetried_ThenTheCommittedVersionsAreTheOriginalDescriptors()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+
+        // The modified composition is of the canonical test template, so the simplified-format template stays unreferenced
+        // and replaceable.
+        VersionView other = await App.CreateCompositionAsync(Tenant, ehr.EhrId);
+        var description = new DvText { Value = "Original" };
+        var preceding = new ObjectVersionId { Value = other.Uid.Value };
+        List<SdtContributionVersion> versions =
+        [
+            new(FlatBody(FlatFields("One")), null, ApplicationHarness.ChangeType(Creation) with { Description = description }),
+            new(FlatBody(FlatFields("Two")), preceding, ApplicationHarness.ChangeType(Modification) with { Description = description }),
+        ];
+        var recorded = new RecordingUnitOfWork(App.Store);
+        bool rewritten = false;
+        var racing = new InterleavingUnitOfWork(recorded, async () =>
+        {
+            if (rewritten)
+            {
+                return;
+            }
+
+            // The caller rewrites what its list holds while the first attempt is at the store, which finds the template changed.
+            rewritten = true;
+            description.Value = "Rewritten";
+            preceding.Value = $"{Guid.NewGuid():D}::{ApplicationHarness.SystemIdA}::1";
+            versions[0] = new(FlatBody(FlatFields("Replaced")), null, ApplicationHarness.ChangeType(Creation) with { Description = new DvText { Value = "Replaced" } });
+            (await App.Store.ReplaceAsync(Tenant, Record(SdtTemplateId, Conforming), CancellationToken.None))
+                .ShouldBeOfType<TemplateChangeResult.Replaced>();
+        });
+
+        OpenEhrResult<SdtContributionView> result = await Handler(racing).HandleAsync(
+            new CommitSdtContributionCommand(Tenant, ehr.EhrId, SdtTemplateId, SdtShape.Flat, versions, AuditInput.Empty), CancellationToken.None);
+
+        result.ToString().ShouldStartWith("Success(");
+        recorded.Commits.Count.ShouldBe(TemplateCheckedCommit.MaxAttempts);
+        IReadOnlyList<ContributionVersionRef> committed = result.Value.Contribution.Versions;
+        committed[1].Uid.Value.ShouldBe($"{other.Uid.ObjectIdPart}::{ApplicationHarness.SystemIdA}::2");
+        (await NameOfAsync(ehr, committed[0].Uid)).ShouldBe("One");
+        (await NameOfAsync(ehr, committed[1].Uid)).ShouldBe("Two");
+        foreach (ContributionVersionRef version in committed)
+        {
+            (await App.Store.GetVersionAsync(Tenant, ehr.EhrId, version.Uid, CancellationToken.None)).ShouldNotBeNull()
+                .CommitAudit.Description.ShouldNotBeNull().Value.ShouldBe("Original");
+        }
+    }
+
+    [Fact]
     public async Task GivenTwoPayloads_WhenAPayloadsCanonicalJsonIsExactlyItsShareOfTheOutputBudget_ThenItIsCommitted()
     {
         EhrView ehr = await _fixture.ProvisionAsync(OptXml);
@@ -428,6 +572,35 @@ public sealed class CommitSdtContributionHandlerTests
             Command(ehr, SdtShape.Flat, Create(Spaces(half)), Create(Spaces(half + 1))), CancellationToken.None);
 
         ShouldBeInvalid(result, CommitSdtContributionHandler.TooMuchData);
+    }
+
+    [Fact]
+    public async Task GivenBodiesOverTheAggregateLimitWithCostlyAudits_WhenCommitted_ThenTooMuchDataWithoutResolvingAnyAudit()
+    {
+        // Resolving an audit copies its description through canonical JSON: two 1 Mi-character descriptions would cost
+        // several MiB. The cheap refusal is answered first, so the costly audits allocate no more than empty ones.
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        int half = (int)(ParsedSdtBody.MaxBytes / 2);
+        SdtBody[] bodies = [Spaces(half), Spaces(half + 1)];
+        AuditInput costly = Costly(1024 * 1024);
+
+        (OpenEhrResult<SdtContributionView> result, long extra) = await ExtraAllocationOfAuditsAsync(ehr, bodies, costly);
+
+        ShouldBeInvalid(result, CommitSdtContributionHandler.TooMuchData);
+        extra.ShouldBeLessThan(64 * 1024);
+    }
+
+    [Fact]
+    public async Task GivenMorePayloadsThanTheLimitWithCostlyAudits_WhenCommitted_ThenTooManyPayloadsWithoutResolvingAnyAudit()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        SdtBody one = Spaces(1);
+        SdtBody[] bodies = [.. Enumerable.Repeat(one, SdtFormatOptionsFactory.MaxPayloads + 1)];
+
+        (OpenEhrResult<SdtContributionView> result, long extra) = await ExtraAllocationOfAuditsAsync(ehr, bodies, Costly(64));
+
+        ShouldBeInvalid(result, CommitSdtContributionHandler.TooManyPayloads);
+        extra.ShouldBeLessThan(64 * 1024);
     }
 
     [Fact]
@@ -561,6 +734,24 @@ public sealed class CommitSdtContributionHandlerTests
     private static SdtContributionVersion Create(SdtBody body) => new(body, null, ApplicationHarness.ChangeType(Creation));
 
     private static SdtBody Spaces(int length) => new(SdtTemplateId, SdtShape.Flat, Encoding.UTF8.GetBytes(new string(' ', length)));
+
+    // A creation's audit whose resolution copies a committer and a description of length characters through canonical JSON.
+    private static AuditInput Costly(int length) => CostlyAudit(length) with { ChangeType = ApplicationHarness.ChangeType(Creation).ChangeType };
+
+    // The answer to creations of bodies with the costly audit, and the bytes its handling allocates on this thread beyond the
+    // same creations with only a change type.
+    private async Task<(OpenEhrResult<SdtContributionView> Result, long Extra)> ExtraAllocationOfAuditsAsync(EhrView ehr, SdtBody[] bodies, AuditInput costly)
+    {
+        CommitSdtContributionHandler handler = Handler();
+        AuditInput plain = ApplicationHarness.ChangeType(Creation);
+        CommitSdtContributionCommand withPlain = Command(ehr, SdtShape.Flat, [.. bodies.Select(body => new SdtContributionVersion(body, null, plain))]);
+        CommitSdtContributionCommand withCostly = Command(ehr, SdtShape.Flat, [.. bodies.Select(body => new SdtContributionVersion(body, null, costly))]);
+        _ = await handler.HandleAsync(withPlain, CancellationToken.None);
+
+        (_, long plainBytes) = await AllocatedAsync(() => handler.HandleAsync(withPlain, CancellationToken.None));
+        (OpenEhrResult<SdtContributionView> result, long costlyBytes) = await AllocatedAsync(() => handler.HandleAsync(withCostly, CancellationToken.None));
+        return (result, costlyBytes - plainBytes);
+    }
 
     private static CommitSdtContributionCommand Command(EhrView ehr, SdtShape shape, params SdtContributionVersion[] versions) =>
         new(Tenant, ehr.EhrId, SdtTemplateId, shape, versions, AuditInput.Empty);

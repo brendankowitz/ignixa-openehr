@@ -22,6 +22,9 @@ internal sealed class ExampleTerms(SdtLedger ledger, string language, string def
 
     private readonly SdtTerminologyIndex _rows = new(ledger);
 
+    // Whether the composition is in the template's default language, compared once, charged by the characters it reads.
+    private readonly bool _inDefaultLanguage = ExampleMatch.Equal(ledger, language, defaultLanguage);
+
     /// <summary>The openEHR group of a coded RM attribute whose codes the caller's rows may supply, or <see langword="null"/>.</summary>
     public static string? GroupOf(string ownerRmType, string attribute) => (ownerRmType, attribute) switch
     {
@@ -104,13 +107,16 @@ internal sealed class ExampleTerms(SdtLedger ledger, string language, string def
         }
     }
 
-    /// <summary>The item of <paramref name="input"/>'s list whose value is <paramref name="value"/>, each comparison charged before it is made.</summary>
+    /// <summary>
+    /// The item of <paramref name="input"/>'s list whose value is <paramref name="value"/>: each entry charged before it is
+    /// visited, and its comparison by the characters it reads (<see cref="ExampleMatch"/>).
+    /// </summary>
     public static WebTemplateInputValue? Listed(SdtLedger ledger, WebTemplateInput input, string value)
     {
         foreach (WebTemplateInputValue item in input.List)
         {
             ledger.ChargeWork(1);
-            if (item.Value == value)
+            if (ExampleMatch.Equal(ledger, item.Value, value))
             {
                 return item;
             }
@@ -124,33 +130,35 @@ internal sealed class ExampleTerms(SdtLedger ledger, string language, string def
         ?? (terminology == SdtTerms.OpenEhr && group is not null ? _rows.ByCode(group, language, item.Value)?.Display : null)
         ?? (terminology == SdtTerms.OpenEhr && group == SdtContextTerms.SettingGroup && item.Value == SdtContextTerms.OtherCare.Code ? SdtContextTerms.OtherCare.Display : null);
 
-    private string? Label(WebTemplateInputValue item) =>
-        item.LocalizedLabels.TryGetValue(language, out string? localized) ? localized : language == defaultLanguage ? item.Label : null;
+    private string? Label(WebTemplateInputValue item)
+    {
+        // The labels are keyed by language, so a lookup hashes the composition's language: charged by its length first.
+        ledger.ChargeWork(SdtLedger.ScanUnits(language.Length));
+        return item.LocalizedLabels.TryGetValue(language, out string? localized) ? localized : _inDefaultLanguage ? item.Label : null;
+    }
 
-    /// <summary>The row of <paramref name="group"/> in the composition's language with the ordinally first code that identifies one row.</summary>
+    /// <summary>
+    /// The row of <paramref name="group"/> in the composition's language with the ordinally first code that identifies one
+    /// row, found in one pass rather than by sorting: the caller's rows are not length-bounded, so each row's language
+    /// comparison, its code's lookup and its comparison with the first so far are each charged by what they read
+    /// (<see cref="ExampleMatch"/>, <see cref="SdtTerminologyIndex"/>). The group is one of the fixed names of
+    /// <see cref="GroupOf"/>, so comparing a row's group with it reads at most that name.
+    /// </summary>
     private ExampleCoded? FirstRow(string group)
     {
-        var codes = new List<string>();
+        SdtTerminologyRow? first = null;
         foreach (SdtTerminologyRow row in ledger.Options.TerminologyRows)
         {
             ledger.ChargeWork(1);
-            if (row.Group == group && row.Language == language)
+            if (row.Group == group && ExampleMatch.Equal(ledger, row.Language, language)
+                && _rows.ByCode(group, language, row.Code) is { } identified
+                && (first is null || ExampleMatch.Precedes(ledger, identified.Code, first.Code)))
             {
-                codes.Add(row.Code);
+                first = identified;
             }
         }
 
-        ledger.ChargeWork(codes.Count);
-        codes.Sort(StringComparer.Ordinal);
-        foreach (string code in codes)
-        {
-            if (_rows.ByCode(group, language, code) is { } row)
-            {
-                return Coded(row.Code, row.Display, SdtTerms.OpenEhr);
-            }
-        }
-
-        return null;
+        return first is null ? null : Coded(first.Code, first.Display, SdtTerms.OpenEhr);
     }
 
     private ExampleCoded? Stated(string group) =>

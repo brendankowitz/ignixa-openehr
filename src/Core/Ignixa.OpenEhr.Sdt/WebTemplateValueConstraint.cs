@@ -10,7 +10,8 @@ namespace Ignixa.OpenEhr.Sdt;
 /// <summary>
 /// Reads the constrained attributes of one value constraint (such as a <c>DV_COUNT</c>'s <c>magnitude</c>) for its
 /// inputs, and reports every constraint the inputs cannot express as <c>unrepresented-constraint</c>, so nothing is
-/// dropped silently. Reading an attribute costs one work unit; <see cref="ReportUnread"/> costs one per attribute.
+/// dropped silently. Reading an attribute costs one work unit; <see cref="ReportUnread"/> costs one per attribute and one
+/// per whole KiB of its name.
 /// </summary>
 internal sealed class WebTemplateValueConstraint
 {
@@ -79,12 +80,15 @@ internal sealed class WebTemplateValueConstraint
     public void Unrepresented(string attribute) =>
         _context.Warn(WebTemplatePaths.Location(_path, attribute), WebTemplateIssueCodes.UnrepresentedConstraint, WebTemplateIssueCodes.UnrepresentedConstraintMessage);
 
-    /// <summary>Reports every constrained attribute that was not read, once per attribute name.</summary>
+    /// <summary>
+    /// Reports every constrained attribute that was not read, once per attribute name: one unit per attribute, and one
+    /// more per whole KiB of its name, which is hashed to tell a repeat, charged before it is.
+    /// </summary>
     public void ReportUnread()
     {
         foreach (var attribute in _constraint?.Children ?? [])
         {
-            _context.ChargeWork(1, _path);
+            _context.ChargeWork(1 + (attribute.RmAttributeName.Length / 1024), _path);
             if (_read.Add(attribute.RmAttributeName))
             {
                 Unrepresented(attribute.RmAttributeName);

@@ -162,6 +162,9 @@ internal sealed class WebTemplateNodeFactory(
         var boundType = WebTemplateRmTypes.IntervalArgument(rmType)
             ?? bounds.SelectMany(bound => bound.Objects).Select(alternative => alternative.Node.Effective.RmTypeName).FirstOrDefault()
             ?? OrderedValue;
+
+        // A bound type cut from the interval's name is a new string, which the bound nodes and their routes carry.
+        WebTemplateRmTypes.Prepare(boundType, units => context.ChargeWork((int)Math.Min(units, int.MaxValue), path.Text));
         var drafts = new WebTemplateDrafts();
         foreach (var (bound, objects) in bounds)
         {

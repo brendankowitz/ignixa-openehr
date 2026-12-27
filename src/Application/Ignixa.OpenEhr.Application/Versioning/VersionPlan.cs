@@ -93,15 +93,18 @@ internal sealed record VersionPlan(
     /// <summary>
     /// As <see cref="NewComposition(Composition, AuditInput)"/>, but the plan's copy is read from <paramref name="content"/>,
     /// the composition's canonical JSON as the caller already took it (bounded, see <see cref="CanonicalSnapshot"/>), so the
-    /// composition is not serialized again. The copy's root uid is dropped, as for any create.
+    /// composition is not serialized again, and the audit is <paramref name="version"/>'s, captured once for every attempt.
+    /// The copy's root uid is dropped, as for any create.
     /// </summary>
-    public static OpenEhrResult<VersionPlan> NewComposition(CanonicalSnapshot content, AuditInput audit)
+    /// <exception cref="ArgumentException"><paramref name="version"/> was not captured for a create.</exception>
+    public static OpenEhrResult<VersionPlan> NewComposition(CanonicalSnapshot content, VersionDescriptor version)
     {
         ArgumentNullException.ThrowIfNull(content);
+        OpenEhrResult<VersionAudit> audit = AuditFor(version, VersionOperation.Create);
         List<string> contentErrors = [];
         Composition? copy = ReadCopy(content, VersionOperation.Create, contentErrors);
         Composition? data = copy is null ? null : Validated(copy, contentErrors);
-        return Combine(null, [], contentErrors, VersionOperation.Create, audit, a => new VersionPlan(
+        return Combine(null, [], contentErrors, audit, a => new VersionPlan(
             VersionOperation.Create, VersionedObjectKind.Composition, null, null, data, a, VersionKindSource.Route)).ToResult();
     }
 
@@ -129,13 +132,17 @@ internal sealed record VersionPlan(
 
     /// <summary>
     /// As <see cref="CompositionUpdate(Guid, ObjectVersionId, Composition, AuditInput)"/>, but the plan's copy is read from
-    /// <paramref name="content"/>, as for <see cref="NewComposition(CanonicalSnapshot, AuditInput)"/>; the declared uid is
-    /// checked on that copy, which carries it as given.
+    /// <paramref name="content"/>, as for <see cref="NewComposition(CanonicalSnapshot, VersionDescriptor)"/>, and the
+    /// preceding version uid and the audit are <paramref name="version"/>'s, captured once for every attempt; the declared
+    /// uid is checked on that copy, which carries it as given.
     /// </summary>
-    public static OpenEhrResult<VersionPlan> CompositionUpdate(
-        Guid targetUid, ObjectVersionId precedingVersionUid, CanonicalSnapshot content, AuditInput audit)
+    /// <exception cref="ArgumentException"><paramref name="version"/> was not captured for an update of a preceding version.</exception>
+    public static OpenEhrResult<VersionPlan> CompositionUpdate(Guid targetUid, VersionDescriptor version, CanonicalSnapshot content)
     {
         ArgumentNullException.ThrowIfNull(content);
+        OpenEhrResult<VersionAudit> audit = AuditFor(version, VersionOperation.Update);
+        ObjectVersionId precedingVersionUid = version.PrecedingVersionUid
+            ?? throw new ArgumentException("An update needs the preceding version it replaces.", nameof(version));
         List<string> errors = [];
         List<string> contentErrors = [];
         PrecedingVersion? preceding = ReadPreceding(precedingVersionUid, errors, out _);
@@ -146,7 +153,7 @@ internal sealed record VersionPlan(
         }
 
         Composition? data = copy is null ? null : Validated(copy, contentErrors);
-        return Combine(targetUid, errors, contentErrors, VersionOperation.Update, audit, a => new VersionPlan(
+        return Combine(targetUid, errors, contentErrors, audit, a => new VersionPlan(
             VersionOperation.Update, VersionedObjectKind.Composition, targetUid, preceding, data, a, VersionKindSource.Route)).ToResult();
     }
 
@@ -234,7 +241,7 @@ internal sealed record VersionPlan(
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(rules);
-        return ContributionVersion(input.PrecedingVersionUid, input.Audit, (operation, preceding, errors, contentErrors) =>
+        return ContributionVersion(VersionDescriptor.ForContributionVersion(input.PrecedingVersionUid, input.Audit), (operation, preceding, errors, contentErrors) =>
         {
             if (operation == VersionOperation.Update && preceding is not null && input.Data is Composition or EhrStatus or Folder)
             {
@@ -249,14 +256,14 @@ internal sealed record VersionPlan(
     /// As <see cref="ContributionVersion(ContributionVersionInput, DirectoryRules)"/> for a version whose data is a
     /// COMPOSITION, whose copy is read from <paramref name="content"/>, its canonical JSON as the caller already took it
     /// (bounded, see <see cref="CanonicalSnapshot"/>), so the composition is not serialized again; a create's copy loses its
-    /// root uid and an update's declared uid is checked on the copy, as for <see cref="CompositionUpdate(Guid, ObjectVersionId, CanonicalSnapshot, AuditInput)"/>.
+    /// root uid and an update's declared uid is checked on the copy, as for <see cref="CompositionUpdate(Guid, VersionDescriptor, CanonicalSnapshot)"/>.
     /// A deletion carries no data, so content given with one is a request error rather than ignored. The kind is the
     /// content's (<see cref="VersionKindSource.Content"/>): such a version never names the directory.
     /// </summary>
-    public static VersionPlanning ContributionVersion(ObjectVersionId? precedingVersionUid, AuditInput audit, CanonicalSnapshot content)
+    public static VersionPlanning ContributionVersion(VersionDescriptor version, CanonicalSnapshot content)
     {
         ArgumentNullException.ThrowIfNull(content);
-        return ContributionVersion(precedingVersionUid, audit, (operation, preceding, errors, contentErrors) =>
+        return ContributionVersion(version, (operation, preceding, errors, contentErrors) =>
         {
             if (operation == VersionOperation.Delete)
             {
@@ -280,13 +287,13 @@ internal sealed record VersionPlan(
     }
 
     /// <summary>
-    /// As <see cref="ContributionVersion(ObjectVersionId?, AuditInput, CanonicalSnapshot)"/> for a version without data: a
+    /// As <see cref="ContributionVersion(VersionDescriptor, CanonicalSnapshot)"/> for a version without data: a
     /// deletion of a COMPOSITION, whose kind stays the composition its simplified-format request implies
     /// (<see cref="VersionKindSource.Content"/>), so a preceding version of another kind, the directory's included, is a
     /// kind mismatch and never deleted; a create or update is the request error <see cref="DataRequired"/>.
     /// </summary>
-    public static VersionPlanning ContributionVersion(ObjectVersionId? precedingVersionUid, AuditInput audit) =>
-        ContributionVersion(precedingVersionUid, audit, (operation, _, errors, _) =>
+    public static VersionPlanning ContributionVersion(VersionDescriptor version) =>
+        ContributionVersion(version, (operation, _, errors, _) =>
         {
             if (operation != VersionOperation.Delete)
             {
@@ -296,17 +303,18 @@ internal sealed record VersionPlan(
             return (VersionedObjectKind.Composition, null, VersionKindSource.Content);
         });
 
-    // The operation, the preceding version and the audit of a contribution version, with readData reading its content for
-    // the operation (request errors to the first list, content errors to the second) and saying where its kind comes from.
+    // The operation, the preceding version and the audit of a contribution version, as captured, with readData reading its
+    // content for the operation (request errors to the first list, content errors to the second) and saying where its kind
+    // comes from.
     private static VersionPlanning ContributionVersion(
-        ObjectVersionId? precedingVersionUid,
-        AuditInput audit,
+        VersionDescriptor version,
         Func<VersionOperation, PrecedingVersion?, List<string>, List<string>, (VersionedObjectKind Kind, Locatable? Data, VersionKindSource Source)> readData)
     {
-        ArgumentNullException.ThrowIfNull(audit);
+        ArgumentNullException.ThrowIfNull(version);
         List<string> errors = [];
         List<string> contentErrors = [];
-        OpenEhrResult<VersionOperation> operationResult = CommitAudits.OperationOf(audit.ChangeType);
+        ObjectVersionId? precedingVersionUid = version.PrecedingVersionUid;
+        OpenEhrResult<VersionOperation> operationResult = version.Operation;
         if (!operationResult.IsSuccess)
         {
             // CommitAudits reports only invalid input. Without an operation nothing else can be planned, but the
@@ -324,7 +332,7 @@ internal sealed record VersionPlan(
         VersionOperation operation = operationResult.Value;
         PrecedingVersion? preceding = ReadContributionPreceding(operation, precedingVersionUid, errors, out Guid? target);
         (VersionedObjectKind kind, Locatable? data, VersionKindSource source) = readData(operation, preceding, errors, contentErrors);
-        return Combine(target, errors, contentErrors, operation, audit, a => new VersionPlan(
+        return Combine(target, errors, contentErrors, version.Audit!, a => new VersionPlan(
             operation, kind, preceding?.ObjectUid, preceding, data, a, source));
     }
 
@@ -609,9 +617,17 @@ internal sealed record VersionPlan(
         List<string> contentErrors,
         VersionOperation operation,
         AuditInput audit,
+        Func<VersionAudit, VersionPlan> create) =>
+        Combine(targetUid, errors, contentErrors, CommitAudits.ForVersion(operation, audit), create);
+
+    // As above, with the audit already resolved (a captured version's).
+    private static VersionPlanning Combine(
+        Guid? targetUid,
+        List<string> errors,
+        List<string> contentErrors,
+        OpenEhrResult<VersionAudit> resolved,
         Func<VersionAudit, VersionPlan> create)
     {
-        OpenEhrResult<VersionAudit> resolved = CommitAudits.ForVersion(operation, audit);
         if (!resolved.IsSuccess)
         {
             // CommitAudits reports only invalid input.
@@ -621,5 +637,14 @@ internal sealed record VersionPlan(
         return errors.Count > 0 || contentErrors.Count > 0
             ? VersionPlanning.Failed(targetUid, errors, contentErrors)
             : VersionPlanning.Planned(create(resolved.Value));
+    }
+
+    // The resolved audit of a version captured for operation; another operation is a programmer error.
+    private static OpenEhrResult<VersionAudit> AuditFor(VersionDescriptor version, VersionOperation operation)
+    {
+        ArgumentNullException.ThrowIfNull(version);
+        return version.Operation.IsSuccess && version.Operation.Value == operation && version.Audit is { } audit
+            ? audit
+            : throw new ArgumentException("The version was captured for another operation.", nameof(version));
     }
 }

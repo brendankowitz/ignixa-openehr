@@ -3,17 +3,64 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Runtime.CompilerServices;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Sdt;
 
 /// <summary>RM type questions the generator asks of template RM type names, answered from <see cref="RmTypeRegistry"/>.</summary>
+/// <remarks>
+/// The OPT keeps an <c>rm_type_name</c> of any length, and the registry strips whitespace from a name and hashes it on
+/// every lookup. A name no longer than <see cref="MaxNameLength"/> is looked up as it is, at bounded cost. A longer one
+/// is either an unregistered name or a registered one padded with whitespace: it is normalized once (<see cref="Prepare"/>,
+/// charged by the caller before it runs) and its resolution is kept for that string instance, which every later question
+/// reads in constant time. The generator prepares the name of every object it takes from the template
+/// (<see cref="WebTemplateReferences"/>, the root, an interval's bound type), so its own questions read prepared names.
+/// The web template's node and route types are those very instances; the FLAT and STRUCTURED formats still ask the
+/// registry directly. The kept resolution is a pure function of the string, shared process-wide and safe for concurrent
+/// use; it lives as long as the string does.
+/// </remarks>
 internal static class WebTemplateRmTypes
 {
     private const string Interval = "DV_INTERVAL";
 
+    /// <summary>
+    /// The longest registered RM type name (a generic closure). A whitespace-free name longer than this is no registered
+    /// type, so the registry is not asked about it.
+    /// </summary>
+    public static readonly int MaxNameLength = RmTypeRegistry.All.Max(type => type.RmName.Length);
+
+    private static readonly ConditionalWeakTable<string, Resolution> Resolutions = new();
+
+    /// <summary>
+    /// Takes a type name from the template: a long one is charged <paramref name="charge"/> one unit per whole KiB (the
+    /// object it names is charged its own unit where it is taken), before it is normalized, once for every later question
+    /// about this string instance. The charge is made at every take, whether or not the string was normalized before, so a
+    /// call's work never depends on what an earlier call left behind. A name no longer than <see cref="MaxNameLength"/>
+    /// costs nothing.
+    /// </summary>
+    public static void Prepare(string rmType, Action<long> charge)
+    {
+        if (rmType.Length > MaxNameLength)
+        {
+            charge(rmType.Length / 1024);
+            _ = ResolutionOf(rmType);
+        }
+    }
+
     /// <summary>Returns the registered type, or <see langword="null"/> for a name the registry does not know (such as <c>STRING</c>).</summary>
-    public static RmTypeInfo? Find(string rmType) => RmTypeRegistry.TryGet(rmType, out var info) ? info : null;
+    public static RmTypeInfo? Find(string rmType) =>
+        rmType.Length <= MaxNameLength ? (RmTypeRegistry.TryGet(rmType, out var info) ? info : null) : ResolutionOf(rmType).Info;
+
+    /// <summary>The resolution of a long name, normalized on its first take (a charged <see cref="Prepare"/>) and kept.</summary>
+    private static Resolution ResolutionOf(string rmType) => Resolutions.GetValue(rmType, Resolve);
+
+    private static Resolution Resolve(string rmType)
+    {
+        // The registry's own rule (RmTypeNames.Normalize): every whitespace character is removed.
+        var canonical = rmType.Any(char.IsWhiteSpace) ? string.Concat(rmType.Where(character => !char.IsWhiteSpace(character))) : rmType;
+        return new Resolution(canonical.Length <= MaxNameLength && RmTypeRegistry.TryGet(canonical, out var info) ? info : null);
+    }
 
     /// <summary>Whether <paramref name="rmType"/> is registered and conforms to <paramref name="ancestor"/> (generic forms included).</summary>
     public static bool Conforms(string rmType, string ancestor) => Find(rmType)?.Conforms(ancestor) == true;
@@ -40,4 +87,7 @@ internal static class WebTemplateRmTypes
 
     /// <summary>The RM type as a web template writes it: the BMM primitive <c>String</c> is <c>STRING</c>.</summary>
     public static string Written(string rmType) => rmType == "String" ? "STRING" : rmType;
+
+    /// <summary>A long name's registered type, if any; its whitespace-free form is not kept.</summary>
+    private sealed record Resolution(RmTypeInfo? Info);
 }

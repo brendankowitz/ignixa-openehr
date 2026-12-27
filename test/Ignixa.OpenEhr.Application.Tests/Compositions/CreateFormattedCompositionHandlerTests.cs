@@ -209,6 +209,25 @@ public sealed class CreateFormattedCompositionHandlerTests
     }
 
     [Fact]
+    public async Task GivenABodyOverTheByteLimitAndACostlyAudit_WhenCreated_ThenMalformedBodyWithoutResolvingTheAudit()
+    {
+        // Resolving the audit copies its 1 Mi-character description through canonical JSON, several MiB; the body's size is
+        // refused first, so the costly audit allocates no more than an empty one.
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        var oversized = new SdtBody(SdtTemplateId, SdtShape.Flat, new byte[ParsedSdtBody.MaxBytes + 1]);
+        CreateFormattedCompositionHandler handler = _fixture.CreateHandler();
+        CreateFormattedCompositionCommand plain = Command(ehr, oversized, new CompositionOutput.None());
+        CreateFormattedCompositionCommand costly = plain with { Audit = CostlyAudit(1024 * 1024) };
+        _ = await handler.HandleAsync(plain, CancellationToken.None);
+
+        (_, long plainBytes) = await AllocatedAsync(() => handler.HandleAsync(plain, CancellationToken.None));
+        (OpenEhrResult<FormattedCompositionView> result, long costlyBytes) = await AllocatedAsync(() => handler.HandleAsync(costly, CancellationToken.None));
+
+        result.Problem.ShouldBe(new OpenEhrProblem.Invalid([SdtRefusals.MalformedBody]), new InvalidComparer());
+        (costlyBytes - plainBytes).ShouldBeLessThan(64 * 1024);
+    }
+
+    [Fact]
     public async Task GivenABodyNestedDeeperThanTheLimit_WhenCreated_ThenInvalidBeforeAnyTemplateIsRead()
     {
         EhrView ehr = await _fixture.ProvisionAsync(OptXml);
@@ -429,6 +448,58 @@ public sealed class CreateFormattedCompositionHandlerTests
         _fixture.App.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
+    [Fact]
+    public async Task GivenTheRequestCanceledAsTheCommandsClockIsReadAndAMalformedBody_WhenCreated_ThenCanceledRatherThanTheBodysRefusal()
+    {
+        // The clock is read once, just before the body is parsed: the parse's refusal is not answered to a canceled request.
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        using var cancellation = new CancellationTokenSource();
+        var canceling = new CancelingTimeProvider(cancellation, _fixture.App.Time.GetUtcNow());
+
+        await Should.ThrowAsync<OperationCanceledException>(() => _fixture.CreateHandler(time: canceling).HandleAsync(
+            Command(ehr, RawFlatBody("{\"ctx/language\":"), new CompositionOutput.None()), cancellation.Token));
+
+        canceling.Reads.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GivenAnOverlongTemplateId_WhenCreated_ThenInvalidBeforeTheBodyIsParsedOrAnyTemplateIsRead()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        var store = new CountingTemplateStore(_fixture.App.Store);
+        var overlong = new string('t', 100_000);
+        int commits = _fixture.App.UnitOfWork.Commits.Count;
+
+        // Not JSON, so parsing the body first would be refused as malformed instead.
+        OpenEhrResult<FormattedCompositionView> result = await _fixture.CreateHandler(templates: new TemplateCatalog(store, _fixture.App.Options))
+            .HandleAsync(Command(ehr, RawFlatBody("not json", overlong), new CompositionOutput.None()), CancellationToken.None);
+
+        result.Problem.ShouldBe(new OpenEhrProblem.Invalid([TemplateIdBound.TooLong]), new InvalidComparer());
+        store.Reads.ShouldBeEmpty();
+        _fixture.App.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Theory]
+    [InlineData(16, true)]
+    [InlineData(15, false)]
+    public async Task GivenATemplateIdAtAndOneByteOverTheLimit_WhenCreated_ThenOnlyTheOneOverIsRefused(int limit, bool accepted)
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        SdtTemplateId.Length.ShouldBe(16);
+        _fixture.App.Options.TemplateIdMaxUtf8Bytes = limit;
+
+        OpenEhrResult<FormattedCompositionView> result = await CreateAsync(ehr, FlatBody(FlatFields()), new CompositionOutput.None());
+
+        if (accepted)
+        {
+            result.IsSuccess.ShouldBeTrue();
+        }
+        else
+        {
+            result.Problem.ShouldBe(new OpenEhrProblem.Invalid([TemplateIdBound.TooLong]), new InvalidComparer());
+        }
+    }
+
     private static void ShouldNotEcho(string text, params string[] submitted)
     {
         foreach (string value in submitted)
@@ -473,6 +544,19 @@ public sealed class CreateFormattedCompositionHandlerTests
         public DateTimeOffset First { get; } = first;
 
         public override DateTimeOffset GetUtcNow() => First + (step * _reads++);
+    }
+
+    /// <summary>A clock that cancels the request when it is read, as a client abandoning the request at that moment could.</summary>
+    private sealed class CancelingTimeProvider(CancellationTokenSource cancellation, DateTimeOffset now) : TimeProvider
+    {
+        public int Reads { get; private set; }
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            Reads++;
+            cancellation.Cancel();
+            return now;
+        }
     }
 
     /// <summary>

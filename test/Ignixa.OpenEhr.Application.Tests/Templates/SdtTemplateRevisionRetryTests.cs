@@ -228,6 +228,57 @@ public sealed class SdtTemplateRevisionRetryTests
         result.Value.Version.Data.ShouldBeOfType<Composition>().Name.ShouldNotBeNull().Value.ShouldBe("Original");
     }
 
+    [Fact]
+    public async Task GivenTheCallerRewritingItsAuditWhileTheFirstAttemptIsAtTheStore_WhenCreating_ThenTheRetryCommitsTheOriginalAudit()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        var description = new DvText { Value = "Original" };
+        var recorded = new RecordingUnitOfWork(App.Store);
+        IOpenEhrUnitOfWork racing = new InterleavingUnitOfWork(recorded, Once(async () =>
+        {
+            await ReplaceInStoreAsync(Conforming);
+            description.Value = "Rewritten";
+        }));
+
+        OpenEhrResult<FormattedCompositionView> result = await _fixture.CreateHandler(racing).HandleAsync(
+            new CreateFormattedCompositionCommand(Tenant, ehr.EhrId, FlatBody(FlatFields()), new AuditInput(Description: description), new CompositionOutput.None()),
+            CancellationToken.None);
+
+        recorded.Commits.Count.ShouldBe(TemplateCheckedCommit.MaxAttempts);
+        (await App.Store.GetVersionAsync(Tenant, ehr.EhrId, result.Value.Version.Uid, CancellationToken.None)).ShouldNotBeNull()
+            .CommitAudit.Description.ShouldNotBeNull().Value.ShouldBe("Original");
+    }
+
+    [Fact]
+    public async Task GivenTheCallerRewritingItsPrecedingVersionAndAuditWhileTheFirstAttemptIsAtTheStore_WhenUpdating_ThenTheRetryCommitsTheOriginalDescriptors()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+
+        // The template a stored composition uses cannot be replaced, so the update moves a composition of the canonical
+        // test template to the unreferenced simplified-format template, whose replacement is raced.
+        VersionView first = await App.CreateCompositionAsync(Tenant, ehr.EhrId);
+        var preceding = new ObjectVersionId { Value = first.Uid.Value };
+        var description = new DvText { Value = "Original" };
+        var recorded = new RecordingUnitOfWork(App.Store);
+        IOpenEhrUnitOfWork racing = new InterleavingUnitOfWork(recorded, Once(async () =>
+        {
+            await ReplaceInStoreAsync(Conforming);
+            preceding.Value = $"{Guid.NewGuid():D}::{ApplicationHarness.SystemIdA}::1";
+            description.Value = "Rewritten";
+        }));
+
+        OpenEhrResult<FormattedCompositionView> result = await _fixture.UpdateHandler(racing).HandleAsync(
+            new UpdateFormattedCompositionCommand(
+                Tenant, ehr.EhrId, Guid.Parse(first.Uid.ObjectIdPart), preceding, FlatBody(FlatFields("Moved")), new AuditInput(Description: description), new CompositionOutput.None()),
+            CancellationToken.None);
+
+        result.ToString().ShouldStartWith("Success(");
+        recorded.Commits.Count.ShouldBe(TemplateCheckedCommit.MaxAttempts);
+        result.Value.Version.Uid.Value.ShouldBe($"{first.Uid.ObjectIdPart}::{ApplicationHarness.SystemIdA}::2");
+        (await App.Store.GetVersionAsync(Tenant, ehr.EhrId, result.Value.Version.Uid, CancellationToken.None)).ShouldNotBeNull()
+            .CommitAudit.Description.ShouldNotBeNull().Value.ShouldBe("Original");
+    }
+
     private static KeyValuePair<string, TemplateRevision> Expected(string optXml) => new(SdtTemplateId, TemplateRevision.Of(optXml));
 
     // Each attempt generates the web template of the revision it pinned and renders with that very instance: the writer

@@ -31,6 +31,8 @@ internal sealed class ExampleOccurrence
     private readonly IReadOnlyList<WebTemplateNode> _children;
     private readonly Level _root;
     private readonly List<Level> _levels = [];
+    private readonly List<Group> _groups = [];
+    private readonly Group?[] _groupOf;
     private readonly long[] _counts;
     private readonly bool[] _forced;
     private readonly bool[] _excluded;
@@ -41,24 +43,26 @@ internal sealed class ExampleOccurrence
 
     /// <param name="ledger">The call's budget.</param>
     /// <param name="node">The structural node of the occurrence.</param>
+    /// <param name="type">The node's resolved RM type (<see cref="ExampleRules.Type"/>), or <see langword="null"/> when unregistered.</param>
     /// <param name="site">The node's own constraint object, after references are resolved, or <see langword="null"/> for a synthetic node.</param>
     /// <param name="minimum">The least count of a child beyond its template minimum (the event context of an event composition), or <see langword="null"/>.</param>
-    public ExampleOccurrence(SdtLedger ledger, WebTemplateNode node, CObject? site, Func<WebTemplateNode, long>? minimum = null)
+    public ExampleOccurrence(SdtLedger ledger, WebTemplateNode node, RmTypeInfo? type, CObject? site, Func<WebTemplateNode, long>? minimum = null)
     {
         // The plan's arrays are as wide as the node: they are charged before they are allocated.
         ledger.ChargeWork(1 + (long)node.Children.Count);
         _ledger = ledger;
         _children = node.Children;
+        _groupOf = new Group?[_children.Count];
         _counts = new long[_children.Count];
         _forced = new bool[_children.Count];
         _excluded = new bool[_children.Count];
         _dispositions = new ExampleDisposition[_children.Count];
-        _root = new Level(node.RmType, site);
+        _root = new Level(node, type, site);
         _levels.Add(_root);
         for (int index = 0; index < _children.Count; index++)
         {
             WebTemplateNode child = _children[index];
-            ExampleDisposition disposition = ExampleRules.Disposition(node, child);
+            ExampleDisposition disposition = ExampleRules.Disposition(ledger, node, child);
             _dispositions[index] = disposition;
             if (disposition == ExampleDisposition.Skip)
             {
@@ -70,13 +74,19 @@ internal sealed class ExampleOccurrence
             for (int step = 0; step < objectStep; step++)
             {
                 ledger.ChargeWork(1);
-                level = level.Slot(child.Route[step]).Sublevel(child.Route[step], _levels);
+                level = level.Slot(child.Route[step]).Sublevel(child.Route[step], _levels, ledger);
             }
 
             ledger.ChargeWork(1);
             WebTemplateRouteStep own = child.Route[objectStep];
             Group group = level.Slot(own).Group(own, disposition);
+            if (group.Children.Count == 0)
+            {
+                _groups.Add(group);
+            }
+
             group.Add(index, Math.Max(child.Min, minimum?.Invoke(child) ?? 0), ExampleRules.Max(child));
+            _groupOf[index] = group;
         }
     }
 
@@ -95,15 +105,21 @@ internal sealed class ExampleOccurrence
     /// <summary>
     /// Plans the counts afresh without the excluded children; refuses a requirement nothing can meet. Only the occurrence
     /// itself is present at first: a collapsed level becomes present only when its attribute requires a member, and a
-    /// child's own minimum applies only within a present level.
+    /// child's own minimum applies only within a present level. Each plan is charged its width before it clears the
+    /// previous one, which covers the caller's rescan of the counts (one per child) as well.
     /// </summary>
     public void Plan()
     {
+        _ledger.ChargeWork((long)_children.Count + _groups.Count + _levels.Count);
         Array.Clear(_counts);
         Array.Clear(_forced);
+        foreach (Group group in _groups)
+        {
+            group.Total = 0;
+        }
+
         foreach (Level level in _levels)
         {
-            _ledger.ChargeWork(1);
             level.IsPresent = false;
         }
 
@@ -131,7 +147,7 @@ internal sealed class ExampleOccurrence
                     }
 
                     int first = group.Children[0];
-                    _counts[first] = group.Minimum;
+                    Seed(first, group.Minimum);
                     _forced[first] = true;
                     seeded = true;
                 }
@@ -192,7 +208,7 @@ internal sealed class ExampleOccurrence
     private long Need(Level level, Slot slot)
     {
         _ledger.ChargeWork(1);
-        RmAttributeInfo? attribute = RmTypeRegistry.TryGet(level.RmType, out RmTypeInfo? type) ? type.FindAttribute(slot.Name) : null;
+        RmAttributeInfo? attribute = level.Type?.FindAttribute(slot.Name);
         bool required = ExampleRules.Lower(slot.Constraint?.Existence) >= 1 || attribute?.IsMandatory == true;
         bool container = attribute?.IsContainer ?? slot.Constraint?.IsMultiple ?? false;
         if (!container)
@@ -220,7 +236,7 @@ internal sealed class ExampleOccurrence
             have += member switch
             {
                 Group { Disposition: ExampleDisposition.Reader } => 1,
-                Group group => Sum(group),
+                Group group => group.Total,
                 Level { IsPresent: true } => 1,
                 _ => 0,
             };
@@ -235,9 +251,9 @@ internal sealed class ExampleOccurrence
         foreach (object member in slot.Members)
         {
             _ledger.ChargeWork(1);
-            if (member is Group { Disposition: ExampleDisposition.Emit } group && Sum(group) < group.Maximum && Feasible(group) is { } child)
+            if (member is Group { Disposition: ExampleDisposition.Emit } group && group.Total < group.Maximum && Feasible(group) is { } child)
             {
-                _counts[child]++;
+                Increment(child);
                 return true;
             }
 
@@ -291,7 +307,7 @@ internal sealed class ExampleOccurrence
                 _ledger.ChargeWork(1);
                 if (member is Group { Disposition: ExampleDisposition.Emit } group && Feasible(group) is { } child)
                 {
-                    _counts[child]++;
+                    Increment(child);
                     return true;
                 }
 
@@ -309,12 +325,13 @@ internal sealed class ExampleOccurrence
     /// <summary>A level the example cannot hold: it requires a slot filler, or a mandatory RM attribute that nothing supplies.</summary>
     private bool Blocked(Level level)
     {
-        if (ExampleRules.HasRequiredSlot(level.Site))
+        level.RequiresSlot ??= RequiresSlot(level.Site);
+        if (level.RequiresSlot.Value)
         {
             return true;
         }
 
-        if (!RmTypeRegistry.TryGet(level.RmType, out RmTypeInfo? type))
+        if (level.Type is not { } type)
         {
             return false;
         }
@@ -322,7 +339,7 @@ internal sealed class ExampleOccurrence
         foreach (RmAttributeInfo attribute in type.Attributes)
         {
             _ledger.ChargeWork(1);
-            if (attribute.IsMandatory && !ExampleRules.ReaderSupplies(level.RmType, attribute.Name) && !level.Slots.Any(slot => slot.Name == attribute.Name))
+            if (attribute.IsMandatory && !ExampleRules.ReaderSupplies(type, attribute.Name) && !level.HasSlot(attribute.Name))
             {
                 return true;
             }
@@ -331,23 +348,44 @@ internal sealed class ExampleOccurrence
         return false;
     }
 
-
-    private long Sum(Group group)
+    /// <summary>Whether <paramref name="site"/> holds an archetype slot that must occur: a filler the template does not name. Each attribute is charged before it is scanned.</summary>
+    private bool RequiresSlot(CObject? site)
     {
-        long sum = 0;
-        foreach (int child in group.Children)
+        foreach (CAttribute attribute in site?.Children ?? [])
         {
-            sum += _counts[child];
+            _ledger.ChargeWork(1 + (long)attribute.Children.Count);
+            if (attribute.Children.Any(child => child is ArchetypeSlot slot && ExampleRules.Lower(slot.Occurrences) >= 1))
+            {
+                return true;
+            }
         }
 
-        return sum;
+        return false;
     }
 
-    /// <summary>The first child of <paramref name="group"/> not excluded and below its maximum; the names of one object share its occurrences.</summary>
+    /// <summary>Gives the child at <paramref name="child"/> the count <paramref name="count"/>, keeping its group's total.</summary>
+    private void Seed(int child, long count)
+    {
+        _groupOf[child]!.Total += count - _counts[child];
+        _counts[child] = count;
+    }
+
+    /// <summary>Gives the child at <paramref name="child"/> one more occurrence, keeping its group's total.</summary>
+    private void Increment(int child)
+    {
+        _counts[child]++;
+        _groupOf[child]!.Total++;
+    }
+
+    /// <summary>
+    /// The first child of <paramref name="group"/> not excluded and below its maximum; the names of one object share its
+    /// occurrences. Each child is charged before it is scanned: a replan scans past every name already excluded.
+    /// </summary>
     private int? Feasible(Group group)
     {
         foreach (int child in group.Children)
         {
+            _ledger.ChargeWork(1);
             if (!_excluded[child] && _counts[child] < ExampleRules.Max(_children[child]))
             {
                 return child;
@@ -358,9 +396,17 @@ internal sealed class ExampleOccurrence
     }
 
     /// <summary>An RM object an occurrence's children pass through: the occurrence itself or a collapsed level.</summary>
-    private sealed class Level(string rmType, CObject? site)
+    /// <param name="identity">What the level is one per: its node for the occurrence, else its route identity (see <see cref="Slot.Sublevel"/>).</param>
+    /// <param name="type">The object's resolved RM type, or <see langword="null"/> when unregistered; resolved once, when the level is created.</param>
+    /// <param name="site">The object's own constraint, after internal references are resolved.</param>
+    private sealed class Level(object identity, RmTypeInfo? type, CObject? site)
     {
-        public string RmType { get; } = rmType;
+        // The attributes of this level by name, so that finding one is not a scan.
+        private readonly Dictionary<string, Slot> _slots = new(StringComparer.Ordinal);
+
+        public object Identity { get; } = identity;
+
+        public RmTypeInfo? Type { get; } = type;
 
         public CObject? Site { get; } = site;
 
@@ -369,13 +415,19 @@ internal sealed class ExampleOccurrence
         /// <summary>Gets or sets whether the plan holds this level: the occurrence always, a collapsed level once a requirement fills it.</summary>
         public bool IsPresent { get; set; }
 
+        /// <summary>Gets or sets whether <see cref="Site"/> holds an archetype slot that must occur; <see langword="null"/> until first needed.</summary>
+        public bool? RequiresSlot { get; set; }
+
+        /// <summary>Whether this level has the attribute <paramref name="name"/>.</summary>
+        public bool HasSlot(string name) => _slots.ContainsKey(name);
+
         /// <summary>The attribute of this level a route step names, created on first use in template order.</summary>
         public Slot Slot(WebTemplateRouteStep step)
         {
-            Slot? slot = Slots.FirstOrDefault(candidate => candidate.Name == step.Attribute);
-            if (slot is null)
+            if (!_slots.TryGetValue(step.Attribute, out Slot? slot))
             {
                 slot = new Slot(step.Attribute, step.Constraint);
+                _slots.Add(step.Attribute, slot);
                 Slots.Add(slot);
             }
 
@@ -390,18 +442,25 @@ internal sealed class ExampleOccurrence
 
         public CAttribute? Constraint { get; } = constraint;
 
-        // The groups of this attribute by the constraint object they were generated from, so that finding one is not a scan.
+        // The groups of this attribute by the constraint object they were generated from, and its levels by route
+        // identity, so that finding one is not a scan.
         private readonly Dictionary<CObject, Group> _groups = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<object, Level> _levels = new(ReferenceEqualityComparer.Instance);
 
         public List<object> Members { get; } = [];
 
-        /// <summary>The collapsed level a route step reaches through this attribute, one per constraint object.</summary>
-        public Level Sublevel(WebTemplateRouteStep step, List<Level> levels)
+        /// <summary>
+        /// The collapsed level a route step reaches through this attribute, one per route identity: the step's use site
+        /// (an internal reference itself, not its target, so that every child reached through one reference shares one
+        /// object), else its attribute constraint, else the step; the identity staging gives the level's object.
+        /// </summary>
+        public Level Sublevel(WebTemplateRouteStep step, List<Level> levels, SdtLedger ledger)
         {
-            Level? level = Members.OfType<Level>().FirstOrDefault(candidate => ReferenceEquals(candidate.Site, step.UseSite ?? step.Effective));
-            if (level is null)
+            object identity = (object?)step.UseSite ?? (object?)step.Constraint ?? step;
+            if (!_levels.TryGetValue(identity, out Level? level))
             {
-                level = new Level(step.RmType ?? string.Empty, step.Effective ?? step.UseSite);
+                level = new Level(identity, ExampleRules.Type(ledger, step.RmType ?? string.Empty), step.Effective ?? step.UseSite);
+                _levels.Add(identity, level);
                 Members.Add(level);
                 levels.Add(level);
             }
@@ -415,7 +474,7 @@ internal sealed class ExampleOccurrence
             Group? group = step.UseSite is null ? null : _groups.GetValueOrDefault(step.UseSite);
             if (group is null)
             {
-                group = new Group(step.UseSite, disposition);
+                group = new Group(disposition);
                 Members.Add(group);
                 if (step.UseSite is not null)
                 {
@@ -428,10 +487,8 @@ internal sealed class ExampleOccurrence
     }
 
     /// <summary>The children generated from one constraint object: they share its occurrences.</summary>
-    private sealed class Group(CObject? site, ExampleDisposition disposition)
+    private sealed class Group(ExampleDisposition disposition)
     {
-        public CObject? Site { get; } = site;
-
         public ExampleDisposition Disposition { get; } = disposition;
 
         public List<int> Children { get; } = [];
@@ -439,6 +496,9 @@ internal sealed class ExampleOccurrence
         public long Minimum { get; private set; }
 
         public long Maximum { get; private set; } = long.MaxValue;
+
+        /// <summary>Gets or sets the planned occurrences of the group's children together, kept as their counts change.</summary>
+        public long Total { get; set; }
 
         public void Add(int child, long minimum, long maximum)
         {

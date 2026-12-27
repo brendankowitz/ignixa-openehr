@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Ignixa.OpenEhr.Sdt.Formats.Fields;
 using Ignixa.OpenEhr.Sdt.Formats.Values;
@@ -38,10 +39,14 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
 
     private static readonly string[] ProportionKinds = ["ratio", "unitary", "percent", "fraction", "integer_fraction"];
 
+    // The whole-string matcher of each text pattern met so far, or null for a pattern the validator rejects (see Admits).
+    private readonly Dictionary<string, Regex?> _patterns = new(StringComparer.Ordinal);
+
     /// <summary>Returns the fields of <paramref name="node"/>'s value; <paramref name="group"/> names the openEHR rows a coded value may come from.</summary>
     public IReadOnlyList<ExampleLeaf> Choose(WebTemplateNode node, string? group)
     {
-        ledger.ChargeWork(1 + node.Inputs.Count);
+        // Dispatching on the RM type hashes its whole name, which the template supplies: charged by its length too.
+        ledger.ChargeWork(1 + node.Inputs.Count + SdtLedger.ScanUnits(node.RmType.Length));
         return node.RmType switch
         {
             "DV_TEXT" or "STRING" => [Bare(Text(node, null))],
@@ -51,8 +56,8 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
             "DV_COUNT" => [Bare(SdtValueToken.Integral(Count(node)))],
             "DV_ORDINAL" => Ordinal(node),
             "DV_BOOLEAN" or "BOOLEAN" => [Bare(SdtValueToken.Bool(Boolean(node)))],
-            "DV_DATE" or "DV_TIME" or "DV_DATE_TIME" => [Bare(String(ExampleTemporals.Point(node.RmType, Primitive(node) as CTemporal, now)))],
-            "DV_DURATION" => [Bare(String(ExampleTemporals.Duration(Primitive(node) as CDuration)))],
+            "DV_DATE" or "DV_TIME" or "DV_DATE_TIME" => [Bare(String(ExampleTemporals.Point(node.RmType, Primitive(node) as CTemporal, TextDefault(node), now, ledger)))],
+            "DV_DURATION" => [Bare(String(ExampleTemporals.Duration(Primitive(node) as CDuration, ledger)))],
             "DV_PROPORTION" => Proportion(node),
             "DV_IDENTIFIER" => [new ExampleLeaf(null, "id", String(Text(node, "id", SyntheticIdentifier)))],
             "DV_URI" => [Bare(String(SyntheticUri))],
@@ -71,16 +76,48 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         node.ValueBranches.Count > 0 ? node.ValueBranches[0].Effective : node.Route.Count > 0 ? node.Route[^1].Effective : null;
 
     /// <summary>The primitive constraint of a data value's <c>value</c> attribute, or of a primitive node itself.</summary>
-    private static CPrimitive? Primitive(WebTemplateNode node) => Primitive(Constraint(node));
+    private CPrimitive? Primitive(WebTemplateNode node) => Primitive(Constraint(node));
 
-    private static CPrimitive? Primitive(CObject? constraint) => constraint switch
+    /// <summary>
+    /// The primitive constraint of <paramref name="constraint"/>'s <c>value</c> attribute, or of a primitive object itself.
+    /// The template may list any number of attributes before <c>value</c>, and objects within it, and a value is chosen
+    /// once per occurrence, so each attribute and object visited is charged one unit before it is read.
+    /// </summary>
+    private CPrimitive? Primitive(CObject? constraint)
     {
-        CPrimitiveObject primitive => primitive.Item,
-        CObject complex => complex.Children.FirstOrDefault(attribute => attribute.RmAttributeName == "value")?.Children.OfType<CPrimitiveObject>().FirstOrDefault()?.Item,
-        _ => null,
-    };
+        if (constraint is CPrimitiveObject primitive)
+        {
+            return primitive.Item;
+        }
+
+        foreach (CAttribute attribute in constraint?.Children ?? [])
+        {
+            ledger.ChargeWork(1);
+            if (attribute.RmAttributeName != "value")
+            {
+                continue;
+            }
+
+            foreach (CObject child in attribute.Children)
+            {
+                ledger.ChargeWork(1);
+                if (child is CPrimitiveObject item)
+                {
+                    return item.Item;
+                }
+            }
+
+            return null;
+        }
+
+        return null;
+    }
 
     private static ExampleLeaf Bare(SdtValueToken value) => new(null, null, value);
+
+    /// <summary>The text default of a node's own input: a template-level default where the template sets one, else its constraint's assumed value.</summary>
+    private static string? TextDefault(WebTemplateNode node) =>
+        Input(node, null)?.DefaultValue is { Kind: WebTemplateScalarKind.Text } preset ? preset.TextValue : null;
 
     private static WebTemplateInput? Input(WebTemplateNode node, string? suffix) => node.Inputs.FirstOrDefault(input => input.Suffix == suffix);
 
@@ -92,43 +129,85 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
 
     private SdtValueToken Text(WebTemplateNode node, string? suffix) => String(Text(node, suffix, SyntheticText));
 
-    /// <summary>A text input's default, else its first listed value, else <paramref name="synthetic"/> when its pattern admits it.</summary>
-    private string Text(WebTemplateNode node, string? suffix, string synthetic)
+    /// <summary>The text a node's text input admits (see <see cref="SelectText{T}"/>); <paramref name="synthetic"/> when it has no input.</summary>
+    private string Text(WebTemplateNode node, string? suffix, string synthetic) =>
+        Input(node, suffix) is { } input
+            ? SelectText(input.DefaultValue is { Kind: WebTemplateScalarKind.Text } preset ? preset.TextValue : null, input.List, item => item.Value, input.ListOpen, Pattern(node, input), synthetic)
+            : synthetic;
+
+    /// <summary>
+    /// The pattern of a text input: its validation's, else, for the node's own value, an explicit empty pattern of its
+    /// source <c>C_STRING</c>. The web template writes no empty pattern (a validation keeps none), but the template
+    /// validator keeps it and admits only the empty text against it, so the example must too.
+    /// </summary>
+    private string? Pattern(WebTemplateNode node, WebTemplateInput input) =>
+        input.Validation?.Pattern ?? (input.Suffix is null && Primitive(node) is CString { Pattern: "" } ? string.Empty : null);
+
+    /// <summary>
+    /// The one text selector of ordinary text and of a merged coded text's <c>|other</c>: <paramref name="preset"/> when it
+    /// is legal (the list is empty or open, or lists it, and the pattern admits it), else the first listed value the
+    /// pattern admits, else <paramref name="synthetic"/> where neither a closed list nor the pattern forbids it; otherwise
+    /// <c>unsatisfiable-constraint</c>. Each listed value is charged before it is compared, and the comparison by the
+    /// characters it reads (<see cref="ExampleMatch"/>).
+    /// </summary>
+    private string SelectText<T>(string? preset, IReadOnlyList<T> list, Func<T, string> valueOf, bool open, string? pattern, string synthetic)
     {
-        WebTemplateInput? input = Input(node, suffix);
-        if (input?.DefaultValue is { Kind: WebTemplateScalarKind.Text } preset)
+        bool closed = list.Count > 0 && !open;
+        if (preset is not null && (!closed || Listed(list, valueOf, preset)) && Matches(pattern, preset))
         {
-            return preset.TextValue;
+            return preset;
         }
 
-        if (input?.List is [var first, ..])
+        foreach (T item in list)
         {
-            return first.Value;
+            ledger.ChargeWork(1);
+            string value = valueOf(item);
+            if (Matches(pattern, value))
+            {
+                return value;
+            }
         }
 
-        if (input?.Validation?.Pattern is { } pattern && !Admits(pattern, synthetic))
-        {
-            throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
-        }
-
-        return synthetic;
+        return !closed && Matches(pattern, synthetic) ? synthetic : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
     }
 
-    /// <summary>Whether the template's whole-string pattern admits <paramref name="text"/>, matched as the template validator matches it.</summary>
+    /// <summary>
+    /// Whether the template's whole-string pattern admits <paramref name="text"/>, decided exactly as the template
+    /// validator decides it (<c>ConstraintValue.TryCompilePattern</c>, private to the Templates package, so mirrored here):
+    /// the pattern must compile on its own and then wrapped as a whole-string non-backtracking match. A pattern that
+    /// compiles only inside the wrapper (<c>a)(b</c>) admits no text, since the validator rejects every text against it.
+    /// Both compilations and the match are charged at every call, before they run; the compiled matcher (or the pattern's
+    /// rejection) is kept per pattern for the rest of the generation, so a pattern is compiled once however many texts it
+    /// is matched against. Templates keeps its own prepared matcher per <see cref="CString"/>, but a web template input
+    /// carries only the pattern's text, not the constraint it came from.
+    /// </summary>
     private bool Admits(string pattern, string text)
     {
-        ledger.ChargeWork(1 + SdtLedger.ScanUnits(pattern.Length) + SdtLedger.ScanUnits(text.Length));
+        ledger.ChargeWork(1 + (2 * SdtLedger.ScanUnits(pattern.Length)) + SdtLedger.ScanUnits(text.Length));
+        ref Regex? matcher = ref CollectionsMarshal.GetValueRefOrAddDefault(_patterns, pattern, out bool compiled);
+        if (!compiled)
+        {
+            matcher = Compile(pattern);
+        }
+
+        return matcher?.IsMatch(text) == true;
+    }
+
+    /// <summary>The whole-string matcher of <paramref name="pattern"/>, or <see langword="null"/> when the validator rejects its syntax.</summary>
+    private static Regex? Compile(string pattern)
+    {
         try
         {
-            return new Regex(@"\A(?:" + pattern + @")\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking).IsMatch(text);
+            _ = new Regex(pattern, RegexOptions.CultureInvariant, Regex.InfiniteMatchTimeout);
+            return new Regex(@"\A(?:" + pattern + @")\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
         }
         catch (ArgumentException)
         {
-            return false;
+            return null;
         }
         catch (NotSupportedException)
         {
-            return false;
+            return null;
         }
     }
 
@@ -156,41 +235,20 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
 
     /// <summary>
     /// The free text of a merged coded text (<c>|other</c>), which its <c>other</c> input does not constrain, so the text
-    /// branch's own constraint decides: its default when legal, else its first listed value the pattern admits, else the
-    /// synthetic text where neither a closed list nor the pattern forbids it; otherwise <c>unsatisfiable-constraint</c>.
+    /// branch's own constraint decides, through the same selector as ordinary text (<see cref="SelectText{T}"/>).
     /// </summary>
-    private string OtherText(WebTemplateNode node)
+    private string OtherText(WebTemplateNode node) =>
+        Primitive(node.ValueBranches.FirstOrDefault(branch => branch.RmType == "DV_TEXT")?.Effective) is CString text
+            ? SelectText(text.AssumedValue, text.List, item => item, text.ListOpen is true, text.Pattern, SyntheticText)
+            : SyntheticText;
+
+    /// <summary>Whether <paramref name="list"/> holds <paramref name="value"/>: each entry charged before it is visited, and its comparison by the characters it reads (<see cref="ExampleMatch"/>).</summary>
+    private bool Listed<T>(IReadOnlyList<T> list, Func<T, string> valueOf, string value)
     {
-        if (Primitive(node.ValueBranches.FirstOrDefault(branch => branch.RmType == "DV_TEXT")?.Effective) is not CString text)
-        {
-            return SyntheticText;
-        }
-
-        if (text.AssumedValue is { } preset && (Listed(text, preset) || text.List.Count == 0 || text.ListOpen is true) && Matches(text, preset))
-        {
-            return preset;
-        }
-
-        foreach (string listed in text.List)
+        foreach (T item in list)
         {
             ledger.ChargeWork(1);
-            if (Matches(text, listed))
-            {
-                return listed;
-            }
-        }
-
-        return (text.List.Count == 0 || text.ListOpen is true) && Matches(text, SyntheticText)
-            ? SyntheticText
-            : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
-    }
-
-    private bool Listed(CString text, string value)
-    {
-        foreach (string listed in text.List)
-        {
-            ledger.ChargeWork(1);
-            if (listed == value)
+            if (ExampleMatch.Equal(ledger, valueOf(item), value))
             {
                 return true;
             }
@@ -199,7 +257,7 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         return false;
     }
 
-    private bool Matches(CString text, string value) => text.Pattern is not { } pattern || Admits(pattern, value);
+    private bool Matches(string? pattern, string value) => pattern is null || Admits(pattern, value);
 
     /// <summary>A code phrase from its listed codes; an unlisted code phrase has no evidence.</summary>
     private IReadOnlyList<ExampleLeaf> CodePhrase(WebTemplateNode node)
@@ -250,10 +308,13 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
     }
 
-    /// <summary>The assumed quantity's magnitude and written precision when it is legal for <paramref name="row"/>, else <see langword="null"/>.</summary>
-    private static (double Magnitude, int? Places)? Assumed(QuantityValue assumed, CQuantityItem row)
+    /// <summary>
+    /// The assumed quantity's magnitude and written precision when it is legal for <paramref name="row"/>, else
+    /// <see langword="null"/>; the units are compared by the characters they read (<see cref="ExampleMatch"/>).
+    /// </summary>
+    private (double Magnitude, int? Places)? Assumed(QuantityValue assumed, CQuantityItem row)
     {
-        if (assumed.Units != row.Units || ExampleBounds.Exact(assumed.Magnitude) is not { } magnitude
+        if (!ExampleMatch.Equal(ledger, assumed.Units, row.Units) || ExampleBounds.Exact(assumed.Magnitude) is not { } magnitude
             || ExampleBounds.Of(row.Magnitude) is not { } bounds || !bounds.Contains(magnitude))
         {
             return null;
@@ -283,46 +344,89 @@ internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTi
         return leaves;
     }
 
-    /// <summary>A count's default, else its first listed value, else the whole number nearest to zero in its range.</summary>
+    /// <summary>
+    /// A count's default when its constraint admits it, else its first listed value within its range (in list order, each
+    /// entry charged before it is read), else, when it lists none, the whole number nearest to zero in its range. A list
+    /// none of whose values is in range refuses <c>unsatisfiable-constraint</c>, as the template validator admits none.
+    /// </summary>
     private long Count(WebTemplateNode node)
     {
         WebTemplateInput? input = Input(node, null);
-        if (input?.DefaultValue is { Kind: WebTemplateScalarKind.WholeNumber } preset)
+        if (input?.DefaultValue is { Kind: WebTemplateScalarKind.WholeNumber } preset && AdmitsCount(input, preset.IntegerValue))
         {
             return preset.IntegerValue;
         }
 
-        if (input?.List is [var first, ..])
+        ExampleBounds? bounds = ExampleBounds.Of(input?.Validation?.Range);
+        if (input is { List.Count: > 0 })
         {
-            return long.TryParse(first.Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long listed)
-                ? listed
-                : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+            foreach (WebTemplateInputValue item in input.List)
+            {
+                ledger.ChargeWork(1);
+                if (bounds is not null && long.TryParse(item.Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long listed) && bounds.Contains(listed))
+                {
+                    return listed;
+                }
+            }
+
+            throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
         }
 
-        return ExampleBounds.Of(input?.Validation?.Range) is { } bounds && ExampleNumbers.NearestWhole(bounds) is { } nearest
+        return bounds is not null && ExampleNumbers.NearestWhole(bounds) is { } nearest
             ? nearest
             : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
     }
 
-    /// <summary>An ordinal's default row, else its first row: its code, label and ordinal together.</summary>
+    /// <summary>
+    /// Whether a count's input admits <paramref name="whole"/> as the template validator reads its <c>C_INTEGER</c>: listed,
+    /// when it lists any, and within its range. The listed values are the web template's own integers, each charged before
+    /// it is read.
+    /// </summary>
+    private bool AdmitsCount(WebTemplateInput input, long whole)
+    {
+        bool listed = input.List.Count == 0;
+        foreach (WebTemplateInputValue item in input.List)
+        {
+            ledger.ChargeWork(1);
+            if (long.TryParse(item.Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long value) && value == whole)
+            {
+                listed = true;
+                break;
+            }
+        }
+
+        return listed && ExampleBounds.Of(input.Validation?.Range) is { } bounds && bounds.Contains(whole);
+    }
+
+    /// <summary>An ordinal's default row, else its first row: its code, label and ordinal together, the code charged as its label is.</summary>
     private IReadOnlyList<ExampleLeaf> Ordinal(WebTemplateNode node)
     {
         (WebTemplateInputValue item, string display) = terms.Ordinal(node);
         return
         [
-            new ExampleLeaf(null, "code", SdtValueToken.String(item.Value)),
+            new ExampleLeaf(null, "code", String(item.Value)),
             new ExampleLeaf(null, "value", SdtValueToken.String(display)),
             new ExampleLeaf(null, "ordinal", SdtValueToken.Integral(item.Ordinal!.Value)),
         ];
     }
 
-    /// <summary>A boolean's default, else its only valid value, else <see langword="true"/>.</summary>
-    private static bool Boolean(WebTemplateNode node)
+    /// <summary>
+    /// A boolean's default when its constraint admits it (the web template lists a boolean's only valid value), else its
+    /// only valid value, else <see langword="true"/>. The web template lists nothing both when both values are valid and
+    /// when neither is, so the source <c>C_BOOLEAN</c> tells them apart: neither refuses <c>unsatisfiable-constraint</c>.
+    /// </summary>
+    private bool Boolean(WebTemplateNode node)
     {
+        if (Primitive(node) is CBoolean { TrueValid: false, FalseValid: false })
+        {
+            throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+        }
+
         WebTemplateInput? input = Input(node, null);
-        return input?.DefaultValue is { Kind: WebTemplateScalarKind.Boolean } preset
+        bool? only = input?.List is [var valid] ? valid.Value == "true" : null;
+        return input?.DefaultValue is { Kind: WebTemplateScalarKind.Boolean } preset && (only is null || only == preset.BooleanValue)
             ? preset.BooleanValue
-            : input?.List is [var only] ? only.Value == "true" : true;
+            : only ?? true;
     }
 
     /// <summary>

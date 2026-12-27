@@ -11,6 +11,7 @@ using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Application.Tests.Templates;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Sdt;
 
 namespace Ignixa.OpenEhr.Application.Tests.Compositions;
@@ -83,6 +84,24 @@ public sealed class FormattedCompositionFixture
 
     public static SdtBody RawFlatBody(string json, string templateId = SdtTemplateId) =>
         new(templateId, SdtShape.Flat, Encoding.UTF8.GetBytes(json));
+
+    /// <summary>An audit whose resolution copies a committer and a description of <paramref name="length"/> characters through canonical JSON.</summary>
+    public static AuditInput CostlyAudit(int length) =>
+        new(new PartyIdentified { Name = "Committer" }, new DvText { Value = new string('d', length) });
+
+    /// <summary>
+    /// The answer of <paramref name="handle"/> and the bytes it allocates on this thread before it returns: up to its first
+    /// await, so all of a refusal answered before the first await.
+    /// </summary>
+    public static async Task<(OpenEhrResult<T> Result, long Allocated)> AllocatedAsync<T>(Func<Task<OpenEhrResult<T>>> handle)
+        where T : notnull
+    {
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        Task<OpenEhrResult<T>> handled = handle();
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        handled.IsCompleted.ShouldBeTrue();
+        return (await handled, allocated);
+    }
 
     public static SdtBody StructuredBody(string name = "Test composition") =>
         new(SdtTemplateId, SdtShape.Structured, Encoding.UTF8.GetBytes(
