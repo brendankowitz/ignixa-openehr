@@ -76,10 +76,10 @@ public sealed class SqlSchemaReadinessTests
 
         live.StatusCode.ShouldBe(HttpStatusCode.OK);
         ready.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
-        ready.Headers.RetryAfter?.Delta.ShouldBe(TimeSpan.FromSeconds(1));
+        (ready.Headers.RetryAfter?.Delta).ShouldBe(TimeSpan.FromSeconds(1));
         (await MessageAsync(ready)).ShouldBe(reason);
         api.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
-        api.Headers.RetryAfter?.Delta.ShouldBe(TimeSpan.FromSeconds(1));
+        (api.Headers.RetryAfter?.Delta).ShouldBe(TimeSpan.FromSeconds(1));
         (await MessageAsync(api)).ShouldBe(Generic);
         factory.Logs.Entries.Where(entry => entry.Message == logged).ShouldHaveSingleItem().Level.ShouldBe(LogLevel.Warning);
         factory.Logs.Entries.ShouldNotContain(entry => entry.Message == AuthorityUnavailable);

@@ -636,7 +636,7 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
                 return ready.StatusCode == HttpStatusCode.ServiceUnavailable && body.RootElement.GetProperty("message").GetString() == reason;
             });
             using HttpResponseMessage ready = await client.GetAsync("/health/ready", stopping);
-            ready.Headers.RetryAfter?.Delta.ShouldBe(TimeSpan.FromSeconds(1));
+            (ready.Headers.RetryAfter?.Delta).ShouldBe(TimeSpan.FromSeconds(1));
             using HttpResponseMessage live = await client.GetAsync("/health/live", stopping);
             live.StatusCode.ShouldBe(HttpStatusCode.OK);
         });
