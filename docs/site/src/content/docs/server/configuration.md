@@ -65,28 +65,41 @@ Eligible population AQL counts use the numeric path index only when `READ_COMMIT
 
 ## Purge keys
 
-The host reads the deployment-wide `OpenEhr:PurgeKeys` ring once at startup. Supply the whole ring through one
-protected configuration source. Set `CurrentKeyId` to a case-sensitive ID in `Keys`, and give each indexed entry
-a unique `Id` and `Material` (Base64-encoded material generated from at least 32 cryptographically random bytes).
-For environment injection, use `OpenEhr__PurgeKeys__CurrentKeyId`, `OpenEhr__PurgeKeys__Keys__0__Id`, and
-`OpenEhr__PurgeKeys__Keys__0__Material` for the first entry. Do not put material into settings files, shell
-arguments, source control, or logs. Providers overlay individual fields, so remove stale entries from other sources.
+The host reads `OpenEhr:PurgeKeys` once, at startup. The ring is shared by all tenants in the deployment. Supply the
+entire ring through one protected configuration source. .NET configuration providers overlay individual fields, so
+remove stale fields from other sources.
+
+Set `OpenEhr:PurgeKeys:CurrentKeyId` to the exact ID of an entry in the `Keys` array. Each entry has `Id` and
+`Material` fields. IDs are unique and case-sensitive, use 1–64 characters, and may contain ASCII letters, digits,
+`.`, `_`, `-`, and `:`. For each new key, generate at least 32 bytes with a cryptographic random number generator
+and Base64-encode them. Store the material in your secret manager; do not put it in settings files, shell arguments,
+source control, or logs. For environment injection, use `OpenEhr__PurgeKeys__CurrentKeyId` and the indexed fields
+`OpenEhr__PurgeKeys__Keys__0__Id` and `OpenEhr__PurgeKeys__Keys__0__Material` for the first entry.
 
 Omit the entire section to leave purge keys unconfigured. A present but empty, partial, or malformed section stops
-startup. Missing configuration or a store without physical delete support results in HTTP 501 on an otherwise
-authorized [physical delete](/ignixa-openehr/server/rest-api/#physical-delete-tenant-admin). Only `InMemory` supports
-physical delete today: neither its data nor its tombstones survive a restart, even if the same ring is configured.
+startup. Both shipped providers support [physical delete](/ignixa-openehr/server/rest-api/#physical-delete-tenant-admin)
+with a current key: `InMemory` and `SqlServer` from schema `0008`. An unavailable current key or an unsupported
+storage capability returns HTTP 501 on an otherwise authorized request. Keys do not grant access to the admin routes.
 
-For a durable store that supports physical delete, rotate in two restarts: first add a new ID and material and
-restart all instances with the old ID still current; then switch `CurrentKeyId` and restart again. Keep the original
-ID and material for every key referenced by live or restorable tombstones. **Never reuse an ID with different
-material:** a digest can stop matching and let an erased source back in without a missing-key error.
+### Rotate and recover keys
 
-If ingestion detects a missing retained key, `$commit` returns 500 with a trace ID, or background sync fails without
-advancing its checkpoint. Restore the original ID and bytes from the secret backup on every affected instance
-and restart before retrying. The restored key need not be current. See the
-[Web host purge-key runbook](https://github.com/brendankowitz/ignixa-openehr/blob/main/src/Application/Ignixa.OpenEhr.Web/README.md#physical-delete-and-purge-keys)
-for the full procedure and diagnostic signals.
+SQL Server tombstones survive restarts. The following rotation keeps them usable; the same key ring cannot preserve
+`InMemory` data, tombstones, or sync checkpoints across a restart.
+
+1. Add a key with a new ID and new material, leaving the old ID current. Roll out the expanded ring and restart
+   every instance that shares the database before any instance writes digests with the new key.
+2. Set `CurrentKeyId` to the new ID, then roll out and restart again. Both keys remain readable during this rollout.
+3. Retain the original ID and material for every key that a live or restorable tombstone references. **Never reuse
+   an ID with different material:** a digest can stop matching and let an erased source back in without a
+   missing-key error.
+
+If an ingestion check encounters a missing retained key, it fails closed. `$commit` returns HTTP 500 with a trace ID;
+use it to find `PurgeKeyUnavailableException` in the request logs. Background sync logs the same exception
+(`FhirSyncHostedService`, Error event 3) and retries without advancing its checkpoint.
+
+Restore the original material from the secret backup under its original ID on every affected host, then restart.
+The restored key need not be current. Retry `$commit` or let sync retry from the unchanged checkpoint. Do not
+generate a replacement for the missing material or delete tombstones to bypass the check.
 
 ## Application
 

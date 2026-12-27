@@ -34,6 +34,40 @@ that touch the table queue behind it. Once it acquires the schema-modification l
 and write that touches the table, including reads under `READ_COMMITTED_SNAPSHOT`, until it commits or rolls back.
 Check `/health/ready` before restoring traffic.
 
+## Upgrade to schema 0008
+
+Migration `0008` adds the physical-delete audit tables (`dbo.PurgeTombstone`, `dbo.PurgedObject`, `dbo.PurgeDigest`),
+the provenance table `dbo.ContributionSource`, and indexes on `dbo.IngestionReceipt` and `dbo.IngestionAssociation`.
+It rewrites no existing rows.
+
+1. Schedule a maintenance window and take a verified backup. Apply the schema before starting the new binaries;
+   their commits use the new tables. The foreign key from `dbo.ContributionSource` takes a schema-modification
+   (Sch-M) lock on `dbo.Contribution`, blocking reads and writes, and the index builds block writes to
+   `dbo.IngestionReceipt` and `dbo.IngestionAssociation`. These locks last until the deployment transaction ends.
+2. Update grants before restoring traffic:
+   - **Runtime, even without purges:** `SELECT` on the three audit tables, `INSERT` on `dbo.ContributionSource`,
+     and `DELETE` on `dbo.IngestionReceipt`.
+   - **Additional grants for purging:** `INSERT` on the audit tables and `SELECT` and `DELETE` on the tables the
+     purge reads and removes rows from. No `UPDATE` or `DELETE` on audit tables is needed.
+
+   See the [full grants and migration details](/ignixa-openehr/reference/sqlserver/#schema-first-upgrade-and-rollback).
+3. Before the first purge, stop every pre-`0008` binary. Never restart one against the purged database. An older
+   binary cannot record provenance for a source without a version ID or refuse erased IDs or sources.
+4. Check `/health/ready` before restoring traffic.
+
+## Operate purge keys
+
+Configure `OpenEhr:PurgeKeys` before enabling purges. Follow [Purge keys](/ignixa-openehr/server/configuration/#purge-keys)
+to set up and rotate the key ring.
+SQL Server keeps tombstones across restarts, so keep the keys needed to read live and restorable tombstones.
+If an ingestion check encounters a missing retained key, it fails closed: `$commit` returns HTTP 500 and
+background sync fails without advancing its checkpoint. Restore the original material under the original ID on
+every affected host and restart. See [Rotate and recover keys](/ignixa-openehr/server/configuration/#rotate-and-recover-keys)
+for the procedure.
+
+Confirm the [limits of physical delete](/ignixa-openehr/server/rest-api/#what-physical-delete-removes) before using
+it for an erasure request. Database purges do not erase copies outside the live store.
+
 ## Readiness and standby
 
 Only one host is active per database, even when serving multiple tenants. A standby is live (`/health/live`) but
@@ -46,7 +80,9 @@ Use readiness, not liveness, to route traffic.
 
 There is no schema downgrade. Stop upgraded writers, restore the pre-upgrade database backup, then restart the older
 binary against the restored database. A restore returns data to the backup's point in time; it does not retain
-post-backup writes.
+post-backup writes. A backup taken before a purge can restore erased data and omit the tombstones that would
+prevent re-ingestion. Account for those erasures before returning a restored database to service. Never roll back
+by running pre-`0008` binaries against a database on which purges have run.
 
 ## Population AQL
 

@@ -79,20 +79,31 @@ have no unqualified alias, even in single-tenant mode:
 
 | Route | Behavior |
 | --- | --- |
-| `DELETE /tenant/{tenantId}/admin/ehr/{ehr_id}` | Permanently removes the EHR and its associated data and version history. |
-| `DELETE /tenant/{tenantId}/admin/ehr/{ehr_id}/composition/{uid}` | Permanently removes one composition and its history. Use the versioned-object UUID, not a version UID. |
+| `DELETE /tenant/{tenantId}/admin/ehr/{ehr_id}` | Removes the EHR and its associated data and version history, including its own directory. |
+| `DELETE /tenant/{tenantId}/admin/ehr/{ehr_id}/composition/{uid}` | Removes one composition and its history. Use the versioned-object UUID, not a version UID. |
 | `DELETE /tenant/{tenantId}/admin/ehr/all` | An authorized, attributable admin gets 405; bulk deletion is not supported. |
 
 The two deletion routes accept one optional `reason` query value: `GdprErasure` (the default when omitted) or
-`AdministrativeCorrection`, with exact spelling. Empty, repeated and unknown values return 400. A purge and a repeat
-both return 204 with no body, regardless of the request body or `Accept` header. An unknown target returns 404;
-a pending ingestion receipt or a purge over the synchronous limit returns 409 without deleting anything.
+`AdministrativeCorrection`, with exact spelling. Empty, repeated and unknown values return 400. A completed purge and
+a repeat covered by its tombstone both return 204 with no body, regardless of the request body or `Accept` header.
+An unknown target returns 404; a pending ingestion receipt or a purge over the synchronous limit returns 409 without
+deleting anything.
 
 The routes require tenant access and the `OpenEhrAdmin` policy. The authenticated identity must carry a nonblank `oid`
-or `sub`; the name-only `LocalDemo` identity is refused. Physical delete returns 501 if the
-store does not support it or the host has no [purge-key configuration](/ignixa-openehr/server/configuration/#purge-keys).
-Only `InMemory` supports physical delete today. Purges leave audit tombstones with no read API; in-memory data and
-tombstones do not survive a restart.
+or `sub`; the name-only `LocalDemo` identity is refused. Both `InMemory` and `SqlServer` (from schema `0008`) support
+physical delete with a [current purge key](/ignixa-openehr/server/configuration/#purge-keys). An unavailable current key
+or an unsupported storage capability returns 501. Purges leave audit tombstones with no read API. SQL Server
+tombstones survive restarts; in-memory tombstones do not.
+
+### What physical delete removes
+
+Physical delete affects only the live store. On SQL Server, it does not erase backups, transaction logs, or downstream
+copies such as exports. A composition purge does not rewrite surviving `FOLDER` items, which can still hold the
+purged composition's UID. Purging the whole EHR removes its own directory.
+
+SQL Server does not backfill source provenance for contributions ingested before schema `0008` without a source version
+ID. Those contributions can be purged, but their source can be ingested again unless another tracked record, such as
+an ingestion receipt, ingestion association, or subject link, identified it at purge time.
 
 ## `OPTIONS /` (system information)
 
