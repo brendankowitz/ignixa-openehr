@@ -29,6 +29,8 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// command's validation does. Nothing else is consulted and nothing is written: no
 /// EHR is looked up, no audit is made, no contribution is committed. Only the original, unstamped example is rendered
 /// (with <see cref="CompositionRenderer"/>, the renderer of the formatted composition handlers).
+/// Both generators and any simplified-format render share one cooperative elapsed-time allowance; validation keeps
+/// its own budget.
 /// </para>
 /// <para>
 /// Outcomes: a type or detail level other than input and required (the defaults when absent) is
@@ -69,6 +71,7 @@ public sealed class GetTemplateExampleHandler(
     private const string Input = "input";
     private const string Required = "required";
     private const string Limit = "the example exceeds a limit of the server";
+    private const string WorkLimit = "work-limit";
 
     private static readonly FrozenSet<string> Types = FrozenSet.Create(StringComparer.Ordinal, Input, "output");
     private static readonly FrozenSet<string> DetailLevels = FrozenSet.Create(StringComparer.Ordinal, Required, "medium", "complete");
@@ -87,7 +90,7 @@ public sealed class GetTemplateExampleHandler(
         ["depth-limit"] = Limit,
         ["node-limit"] = Limit,
         ["text-limit"] = Limit,
-        ["work-limit"] = Limit,
+        [WorkLimit] = Limit,
         ["output-limit"] = Limit,
         ["key-limit"] = Limit,
         ["value-limit"] = Limit,
@@ -131,10 +134,12 @@ public sealed class GetTemplateExampleHandler(
 
         string systemId = _systemIds.GetSystemId(request.TenantId);
         SdtFormatOptions codecOptions = _sdtOptions.Create(_timeProvider.GetUtcNow());
+        long startedAt = codecOptions.WorkClock.GetTimestamp();
 
         // One template text for the whole request: the example is generated, validated and gated against one pinned entry.
         var pins = new TemplatePins(_catalog, request.TenantId, _options.TemplateValidationMaxTemplatesPerCommand);
         (_, CatalogTemplate? template) = await pins.GetAsync(request.TemplateId, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         if (template is null)
         {
             return new OpenEhrProblem.NotFound(GetTemplateHandler.NoSuchTemplate);
@@ -142,11 +147,17 @@ public sealed class GetTemplateExampleHandler(
 
         // The generators are synchronous: cancellation is checked between them, so a canceled request is never answered
         // with what they produced, nor with a problem its cancellation caused.
-        cancellationToken.ThrowIfCancellationRequested();
+        TimeSpan remaining = RemainingTime();
+        if (remaining <= TimeSpan.Zero)
+        {
+            return new OpenEhrProblem.Invalid([NotConstructible + "."]);
+        }
+
         WebTemplate webTemplate;
         try
         {
-            webTemplate = WebTemplateGenerator.Generate(template.Template, _sdtOptions.CreateWebTemplate(cancellationToken));
+            WebTemplateOptions generationOptions = _sdtOptions.CreateWebTemplate(cancellationToken) with { MaxElapsedTime = remaining };
+            webTemplate = WebTemplateGenerator.Generate(template.Template, generationOptions);
         }
         catch (WebTemplateGenerationException)
         {
@@ -154,14 +165,23 @@ public sealed class GetTemplateExampleHandler(
             return new OpenEhrProblem.Invalid([NotConstructible + "."]);
         }
 
-        SdtReadResult generated = TemplateExampleGenerator.Generate(webTemplate, codecOptions, cancellationToken);
+        remaining = RemainingTime();
+        if (remaining <= TimeSpan.Zero)
+        {
+            return new OpenEhrProblem.Invalid([Refusal(WorkLimit)]);
+        }
+
+        SdtReadResult generated = TemplateExampleGenerator.Generate(webTemplate, codecOptions with { MaxElapsedTime = remaining }, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         if (!generated.IsSuccess)
         {
             return new OpenEhrProblem.Invalid([Refusal(generated.Issues[0].Code)]);
         }
 
         Composition example = generated.Composition;
-        if (!await IsCommittableAsync(example, template, pins, systemId, cancellationToken))
+        bool committable = await IsCommittableAsync(example, template, pins, systemId, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!committable)
         {
             return new OpenEhrProblem.Invalid([NotValid]);
         }
@@ -173,11 +193,30 @@ public sealed class GetTemplateExampleHandler(
             MaxOutputBytes = Math.Min(codecOptions.MaxOutputBytes, MaxExampleBytes),
             CancellationToken = cancellationToken,
         };
+        if (request.Output is CompositionOutput.Flat or CompositionOutput.Structured)
+        {
+            remaining = RemainingTime();
+            if (remaining <= TimeSpan.Zero)
+            {
+                return new OpenEhrProblem.NotAcceptable(NotRepresentable);
+            }
+
+            renderOptions = renderOptions with { MaxElapsedTime = remaining };
+        }
+
         CompositionDocument? document = CompositionRenderer.Render(
             example, webTemplate, request.Output, _flat, _structured, renderOptions, maxCanonicalBytes: renderOptions.MaxOutputBytes, cancellationToken);
         return document is null
             ? new OpenEhrProblem.NotAcceptable(NotRepresentable)
             : new TemplateExampleDocument(document, SdtWarningCount.Of(generated.Issues, webTemplate.Issues));
+
+        TimeSpan RemainingTime()
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            TimeSpan elapsed = codecOptions.WorkClock.GetElapsedTime(startedAt);
+            cancellationToken.ThrowIfCancellationRequested();
+            return codecOptions.MaxElapsedTime - elapsed;
+        }
     }
 
     /// <summary>The refusal of the requested type and detail level, or null for input at required (the defaults).</summary>

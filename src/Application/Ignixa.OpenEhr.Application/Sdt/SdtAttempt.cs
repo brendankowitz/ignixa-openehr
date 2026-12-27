@@ -24,23 +24,37 @@ namespace Ignixa.OpenEhr.Application.Sdt;
 /// <remarks>
 /// The codecs are synchronous. The request's token reaches each generation, read and render (they throw
 /// <see cref="OperationCanceledException"/> at their next charge), and cancellation is also checked between them, so a
-/// canceled request is never answered with what a codec produced, nor with a problem its cancellation caused. Every codec
-/// call also has the operator's elapsed-time limit, whose expiry is the codec's <c>work-limit</c> refusal; all of them run
-/// before the store commits (a render in the committer's <c>beforeSubmit</c>), so expiry never follows a commit.
+/// canceled request is never answered with what a codec produced, nor with a problem its cancellation caused. The attempt
+/// shares one elapsed-time allowance across generation, reads and simplified-format renders. Each codec gets only the
+/// time left at entry; expiry is cooperative and maps to the same problem as that operation's own <c>work-limit</c>
+/// refusal. These calls run before the store commits (a render in the committer's <c>beforeSubmit</c>).
 /// </remarks>
-internal sealed class SdtAttempt(
-    TemplatePins pins, IFlatFormat flat, IStructuredFormat structured, SdtFormatOptions options, SdtFormatOptionsFactory sdtOptions)
+internal sealed class SdtAttempt
 {
-    private readonly TemplatePins _pins = pins ?? throw new ArgumentNullException(nameof(pins));
-    private readonly IFlatFormat _flat = flat ?? throw new ArgumentNullException(nameof(flat));
-    private readonly IStructuredFormat _structured = structured ?? throw new ArgumentNullException(nameof(structured));
-    private readonly SdtFormatOptions _options = options ?? throw new ArgumentNullException(nameof(options));
-    private readonly SdtFormatOptionsFactory _sdtOptions = sdtOptions ?? throw new ArgumentNullException(nameof(sdtOptions));
+    // Match the codec's root-level expiry issue; its factory is internal to Core.
+    private static readonly SdtIssue ElapsedLimit = new("/", "work-limit", "Format limit exceeded.", SdtIssueSeverity.Error, SdtIssueKind.Limit);
+
+    private readonly TemplatePins _pins;
+    private readonly IFlatFormat _flat;
+    private readonly IStructuredFormat _structured;
+    private readonly SdtFormatOptions _options;
+    private readonly SdtFormatOptionsFactory _sdtOptions;
+    private readonly long _startedAt;
     private readonly Dictionary<(TenantId TenantId, string TemplateId, TemplateRevision Revision), WebTemplate> _webTemplates = [];
     private readonly List<SdtIssue> _warnings = [];
 
     // The web templates of the successful reads; the cache hands out one instance per key, so each is counted once.
     private readonly HashSet<WebTemplate> _readWith = new(ReferenceEqualityComparer.Instance);
+
+    public SdtAttempt(TemplatePins pins, IFlatFormat flat, IStructuredFormat structured, SdtFormatOptions options, SdtFormatOptionsFactory sdtOptions)
+    {
+        _pins = pins ?? throw new ArgumentNullException(nameof(pins));
+        _flat = flat ?? throw new ArgumentNullException(nameof(flat));
+        _structured = structured ?? throw new ArgumentNullException(nameof(structured));
+        _options = options ?? throw new ArgumentNullException(nameof(options));
+        _sdtOptions = sdtOptions ?? throw new ArgumentNullException(nameof(sdtOptions));
+        _startedAt = _options.WorkClock.GetTimestamp();
+    }
 
     /// <summary>
     /// Gets the warnings of the attempt's successful reads and of the web templates they were read with, each web template's
@@ -63,6 +77,7 @@ internal sealed class SdtAttempt(
     {
         ArgumentNullException.ThrowIfNull(body);
         (bool withinLimit, CatalogTemplate? template) = await _pins.GetAsync(body.Body.TemplateId, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         if (!withinLimit)
         {
             return new OpenEhrProblem.Unprocessable([TemplateGate.TemplatesLimit]);
@@ -73,8 +88,7 @@ internal sealed class SdtAttempt(
             return new OpenEhrProblem.Unprocessable([SdtRefusals.UnknownTemplate]);
         }
 
-        cancellationToken.ThrowIfCancellationRequested();
-        WebTemplate webTemplate;
+        WebTemplate? webTemplate;
         try
         {
             webTemplate = WebTemplateOf(body.Body.TemplateId, template, cancellationToken);
@@ -85,8 +99,18 @@ internal sealed class SdtAttempt(
             return new OpenEhrProblem.Unprocessable([GetWebTemplateHandler.NotExpressible]);
         }
 
-        cancellationToken.ThrowIfCancellationRequested();
-        SdtFormatOptions options = _options with { CancellationToken = cancellationToken };
+        if (webTemplate is null)
+        {
+            return new OpenEhrProblem.Unprocessable([GetWebTemplateHandler.NotExpressible]);
+        }
+
+        TimeSpan remaining = RemainingTime(cancellationToken);
+        if (remaining <= TimeSpan.Zero)
+        {
+            return SdtRefusals.Of(ElapsedLimit);
+        }
+
+        SdtFormatOptions options = _options with { MaxElapsedTime = remaining, CancellationToken = cancellationToken };
         SdtReadResult read = body.Body.Shape == SdtShape.Flat
             ? _flat.Read(body.Root, webTemplate, options)
             : _structured.Read(body.Root, webTemplate, options);
@@ -152,20 +176,47 @@ internal sealed class SdtAttempt(
         Composition composition, WebTemplate webTemplate, CompositionOutput output, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(webTemplate);
-        return CompositionRenderer.Render(composition, webTemplate, output, _flat, _structured, _options, cancellationToken) is { } document
+        SdtFormatOptions options = _options;
+        if (output is CompositionOutput.Flat or CompositionOutput.Structured)
+        {
+            TimeSpan remaining = RemainingTime(cancellationToken);
+            if (remaining <= TimeSpan.Zero)
+            {
+                return new OpenEhrProblem.NotAcceptable(SdtRefusals.NotRenderable);
+            }
+
+            options = options with { MaxElapsedTime = remaining };
+        }
+
+        return CompositionRenderer.Render(composition, webTemplate, output, _flat, _structured, options, cancellationToken) is { } document
             ? document
             : new OpenEhrProblem.NotAcceptable(SdtRefusals.NotRenderable);
     }
 
-    private WebTemplate WebTemplateOf(string templateId, CatalogTemplate template, CancellationToken cancellationToken)
+    private WebTemplate? WebTemplateOf(string templateId, CatalogTemplate template, CancellationToken cancellationToken)
     {
         var key = (_pins.TenantId, templateId, template.Revision);
         if (!_webTemplates.TryGetValue(key, out WebTemplate? webTemplate))
         {
-            webTemplate = WebTemplateGenerator.Generate(template.Template, _sdtOptions.CreateWebTemplate(cancellationToken));
+            TimeSpan remaining = RemainingTime(cancellationToken);
+            if (remaining <= TimeSpan.Zero)
+            {
+                return null;
+            }
+
+            WebTemplateOptions options = _sdtOptions.CreateWebTemplate(cancellationToken) with { MaxElapsedTime = remaining };
+            webTemplate = WebTemplateGenerator.Generate(template.Template, options);
             _webTemplates.Add(key, webTemplate);
         }
 
         return webTemplate;
+    }
+
+    private TimeSpan RemainingTime(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        TimeSpan elapsed = _options.WorkClock.GetElapsedTime(_startedAt);
+        cancellationToken.ThrowIfCancellationRequested();
+        return _options.MaxElapsedTime - elapsed;
     }
 }
