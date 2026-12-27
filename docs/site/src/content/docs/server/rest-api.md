@@ -277,6 +277,8 @@ carry no `ETag` or `Last-Modified`, because their spec responses define none.
   committed. Findings are
   reported as fixed sentences with RM paths, never quoting submitted values; the work, findings and templates one
   request may use are bounded (see [Configuration](/ignixa-openehr/server/configuration/#application)).
+  An update must also keep the root archetype and persistence of the latest version with content. A mismatch returns
+  422 on a direct update or 400 with the `versions[i]` label in a contribution, without committing anything.
 - **Committers are client-asserted.** A version's `committer` is what the client sends (or
   `OpenEhr:Application:DefaultCommitterName`); it is not derived from the authenticated principal.
 
@@ -489,8 +491,8 @@ A `200` is `application/json; charset=utf-8`:
 ### Whole objects in SQL Server AQL
 
 `SELECT` can return a whole COMPOSITION, contained LOCATABLE, EHR_STATUS or FOLDER. It also supports single
-object-valued paths within EHR_STATUS and FOLDER, and the whole EHR attributes `e/ehr_id`, `e/system_id`,
-`e/time_created` and `e/ehr_status`. `e/ehr_status` returns the current status document, not a reference. The
+object-valued paths within EHR_STATUS and FOLDER, and the whole EHR attributes `e/ehr_id`, `e/system_id`
+and `e/ehr_status`. `e/ehr_status` returns the current status document, not a reference. The
 current EHR_STATUS decides whether the EHR is queryable even when selecting historical versions.
 
 `CONTAINS` accepts abstract classes such as `ENTRY`, `CARE_ENTRY`, `EVENT` and `CONTENT_ITEM`, matching their
@@ -501,10 +503,13 @@ need not use the spelling in the original request. See [Whole objects](/ignixa-o
 `COUNT(c)` counts bound compositions. A query can select an object and order by a scalar path such as `c/name/value`.
 SQL Server does not select a whole EHR, VERSION, VERSIONED_OBJECT or repeated attribute. On a whole-object
 operand it refuses `DISTINCT`, `ORDER BY`, comparisons, `MIN`, `MAX`, `SUM`, `AVG` and scalar functions.
+In `WHERE`, `=`, `!=`, `LIKE` and `MATCHES` on a whole LOCATABLE now return 400. Previously, these
+could silently match no rows, or all candidate rows under `NOT` or `!=`.
 
 Structured values under composition nodes, such as `c/context` or a DV_QUANTITY, can also be selected as JSON.
-They keep their existing query rules and are not subject to the whole-object restrictions above. For ordering,
-use a scalar path.
+They keep their existing query rules and are not subject to the whole-object restrictions above. Use a scalar
+path when ordering by values under composition nodes. `e/time_created` is also a structured value: it can be
+selected as a DV_DATE_TIME and ordered chronologically.
 
 ### AQL limits
 

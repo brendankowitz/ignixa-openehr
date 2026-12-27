@@ -603,8 +603,9 @@ on object projection, so it is part of M1's AQL breadth (goal 5).
 > Object results are subject to the existing streaming materialization-size and row limits and are refused rather
 > than truncated.
 
-The supported whole EHR attributes are `e/ehr_id`, `e/system_id`, `e/time_created` and `e/ehr_status`.
-The last is the current EHR_STATUS document, not the status reference in the REST EHR response.
+The EHR attributes `e/ehr_id`, `e/system_id` and `e/ehr_status` follow the whole-object rules.
+`e/ehr_status` is the current EHR_STATUS document, not the status reference in the REST EHR response.
+`e/time_created` is a selectable structured value that can be ordered chronologically.
 
 M3 retains implicit grouping, class predicates, AVG coercion, date-only comparison and DV_DURATION ordering.
 
