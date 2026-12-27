@@ -14,7 +14,9 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 
 /// <summary>
 /// Commits validated <see cref="VersionPlan"/>s as one contribution; shared by every write handler. It checks the
-/// preconditions against the store (EHR, modifiability, target, latest version), stamps the audits with the system id
+/// preconditions against the store (EHR, modifiability, target, latest version, and for a COMPOSITION update the
+/// VERSIONED_COMPOSITION invariants against the version it follows, see <see cref="VersionedCompositionRules"/>), stamps
+/// the audits with the system id
 /// the caller read once for the command (the one the template check derived the version uids from) and the clock,
 /// assigns the version uids (<c>uuid::system_id::N</c>, trunk only) to the content, commits
 /// once and maps the <see cref="CommitResult"/>. The store re-checks the preconditions atomically, so a concurrent
@@ -116,7 +118,7 @@ internal sealed class ContributionCommitter
         }
 
         OpenEhrResult<ContributionWrite> contribution = await PlanContributionAsync(
-            tenantId, systemId, ehrId, null, plan.Value.Audit.Audit, [plan.Value], label: null, cancellationToken);
+            tenantId, systemId, ehrId, null, plan.Value.Audit.Audit, [plan.Value], label: null, contentLabel: null, cancellationToken);
         if (!contribution.IsSuccess)
         {
             return contribution.Problem;
@@ -147,7 +149,17 @@ internal sealed class ContributionCommitter
         IReadOnlyDictionary<string, TemplateRevision> expectedTemplates,
         CancellationToken cancellationToken) =>
         AttemptAsync(
-            tenantId, systemId, ehrId, contributionUid, contributionAudit, plans, expectedTemplates, beforeSubmit: null, label: null, cancellationToken);
+            tenantId,
+            systemId,
+            ehrId,
+            contributionUid,
+            contributionAudit,
+            plans,
+            expectedTemplates,
+            beforeSubmit: null,
+            label: null,
+            contentLabel: null,
+            cancellationToken);
 
     /// <summary>
     /// As the overload without <paramref name="beforeSubmit"/>, which runs once planning against the store has passed
@@ -158,6 +170,10 @@ internal sealed class ContributionCommitter
     /// planning finds for one plan (its target already deleted, its last version reached, its kind or content uid not its
     /// target's) has each error prefixed with that plan's label and <c>": "</c>. The EHR's problems, a missing target
     /// (<see cref="OpenEhrProblem.NotFound"/>) and the conflicts, which carry the latest version uid, keep their messages.
+    /// <paramref name="contentLabel"/>, when not null, does the same for the <see cref="OpenEhrProblem.Unprocessable"/> that
+    /// planning finds for one plan's content against the store (a COMPOSITION update that breaks a VERSIONED_COMPOSITION
+    /// invariant, see <see cref="VersionedCompositionRules"/>): a content refusal names its version as the template findings
+    /// do, whether or not the request errors found against the store are labelled.
     /// </summary>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public async Task<OpenEhrResult<ContributionAttempt>> AttemptAsync(
@@ -170,11 +186,12 @@ internal sealed class ContributionCommitter
         IReadOnlyDictionary<string, TemplateRevision> expectedTemplates,
         Func<OpenEhrProblem?>? beforeSubmit,
         Func<int, string>? label,
+        Func<int, string>? contentLabel,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(expectedTemplates);
         OpenEhrResult<ContributionWrite> contribution = await PlanContributionAsync(
-            tenantId, systemId, ehrId, contributionUid, contributionAudit, plans, label, cancellationToken);
+            tenantId, systemId, ehrId, contributionUid, contributionAudit, plans, label, contentLabel, cancellationToken);
         if (!contribution.IsSuccess)
         {
             return contribution.Problem;
@@ -235,7 +252,8 @@ internal sealed class ContributionCommitter
             throw new ArgumentException("An ingestion commits a composition only.", nameof(composition));
         }
         OpenEhrResult<ContributionWrite> contribution = newEhrStatus is null
-            ? await PlanContributionAsync(tenantId, systemId, ehrId, null, composition.Audit.Audit, [composition], label: null, cancellationToken)
+            ? await PlanContributionAsync(
+                tenantId, systemId, ehrId, null, composition.Audit.Audit, [composition], label: null, contentLabel: null, cancellationToken)
             : PlanNewEhr(systemId, ehrId, newEhrStatus, composition);
         if (!contribution.IsSuccess)
         {
@@ -270,6 +288,7 @@ internal sealed class ContributionCommitter
         ResolvedAudit contributionAudit,
         IReadOnlyList<VersionPlan> plans,
         Func<int, string>? label,
+        Func<int, string>? contentLabel,
         CancellationToken cancellationToken)
     {
         ThrowIfFolderPlansCannotCommit(plans);
@@ -300,9 +319,7 @@ internal sealed class ContributionCommitter
                 : await GetPrecedingAsync(tenantId, ehr.Value, plan, cancellationToken);
             if (preceding is { IsSuccess: false })
             {
-                return label is not null && preceding.Problem is OpenEhrProblem.Invalid invalid
-                    ? new OpenEhrProblem.Invalid([.. invalid.Errors.Select(e => $"{label(i)}: {e}")])
-                    : preceding.Problem;
+                return Labelled(preceding.Problem, i, label, contentLabel);
             }
 
             resolved.Add(preceding?.Value.Plan ?? plan);
@@ -336,6 +353,19 @@ internal sealed class ContributionCommitter
             stamp.Time,
             writes);
     }
+
+    // A plan's own errors found against the store carry its label when the caller labels them: an Invalid with label, an
+    // Unprocessable (a content refusal: a VERSIONED_COMPOSITION invariant) with contentLabel. Every other problem keeps its
+    // message.
+    private static OpenEhrProblem Labelled(OpenEhrProblem problem, int index, Func<int, string>? label, Func<int, string>? contentLabel) =>
+        problem switch
+        {
+            OpenEhrProblem.Invalid invalid when label is not null =>
+                new OpenEhrProblem.Invalid([.. invalid.Errors.Select(e => $"{label(index)}: {e}")]),
+            OpenEhrProblem.Unprocessable unprocessable when contentLabel is not null =>
+                new OpenEhrProblem.Unprocessable([.. unprocessable.Errors.Select(e => $"{contentLabel(index)}: {e}")]),
+            _ => problem,
+        };
 
     // Programmer errors, checked before anything is read: the directory and contribution handlers refuse a storage
     // without the directory capability (501) for a FOLDER their requests name, and the directory handlers an EHR without a
@@ -543,7 +573,38 @@ internal sealed class ContributionCommitter
             return new OpenEhrProblem.Invalid([LastVersionMessage]);
         }
 
+        // Checked last, so the update is known to follow the latest version, which is the one it is compared with: a
+        // stale update is the conflict it is, not a refusal of its content against a version it does not follow. The
+        // store's atomic check that the preceding version is still the latest keeps the comparison valid at the commit.
+        if (plan.Data is Composition next
+            && await GetComparedCompositionAsync(tenantId, ehr.EhrId, latest, cancellationToken) is { } compared
+            && VersionedCompositionRules.Check(next, compared) is { Count: > 0 } broken)
+        {
+            return new OpenEhrProblem.Unprocessable(broken);
+        }
+
         return (plan, latest);
+    }
+
+    // The composition an update's COMPOSITION is compared with (VersionedCompositionRules): the latest version's, already
+    // read; for a restore, whose latest version is a deletion, the composition that deletion deleted, the one read more and
+    // only then. Null when there is none to compare with: a composition purged after its latest version was read (the
+    // store then refuses the commit as it finds it), so nothing is refused for want of it.
+    private async Task<Composition?> GetComparedCompositionAsync(
+        TenantId tenantId, Guid ehrId, VersionRecord latest, CancellationToken cancellationToken)
+    {
+        if (latest.Data is Composition composition)
+        {
+            return composition;
+        }
+
+        if (latest.PrecedingVersionUid is not { } deleted)
+        {
+            return null;
+        }
+
+        VersionRecord? predecessor = await _versionedObjects.GetVersionAsync(tenantId, ehrId, deleted, cancellationToken);
+        return predecessor?.Data as Composition;
     }
 
     // The uid is the plan's (VersionPlan.VersionUid), the one the template check validated the content with: the preceding
