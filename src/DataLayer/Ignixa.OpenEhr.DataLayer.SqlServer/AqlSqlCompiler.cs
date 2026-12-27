@@ -1266,8 +1266,9 @@ internal sealed partial class AqlSqlCompiler
     }
 
     /// <summary>
-    /// A whole stored node. A root node keeps no fragment of its own, so where <paramref name="version"/> names its
-    /// version row, the root is that row's document.
+    /// A whole stored node. Where <paramref name="version"/> names its version row, the root is read from that row: a
+    /// composition is its version's document, so it comes from the stored document, as EHR_STATUS and FOLDER do, not
+    /// from the node index's copy of it.
     /// </summary>
     private static ValueRef WholeNode(string node, string? version) => new(
         version is null
