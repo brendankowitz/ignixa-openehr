@@ -52,6 +52,7 @@ public sealed class StoredTemplateFailureTests
             .ShouldHaveSingleItem();
         exception.ShouldBeNull();
         message.ShouldStartWith("A stored template could not be read; trace id ");
+        message.ShouldContain(". Template id: ");
         message.ShouldContain($". Exception types: {typeof(StoredTemplateUnparseableException).FullName}. Stack frames:");
         message.ShouldNotContain(Marker);
     }

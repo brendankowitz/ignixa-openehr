@@ -1280,7 +1280,7 @@ exceptions answer 500 with `An unexpected error occurred. Trace id: <id>` and ar
 trace id and stack frames, never their messages (a database failure as its types and error numbers only; see the
 logging notes under [Configuration](#configuration)). A stored template
 that no longer reads answers 500 with `A stored template could not be read. Trace id: <id>` and is logged at Error the
-same way; the
+same way (for `StoredTemplateUnparseableException`, also with `Template id: <template_id>`, so an operator can find the stored text); the
 body never carries the reason, which would quote the OPT. Two exceptions, both with fixed messages, mean that:
 the Application's `StoredTemplateUnparseableException` (the template catalog parses a stored OPT that is not
 well-formed or not a valid OPT 1.4) and the Api's `StoredTemplateUnencodableException` (the template encoder of

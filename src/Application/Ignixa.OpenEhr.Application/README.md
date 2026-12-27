@@ -676,6 +676,20 @@ answers 501 for it. Before it may:
 
 ## Template lifecycle
 
+**Before upgrading: stored templates the new parser refuses.** Every use of a stored template parses its stored text
+again (`TemplateCatalog`), so when a parser release tightens its bounds, a template it once accepted can stop loading.
+From the release that bounds every OPT identifier at 256 characters (node ids, archetype ids, codes, terminology ids,
+languages, term keys and target path segments; see the Templates README), a stored template with a longer one fails
+every lookup with `StoredTemplateUnparseableException`: the Api answers 500 `A stored template could not be read`, and
+logs at Error `A stored template could not be read; trace id <id>. Template id: <template_id>. ...`, so the template can
+be found. Nothing rewrites it. Before upgrading, check the stored templates: for each tenant, list them
+(`GET /definition/template/adl1.4`) and fetch each OPT as stored (`GET /definition/template/adl1.4/{template_id}`,
+which does not parse it), or read the template store directly, then parse every text with the new release's
+`OperationalTemplateParser.Parse` (package `Ignixa.OpenEhr.Templates`). A text it refuses throws
+`OperationalTemplateParseException`, whose reason names the field (`'node_id' exceeds the maximum length of 256
+characters`) and whose `LineNumber`/`LinePosition` locate it. Resolve each before upgrading: replace or delete it while
+no stored composition uses it; a template compositions use cannot be changed, so it blocks the upgrade.
+
 Operational templates are provisioned by upload (`POST /definition/template/adl1.4`, `UploadTemplateCommand`), listed
 (`GET /definition/template/adl1.4`, `ListTemplatesQuery`) and read (`GetTemplateQuery`) as before; C-DOMAIN@3 adds
 replacing and deleting a template while no stored composition uses it and the tenant's FHIR Connect bootstrap does not

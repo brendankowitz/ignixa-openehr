@@ -175,11 +175,7 @@ public sealed class OpenEhrExceptionMiddleware(
         // would quote the OPT. Other XML or encoder failures are no evidence of a stored template and are unexpected.
         if (exception is StoredTemplateUnparseableException or StoredTemplateUnencodableException)
         {
-            logger.LogError(
-                "A stored template could not be read; trace id {TraceId}. Exception types: {ExceptionTypes}. Stack frames:{StackFrames}",
-                context.TraceIdentifier,
-                ExceptionDescription.TypeNames(exception),
-                ExceptionDescription.StackFrames(exception));
+            LogStoredTemplateFailure(context, exception);
             TagFailure(context, exception);
 
             return WriteBodyAsync(
@@ -196,6 +192,29 @@ public sealed class OpenEhrExceptionMiddleware(
         TagFailure(context, exception);
 
         return WriteUnexpectedErrorAsync(context);
+    }
+
+    // An unparseable stored template is named by its template id, so an operator can find the stored text (for example one
+    // a parser upgrade's tighter bounds no longer accept); the id is the tenant's identifier for it, not the OPT's content,
+    // and never reaches the response.
+    private void LogStoredTemplateFailure(HttpContext context, Exception exception)
+    {
+        if (exception is StoredTemplateUnparseableException unparseable)
+        {
+            logger.LogError(
+                "A stored template could not be read; trace id {TraceId}. Template id: {TemplateId}. Exception types: {ExceptionTypes}. Stack frames:{StackFrames}",
+                context.TraceIdentifier,
+                unparseable.TemplateId,
+                ExceptionDescription.TypeNames(exception),
+                ExceptionDescription.StackFrames(exception));
+            return;
+        }
+
+        logger.LogError(
+            "A stored template could not be read; trace id {TraceId}. Exception types: {ExceptionTypes}. Stack frames:{StackFrames}",
+            context.TraceIdentifier,
+            ExceptionDescription.TypeNames(exception),
+            ExceptionDescription.StackFrames(exception));
     }
 
     private Task WriteUnexpectedErrorAsync(HttpContext context) =>

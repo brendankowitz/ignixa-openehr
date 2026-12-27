@@ -31,7 +31,6 @@ public sealed class OpenEhrExceptionMiddlewareTests
 
     public static TheoryData<Exception> StoredTemplateFailures => new()
     {
-        UnparseableStoredTemplate(),
         UnencodableStoredTemplate(),
     };
 
@@ -85,6 +84,30 @@ public sealed class OpenEhrExceptionMiddlewareTests
         context.Response.StatusCode.ShouldBe(500);
         ReadBody(context).ShouldBe("""{"message":"A stored template could not be read. Trace id: trace-123","code":500,"errors":[]}""");
         ShouldLogTypesAndTraceIdOnly(logger, "A stored template could not be read", failure.GetType().FullName!);
+    }
+
+    // A stored template that no longer parses is named in the log by its template id, so an operator can find it (for
+    // example one a parser upgrade's tighter bounds no longer accept); the response still carries the fixed text only.
+    [Fact]
+    public async Task GivenAStoredTemplateThatNoLongerParses_WhenItEscapesAHandler_ThenAFixed500AndAnErrorLogNamingItsTemplateId()
+    {
+        DefaultHttpContext context = CreateContext();
+        var logger = new RecordingLogger();
+        StoredTemplateUnparseableException failure = UnparseableStoredTemplate();
+        var middleware = new OpenEhrExceptionMiddleware(_ => throw failure, logger);
+
+        await middleware.InvokeAsync(context);
+
+        context.Response.StatusCode.ShouldBe(500);
+        ReadBody(context).ShouldBe("""{"message":"A stored template could not be read. Trace id: trace-123","code":500,"errors":[]}""");
+        (LogLevel level, string message, Exception? exception) = logger.Entries.ShouldHaveSingleItem();
+        level.ShouldBe(LogLevel.Error);
+        exception.ShouldBeNull();
+        string types = typeof(StoredTemplateUnparseableException).FullName!;
+        message.ShouldStartWith($"A stored template could not be read; trace id trace-123. Template id: broken. Exception types: {types}. Stack frames:");
+        IReadOnlyDictionary<string, string?> state = logger.States.ShouldHaveSingleItem();
+        state["TemplateId"].ShouldBe("broken");
+        logger.Texts.ShouldAllBe(text => !text.Contains("secret-detail", StringComparison.Ordinal) && !text.Contains(".cs:line", StringComparison.Ordinal));
     }
 
     [Theory]
