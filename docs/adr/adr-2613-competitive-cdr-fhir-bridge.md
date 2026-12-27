@@ -413,7 +413,8 @@ Every check is observed at the integrated main head of its milestone.
 
      **Erratum (2026-12-28), pending the project owner's agreement at M1 acceptance:** keep NE-010 and
      NE-013 as cited upstream CNF defects, not server exceptions (see the erratum under M1 goal 3).
-     NE-010 covers the different, unreferenced OPT. Its two former precondition tests moved to NE-013.
+     Under this classification, NE-010 covers the different, unreferenced OPT and its two precondition
+     tests move to NE-013.
    - The re-run shows 0 failures, with pass counts going up by the resolved tests.
    - STANDARD-profile suites that cover M1 features are added and pass, or carry named exceptions
      that are upstream or fixture defects only.
