@@ -716,11 +716,9 @@ the FHIR Connect bootstrap does not depend on it, answering the new metadata; a 
 storage can replace templates, the whole decision is the store's, atomic: `ReplaceAsync` answers `Unchanged` (the stored
 record, nothing written) for the stored text before it checks references, so concurrent uploads of one new text write it
 once and all answer the first's metadata, even after a composition was committed against it. `Reject` is the
-v0.1 behaviour: every upload of a taken id is refused. The route never answers 501. Why the default replaces: the
-openEHR conformance suite (CNF) expects 201 for an identical re-upload (NE-013, 33 tests; NE-010 `has_composition` and
-`has_contribution`) and for a different, unreferenced OPT under an existing id (NE-010 `validate_opt` "Removed Optional
-Elements"). The CNF `upload_opt-valid_opt_twice_conflict` suite expects 409 for an identical re-upload, which ITS-REST
-lists only as an optional response; it now fails, and the conformance owner records it as an upstream exception.
+v0.1 behaviour: every upload of a taken id is refused. The route never answers 501. The openEHR conformance suite (CNF)
+expects 201 for some identical re-uploads and for a different, unreferenced OPT under an existing id (the NE-010 and
+NE-013 entries in `test/conformance/named-exceptions.json`); the default answers 409 to them, as those entries record.
 
 | Upload of a taken template id | Problem | HTTP | Text |
 | --- | --- | --- | --- |
