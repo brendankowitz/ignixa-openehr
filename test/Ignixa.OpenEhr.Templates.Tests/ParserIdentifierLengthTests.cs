@@ -1,4 +1,4 @@
-// -------------------------------------------------------------------------------------------------
+﻿// -------------------------------------------------------------------------------------------------
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
@@ -145,6 +145,8 @@ public class ParserIdentifierLengthTests
     [InlineData("node_id")]
     [InlineData("code_list")]
     [InlineData("constraint reference")]
+    [InlineData("target_path attribute")]
+    [InlineData("target_path predicate")]
     public void GivenAnIdentifierOfOneAndTwoMebicharsWithASurroundingSpace_WhenTheConstraintsAreRead_ThenTheRefusalCopiesNothingOfIt(string kind)
     {
         // Trimming or concatenating the text would copy the whole identifier; the length is summed from the text nodes first.
@@ -157,6 +159,49 @@ public class ParserIdentifierLengthTests
 
         allocatedSmall.ShouldBeLessThan(64 * 1024);
         (allocatedLarge - allocatedSmall).ShouldBeLessThan(1024);
+    }
+
+    [Theory]
+    [InlineData("/content[at0001]/", "[at0001]")]
+    [InlineData("/content[", "]")]
+    [InlineData("/content[at0001", "")]
+    [InlineData("/content[at0001]/items[", ",'name']")]
+    [InlineData("content/", "")]
+    public void GivenAnOverLimitTargetPathPartInAPathThatIsOtherwiseUnusable_WhenParsing_ThenThePartIsStillRefused(string before, string after)
+    {
+        // The parts are measured as written before the path is split or matched: a malformed path, which the resolver
+        // would later report, cannot carry an over-limit attribute or predicate past the parser.
+        var xml = Template(definitionContent: Attribute(
+            "content",
+            ComplexObject("SECTION", "at0001") +
+            $"<children xsi:type=\"ARCHETYPE_INTERNAL_REF\"><rm_type_name>SECTION</rm_type_name>{Occ}<node_id />" +
+            $"<target_path>{before}{new string('X', Limit + 1)}{after}</target_path></children>"));
+
+        Fixtures.ParseXmlFails(xml).Reason.ShouldBe($"'target_path segment' exceeds the maximum length of {Limit} characters");
+    }
+
+    [Fact]
+    public void GivenAnOverLimitTargetPathPartInAPathOverTheResolversLengthLimit_WhenParsing_ThenThePartIsStillRefused()
+    {
+        var longPath = string.Concat(Enumerable.Repeat("/content[at0001]", 300));
+        longPath.Length.ShouldBeGreaterThan(4096);
+
+        Fixtures.ParseXmlFails(Reference(longPath + "/" + new string('X', Limit + 1) + "[at0001]")).Reason
+            .ShouldBe($"'target_path segment' exceeds the maximum length of {Limit} characters");
+        Fixtures.ParseXmlFails(Reference(longPath + "/content[at" + new string('0', Limit - 1) + "]")).Reason
+            .ShouldBe($"'target_path segment' exceeds the maximum length of {Limit} characters");
+    }
+
+    [Fact]
+    public void GivenATargetPathOverTheResolversLengthLimitWhosePartsFit_WhenParsing_ThenItIsReadForTheResolverToReport()
+    {
+        var longPath = string.Concat(Enumerable.Repeat("/content[at0001]", 300)) + "/" + new string('X', Limit) + "[at" + new string('0', Limit - 2) + "]";
+
+        var reference = Fixtures.ParseXml(Reference(longPath)).Definition.Children.ShouldHaveSingleItem().Children[1]
+            .ShouldBeOfType<ArchetypeInternalRef>();
+
+        reference.TargetPath.ShouldBe(longPath);
+        reference.TargetSegments.ShouldBeNull();
     }
 
     private static IEnumerable<(string Kind, string Form)> Cases()
@@ -180,7 +225,10 @@ public class ParserIdentifierLengthTests
         foreach (var kind in SegmentKinds)
         {
             yield return (kind, "plain");
+            yield return (kind, "split cdata");
         }
+
+        yield return ("target_path predicate", "padded");
     }
 
     /// <summary>The character an identifier of <paramref name="kind"/> repeats; a target path's predicate must stay an at-code.</summary>
@@ -196,7 +244,13 @@ public class ParserIdentifierLengthTests
         var core = Core(kind);
         if (kind == "target_path predicate")
         {
-            return "at" + new string(core, length - 2);
+            return form switch
+            {
+                "plain" => "at" + new string(core, length - 2),
+                "padded" => " at" + new string(core, length - 5) + "  ",
+                "split cdata" => "at" + new string(core, (length / 2) - 2) + "<![CDATA[" + new string(core, length - (length / 2)) + "]]>",
+                _ => throw new ArgumentOutOfRangeException(nameof(form)),
+            };
         }
 
         return form switch

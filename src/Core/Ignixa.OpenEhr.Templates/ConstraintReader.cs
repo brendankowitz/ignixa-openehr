@@ -325,6 +325,42 @@ internal static class ConstraintReader
         }
     }
 
+    // Splits the target path as OperationalTemplate.Segments does (at a '/' outside brackets) while reading the element's
+    // direct text nodes, so nothing is concatenated: each run of characters outside the brackets (the attribute name, and
+    // any padding or stray text around it) and each bracketed predicate is counted, padding included, and refused at the
+    // first character past the bound. Bracket nesting below the predicate counts towards it.
+    private static void CheckTargetPathParts(XElement element)
+    {
+        var part = 0L;
+        var depth = 0;
+        foreach (var node in element.Nodes())
+        {
+            if (node is not XText text)
+            {
+                continue;
+            }
+
+            foreach (var character in text.Value)
+            {
+                var boundary = character switch
+                {
+                    '/' => depth == 0,
+                    '[' => depth++ == 0,
+                    ']' => --depth == 0,
+                    _ => false,
+                };
+                if (boundary)
+                {
+                    part = 0;
+                }
+                else
+                {
+                    CheckLength(element, "target_path segment", ++part);
+                }
+            }
+        }
+    }
+
     // The reason is fixed text: it never quotes the value, which may be arbitrarily long.
     private static void CheckLength(XObject at, string field, long length)
     {
@@ -441,20 +477,16 @@ internal static class ConstraintReader
             element.Many("excludes").Select(ReadAssertion).ToReadOnlyList());
     }
 
-    // Each segment's attribute name and predicate is an identifier, bounded before the parser shares (hashes) it. The
-    // whole path is not: it keeps the resolver's length limit and accounting.
+    // Each segment's attribute name and predicate is an identifier, bounded as written (CheckTargetPathParts) before the
+    // path is copied, trimmed, split, matched or shared (hashed), whether or not the path is usable. The whole path is
+    // not: one whose parts fit keeps the resolver's length limit, syntax check and accounting.
     private static ArchetypeInternalRef ReadInternalRef(OptElement element)
     {
         var (rmTypeName, nodeId, occurrences) = ReadObjectHeader(element);
         var targetPathElement = element.Required("target_path");
+        CheckTargetPathParts(targetPathElement);
         var targetPath = OptElement.Text(targetPathElement).Trim();
         var prepared = TemplateConstraintResolver.PrepareTargetPath(targetPath);
-        foreach (var (name, predicate, _) in prepared ?? [])
-        {
-            CheckLength(targetPathElement, "target_path segment", name.Length);
-            CheckLength(targetPathElement, "target_path segment", predicate?.Length ?? 0);
-        }
-
         var segments = prepared?
             .Select(step => (ShareName(element.Element, step.Name),
                 step.Predicate is { } predicate ? ShareName(element.Element, predicate) : null, step.End))
