@@ -97,7 +97,9 @@ internal static class EhrStatusEndpoints
         IMediator mediator,
         CancellationToken cancellationToken)
     {
-        OpenEhrResult<Guid> ehrId = asVersion ? VersionedEhrId(ehrIdText) : EhrRouteParameters.Uuid(ehrIdText, EhrRouteParameters.EhrId);
+        OpenEhrResult<Guid> ehrId = asVersion
+            ? EhrRouteParameters.VersionedEhrId(ehrIdText)
+            : EhrRouteParameters.Uuid(ehrIdText, EhrRouteParameters.EhrId);
         if (!ehrId.IsSuccess)
         {
             return Problem(ehrId.Problem);
@@ -195,7 +197,7 @@ internal static class EhrStatusEndpoints
         IMediator mediator,
         CancellationToken cancellationToken)
     {
-        OpenEhrResult<Guid> ehrId = VersionedEhrId(ehrIdText);
+        OpenEhrResult<Guid> ehrId = EhrRouteParameters.VersionedEhrId(ehrIdText);
         if (!ehrId.IsSuccess)
         {
             return Problem(ehrId.Problem);
@@ -216,7 +218,7 @@ internal static class EhrStatusEndpoints
         IMediator mediator,
         CancellationToken cancellationToken)
     {
-        OpenEhrResult<Guid> ehrId = VersionedEhrId(ehrIdText);
+        OpenEhrResult<Guid> ehrId = EhrRouteParameters.VersionedEhrId(ehrIdText);
         if (!ehrId.IsSuccess)
         {
             return Problem(ehrId.Problem);
@@ -227,12 +229,6 @@ internal static class EhrStatusEndpoints
 
         return result.IsSuccess ? OpenEhrRmContent.Result(context, result.Value) : Problem(result.Problem);
     }
-
-    // The VERSIONED_EHR_STATUS reads (versioned_ehr_status_get, _revision_history, _version_get_at_time and
-    // _version_get_by_id, ITS-REST 1.1.0) define 404 for a missing EHR and have no 400 for ehr_id, so an ehr_id that cannot
-    // name an EHR is an EHR that was not found. The EHR_STATUS routes keep the 400 for it.
-    private static OpenEhrResult<Guid> VersionedEhrId(string ehrIdText) =>
-        EhrRouteParameters.TryParseUuid(ehrIdText, out Guid ehrId) ? ehrId : new OpenEhrProblem.EhrNotFound(Guid.Empty);
 
     private static OpenEhrErrorResult Problem(OpenEhrProblem problem) => OpenEhrProblemResults.ToResult(problem, OpenEhrProblemContext.None);
 
