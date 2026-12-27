@@ -811,7 +811,12 @@ found against the store carry no version label.
    a delete of a deleted composition or directory (400 `The request is not valid.` with the one error
    `The composition is already deleted.` or `The directory is already deleted.`), and a preceding version numbered the
    last a version can have (400 `The request is not valid.` with the one error
-   `The preceding version is the last version a versioned object can have; no version can follow it.`). After these,
+   `The preceding version is the last version a versioned object can have; no version can follow it.`). A composition
+   update that changes its versioned object's archetype or persistence is refused, judged against the version the update
+   follows, with the content message `The request content is not acceptable openEHR content.` as 400 here and the
+   labelled fixed text `versions[i]: The composition's archetype is not its versioned object's: every version of a composition keeps the archetype of the first.`
+   or `versions[i]: The composition's category changes its persistence: every version of a composition keeps the persistent or event category of the first.`.
+   After these,
    when a delete without `data` proved to delete the directory and another version also changes it, 400 with
    `versions: a contribution can change the EHR's directory only once.`. Then the creates, in version order: a FOLDER
    create in an EHR that already has a directory, a deleted one included (409

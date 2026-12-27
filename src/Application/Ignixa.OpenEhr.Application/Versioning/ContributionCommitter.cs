@@ -588,8 +588,11 @@ internal sealed class ContributionCommitter
 
     // The composition an update's COMPOSITION is compared with (VersionedCompositionRules): the latest version's, already
     // read; for a restore, whose latest version is a deletion, the composition that deletion deleted, the one read more and
-    // only then. Null when there is none to compare with: a composition purged after its latest version was read (the
-    // store then refuses the commit as it finds it), so nothing is refused for want of it.
+    // only then: the version the deletion names as its predecessor, and when the store holds no version under that exact
+    // uid (data whose preceding uid is not spelled as the stored one) the newest version of the object that has data, from
+    // the version listing, so such a restore is compared as well. Null only when the object holds no version with data: a
+    // composition purged after its latest version was read (the store then refuses the commit as it finds it), so nothing
+    // is refused for want of it.
     private async Task<Composition?> GetComparedCompositionAsync(
         TenantId tenantId, Guid ehrId, VersionRecord latest, CancellationToken cancellationToken)
     {
@@ -598,13 +601,15 @@ internal sealed class ContributionCommitter
             return composition;
         }
 
-        if (latest.PrecedingVersionUid is not { } deleted)
+        if (latest.PrecedingVersionUid is { } deleted
+            && await _versionedObjects.GetVersionAsync(tenantId, ehrId, deleted, cancellationToken) is { Data: Composition predecessor })
         {
-            return null;
+            return predecessor;
         }
 
-        VersionRecord? predecessor = await _versionedObjects.GetVersionAsync(tenantId, ehrId, deleted, cancellationToken);
-        return predecessor?.Data as Composition;
+        IReadOnlyList<VersionRecord> versions =
+            await _versionedObjects.GetVersionsAsync(tenantId, ehrId, latest.VersionedObjectUid, cancellationToken);
+        return versions.LastOrDefault(v => v.Data is Composition)?.Data as Composition;
     }
 
     // The uid is the plan's (VersionPlan.VersionUid), the one the template check validated the content with: the preceding

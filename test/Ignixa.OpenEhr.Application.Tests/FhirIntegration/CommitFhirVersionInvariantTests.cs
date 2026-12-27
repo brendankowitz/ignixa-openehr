@@ -74,7 +74,11 @@ public sealed class CommitFhirVersionInvariantTests : IAsyncLifetime, IDisposabl
             Tenant,
             created.EhrId,
             Guid.Parse(created.VersionUid.ObjectIdPart),
-            composition => composition.ArchetypeNodeId = OtherArchetypeId);
+            composition =>
+            {
+                composition.ArchetypeNodeId = OtherArchetypeId;
+                composition.ArchetypeDetails!.ArchetypeId = new ArchetypeId { Value = OtherArchetypeId };
+            });
 
     private async Task<VersionRecord> LatestAsync(CommitFhirView created) =>
         (await _harness.Store.GetLatestVersionAsync(Tenant, created.EhrId, Guid.Parse(created.VersionUid.ObjectIdPart), CancellationToken.None))

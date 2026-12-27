@@ -222,6 +222,71 @@ public sealed class VersionedCompositionInvariantTests
     }
 
     [Fact]
+    public async Task GivenADeletedComposition_WhenTheStoreHasNoVersionUnderTheDeletionsPrecedingUid_ThenTheRestoreIsStillComparedWithTheNewestVersionWithContent()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        await ProvisionAsync(RootedAt(OtherArchetypeTemplateId, OtherArchetypeId));
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        VersionView deleted = await _app.DeleteCompositionAsync(Tenant, ehr.EhrId, first.Uid);
+        var handler = new UpdateCompositionHandler(
+            _app.Store,
+            new NoVersionByUid(_app.Store),
+            _app.UnitOfWork,
+            _app.SystemIds,
+            _app.Options,
+            _app.Time,
+            _app.Templates,
+            _app.CodeMemberships);
+
+        OpenEhrResult<VersionView> refused = await handler.HandleAsync(
+            new UpdateCompositionCommand(
+                Tenant, ehr.EhrId, Guid.Parse(deleted.Uid.ObjectIdPart), deleted.Uid, Of(OtherArchetypeTemplateId, OtherArchetypeId), AuditInput.Empty),
+            CancellationToken.None);
+        OpenEhrResult<VersionView> restored = await handler.HandleAsync(
+            new UpdateCompositionCommand(
+                Tenant, ehr.EhrId, Guid.Parse(deleted.Uid.ObjectIdPart), deleted.Uid, OpenEhrTestRm.Composition("Restored"), AuditInput.Empty),
+            CancellationToken.None);
+
+        ShouldBeUnprocessable(refused, ArchetypeChanged);
+        restored.IsSuccess.ShouldBeTrue(restored.IsSuccess ? null : restored.Problem.ToString());
+        restored.Value.Uid.TrunkVersion.ShouldBe(3);
+    }
+
+    [Fact]
+    public async Task GivenAStaleUpdateThatAlsoChangesTheArchetype_WhenCommitted_ThenItIsAVersionConflictNotTheArchetypeRefusal()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        await ProvisionAsync(RootedAt(OtherArchetypeTemplateId, OtherArchetypeId));
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        VersionView latest = (await UpdateAsync(ehr, first.Uid, OpenEhrTestRm.Composition("Newer"))).Value;
+
+        OpenEhrResult<VersionView> result = await UpdateAsync(ehr, first.Uid, Of(OtherArchetypeTemplateId, OtherArchetypeId));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid.Value.ShouldBe(latest.Uid.Value);
+        await ShouldBeLatestAsync(ehr, latest.Uid);
+    }
+
+    [Fact]
+    public async Task GivenAStaleContributionVersionThatAlsoChangesTheArchetype_WhenCommitted_ThenItIsAVersionConflictNotTheArchetypeRefusal()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        await ProvisionAsync(RootedAt(OtherArchetypeTemplateId, OtherArchetypeId));
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        VersionView latest = (await UpdateAsync(ehr, first.Uid, OpenEhrTestRm.Composition("Newer"))).Value;
+
+        OpenEhrResult<ContributionView> result = await _app.CommitContribution.HandleAsync(
+            new CommitContributionCommand(
+                Tenant,
+                ehr.EhrId,
+                [new ContributionVersionInput(Of(OtherArchetypeTemplateId, OtherArchetypeId), first.Uid, ApplicationHarness.ChangeType("251"))],
+                AuditInput.Empty),
+            CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid.Value.ShouldBe(latest.Uid.Value);
+        await ShouldBeLatestAsync(ehr, latest.Uid);
+    }
+
+    [Fact]
     public async Task GivenAContributionWhoseSecondVersionChangesTheArchetype_WhenCommitted_ThenUnprocessableLabelledWithThatVersionAndNothingIsCommitted()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
@@ -350,5 +415,25 @@ public sealed class VersionedCompositionInvariantTests
         VersionRecord latest = (await _app.Store.GetLatestVersionAsync(Tenant, ehr.EhrId, Guid.Parse(expected.ObjectIdPart), CancellationToken.None))
             .ShouldNotBeNull();
         latest.Uid.Value.ShouldBe(expected.Value);
+    }
+
+    // The store, except that no version is found by its exact uid: as when a deletion's preceding uid is not spelled as the
+    // stored one, so only the version listing reaches the version the deletion deleted.
+    private sealed class NoVersionByUid(IVersionedObjectStore inner) : IVersionedObjectStore
+    {
+        public Task<VersionedObjectRecord?> GetVersionedObjectAsync(TenantId tenantId, Guid ehrId, Guid uid, CancellationToken cancellationToken) =>
+            inner.GetVersionedObjectAsync(tenantId, ehrId, uid, cancellationToken);
+
+        public Task<VersionRecord?> GetLatestVersionAsync(TenantId tenantId, Guid ehrId, Guid uid, CancellationToken cancellationToken) =>
+            inner.GetLatestVersionAsync(tenantId, ehrId, uid, cancellationToken);
+
+        public Task<VersionRecord?> GetVersionAsync(TenantId tenantId, Guid ehrId, ObjectVersionId versionUid, CancellationToken cancellationToken) =>
+            Task.FromResult<VersionRecord?>(null);
+
+        public Task<VersionRecord?> GetVersionAtTimeAsync(TenantId tenantId, Guid ehrId, Guid uid, DateTimeOffset time, CancellationToken cancellationToken) =>
+            inner.GetVersionAtTimeAsync(tenantId, ehrId, uid, time, cancellationToken);
+
+        public Task<IReadOnlyList<VersionRecord>> GetVersionsAsync(TenantId tenantId, Guid ehrId, Guid uid, CancellationToken cancellationToken) =>
+            inner.GetVersionsAsync(tenantId, ehrId, uid, cancellationToken);
     }
 }

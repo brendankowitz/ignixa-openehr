@@ -93,6 +93,7 @@ public sealed class FhirSyncVersionInvariantTests : IAsyncLifetime, IDisposable
         {
             _bloodPressureArchetypeId = composition.ArchetypeNodeId;
             composition.ArchetypeNodeId = OtherArchetypeId;
+            composition.ArchetypeDetails!.ArchetypeId = new ArchetypeId { Value = OtherArchetypeId };
         });
         _harness.Time.Advance(TimeSpan.FromMinutes(1));
         _harness.ServeHistorySource(Upsert(Observation("bp", "2", minutes: 2)));

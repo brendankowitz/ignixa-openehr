@@ -27,12 +27,14 @@ a delete carries no content.
 
 - **What is compared.** The new COMPOSITION with the version it follows: the latest version, already read by planning
   (no extra read). For a restore (an update whose preceding version is a deletion) it is the composition that deletion
-  deleted, which costs one more read, on restores only. Only the root `archetype_node_id`, ordinally (as stored and
+  deleted (the version the deletion names as its predecessor; when the store has no version under that exact uid, the
+  newest version with content from the version listing), which costs one more read, two for that fallback, on restores
+  only. Only the root `archetype_node_id`, ordinally (as stored and
   parsed: no case folding or other normalisation, so `openEHR-EHR-COMPOSITION.Test.v1` is not
   `openEHR-EHR-COMPOSITION.test.v1`), and the persistence are compared: an update may change its template (its
-  `archetype_details.template_id`) as long as the root archetype stays. A category that is missing or not in the
-  `openehr` terminology is refused before this check (the RM rule or the template), and the comparison never throws on
-  stored data: such a category counts as not persistent, as `is_persistent` defines it.
+  `archetype_details.template_id`) as long as the root archetype stays. A category that is missing or in another
+  terminology is normally refused before this check (a missing one by the RM rule, another terminology by the template's
+  category constraint); otherwise it counts as not persistent, as `is_persistent` defines it.
 - **Why the latest, not the first.** For data written under the rule the latest version has the first's archetype and
   persistence, by induction, so the answer is the same. An object whose versions already drifted (stored before the rule
   was enforced, or written straight to the store) is not locked: an update that keeps the latest version's archetype is
