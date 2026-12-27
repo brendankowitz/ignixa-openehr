@@ -486,26 +486,15 @@ internal sealed class SdtMaterializer
         return builder.ToString();
     }
 
-    /// <summary>Groups the staged children by RM attribute, each group in staged order (template order, then index).</summary>
+    /// <summary>
+    /// Groups the staged children by RM attribute, each group in staged order (template order, then index). An ordinal
+    /// index finds a child's group in one probe: the attributes are not checked against the RM until after grouping, so
+    /// they can be many and distinct (R40e C008).
+    /// </summary>
     private List<(string Name, List<SdtStagedObject> Children)> ChildrenByAttribute(SdtStagedObject staged)
     {
         _ledger.ChargeWork(staged.Children.Length);
-        var groups = new List<(string Name, List<SdtStagedObject> Children)>();
-        foreach (SdtStagedObject child in staged.Children)
-        {
-            string name = child.Step?.Attribute ?? ValueAttribute;
-            int at = groups.FindIndex(group => group.Name == name);
-            if (at < 0)
-            {
-                groups.Add((name, [child]));
-            }
-            else
-            {
-                groups[at].Children.Add(child);
-            }
-        }
-
-        return groups;
+        return SdtOrderedGroups.Group(staged.Children, child => child.Step?.Attribute ?? ValueAttribute, StringComparer.Ordinal);
     }
 
     private static bool IsWholeFragment(SdtStagedObject staged) => staged.Fields.Any(field => field.Address is { IsRaw: true, Attribute: null, Prefix.Length: 0 });
