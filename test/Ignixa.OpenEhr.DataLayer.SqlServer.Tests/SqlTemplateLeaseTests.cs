@@ -289,6 +289,59 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
     }
 
     [SqlServerFact]
+    public async Task GivenARenewalConfirmedAfterTheWaitBudget_WhenWatchingExpiry_ThenTheWindowExtendsFromIssueTime()
+    {
+        string database = await StoreSeedRows.DeployAsync(databases);
+        using var holder = new SqlTemplateAuthority(
+            database, "fhir-connect:pending:", "fhir-connect", default, new SqlTemplateLeaseOptions(14, 1, 2));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(22));
+        (await holder.TryAcquireAsync(deadline.Token)).ShouldBeTrue();
+        long acquired = Stopwatch.GetTimestamp();
+        Task expiry = holder.WatchExpiryAsync(deadline.Token);
+
+        await using var blocker = new SqlConnection(database);
+        await blocker.OpenAsync(deadline.Token);
+        await using var transaction = (SqlTransaction)await blocker.BeginTransactionAsync(deadline.Token);
+        await using var command = blocker.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT CONVERT(int, @@SPID) FROM dbo.TemplateAuthorityLease WITH (XLOCK, HOLDLOCK) WHERE LeaseId = 1;";
+        int blockingSession = (int)(await command.ExecuteScalarAsync(deadline.Token))!;
+
+        TimeSpan untilIssue = TimeSpan.FromSeconds(2) - Stopwatch.GetElapsedTime(acquired);
+        if (untilIssue > TimeSpan.Zero)
+        {
+            await Task.Delay(untilIssue, deadline.Token);
+        }
+
+        long beforeIssue = Stopwatch.GetTimestamp();
+        Task renewal = holder.RenewAsync(deadline.Token);
+        long afterIssue;
+        try
+        {
+            await WaitForBlockedRequestAsync(database, blockingSession, deadline.Token);
+            afterIssue = Stopwatch.GetTimestamp();
+            await Task.Delay(TimeSpan.FromSeconds(7), deadline.Token);
+            renewal.IsCompleted.ShouldBeFalse();
+            holder.IsHeld.ShouldBeTrue();
+        }
+        finally
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+        }
+
+        await renewal.WaitAsync(deadline.Token);
+        holder.IsHeld.ShouldBeTrue();
+        holder.TakeRecoveryDiagnostic().ShouldNotBeNull().Stage.ShouldBe("renew");
+
+        // The request started between the invocation and the DMV observation. Allow for timer and scheduler granularity.
+        TimeSpan untilLatestCutoff = TimeSpan.FromSeconds(13) - Stopwatch.GetElapsedTime(afterIssue);
+        await expiry.WaitAsync(untilLatestCutoff, deadline.Token);
+        Stopwatch.GetElapsedTime(beforeIssue).ShouldBeGreaterThanOrEqualTo(TimeSpan.FromSeconds(11.5));
+        Stopwatch.GetElapsedTime(acquired).ShouldBeGreaterThan(TimeSpan.FromSeconds(13));
+        holder.LossDiagnostic.ShouldNotBeNull().Reason.ShouldBe("local-cutoff");
+    }
+
+    [SqlServerFact]
     public async Task GivenAnIssuedRenewal_WhenItsConfirmationMissesTheCutoff_ThenTheHolderCannotRevive()
     {
         string database = await StoreSeedRows.DeployAsync(databases);
