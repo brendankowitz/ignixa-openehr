@@ -325,6 +325,9 @@ probe leaves the durable lease in place rather than waiting for SQL to acknowled
 Readiness and ordinary traffic remain admitted until the cutoff: a standby cannot claim the durable
 lease during that window. Authority-bound work requires a fresh positive probe before starting its transaction. An
 ambiguous renewal may extend the SQL row, but cannot extend the local window without a timely confirmation.
+If a request is cancelled during authority-bound SQL work, or a command in that work reaches its timeout while SQL
+Server is stalled, the driver may break the owning session if the server cannot acknowledge cancellation. The host
+then stops even if the local cutoff has not been reached.
 A missing session lock, mismatched or expired lease row, closed or broken session, unexpected non-SQL verification
 failure, or reaching the local cutoff
 closes admission and signals application stopping, including sync cancellation. Loss and recovery logs carry fixed
