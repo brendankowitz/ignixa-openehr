@@ -269,7 +269,7 @@ public sealed class ContributionEndpointTests
             () => OpenEhrUpdateVersion.Delete(Fixtures.DirectoryVersionUid, Coded("deleted", "523"), new OpenEhrUpdateAudit(Coded("modification", changeType), new PartySelf())));
 
         exception.ParamName.ShouldBe("commitAudit");
-        exception.Message.ShouldStartWith("A delete's commit audit must have change type 523 (deleted).");
+        exception.Message.ShouldStartWith("A delete's commit audit must have change type 523 (deleted) in the openehr terminology.");
     }
 
     [Fact]
@@ -279,7 +279,7 @@ public sealed class ContributionEndpointTests
             () => OpenEhrUpdateVersion.Delete(Fixtures.DirectoryVersionUid, Coded("complete", "532"), new OpenEhrUpdateAudit(Coded("deleted", "523"), new PartySelf())));
 
         exception.ParamName.ShouldBe("lifecycleState");
-        exception.Message.ShouldStartWith("A delete's lifecycle state must be 523 (deleted).");
+        exception.Message.ShouldStartWith("A delete's lifecycle state must be 523 (deleted) in the openehr terminology.");
     }
 
     [Fact]
@@ -345,8 +345,48 @@ public sealed class ContributionEndpointTests
             () => TestClient.Create(handler).CreateContributionAsync(Fixtures.EhrId, contribution));
 
         exception.Message.ShouldStartWith(code == "changeType"
-            ? "A delete's commit audit must have change type 523 (deleted)."
-            : "A delete's lifecycle state must be 523 (deleted).");
+            ? "A delete's commit audit must have change type 523 (deleted) in the openehr terminology."
+            : "A delete's lifecycle state must be 523 (deleted) in the openehr terminology.");
+        handler.Requests.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("changeType", "local")]
+    [InlineData("changeType", null)]
+    [InlineData("lifecycle", "OPENEHR")]
+    [InlineData("lifecycle", null)]
+    public void GivenDeleteCodedOutsideTheOpenEhrTerminology_WhenCreatingDeleteWithoutData_ThenThrowsForThatCode(string code, string? terminology)
+    {
+        DvCodedText lifecycle = Coded("deleted", "523");
+        DvCodedText changeType = Coded("deleted", "523");
+        DvCodedText moved = code == "changeType" ? changeType : lifecycle;
+        moved.DefiningCode!.TerminologyId = terminology is null ? null : new TerminologyId { Value = terminology };
+
+        ArgumentException exception = Should.Throw<ArgumentException>(
+            () => OpenEhrUpdateVersion.Delete(Fixtures.DirectoryVersionUid, lifecycle, new OpenEhrUpdateAudit(changeType, new PartySelf())));
+
+        exception.ParamName.ShouldBe(code == "changeType" ? "commitAudit" : "lifecycleState");
+        exception.Message.ShouldStartWith(code == "changeType"
+            ? "A delete's commit audit must have change type 523 (deleted) in the openehr terminology."
+            : "A delete's lifecycle state must be 523 (deleted) in the openehr terminology.");
+    }
+
+    [Theory]
+    [InlineData("changeType")]
+    [InlineData("lifecycle")]
+    public async Task GivenDeleteWhoseTerminologyIsChangedAfterConstruction_WhenCreateContribution_ThenRefusesWithoutSending(string code)
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.Created);
+        DvCodedText lifecycle = Coded("deleted", "523");
+        var audit = new OpenEhrUpdateAudit(Coded("deleted", "523"), new PartySelf());
+        OpenEhrNewContribution contribution = SingleVersion(OpenEhrUpdateVersion.Delete(Fixtures.DirectoryVersionUid, lifecycle, audit));
+
+        (code == "changeType" ? audit.ChangeType : lifecycle).DefiningCode!.TerminologyId!.Value = "local";
+
+        ArgumentException exception = await Should.ThrowAsync<ArgumentException>(
+            () => TestClient.Create(handler).CreateContributionAsync(Fixtures.EhrId, contribution));
+
+        exception.ParamName.ShouldBe("contribution");
         handler.Requests.ShouldBeEmpty();
     }
 

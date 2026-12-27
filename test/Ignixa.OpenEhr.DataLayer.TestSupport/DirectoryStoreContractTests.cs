@@ -226,8 +226,8 @@ public abstract class DirectoryStoreContractTests : OpenEhrStoreContractTestBase
     }
 
     // A contribution is all or nothing: a FOLDER create (which sets the EHR's directory link) next to a version the store
-    // refuses leaves no link, no FOLDER object or version, no sibling version and no contribution, whichever of the two
-    // comes first in the contribution.
+    // refuses leaves the EHR's link as it was (absent if it had none, the existing directory's if it had one), no FOLDER
+    // object or version, no sibling version and no contribution, whichever of the two comes first in the contribution.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
