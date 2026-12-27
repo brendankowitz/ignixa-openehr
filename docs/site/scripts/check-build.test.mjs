@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { assertLinear } from './assert-linear.mjs';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -295,12 +296,15 @@ describe('userinfoProblems', () => {
     // Whether an element is inside Expressive Code is carried down the tree walk, not found by walking each copy
     // button's ancestors again, which is quadratic in a chain of copy buttons each nested in the last.
     it('decides Expressive Code for many nested copy buttons under one deep chain in linear time', () => {
-      const depth = 10_000;
-      const chain = '<div class="a b c d"><div class="copy"><button>b</button></div>'.repeat(depth);
-      const html = `<div class="expressive-code">${chain}<div class="copy"><button data-code="${encode(SNIPPET)}">c</button></div>${'</div>'.repeat(depth)}</div>`;
-      const started = performance.now();
-      assert.deepEqual(userinfoProblems(PAGE_PATH, html), []);
-      assert.ok(performance.now() - started < 2000, `took ${Math.round(performance.now() - started)} ms`);
+      const page = (depth) => {
+        const chain = '<div class="a b c d"><div class="copy"><button>b</button></div>'.repeat(depth);
+        return `<div class="expressive-code">${chain}<div class="copy"><button data-code="${encode(SNIPPET)}">c</button></div>${'</div>'.repeat(depth)}</div>`;
+      };
+      assert.deepEqual(userinfoProblems(PAGE_PATH, page(10_000)), []);
+      assertLinear((size) => {
+        const html = page(size);
+        return () => userinfoProblems(PAGE_PATH, html);
+      }, 10_000, 'nested copy buttons');
     });
   });
 
@@ -402,11 +406,13 @@ describe('userinfoProblems', () => {
 
     it('scans a 200k adversarial attribute value in linear time', () => {
       const piece = "//a/ https:x/ http:/y ///z data:;base64,QQ== data:,%41 url(c\\41) 'd' \\\\e ";
-      const value = piece.repeat(Math.ceil(200_000 / piece.length)).slice(0, 200_000);
-      const started = performance.now();
-      assert.deepEqual(userinfoProblems(PAGE_PATH, `<p title="${value}">x</p>`), []);
-      assert.deepEqual(userinfoProblems(PAGE_PATH, `<p title="${value}//MARKER@example.org/">x</p>`), [`${PAGE_PATH}:1:1: title attribute ${HAS}`]);
-      assert.ok(performance.now() - started < 2000, `took ${Math.round(performance.now() - started)} ms`);
+      const page = (size, suffix = '') => `<p title="${piece.repeat(Math.ceil(size / piece.length)).slice(0, size)}${suffix}">x</p>`;
+      assert.deepEqual(userinfoProblems(PAGE_PATH, page(200_000)), []);
+      assert.deepEqual(userinfoProblems(PAGE_PATH, page(200_000, '//MARKER@example.org/')), [`${PAGE_PATH}:1:1: title attribute ${HAS}`]);
+      assertLinear((size) => {
+        const html = page(size);
+        return () => userinfoProblems(PAGE_PATH, html);
+      }, 200_000, 'built page attribute scan');
     });
 
     it('accepts a clean page, an @ that is not in an authority, and clean data: URLs', () => {
@@ -465,13 +471,14 @@ describe('agentNameProblems', () => {
   // One pass over the text: a name's position is found by advancing from the one before, not by rescanning from the
   // start (20,000 names in a node took 0.7 s, 40,000 took 2.8 s).
   it('reports 40,000 names in one text node in linear time', () => {
-    const html = `<p>${'Tern Wren\n'.repeat(20_000)}</p>`;
-    const started = performance.now();
-    const problems = agentNameProblems(PAGE_PATH, html);
-    const took = performance.now() - started;
+    const page = (size) => `<p>${'Tern Wren\n'.repeat(size)}</p>`;
+    const problems = agentNameProblems(PAGE_PATH, page(20_000));
     assert.equal(problems.length, 40_000);
     assert.deepEqual([problems[0], problems[1], problems[2], problems[39_999]], [at('1:4', 'Tern'), at('1:9', 'Wren'), at('2:1', 'Tern'), at('20000:6', 'Wren')]);
-    assert.ok(took < 1000, `took ${Math.round(took)} ms`);
+    assertLinear((size) => {
+      const html = page(size);
+      return () => agentNameProblems(PAGE_PATH, html);
+    }, 20_000, 'positions of reported names');
   });
 
   // The title is shown in the tab and in search results; <noscript> text is shown without JavaScript.

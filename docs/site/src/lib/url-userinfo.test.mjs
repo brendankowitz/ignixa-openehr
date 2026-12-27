@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { assertLinear } from '../../scripts/assert-linear.mjs';
 import { describe, it } from 'node:test';
 import { containsUserinfoUrl, hasUserinfo } from './url-userinfo.mjs';
 
@@ -37,10 +38,17 @@ describe('hasUserinfo', () => {
   // A trailing-run regex retries at every position of an interior run, which is quadratic in its length.
   it('trims in linear time: a long interior run of spaces and C0 controls with nothing to trim is quick', () => {
     const run = ' \x01'.repeat(50_000);
-    const started = performance.now();
     assert.equal(hasUserinfo(`https://example.org/a${run}b`), false);
     assert.equal(hasUserinfo(`https://user${run}x@example.org/`), true);
-    assert.ok(performance.now() - started < 500, `took ${Math.round(performance.now() - started)} ms`);
+    assertLinear((size) => {
+      const spaces = ' \x01'.repeat(size);
+      const path = `https://example.org/a${spaces}b`;
+      const authority = `https://user${spaces}x@example.org/`;
+      return () => {
+        hasUserinfo(path);
+        hasUserinfo(authority);
+      };
+    }, 50_000, 'interior URL whitespace');
   });
 
   it('does not judge other schemes or relative references', () => {
@@ -128,11 +136,21 @@ describe('containsUserinfoUrl', () => {
 
   // A slash run or a scheme at every position must not rescan the rest of the text from each of them.
   it('scans in linear time: 200k slashes, schemes and authorities with nothing to find are quick', () => {
-    const texts = ['/'.repeat(200_000), '/\\'.repeat(100_000), 'http:'.repeat(40_000), `//${'a'.repeat(200_000)}`, `${'//a'.repeat(66_000)}@`, 'https:'.repeat(33_000)];
-    const started = performance.now();
-    for (const text of texts) {
+    const textFor = [
+      (size) => '/'.repeat(size),
+      (size) => '/\\'.repeat(size / 2),
+      (size) => 'http:'.repeat(size / 5),
+      (size) => `//${'a'.repeat(size)}`,
+      (size) => `${'//a'.repeat(size / 3)}@`,
+      (size) => 'https:'.repeat(size / 6),
+    ];
+    for (const [index, makeText] of textFor.entries()) {
+      const text = makeText(200_000);
       assert.equal(containsUserinfoUrl(text), text.endsWith('@'));
+      assertLinear((size) => {
+        const input = makeText(size);
+        return () => containsUserinfoUrl(input);
+      }, 200_000, `URL scan case ${index + 1}`);
     }
-    assert.ok(performance.now() - started < 500, `took ${Math.round(performance.now() - started)} ms`);
   });
 });
