@@ -21,7 +21,6 @@ internal static class SqlHostWait
         "SQL template authority held by another instance.",
         "SQL template authority is unavailable; acquisition will retry.",
         "SQL template protection reconciliation is unavailable; it will retry.",
-        "SQL template authority was lost; admission is closed and the host is stopping.",
         "SQL template authority initialization failed; the host is stopping.",
         "SQL template authority release was not confirmed after drain.",
     ];
@@ -59,7 +58,7 @@ internal static class SqlHostWait
             string lease = await ReadLeaseAsync(connectionString);
             string events = string.Join(Environment.NewLine, factory.Logs.Entries
                 .Where(entry => entry.Category == AuthorityCategory
-                    && AuthorityMessages.Contains(entry.Message, StringComparer.Ordinal))
+                    && (entry.EventId.Name == "AuthorityLost" || AuthorityMessages.Contains(entry.Message, StringComparer.Ordinal)))
                 .TakeLast(5)
                 .Select(entry => $"Event {entry.EventId.Id}: {entry.Message}"));
             throw new InvalidOperationException(

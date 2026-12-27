@@ -51,7 +51,8 @@ public sealed class SqlTemplateLeaseHostTests : IAsyncLifetime
         try
         {
             await KillAuthorityAsync();
-            await stopping.Task.WaitAsync(Deadline);
+            // The default renewal cadence is five seconds; don't allow the 25-second local cutoff to satisfy this.
+            await stopping.Task.WaitAsync(TimeSpan.FromSeconds(8));
             (await ScalarAsync<int>("SELECT 1;")).ShouldBe(1);
             await AssertStatusAsync(firstClient, "/health/live", HttpStatusCode.OK);
             await AssertStatusAsync(firstClient, "/health/ready", HttpStatusCode.ServiceUnavailable);
@@ -63,6 +64,117 @@ public sealed class SqlTemplateLeaseHostTests : IAsyncLifetime
         {
             drain.Set();
         }
+    }
+
+    [SqlServerFact]
+    public async Task GivenTheLeaseRowStallsBeforeCutoff_WhenRequestsArrive_ThenOnlyAuthorityBoundWorkWaitsOrIsRefused()
+    {
+        await DeployAsync();
+        using var folder = new BootstrapFolder();
+        folder.CopyBloodPressure(4);
+        await using WebFactory factory = folder.ConfigureFhirIntegration(
+            Lease(Host(commandTimeout: 5), 20, 1, 2), withBootstrapPath: true, 4);
+        using HttpClient client = factory.CreateClient();
+        await WaitForStatusAsync(factory, client, HttpStatusCode.OK, Deadline);
+
+        const string reloadPath = "/tenant/4/admin/fhir-connect/$reload";
+        string ehrPath = $"/tenant/4/openehr/v1/ehr/{Guid.NewGuid():D}";
+        CancellationToken stopping = factory.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
+        using var stallBudget = new CancellationTokenSource(TimeSpan.FromSeconds(16));
+        await using var blocker = new SqlConnection(ConnectionString());
+        await blocker.OpenAsync(stallBudget.Token);
+        await using var transaction = (SqlTransaction)await blocker.BeginTransactionAsync(stallBudget.Token);
+        await StallLeaseRenewalAsync(transaction, stallBudget.Token);
+        await Task.Delay(TimeSpan.FromSeconds(6), stallBudget.Token);
+
+        await AssertStatusAsync(client, "/health/ready", HttpStatusCode.OK, stallBudget.Token);
+        using HttpResponseMessage created = await client.PutAsync(ehrPath, null, stallBudget.Token);
+        created.StatusCode.ShouldBe(HttpStatusCode.Created);
+        await AssertStatusAsync(client, ehrPath, HttpStatusCode.OK, stallBudget.Token);
+
+        // Do not wait for TestServer to finish aborting the reload while SQL is still blocked.
+        using var recoveryBudget = new CancellationTokenSource(Deadline);
+        Task<HttpResponseMessage> reload = client.PostAsync(reloadPath, null, recoveryBudget.Token);
+        if (await Task.WhenAny(reload, Task.Delay(TimeSpan.FromSeconds(2), stallBudget.Token)) == reload)
+        {
+            (await reload).StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+        }
+
+        stopping.IsCancellationRequested.ShouldBeFalse();
+        await transaction.RollbackAsync(stallBudget.Token);
+
+        using HttpResponseMessage completed = await reload;
+        if (completed.StatusCode == HttpStatusCode.ServiceUnavailable)
+        {
+            using HttpResponseMessage retried = await client.PostAsync(reloadPath, null, recoveryBudget.Token);
+            retried.StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+        else
+        {
+            completed.StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+
+        stopping.IsCancellationRequested.ShouldBeFalse();
+    }
+
+    [SqlServerFact]
+    public async Task GivenTheLeaseRowStaysLocked_WhenTheLocalCutoffPasses_ThenTheIdleHostStopsBeforeTheLockIsReleased()
+    {
+        await DeployAsync();
+        await using WebFactory factory = Lease(Host(), 16, 1, 2);
+        using HttpClient client = factory.CreateClient();
+        await WaitForStatusAsync(factory, client, HttpStatusCode.OK, Deadline);
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using CancellationTokenRegistration onStopping = factory.Services.GetRequiredService<IHostApplicationLifetime>()
+            .ApplicationStopping.Register(() => stopped.TrySetResult());
+
+        using var deadline = new CancellationTokenSource(Deadline);
+        await using var blocker = new SqlConnection(ConnectionString());
+        await blocker.OpenAsync(deadline.Token);
+        await using var transaction = (SqlTransaction)await blocker.BeginTransactionAsync(deadline.Token);
+        await StallLeaseRenewalAsync(transaction, deadline.Token);
+
+        // No request can notice expiry for the host. Allow for the one-second renewal cadence and scheduling
+        // around the 14-second cutoff while keeping the lock until ApplicationStopping has fired.
+        await Task.Delay(TimeSpan.FromSeconds(10), deadline.Token);
+        stopped.Task.IsCompleted.ShouldBeFalse();
+        await stopped.Task.WaitAsync(TimeSpan.FromSeconds(8), deadline.Token);
+        (await factory.Logs.WaitForAsync(entry => entry.EventId.Name == "AuthorityLost", 1, Deadline)).ShouldBe(1);
+        var loss = factory.Logs.Entries.Single(entry => entry.EventId.Name == "AuthorityLost");
+        loss.StateValue("Reason").ShouldBe("local-cutoff");
+        loss.StateValue("Stage").ShouldBe("cutoff");
+        loss.StateValue("ProbeStage").ShouldBe("renew");
+        loss.StateValue("Attempts").ShouldNotBe("0");
+        loss.Exception.ShouldBeNull();
+        await transaction.RollbackAsync(deadline.Token);
+    }
+
+    [SqlServerFact]
+    public async Task GivenRenewalIsBlocked_WhenTheHostStops_ThenItDoesNotWaitForTheProbeOrClearTheLease()
+    {
+        await DeployAsync();
+        await using WebFactory factory = Lease(Host(), 30, 1, 2);
+        using HttpClient client = factory.CreateClient();
+        await WaitForStatusAsync(factory, client, HttpStatusCode.OK, Deadline);
+
+        using var deadline = new CancellationTokenSource(Deadline);
+        await using var blocker = new SqlConnection(ConnectionString());
+        await blocker.OpenAsync(deadline.Token);
+        await using var transaction = (SqlTransaction)await blocker.BeginTransactionAsync(deadline.Token);
+        await StallLeaseRenewalAsync(transaction, deadline.Token);
+
+        while (await ScalarAsync<int>(
+            "SELECT COUNT(*) FROM sys.dm_exec_requests WHERE database_id = DB_ID() AND blocking_session_id > 0;") == 0)
+        {
+            await Task.Delay(50, deadline.Token);
+        }
+
+        var service = factory.Services.GetRequiredService<OpenEhrServerModule.SqlAuthorityService>();
+        await service.StopAsync(deadline.Token).WaitAsync(TimeSpan.FromSeconds(3), deadline.Token);
+        await factory.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3), deadline.Token);
+        await transaction.RollbackAsync(deadline.Token);
+
+        (await ScalarAsync<int>("SELECT COUNT(*) FROM dbo.TemplateAuthorityLease WHERE OwnerId IS NOT NULL;")).ShouldBe(1);
     }
 
     [SqlServerFact]
@@ -240,10 +352,38 @@ public sealed class SqlTemplateLeaseHostTests : IAsyncLifetime
         .WithSetting("OpenEhr:Storage:SqlServer:Lease:RenewalIntervalSeconds", renewal.ToString(System.Globalization.CultureInfo.InvariantCulture))
         .WithSetting("OpenEhr:Storage:SqlServer:Lease:SafetyMarginSeconds", margin.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
-    private static async Task AssertStatusAsync(HttpClient client, string path, HttpStatusCode expected)
+    private static async Task AssertStatusAsync(
+        HttpClient client, string path, HttpStatusCode expected, CancellationToken cancellationToken = default)
     {
-        using HttpResponseMessage response = await client.GetAsync(path);
+        using HttpResponseMessage response = await client.GetAsync(path, cancellationToken);
         response.StatusCode.ShouldBe(expected);
+    }
+
+    private static async Task StallLeaseRenewalAsync(SqlTransaction transaction, CancellationToken cancellationToken)
+    {
+        await using SqlCommand command = transaction.Connection!.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText =
+            """
+            UPDATE dbo.TemplateAuthorityLease WITH (ROWLOCK) SET Generation = Generation WHERE LeaseId = 1;
+            SELECT CASE WHEN @@ROWCOUNT = 1 THEN CONVERT(int, @@SPID) ELSE 0 END;
+            """;
+        int blocker = (int)(await command.ExecuteScalarAsync(cancellationToken))!;
+        blocker.ShouldBeGreaterThan(0);
+
+        command.CommandText =
+            """
+            SELECT COUNT(*) FROM sys.dm_exec_requests AS r
+            JOIN sys.dm_tran_locks AS l ON l.request_session_id = r.session_id
+            WHERE r.database_id = DB_ID() AND r.blocking_session_id = @blocker AND r.wait_type LIKE N'LCK[_]M[_]%'
+                AND l.resource_database_id = DB_ID() AND l.resource_type = 'APPLICATION'
+                AND l.request_owner_type = 'SESSION' AND l.request_status = 'GRANT';
+            """;
+        command.Parameters.Add(new SqlParameter("@blocker", SqlDbType.Int) { Value = blocker });
+        while ((int)(await command.ExecuteScalarAsync(cancellationToken))! == 0)
+        {
+            await Task.Delay(100, cancellationToken);
+        }
     }
 
     private Task WaitForStatusAsync(WebFactory factory, HttpClient client, HttpStatusCode status, TimeSpan timeout) =>
