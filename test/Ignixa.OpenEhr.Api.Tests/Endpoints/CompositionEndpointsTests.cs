@@ -1054,24 +1054,100 @@ public sealed class CompositionEndpointsTests
     }
 
     [Theory]
-    [InlineData("versioned_composition/not-a-uuid", "versioned_object_uid is not a UUID.")]
-    [InlineData("versioned_composition/not-a-uuid/revision_history", "versioned_object_uid is not a UUID.")]
-    [InlineData("versioned_composition/not-a-uuid/version", "versioned_object_uid is not a UUID.")]
-    [InlineData("versioned_composition/not-a-uuid/version/8849182c-82ad-4088-a07f-48ead4180515::ignixa-openehr::1", "versioned_object_uid is not a UUID.")]
-    [InlineData("versioned_composition/%208849182c-82ad-4088-a07f-48ead4180515", "versioned_object_uid is not a UUID.")]
-    [InlineData("versioned_composition/8849182c-82ad-4088-a07f-48ead4180515%20/version", "versioned_object_uid is not a UUID.")]
-    [InlineData("versioned_composition/0x49182c-82ad-4088-a07f-48ead4180515", "versioned_object_uid is not a UUID.")]
-    [InlineData("versioned_composition/8849182c-82ad-+088-a07f-48ead4180515/version", "versioned_object_uid is not a UUID.")]
-    [InlineData("versioned_composition/8849182c-82ad-4088-a07f-48ead4180515/version/x", "version_uid is not a version uid (object_id::creating_system_id::version_tree_id).")]
-    public async Task GivenAMalformedVersionedCompositionRoute_WhenRead_Then400(string path, string error)
+    [InlineData("x")]
+    [InlineData("8849182c-82ad-4088-a07f-48ead4180515::ignixa-openehr::-2")]
+    [InlineData("8849182c-82ad-4088-a07f-48ead4180515::ignixa-openehr::2.0")]
+    public async Task GivenAMalformedVersionUid_WhenAVersionedCompositionVersionIsRead_Then400(string versionUid)
     {
         await using OpenEhrFactory factory = Factory();
         using HttpClient client = factory.CreateClient();
         string ehrId = await client.CreateEhrAsync();
 
-        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/{path}");
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            HttpMethod.Get, $"{Base}/ehr/{ehrId}/versioned_composition/8849182c-82ad-4088-a07f-48ead4180515/version/{versionUid}");
 
-        (await response.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldBe([error]);
+        (await response.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items
+            .ShouldBe(["version_uid is not a version uid (object_id::creating_system_id::version_tree_id)."]);
+    }
+
+    public static TheoryData<string, string, string> MalformedVersionedObjectUidReads
+    {
+        get
+        {
+            TheoryData<string, string, string> cases = new()
+            {
+                { Base, "%208849182c-82ad-4088-a07f-48ead4180515", "" },
+                { Base, "8849182c-82ad-4088-a07f-48ead4180515%20", "/version" },
+                { Base, "0x49182c-82ad-4088-a07f-48ead4180515", "/revision_history" },
+                { Base, "8849182c-82ad-+088-a07f-48ead4180515", "/version" },
+            };
+            string[] basePaths = [Base, "/tenant/1/openehr/v1"];
+            string[] suffixes =
+            [
+                "",
+                "/revision_history",
+                "/version",
+                "/version/8849182c-82ad-4088-a07f-48ead4180515::ignixa-openehr::1",
+            ];
+            foreach ((string basePath, string suffix) in from basePath in basePaths from suffix in suffixes select (basePath, suffix))
+            {
+                cases.Add(basePath, "Zq7Secret", suffix);
+            }
+
+            return cases;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(MalformedVersionedObjectUidReads))]
+    public async Task GivenAMalformedVersionedObjectUid_WhenAVersionedCompositionIsRead_ThenTheSame404AsAnUnknownUid(
+        string basePath, string objectUid, string suffix)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string versioned = $"{basePath}/ehr/{await client.CreateEhrAsync(basePath)}/versioned_composition";
+
+        using HttpResponseMessage unknown = await client.SendJsonAsync(HttpMethod.Get, $"{versioned}/{Guid.NewGuid():D}{suffix}");
+        using HttpResponseMessage malformed = await client.SendJsonAsync(HttpMethod.Get, $"{versioned}/{objectUid}{suffix}");
+
+        (await malformed.ShouldBeOpenEhrErrorAsync(404)).ShouldBe("The EHR has no composition with this uid.");
+        unknown.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        string body = await malformed.Content.ReadAsStringAsync();
+        body.ShouldBe(await unknown.Content.ReadAsStringAsync());
+        body.ShouldNotContain(Uri.UnescapeDataString(objectUid));
+        malformed.Headers.ETag.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("7d44b88c-4199-4bad-97dc-d78268e01398", "")]
+    [InlineData("7d44b88c-4199-4bad-97dc-d78268e01398", "/revision_history")]
+    [InlineData("7d44b88c-4199-4bad-97dc-d78268e01398", "/version")]
+    [InlineData("7d44b88c-4199-4bad-97dc-d78268e01398", "/version/8849182c-82ad-4088-a07f-48ead4180515::ignixa-openehr::1")]
+    [InlineData("7d44b88c-4199-4bad-97dc-d78268e01398", "/version/x")]
+    [InlineData("not-an-ehr", "")]
+    [InlineData("not-an-ehr", "/version/x")]
+    public async Task GivenAMalformedVersionedObjectUidAndAnEhrThatIsNotFound_WhenRead_ThenTheEhrIsNotFound(string ehrId, string suffix)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            HttpMethod.Get, $"{Base}/ehr/{ehrId}/versioned_composition/Zq7Secret{suffix}");
+
+        (await response.ShouldBeOpenEhrErrorAsync(404)).ShouldBe(OpenEhrProblemResults.EhrNotFoundMessage);
+    }
+
+    [Fact]
+    public async Task GivenAMalformedVersionedObjectUidAndAMalformedVersionUid_WhenRead_ThenTheCompositionIsNotFound()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await client.CreateEhrAsync();
+
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            HttpMethod.Get, $"{Base}/ehr/{ehrId}/versioned_composition/Zq7Secret/version/x");
+
+        (await response.ShouldBeOpenEhrErrorAsync(404)).ShouldBe("The EHR has no composition with this uid.");
     }
 
     [Theory]

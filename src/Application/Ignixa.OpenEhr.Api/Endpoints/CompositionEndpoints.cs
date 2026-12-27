@@ -11,6 +11,7 @@ using Ignixa.OpenEhr.Api.Headers;
 using Ignixa.OpenEhr.Api.Tenancy;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.Compositions;
+using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.Sdt;
 using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.Domain;
@@ -306,7 +307,7 @@ internal static class CompositionEndpoints
         IMediator mediator,
         CancellationToken cancellationToken)
     {
-        OpenEhrResult<Target> target = ReadTarget(ehrIdText, versionedObjectUidText);
+        OpenEhrResult<Target> target = await ReadTargetAsync(ehrIdText, versionedObjectUidText, tenant, mediator, cancellationToken);
         if (!target.IsSuccess)
         {
             return Problem(target.Problem);
@@ -328,7 +329,7 @@ internal static class CompositionEndpoints
         IMediator mediator,
         CancellationToken cancellationToken)
     {
-        OpenEhrResult<Target> target = ReadTarget(ehrIdText, versionedObjectUidText);
+        OpenEhrResult<Target> target = await ReadTargetAsync(ehrIdText, versionedObjectUidText, tenant, mediator, cancellationToken);
         if (!target.IsSuccess)
         {
             return Problem(target.Problem);
@@ -370,7 +371,7 @@ internal static class CompositionEndpoints
         IMediator mediator,
         CancellationToken cancellationToken)
     {
-        OpenEhrResult<Target> target = ReadTarget(ehrIdText, versionedObjectUidText);
+        OpenEhrResult<Target> target = await ReadTargetAsync(ehrIdText, versionedObjectUidText, tenant, mediator, cancellationToken);
         if (!target.IsSuccess)
         {
             return Problem(target.Problem);
@@ -429,7 +430,12 @@ internal static class CompositionEndpoints
         OpenEhrPrefer.From(request).Return == OpenEhrReturnPreference.Representation
         && OpenEhrRmContent.Representation(request) is null ? OpenEhrRmContent.NotAcceptable() : null;
 
-    private static OpenEhrResult<Target> ReadTarget(string ehrIdText, string versionedObjectUidText)
+    private static async Task<OpenEhrResult<Target>> ReadTargetAsync(
+        string ehrIdText,
+        string versionedObjectUidText,
+        TenantContext tenant,
+        IMediator mediator,
+        CancellationToken cancellationToken)
     {
         OpenEhrResult<Guid> ehrId = EhrRouteParameters.VersionedEhrId(ehrIdText);
         if (!ehrId.IsSuccess)
@@ -437,13 +443,14 @@ internal static class CompositionEndpoints
             return ehrId.Problem;
         }
 
-        OpenEhrResult<Guid> objectUid = EhrRouteParameters.Uuid(versionedObjectUidText, EhrRouteParameters.VersionedObjectUid);
-        if (!objectUid.IsSuccess)
+        if (EhrRouteParameters.TryParseUuid(versionedObjectUidText, out Guid objectUid))
         {
-            return objectUid.Problem;
+            return new Target(ehrId.Value, objectUid);
         }
 
-        return new Target(ehrId.Value, objectUid.Value);
+        // A uid that cannot name an object is answered as an unknown one, so an EHR the caller cannot see is reported first.
+        OpenEhrResult<EhrView> ehr = await mediator.SendAsync(new GetEhrQuery(tenant.TenantId, ehrId.Value), cancellationToken);
+        return ehr.IsSuccess ? new OpenEhrProblem.NotFound("The EHR has no composition with this uid.") : ehr.Problem;
     }
 
     private static OpenEhrErrorResult Problem(OpenEhrProblem problem) => OpenEhrProblemResults.ToResult(problem, OpenEhrProblemContext.None);

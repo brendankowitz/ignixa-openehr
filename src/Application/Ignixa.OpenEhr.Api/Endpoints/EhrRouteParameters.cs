@@ -12,7 +12,8 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 /// <summary>
 /// The route parameters of the EHR API and how they are read. An identifier the Application takes typed (a UUID or an
 /// OBJECT_VERSION_ID) is parsed here, so malformed text normally yields <see cref="OpenEhrProblem.Invalid"/> (400) with a
-/// fixed message naming the parameter, never its value. See <see cref="VersionedEhrId"/> for the versioned-read exception.
+/// fixed message naming the parameter, never its value. See <see cref="VersionedEhrId"/> for the versioned-read exception;
+/// the VERSIONED_COMPOSITION reads also answer a malformed <c>versioned_object_uid</c> as an unknown one (404).
 /// A UUID has one spelling, its canonical <c>8-4-4-4-12</c> layout of ASCII
 /// hexadecimal digits (see <see cref="Uuid"/>), checked character by character before <see cref="Guid"/> reads it, since
 /// <see cref="Guid.TryParseExact(string, string, out Guid)"/> alone also accepts <c>0x</c> prefixes and signs within its
