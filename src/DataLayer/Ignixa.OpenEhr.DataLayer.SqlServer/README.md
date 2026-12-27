@@ -214,11 +214,38 @@ Migration `0005` adds the numeric path facts (`dbo.NumericPath`, `dbo.NumericFac
 - **Padded template IDs (F75).** The OPT parser rejects a `template_id` with leading or trailing whitespace. An OPT persisted by an earlier parser with a padded ID will fail to reload from SQL after a cache miss or restart. If a populated store predates this parser change, re-upload affected templates with trimmed IDs. The SQL store does not rewrite persisted OPT XML or rename existing template keys.
 - **Node index format changes.** An index-only migration does not rebuild node rows. A migration that changes how rows are derived must rebuild them from the canonical JSON of every data-bearing composition version, including historical versions, using the same derivation as new writes. EHR status versions and tombstones do not have node rows. Quiesce store writers during such a migration: the schema deployment lock coordinates deployers, not store writers. Advance the migration ledger only after the rebuild succeeds: run the rebuild and the ledger insert in one transaction, so a failure leaves the previous node rows and the previous ledger, never a partial rebuild. The rebuild uses the write-side derivation, which rejects an unsafe `archetype_node_id` (see below), so a historical version stored with one makes the rebuild fail; an operator must remediate such versions before running it. Migration `0003` is index-only: it adds `IX_Node_Parent` on `dbo.Node (TenantId, EhrId, ObjectUid, TrunkVersion, ParentOrdinal)` for the AQL compiler's parent-to-child step and leaves every existing node row, and migrations `0001` and `0002`, unchanged. `CREATE INDEX` is not `ONLINE` here: while it builds it holds a shared lock on `dbo.Node` that blocks writers, and it takes a schema-modification lock to finish that waits behind, and then blocks, concurrent statements on the table, so deploy it in a quiet window. The other columns the compiler compares are `max` types, which cannot be index keys, so no further index is possible without a column or format change.
 
+## Schema readiness and the runtime grant
+
+Applies to every upgrade, not to one migration. A host started with `ApplySchemaOnStartup: false` (the default) never writes the schema, and a host started with `ApplySchemaOnStartup: true` deploys it first, so the probe below matters for the former.
+
+**New runtime grant.** The readiness probe reads the schema ledger `dbo.SchemaVersion`, which runtime principals did not previously need. A runtime principal that is granted permissions per object (rather than through a broad role such as `db_datareader`) must now also hold:
+
+```sql
+GRANT SELECT ON OBJECT::dbo.SchemaVersion TO [runtime_role];
+```
+
+Replace `[runtime_role]` with the application's database user or role. Grant it before the new binary starts. Without it the host stays live but is not ready and reports that the ledger cannot be read; no template authority is taken and nothing is bootstrapped. A principal already allowed to read the table through a database-wide role needs no change.
+
+### Schema readiness probe
+
+`SchemaProbe.ProbeAsync(connectionString, cancellationToken)` is a read-only check, made on a bounded 5 second attempt, of the ledger in the database that the store will use. It never writes. It needs only `SELECT` on `dbo.SchemaVersion`, never metadata visibility, and it does not infer "missing" from `OBJECT_ID`. The required version is the highest migration embedded in this binary (`SchemaDeployer.LatestVersion`). The result is one of:
+
+- `Compatible`: the required version is recorded. A ledger that also records newer versions is accepted only because the required version is present, and the host logs both versions once.
+- `LedgerMissing`: `dbo.SchemaVersion` does not exist. `LedgerEmpty`: it exists with no rows.
+- `LedgerTooOld`: rows exist and the highest recorded version is below the required version.
+- `LedgerLacksRequiredVersion`: the ledger records a version above the required one but not the required version itself. It is not older and it is not accepted; reconcile the ledger out of band.
+- `Unreadable`: the ledger exists but the login cannot read it, or its shape is not the expected one.
+- `Unavailable`: the server or database cannot be reached before the attempt bound.
+
+The host maps each non-compatible result to a fixed reason on `/health/ready` (503 with `Retry-After: 1`) and a fixed warning logged once per change; API requests receive the generic "SQL storage is not ready." The probe repeats at one second intervals. Neither the probe nor a health request returns the database's own error text.
+
+The tests that create restricted SQL logins (`SchemaProbeTests`, and the runtime-login case in the Web tests) need an administrative test connection with `ALTER ANY LOGIN` (for example `sa`) to a server in mixed mode. They run when `IGNIXA_OPENEHR_SQLSERVER_TEST_CONNECTION` uses SQL authentication. For a Windows or Entra connection they are skipped unless `IGNIXA_OPENEHR_SQLSERVER_TEST_LOGINS=1` is also set. Skipping is decided from configuration only; once enabled, a server that cannot create SQL logins fails the test with the reason.
+
 ## Schema-first upgrade and rollback
 
 Migration `0006` (`DomainPorts`) follows `0005` (`NumericPathFacts`) and adds stored queries, item tags, template lifecycle state, and the authority lease. Stop all pre-`0006` writers before deploying the schema, and do not let an older binary write to the upgraded database: it would commit compositions without recording their template references. Deploy the schema before the new binary serves traffic:
 
-- **Auto deployment off (`ApplySchemaOnStartup: false`, the default).** The server never changes the schema. Deploy out of band first, for example from a release step that calls `SchemaDeployer.DeployAsync` with a principal allowed DDL. SQL API traffic is not admitted until authority, protection reconciliation, and FHIR Connect bootstrap succeed. With `ApplySchemaOnStartup: true`, an attempted deployment still succeeds or fails host startup before authority is attempted.
+- **Auto deployment off (`ApplySchemaOnStartup: false`, the default).** The server never changes the schema. Deploy out of band first, for example from a release step that calls `SchemaDeployer.DeployAsync` with a principal allowed DDL. After the host has started, the server probes the schema ledger (see "Schema readiness and the runtime grant" above) and takes no authority, reconciles no protection, and bootstraps nothing until the schema is compatible; it stays live and retries, so a schema deployed out of band while the host runs makes the same host ready. SQL API traffic is not admitted until the schema is compatible and authority, protection reconciliation, and FHIR Connect bootstrap succeed. With `ApplySchemaOnStartup: true`, an attempted deployment still succeeds or fails host startup before authority is attempted.
 - **Auto deployment on.** The first new binary to start applies the pending migrations before serving requests.
 - **Older binaries.** An older binary with `ApplySchemaOnStartup: true` refuses to start against a database at a newer schema version, so stop or upgrade such instances before the schema is deployed.
 - **No downgrade.** `SchemaDeployer` never downgrades a database. To return to an older binary, restore the pre-upgrade database before restarting it.
