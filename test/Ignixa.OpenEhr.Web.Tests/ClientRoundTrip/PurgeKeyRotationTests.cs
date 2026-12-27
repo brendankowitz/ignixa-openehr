@@ -16,8 +16,8 @@ namespace Ignixa.OpenEhr.Web.Tests.ClientRoundTrip;
 
 public sealed class PurgeKeyRotationTests
 {
-    private const string NewKeyId = "test:purge-v2";
-    private const string SourcePurged = "The FHIR source was physically deleted from this server and is not ingested again.";
+    internal const string NewKeyId = "test:purge-v2";
+    internal const string SourcePurged = "The FHIR source was physically deleted from this server and is not ingested again.";
     private const string Observation = """
         {"resourceType":"Observation","id":"bp","meta":{"versionId":"2"},"status":"final",
          "code":{"coding":[{"system":"http://loinc.org","code":"85354-9"}]},
@@ -83,13 +83,13 @@ public sealed class PurgeKeyRotationTests
             }).AsImplementedInterfaces().SingleInstance());
     }
 
-    private static WebFactory Rotated(WebFactory factory, string index) => factory
+    internal static WebFactory Rotated(WebFactory factory, string index) => factory
         .WithAppSetting("OpenEhr:PurgeKeys:CurrentKeyId", NewKeyId)
         .WithAppSetting($"OpenEhr:PurgeKeys:Keys:{index}:Id", NewKeyId)
         .WithAppSetting($"OpenEhr:PurgeKeys:Keys:{index}:Material", Convert.ToBase64String(Encoding.UTF8.GetBytes(
             "q47-rotated-printable-test-marker-not-a-production-key")));
 
-    private static async Task<HttpResponseMessage> CommitAsync(HttpClient client, string token)
+    internal static async Task<HttpResponseMessage> CommitAsync(HttpClient client, string token)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "/tenant/1/fhir-connect/$commit?templateId=Blood%20Pressure");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);

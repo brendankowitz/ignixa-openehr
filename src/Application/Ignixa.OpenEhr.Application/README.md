@@ -425,8 +425,8 @@ conformance report's NE-023 entry and the named exception still describe the old
   writes and whose mixed-contribution cases pin that a refused contribution leaves the link unchanged and stores nothing.
   SQL-only tests pin the same for a database failure after the FOLDER was written.
 
-The SQL Server store does not implement physical delete ("Admin: physical delete"). When it does, deleting an EHR must
-remove the directory's object row with its versions and contributions in the same transaction.
+The SQL Server store implements physical delete ("Admin: physical delete"). Deleting an EHR removes the directory's
+object row with its versions and contributions in the same transaction.
 
 <a id="admin-physical-delete"></a>
 
@@ -604,8 +604,8 @@ Nothing in the application checks the digests beforehand; the store's answer is 
 **Purge keys.** `IPurgeKeyProvider` is the host's: each tenant's current key (`PurgeKey`: a key id and at least 32 bytes
 of secret material, never logged) and every retained key by id. The module registers `NoPurgeKeys` (no key for any
 tenant, so every purge is 501) and one `HmacSourceKeyDigester` over the selected provider as the `ISourceKeyDigester`,
-each unless the host registered its own; the in-memory data layer builds its store with the container's digester and
-`TimeProvider`, so the handlers and the store digest alike.
+each unless the host registered its own; the in-memory data layer and the Web host's SQL Server registration build their
+store with the container's digester and `TimeProvider`, so the handlers and the store digest alike.
 
 - The shipped Web host uses a deployment-wide ring from protected configuration; see [Web purge key setup and
   rotation](../Ignixa.OpenEhr.Web/README.md#physical-delete-and-purge-keys). A custom host can supply its own provider,
@@ -617,8 +617,8 @@ each unless the host registered its own; the in-memory data layer builds its sto
   outlive the process. The shipped Web host does not enable it, and LocalDemo alone does not provide an attributable
   purge actor.
 
-**For a SQL store (`IPhysicalDelete`).** The SQL Server store does not implement the capability yet, so the application
-answers 501 for it. Before it may:
+**For a SQL store (`IPhysicalDelete`).** The SQL Server store implements the capability; without a purge key
+from the host the application still answers 501. A SQL store must:
 
 - run the whole purge in one write transaction under the per-tenant exclusive lock every write takes
   (`RunInWriteTransactionAsync`, `sp_getapplock`): the tombstone and reserved-id lookups, the existence checks, the pending

@@ -6,6 +6,7 @@
 using System.Data;
 using System.Diagnostics.CodeAnalysis;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Purge;
 using Ignixa.OpenEhr.Domain.Storage;
 using Microsoft.Data.SqlClient;
 
@@ -42,19 +43,42 @@ public sealed partial class SqlServerOpenEhrStore :
     IContributionStore,
     ITemplateStore,
     ITemplateSummaryStore,
-    IIngestionStore
+    IIngestionStore,
+    IPhysicalDelete
 {
     private readonly Func<TenantId, string> _connectionStringResolver;
+    private readonly ISourceKeyDigester _sourceKeyDigester;
+    private readonly TimeProvider _timeProvider;
+
+    /// <summary>
+    /// Creates a store that connects to the database the resolver names for each tenant, with no purge key: it refuses
+    /// every physical delete.
+    /// </summary>
+    /// <param name="connectionStringResolver">
+    /// Returns the connection string of the database holding a tenant's data. It is called once per operation, never
+    /// for the default tenant.
+    /// </param>
+    public SqlServerOpenEhrStore(Func<TenantId, string> connectionStringResolver)
+        : this(connectionStringResolver, new HmacSourceKeyDigester(NoPurgeKeys.Instance), TimeProvider.System)
+    {
+    }
 
     /// <summary>Creates a store that connects to the database the resolver names for each tenant.</summary>
     /// <param name="connectionStringResolver">
     /// Returns the connection string of the database holding a tenant's data. It is called once per operation, never
     /// for the default tenant.
     /// </param>
-    public SqlServerOpenEhrStore(Func<TenantId, string> connectionStringResolver)
+    /// <param name="sourceKeyDigester">Digests the sources a physical delete erases, and those a write is checked for.</param>
+    /// <param name="timeProvider">Dates the tombstones.</param>
+    public SqlServerOpenEhrStore(
+        Func<TenantId, string> connectionStringResolver, ISourceKeyDigester sourceKeyDigester, TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(connectionStringResolver);
+        ArgumentNullException.ThrowIfNull(sourceKeyDigester);
+        ArgumentNullException.ThrowIfNull(timeProvider);
         _connectionStringResolver = connectionStringResolver;
+        _sourceKeyDigester = sourceKeyDigester;
+        _timeProvider = timeProvider;
     }
 
     /// <summary>Opens a connection to <paramref name="tenantId"/>'s database; the caller disposes it.</summary>
