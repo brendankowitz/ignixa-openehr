@@ -2,6 +2,7 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace Ignixa.OpenEhr.Client;
@@ -75,36 +76,88 @@ internal static class RestJson
 
     /// <summary>
     /// Decodes every string and property name in <paramref name="element"/>, so elements handed to callers cannot throw on read.
-    /// The walk keeps its own stack rather than recursing, so it is safe at any depth the parser allowed.
+    /// The walk keeps its own stack of enumerators rather than recursing, so it is safe at any depth the parser allowed, and
+    /// holds one frame per container being descended, so its memory grows with depth and not with width: a result set of a
+    /// million scalar cells costs no more than one of ten.
     /// </summary>
     /// <exception cref="JsonException">A string or property name is not valid Unicode.</exception>
     public static void RequireValidStrings(JsonElement element)
     {
-        var pending = new Stack<JsonElement>();
-        pending.Push(element);
-        while (pending.TryPop(out JsonElement current))
+        var frames = new List<Frame>();
+        Enter(element, frames);
+        while (frames.Count > 0)
         {
-            switch (current.ValueKind)
+            // The frame is advanced in place (it holds a struct enumerator); Enter may grow the list, so the reference is not used after it.
+            if (CollectionsMarshal.AsSpan(frames)[^1].TryMoveNext(out JsonElement child))
             {
-                case JsonValueKind.String:
-                    StringValue(current);
-                    break;
-                case JsonValueKind.Array:
-                    foreach (JsonElement item in current.EnumerateArray())
-                    {
-                        pending.Push(item);
-                    }
-
-                    break;
-                case JsonValueKind.Object:
-                    foreach (JsonProperty property in current.EnumerateObject())
-                    {
-                        PropertyName(property);
-                        pending.Push(property.Value);
-                    }
-
-                    break;
+                Enter(child, frames);
             }
+            else
+            {
+                frames.RemoveAt(frames.Count - 1);
+            }
+        }
+    }
+
+    // A string is checked on the spot and a container gets a frame; a number, boolean or null needs nothing.
+    private static void Enter(JsonElement value, List<Frame> frames)
+    {
+        switch (value.ValueKind)
+        {
+            case JsonValueKind.String:
+                StringValue(value);
+                break;
+            case JsonValueKind.Array:
+                frames.Add(new Frame(value.EnumerateArray()));
+                break;
+            case JsonValueKind.Object:
+                frames.Add(new Frame(value.EnumerateObject()));
+                break;
+        }
+    }
+
+    // One array or object being walked. Property names are checked as they are stepped over.
+    private struct Frame
+    {
+        private JsonElement.ArrayEnumerator _array;
+
+        private JsonElement.ObjectEnumerator _object;
+
+        private readonly bool _isObject;
+
+        public Frame(JsonElement.ArrayEnumerator array)
+        {
+            _array = array;
+            _object = default;
+            _isObject = false;
+        }
+
+        public Frame(JsonElement.ObjectEnumerator members)
+        {
+            _array = default;
+            _object = members;
+            _isObject = true;
+        }
+
+        public bool TryMoveNext(out JsonElement child)
+        {
+            if (!_isObject)
+            {
+                bool more = _array.MoveNext();
+                child = more ? _array.Current : default;
+                return more;
+            }
+
+            if (!_object.MoveNext())
+            {
+                child = default;
+                return false;
+            }
+
+            JsonProperty property = _object.Current;
+            PropertyName(property);
+            child = property.Value;
+            return true;
         }
     }
 

@@ -13,6 +13,8 @@ public sealed class AqlEndpointTests
 {
     private const string Aql = "SELECT e/ehr_id/value, c/uid/value FROM EHR e CONTAINS COMPOSITION c WHERE c/name/value = $name";
 
+    private const int WideCount = 100_000;
+
     private const string ResultSetJson =
         """{"meta":{"_href":"https://ehr.example.org/openehr/v1/query/aql","_type":"RESULTSET","_schema_version":"1.0.4"},"q":"SELECT e/ehr_id/value FROM EHR e","columns":[{"name":"#0","path":"/ehr_id/value"},{"name":"total"}],"rows":[["7d44b88c-4199-4bad-97dc-d78268e01398",3],[null,0]]}""";
 
@@ -142,6 +144,61 @@ public sealed class AqlEndpointTests
 
         response.Value.Rows[0][0].GetProperty("a").GetProperty("b")[1].GetString().ShouldBe("\U0001F600");
         response.Value.Meta!.Value.GetProperty("nested").GetProperty("é")[0].GetString().ShouldBe("ü");
+    }
+
+    // A wide result set is the hot path: the Unicode check must hold only the containers it is inside, not every sibling.
+    [Fact]
+    public async Task GivenAWideRowOfScalarsAndStrings_WhenExecuteAql_ThenEveryCellIsExposed()
+    {
+        string cells = string.Join(',', Enumerable.Range(0, WideCount).Select(i => (i % 3) switch { 0 => "\"s" + i + "\"", 1 => i.ToString(System.Globalization.CultureInfo.InvariantCulture), _ => "null" }));
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, "{\"rows\":[[" + cells + "]]}");
+
+        OpenEhrResponse<OpenEhrResultSet> response = await TestClient.Create(handler).ExecuteAqlAsync(new OpenEhrAqlQuery("SELECT e FROM EHR e"));
+
+        IReadOnlyList<JsonElement> row = response.Value.Rows.ShouldHaveSingleItem();
+        row.Count.ShouldBe(WideCount);
+        row[0].GetString().ShouldBe("s0");
+        row[1].GetInt32().ShouldBe(1);
+        row[2].ValueKind.ShouldBe(JsonValueKind.Null);
+        row[WideCount - 1].GetString().ShouldBe("s" + (WideCount - 1).ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Theory]
+    [InlineData("\"\\ud800\"")]
+    [InlineData("{\"k\":[\"fine\",\"\\udc00\"]}")]
+    public async Task GivenAnUnpairedSurrogateAtTheEndOfAWideRow_WhenExecuteAql_ThenUnreadableBody(string last)
+    {
+        string cells = string.Join(',', Enumerable.Range(0, WideCount).Select(i => i % 2 == 0 ? "\"ok" + i + "\"" : "1"));
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, "{\"rows\":[[" + cells + "," + last + "]]}");
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(
+            () => TestClient.Create(handler).ExecuteAqlAsync(new OpenEhrAqlQuery("SELECT e FROM EHR e")));
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+    }
+
+    [Fact]
+    public async Task GivenAnUnpairedSurrogatePropertyNameAtTheEndOfAWideObject_WhenExecuteAql_ThenUnreadableBody()
+    {
+        string members = string.Join(',', Enumerable.Range(0, WideCount).Select(i => "\"k" + i + "\":\"v\""));
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, "{\"meta\":{" + members + ",\"\\ud800\":1},\"rows\":[]}");
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(
+            () => TestClient.Create(handler).ExecuteAqlAsync(new OpenEhrAqlQuery("SELECT e FROM EHR e")));
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+    }
+
+    [Fact]
+    public async Task GivenAnUnpairedSurrogateAtTheDeepestLevelOfADeepCell_WhenExecuteAql_ThenUnreadableBody()
+    {
+        string cell = new string('[', 100) + "\"\\ud800\"" + new string(']', 100);
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, "{\"rows\":[[" + cell + "]]}");
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(
+            () => TestClient.Create(handler).ExecuteAqlAsync(new OpenEhrAqlQuery("SELECT e FROM EHR e")));
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
     }
 
     [Fact]

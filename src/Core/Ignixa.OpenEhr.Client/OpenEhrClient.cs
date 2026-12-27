@@ -381,7 +381,7 @@ public sealed class OpenEhrClient(
     {
         HttpRequestMessage request = SimplifiedWriteRequest(HttpMethod.Post, EhrPath(ehrId) + "/composition", templateId, composition, returnPreference);
         Commit(request, commit);
-        return SendAsync(request, Created, (metadata, body, contentType) => ReadSimplifiedWrite(metadata, body, contentType, composition.Format), cancellationToken);
+        return SendAsync(request, Created, (metadata, body, contentType) => ReadSimplifiedWrite(metadata, body, contentType, composition.Format, returnPreference), cancellationToken);
     }
 
     /// <summary>
@@ -400,7 +400,7 @@ public sealed class OpenEhrClient(
         HttpRequestMessage request = SimplifiedWriteRequest(HttpMethod.Put, path, templateId, composition, returnPreference);
         IfMatch(request, precedingVersionUid);
         Commit(request, commit);
-        return SendAsync(request, OkOrNoContent, (metadata, body, contentType) => ReadSimplifiedWrite(metadata, body, contentType, composition.Format), cancellationToken);
+        return SendAsync(request, OkOrNoContent, (metadata, body, contentType) => ReadSimplifiedWrite(metadata, body, contentType, composition.Format, returnPreference), cancellationToken);
     }
 
     /// <summary>
@@ -943,20 +943,23 @@ public sealed class OpenEhrClient(
         where T : class
         => ResponseBody.ReadRm<T>(body, contentType, _httpClient.MaxResponseContentBufferSize);
 
-    // Simplified writes answer with nothing (minimal), {"uid": "..."} as JSON (identifier) or the stored composition in the
-    // format that was sent (representation). The format's own media type is checked first: it is a +json type too, so the
-    // identifier reader would otherwise look inside a composition for a "uid".
-    private static OpenEhrWriteResponse<OpenEhrSimplifiedComposition> ReadSimplifiedWrite(OpenEhrResponse metadata, byte[] body, MediaTypeHeaderValue? contentType, OpenEhrSimplifiedFormat format)
+    // Simplified writes answer with nothing (minimal), {"uid": "..."} as application/json (identifier) or the stored composition in
+    // the format that was sent (representation). The body is read as what was asked for, from that answer's exact media type: the
+    // sent format's own type is a +json type too, and so is any other, so a "uid" inside one of them is not an identifier. Minimal
+    // asks for no body; a server that sends one anyway is read as either answer, still only from those exact types, which is
+    // as lenient as the canonical writes are about a body they did not ask for.
+    private static OpenEhrWriteResponse<OpenEhrSimplifiedComposition> ReadSimplifiedWrite(OpenEhrResponse metadata, byte[] body, MediaTypeHeaderValue? contentType, OpenEhrSimplifiedFormat format, OpenEhrReturn returnPreference)
     {
         if (body.Length == 0)
         {
             return new OpenEhrWriteResponse<OpenEhrSimplifiedComposition>(metadata, null, null);
         }
 
-        return !ResponseBody.IsMediaType(contentType, OpenEhrSimplifiedComposition.MediaTypeOf(format))
-            && ResponseBody.TryReadIdentifier(body, contentType, "uid") is { } identifier
-                ? new OpenEhrWriteResponse<OpenEhrSimplifiedComposition>(metadata, null, identifier)
-                : new OpenEhrWriteResponse<OpenEhrSimplifiedComposition>(metadata, ResponseBody.ReadSimplified(body, contentType, format), null);
+        bool representation = returnPreference == OpenEhrReturn.Representation
+            || (returnPreference != OpenEhrReturn.Identifier && ResponseBody.IsMediaType(contentType, OpenEhrSimplifiedComposition.MediaTypeOf(format)));
+        return representation
+            ? new OpenEhrWriteResponse<OpenEhrSimplifiedComposition>(metadata, ResponseBody.ReadSimplified(body, contentType, format), null)
+            : new OpenEhrWriteResponse<OpenEhrSimplifiedComposition>(metadata, null, ResponseBody.ReadIdentifier(body, contentType, "uid"));
     }
 
     // Everything is checked before the request exists. A representation is asked for in the format that was sent; minimal

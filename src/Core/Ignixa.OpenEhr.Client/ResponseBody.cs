@@ -54,6 +54,16 @@ internal static class ResponseBody
         => IsJsonMediaType(contentType?.MediaType) ? RestJson.TryReadIdentifier(body, name) : null;
 
     /// <summary>
+    /// The identifier a write answers with under <c>Prefer: return=identifier</c>: a <c>{"uid": "..."}</c> object, only from exactly
+    /// <c>application/json</c> (parameters aside). A <c>+json</c> type is some other representation, so a <c>uid</c> inside it is
+    /// not an identifier.
+    /// </summary>
+    public static string ReadIdentifier(byte[] body, MediaTypeHeaderValue? contentType, string name)
+        => IsMediaType(contentType, "application/json") && RestJson.TryReadIdentifier(body, name) is { } identifier
+            ? identifier
+            : throw UnsupportedMediaType();
+
+    /// <summary>
     /// A COMPOSITION in <paramref name="format"/>, only from that format's own media type: a FLAT body is never read as
     /// STRUCTURED, nor canonical JSON as either, though all are JSON.
     /// </summary>

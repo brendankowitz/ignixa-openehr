@@ -457,4 +457,125 @@ public sealed class SimplifiedCompositionEndpointTests
         exception.Reason.ShouldBe(OpenEhrFailureReason.Rejected);
         exception.ETag.ShouldBe(Fixtures.NextCompositionVersionUid);
     }
+
+    // The write answers are read by what was asked for (Prefer), not by whatever shape the body has: a representation only from
+    // the sent format's exact media type, an identifier only from exact application/json. Each case runs as create and update.
+    public static TheoryData<bool, string> OtherJsonTypes => new()
+    {
+        { false, "application/vnd.example+json" },
+        { true, "application/vnd.example+json" },
+        { false, StructuredType },
+        { true, StructuredType },
+        { false, "application/openehr.wt+json" },
+        { true, "application/openehr.wt+json" },
+    };
+
+    public static TheoryData<bool> CreateAndUpdate => new() { false, true };
+
+    [Theory]
+    [MemberData(nameof(OtherJsonTypes))]
+    public async Task GivenRepresentationAnsweredWithAnIdentifierUnderAnotherJsonType_WhenWriteSimplifiedComposition_ThenUnreadableBody(bool update, string contentType)
+    {
+        var handler = new FakeHttpMessageHandler().Respond(update ? HttpStatusCode.OK : HttpStatusCode.Created, $$"""{"uid":"{{NewVersionUid}}"}""", contentType);
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => WriteFlatAsync(update, handler, OpenEhrReturn.Representation));
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+    }
+
+    [Theory]
+    [MemberData(nameof(CreateAndUpdate))]
+    public async Task GivenRepresentationAnsweredWithApplicationJsonUid_WhenWriteSimplifiedComposition_ThenUnreadableBody(bool update)
+    {
+        var handler = new FakeHttpMessageHandler().Respond(update ? HttpStatusCode.OK : HttpStatusCode.Created, $$"""{"uid":"{{NewVersionUid}}"}""", "application/json");
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => WriteFlatAsync(update, handler, OpenEhrReturn.Representation));
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+    }
+
+    [Theory]
+    [MemberData(nameof(OtherJsonTypes))]
+    [InlineData(false, FlatType)]
+    [InlineData(true, FlatType)]
+    public async Task GivenIdentifierAnsweredUnderAnyOtherMediaType_WhenWriteSimplifiedComposition_ThenUnreadableBody(bool update, string contentType)
+    {
+        var handler = new FakeHttpMessageHandler().Respond(update ? HttpStatusCode.OK : HttpStatusCode.Created, $$"""{"uid":"{{NewVersionUid}}"}""", contentType);
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => WriteFlatAsync(update, handler, OpenEhrReturn.Identifier));
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+    }
+
+    [Theory]
+    [MemberData(nameof(CreateAndUpdate))]
+    public async Task GivenIdentifierAnsweredWithAFlatCompositionUnderApplicationJson_WhenWriteSimplifiedComposition_ThenUnreadableBody(bool update)
+    {
+        var handler = new FakeHttpMessageHandler().Respond(update ? HttpStatusCode.OK : HttpStatusCode.Created, FlatJson, "application/json");
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => WriteFlatAsync(update, handler, OpenEhrReturn.Identifier));
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+    }
+
+    [Theory]
+    [InlineData(false, "application/json")]
+    [InlineData(true, "application/json")]
+    [InlineData(false, "Application/JSON; charset=utf-8")]
+    [InlineData(true, "Application/JSON; charset=utf-8")]
+    public async Task GivenIdentifierAnsweredUnderApplicationJson_WhenWriteSimplifiedComposition_ThenReadsTheUid(bool update, string contentType)
+    {
+        var handler = new FakeHttpMessageHandler().Respond(update ? HttpStatusCode.OK : HttpStatusCode.Created, $$"""{"uid":"{{NewVersionUid}}"}""", contentType);
+
+        OpenEhrWriteResponse<OpenEhrSimplifiedComposition> response = await WriteFlatAsync(update, handler, OpenEhrReturn.Identifier);
+
+        response.Identifier.ShouldBe(NewVersionUid);
+        response.Representation.ShouldBeNull();
+    }
+
+    [Theory]
+    [MemberData(nameof(CreateAndUpdate))]
+    public async Task GivenRepresentationAnsweredInTheSentFormat_WhenWriteSimplifiedComposition_ThenReadsIt(bool update)
+    {
+        var handler = new FakeHttpMessageHandler().Respond(update ? HttpStatusCode.OK : HttpStatusCode.Created, FlatJson, FlatType + "; charset=utf-8");
+
+        OpenEhrWriteResponse<OpenEhrSimplifiedComposition> response = await WriteFlatAsync(update, handler, OpenEhrReturn.Representation);
+
+        response.Representation.ShouldNotBeNull().ToJsonString().ShouldBe(FlatJson);
+        response.Identifier.ShouldBeNull();
+    }
+
+    // Minimal asks for no body, so a server that sends one anyway is read as either answer, but only from the exact types:
+    // the sent format's own media type as a representation, application/json as an identifier. Anything else is unreadable.
+    [Theory]
+    [MemberData(nameof(CreateAndUpdate))]
+    public async Task GivenMinimalAnsweredWithAnIdentifierUnderApplicationJson_WhenWriteSimplifiedComposition_ThenReadsTheUid(bool update)
+    {
+        var handler = new FakeHttpMessageHandler().Respond(update ? HttpStatusCode.OK : HttpStatusCode.Created, $$"""{"uid":"{{NewVersionUid}}"}""", "application/json");
+
+        OpenEhrWriteResponse<OpenEhrSimplifiedComposition> response = await WriteFlatAsync(update, handler, OpenEhrReturn.Minimal);
+
+        response.Identifier.ShouldBe(NewVersionUid);
+    }
+
+    [Theory]
+    [MemberData(nameof(OtherJsonTypes))]
+    public async Task GivenMinimalAnsweredWithAnIdentifierUnderAnotherJsonType_WhenWriteSimplifiedComposition_ThenUnreadableBody(bool update, string contentType)
+    {
+        var handler = new FakeHttpMessageHandler().Respond(update ? HttpStatusCode.OK : HttpStatusCode.Created, $$"""{"uid":"{{NewVersionUid}}"}""", contentType);
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => WriteFlatAsync(update, handler, OpenEhrReturn.Minimal));
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+    }
+
+    private static Task<OpenEhrWriteResponse<OpenEhrSimplifiedComposition>> WriteFlatAsync(bool update, FakeHttpMessageHandler handler, OpenEhrReturn returnPreference)
+    {
+        OpenEhrClient client = TestClient.Create(handler);
+        OpenEhrSimplifiedComposition composition = OpenEhrSimplifiedComposition.FromJson(OpenEhrSimplifiedFormat.Flat, FlatJson);
+        return update
+            ? client.UpdateSimplifiedCompositionAsync(
+                Fixtures.EhrId, Fixtures.VersionedObjectUid, Fixtures.CompositionVersionUid, TemplateId, composition, returnPreference: returnPreference)
+            : client.CreateSimplifiedCompositionAsync(Fixtures.EhrId, TemplateId, composition, returnPreference: returnPreference);
+    }
 }
