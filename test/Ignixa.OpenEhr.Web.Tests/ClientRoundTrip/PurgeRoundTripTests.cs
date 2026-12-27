@@ -12,7 +12,7 @@ namespace Ignixa.OpenEhr.Web.Tests.ClientRoundTrip;
 
 /// <summary>
 /// Tenant-admin physical delete through the client against the real multi-tenant host: a JWT whose principal is an attributable
-/// administrator of tenant 1, and an ephemeral purge key, without which the server answers 501.
+/// administrator of tenant 1, and a configured purge key, without which the server answers 501.
 /// </summary>
 public sealed class PurgeRoundTripTests
 {

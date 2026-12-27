@@ -200,7 +200,7 @@ public class FhirPrimitiveLexicalTests
     /// <summary>
     /// <c>div</c> is the FHIRPath integer-division keyword, so the write-path dialect refuses it as a name (the approved
     /// reserved-name refusal) before the schema sees it; a Narrative written whole is refused because narrative is not
-    /// supported. Either way nothing is written. The retired parser accepted these shapes (fixture rows <c>a.div</c> and
+    /// supported. Either way nothing is written, and the unparseable path withholds its resource. The retired parser accepted these shapes (fixture rows <c>a.div</c> and
     /// <c>a.where(div='x')</c>, pinned in <see cref="PublishedFhirPathRouteTests"/>); the schema checks they reached are
     /// pinned below.
     /// </summary>
@@ -216,10 +216,11 @@ public class FhirPrimitiveLexicalTests
         _session.Issues.Select(issue => (issue.Code, issue.Message)).ShouldBe(
         [
             (FhirConnectIssueCodes.FhirPath, "mapping 'test': the name at position 5 is a reserved FHIRPath keyword"),
+            (FhirConnectIssueCodes.ResourceWithheld, "mapping 'test': security label could not be written; resource withheld"),
             (FhirConnectIssueCodes.FhirSchema, "mapping 'test': the Narrative value does not fit the schema: narrative (xhtml) is not supported in v0.1, so it is not written"),
             (FhirConnectIssueCodes.FhirPath, "mapping 'test': the name at position 11 is a reserved FHIRPath keyword"),
         ]);
-        writer.Build().ShouldBeJson("""{"resourceType":"Observation"}""");
+        writer.Build().ShouldBeNull("the published parser refuses the keyword too, so nothing proves what the path addressed");
     }
 
     // The parser refusal above shadows the writer's own xhtml refusals. They stay as defence in depth (the writer does

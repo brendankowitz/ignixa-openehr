@@ -147,7 +147,8 @@ The texts are fixed and never quote a submitted value. Handlers find the port by
 `ITemplateStore` (`templates as IStoredQueryStore`), as `ListTemplatesHandler` does for `ITemplateSummaryStore`: a store
 implements `Ignixa.OpenEhr.Domain.IStoredQueryStore` once it subscribes to the DataLayer test support's opt-in
 `StoredQueryStoreContractTests`, and one without it answers 501 for every stored query operation (the in-memory store
-implements it; the SQL Server store does not yet). Stored queries are tenant-scoped: a query stored in one tenant is not
+and the SQL Server store implement it; the SQL Server store needs the `DomainPorts` migration, final number `0006`,
+deployed first: see the SQL Server README's "Schema-first upgrade and rollback"). Stored queries are tenant-scoped: a query stored in one tenant is not
 found in another. The port has no delete; removing a stored query is a later capability.
 
 <a id="item-tags"></a>
@@ -226,10 +227,10 @@ The refusals are applied in this order, the first that applies being the answer:
 (`PUT` only), the EHR, the target, the key (`DELETE` only). The texts are fixed and never quote a submitted value. The
 handlers find the port by a type check on the injected `IVersionedObjectStore` (`versionedObjects as IItemTagStore`): a
 store implements `Ignixa.OpenEhr.Domain.IItemTagStore` once it subscribes to the DataLayer test support's opt-in
-`ItemTagStoreContractTests`, and one without it answers 501 for every item tag operation (the in-memory store implements
-it; the SQL Server store does not yet). The store checks, atomically with each read or write, that the EHR exists and that
-the target exists in it with that kind (and, for a version target, that the version exists), so no handler-side check races
-the write; a physical delete of a target ("Admin: physical delete" below) removes the target's tags in the same lock or
+`ItemTagStoreContractTests`, and one without it answers 501 for every item tag operation. The in-memory and SQL Server
+stores implement it; SQL Server needs the `DomainPorts` migration. The store checks, atomically with each read or write,
+that the EHR exists and that the target exists in it with that kind (and, for a version target, that the version exists),
+so no handler-side check races the write; a physical delete of a target ("Admin: physical delete" below) removes the target's tags in the same lock or
 transaction, so no tag outlives its target (and decrements the template reference count of each COMPOSITION version it
 removes). The handler checks the EHR itself only for a `uid_based_id` that can name
 no stored target. Tags are tenant-scoped.
@@ -355,12 +356,12 @@ version, the path.
 **Capability.** The handlers find it by type checks on the injected instances: a read needs the `IVersionedObjectStore` to
 be an `Ignixa.OpenEhr.Domain.IFolderStore`; a write needs the `IOpenEhrUnitOfWork` to be one too (only such a unit of work
 keeps the link). A store implements it once it subscribes to the DataLayer test support's opt-in
-`DirectoryStoreContractTests`; the in-memory store does, the SQL Server store does not yet. The committer never hands a
+`DirectoryStoreContractTests`; the in-memory and SQL Server stores do. The committer never hands a
 FOLDER version to a unit of work that is not an `IFolderStore` (a programmer error that throws, the directory and
 contribution handlers having answered 501 first). The generic versioned-object reads (`GetVersionedObjectQuery`, `GetVersionQuery`,
 `GetRevisionHistoryQuery`) and the composition and EHR_STATUS reads scope by kind, so a directory's uid is `NotFound`
 through them; the item tag requests tag compositions and EHR_STATUSes only (any other kind is a programmer error that
-throws); AQL does not reach FOLDERs.
+throws); AQL does not reach a FOLDER's content.
 
 **Contributions (`CommitContributionCommand`, CNF NE-023).** A contribution (`POST /ehr/{ehr_id}/contribution`) carries
 VERSION&lt;FOLDER&gt; and writes the directory exactly as the requests above do, through the same planners
@@ -410,37 +411,22 @@ CNF flow's creation already made (409). It is not worked around. NE-023 therefor
 as it is and with the creation's version uid injected). The
 conformance report's NE-023 entry and the named exception still describe the old 400 and need updating by their owner.
 
-**For a SQL store (`IFolderStore`).** The kind is persisted as `VersionedObjectKind.Folder` (3). Obligations before the SQL
-Server store may implement the capability:
+**SQL Server store (`IFolderStore`).** Schema migration `0007` (`Directory`) admits the kind `VersionedObjectKind.Folder`
+(3). A FOLDER's versions are stored like any other object's; it gets no node rows. How the store meets the contract:
 
-- the read switch, `SqlServerOpenEhrStore.VersionedObjects.cs:162-168` (`ReadData`, `kind switch`, which throws for an
-  unknown kind), needs a `Folder` case deserialising `OpenEhrJson.Deserialize<Folder>`;
-- the commit captures each version's snapshot through the same switch, `SqlServerOpenEhrStore.Commit.cs:703`
-  (`ReadData(write.Kind, dataJson)`), so a FOLDER write throws there until the switch has the case; FOLDERs get no node
-  rows (`SqlServerOpenEhrStore.Commit.cs:542` indexes COMPOSITIONs only), and `RequiresModifiableEhr`
-  (`SqlServerOpenEhrStore.Commit.cs:318`) already covers FOLDER versions;
-- the kind constraint `CK_VersionedObject_Kind CHECK (Kind IN (1, 2))`,
-  `Migrations/0001_BaselineStorage.sql:44` (and the comment above it), must admit 3 in a new migration;
-- the link: a table keyed by (TenantId, EhrId) holding the directory's object uid, inserted in the same transaction as
-  the FOLDER create. The SQL store serialises every write of a tenant, not of an EHR: `RunInWriteTransactionAsync` takes
-  a transaction-owned exclusive `sp_getapplock` on a per-tenant resource before any check
-  (`SqlServerOpenEhrStore.cs:80-100`, the lock at `:102-123`). Under that lock, for a FOLDER create, the store reads the
-  link first and returns the typed `CommitResult.DirectoryAlreadyExists` when the EHR has one: in `CheckVersionAsync`'s
-  create branch before the object-uid check (`VersionedObjectExistsSql`, `SqlServerOpenEhrStore.Commit.cs:397-404`), so
-  a create reusing the directory's uid answers it too, and so before the first write (`WriteContributionAsync`,
-  `SqlServerOpenEhrStore.Commit.cs:220`, runs only after every check has passed, `:193-197`). A unique key on
-  (TenantId, EhrId) is a backstop only, not an alternative to the check: the store maps no SQL exception to a typed
-  result, so a key violation throws and rolls the whole contribution back (`SqlServerOpenEhrStore.Commit.cs:15-19`)
-  instead of answering `DirectoryAlreadyExists`. `GetDirectoryUidAsync` reads the link; a
-  logical delete leaves it; a physical delete of the EHR ("Admin: physical delete") must remove the EHR's row with the
-  directory's versions and contributions in the same transaction;
-- subscribe to `DirectoryStoreContractTests` (and the port guard), whose races (two creates, two updates, update and
-  delete, two deletes, two restores, a write and an EHR_STATUS lock) pin that the per-tenant lock serialises them, and
-  whose mixed-contribution cases pin that a FOLDER create beside a version the store refuses (a stale update or delete, a
-  kind mismatch, a taken uid, or `DirectoryAlreadyExists` itself), in either order, leaves the EHR's link unchanged
-  (absent if it had none, the existing directory's if it had one) and stores none of the attempted FOLDER object or
-  version, the sibling versions or the contribution (the checks precede the first write, and any throw rolls the
-  transaction back).
+- **The link** is the FOLDER's own `dbo.VersionedObject` row, not a separate table, so it is written with the FOLDER, rolls
+  back with it and stays after a logical delete. `GetDirectoryUidAsync` reads it by tenant and EHR.
+- **The check.** Every write of a tenant runs under one transaction-owned exclusive lock. Under it, a FOLDER creation reads
+  the link before the object-uid check and before the first write, and returns the typed
+  `CommitResult.DirectoryAlreadyExists` when the EHR has one, so a creation reusing the directory's uid answers it too.
+- **The unique index** on (TenantId, EhrId) for FOLDER objects is a backstop only: the store maps no SQL exception to a
+  typed result, so a key violation throws and rolls the whole contribution back.
+- **The tests.** The store subscribes to `DirectoryStoreContractTests`, whose races pin that the lock serialises directory
+  writes and whose mixed-contribution cases pin that a refused contribution leaves the link unchanged and stores nothing.
+  SQL-only tests pin the same for a database failure after the FOLDER was written.
+
+The SQL Server store does not implement physical delete ("Admin: physical delete"). When it does, deleting an EHR must
+remove the directory's object row with its versions and contributions in the same transaction.
 
 <a id="admin-physical-delete"></a>
 
@@ -621,16 +607,15 @@ tenant, so every purge is 501) and one `HmacSourceKeyDigester` over the selected
 each unless the host registered its own; the in-memory data layer builds its store with the container's digester and
 `TimeProvider`, so the handlers and the store digest alike.
 
-- **Production** registers a provider backed by its secret store (a key vault reached with a managed identity), with a
-  current key per tenant and every earlier key retained for as long as any tombstone names it. Rotation makes a new key
-  current and keeps the old one: kept digests still match under their own key id. A retained key withdrawn while digests
-  name it makes `IsSourceTombstonedAsync` and every checked ingestion throw (`PurgeKeyUnavailableException`): ingestion
-  then fails closed rather than letting a purged source back in. With no tombstone digest in the tenant they need no key.
-- **Development** (the LocalDemo host over the in-memory store) opts into `EphemeralPurgeKeyProvider`: one random key per
-  process, matching the store's lifetime. The Web owner wires it in `OpenEhrServerModule`'s in-memory branch with
-  `builder.RegisterType<EphemeralPurgeKeyProvider>().As<IPurgeKeyProvider>().SingleInstance();` (before or after the
-  application module: its default is `IfNotRegistered`, and a later registration wins). Never with a durable store: its
-  tombstones would name a key id the next process lacks.
+- The shipped Web host uses a deployment-wide ring from protected configuration; see [Web purge key setup and
+  rotation](../Ignixa.OpenEhr.Web/README.md#physical-delete-and-purge-keys). A custom host can supply its own provider,
+  including tenant-specific rings. Rotation makes a new key current and retains earlier keys under their original IDs
+  and with their original material for as long as any tombstone names them. A missing retained key causes
+  `IsSourceTombstonedAsync` and checked ingestion to throw `PurgeKeyUnavailableException`: ingestion fails closed
+  rather than letting a purged source back in. With no tombstone digest in a tenant, those checks need no key.
+- `EphemeralPurgeKeyProvider` is an explicit option for custom development hosts whose data and tombstones do not
+  outlive the process. The shipped Web host does not enable it, and LocalDemo alone does not provide an attributable
+  purge actor.
 
 **For a SQL store (`IPhysicalDelete`).** The SQL Server store does not implement the capability yet, so the application
 answers 501 for it. Before it may:
@@ -815,10 +800,10 @@ COMPOSITION that is valid under the new text, and nothing reaches the store to t
 catalog's bound, a restart, or a commit that instance validates against the old text, which the store refuses). One instance evicts its own entry on every
 replacement and deletion it handles; cross-instance invalidation is a recorded follow-up of the M3 HA work.
 
-**For a SQL store.** To declare the capabilities the SQL Server store implements `ITemplateLifecycle` (subscribing to the
+**For a SQL store.** The SQL Server store implements `ITemplateLifecycle` (subscribing to the
 DataLayer test support's opt-in `TemplateLifecycleContractTests`) and its unit of work declares
-`IEnforcesTemplateRevisions` (subscribing to `TemplateRevisionPreconditionContractTests`); until both are in place the
-store keeps the v0.1 behaviour (re-upload of different text 409, replace and delete 501). `ReplaceAsync` compares the
+`IEnforcesTemplateRevisions` (subscribing to `TemplateRevisionPreconditionContractTests`); a store that implements
+neither keeps the v0.1 behaviour (re-upload of different text 409, replace and delete 501). `ReplaceAsync` compares the
 stored text with the replacement's (ordinally, in the same transaction and under the same lock as the change) before the
 referenced check, answering `Unchanged` without writing. The referenced check needs the
 template id of every stored COMPOSITION version, read from the stored content (not the writer's objects), compared
@@ -838,9 +823,9 @@ tenant-wide exclusive lock for the transaction (for example `sp_getapplock` on t
 belongs to the port too: in one transaction under that tenant-wide lock it decides every record against the stored
 revisions, inserts the absent templates (with their revision, as an add does) and adds the absent and identical ones to
 the owner's set, never removing an id from it and never claiming a template of another revision. The protection is persistent,
-so the host must reconcile it at start (an obligation of the SQL Server store's owner, not implemented yet): release the
+so the SQL Server host reconciles it after acquiring authority and before starting FHIR Connect: release the
 `fhir-connect` owner (`BootstrapFhirConnectHandler.ProtectionOwner`) of every served tenant without a FHIR integration,
-since no bootstrap runs for it to release it, and, in every tenant, every owner whose name starts with
+since no bootstrap runs for it to release it, and, in every served tenant, every owner whose name starts with
 `BootstrapFhirConnectHandler.PendingOwnerPrefix` (`fhir-connect:pending:`): a reload's pending owner left by a crash
 between its provisioning and its release. Compare with that constant, not a copy of its value.
 
@@ -1169,7 +1154,7 @@ differs stay stored. The reload releases its pending owner whatever happens next
 canceled or failed), after the engine's own protection step. The release removes only this reload's reservation: a
 template it added or reserved stays protected while the installed engine's owner (`fhir-connect`), another reload's
 pending owner or a stored composition still holds it, and the reload never touches the `fhir-connect` protection when it
-does not install. Without the lifecycle (the SQL Server store today, which cannot change a stored template) each OPT the tenant
+does not install. Without the lifecycle (a store that cannot change a stored template) each OPT the tenant
 does not have is provisioned through `UploadTemplateCommand`, add-only (`AddOnly`, whatever the upload route's re-upload
 policy), one another request stores with identical text between the comparison and the provisioning counts unchanged,
 one stored with other text then is the "differs" failure, and one deleted again before bootstrap reads it is added once more; if that add finds the id taken and the read finds it gone again, the OPT fails with `The OPT file {file} could not be provisioned: its template id was taken and freed again concurrently; retry the reload.` (never an exception). That provisioning is not atomic: if it is canceled, or a concurrent upload takes one of the template
@@ -1187,9 +1172,14 @@ its engine, then narrows the protection to its own templates, releasing those it
 protection succeeded the installation and narrowing finish even if the request is canceled, and the wait for its turn
 is not canceled either, so cancellation does not prevent a confirmed absence from removing the engine (only a newer
 reload that has already published supersedes it, and then its result stays); a narrowing that fails
-leaves more protected than needed and surfaces as an exception, the new engine staying installed. A confirmed absence (no
-`BootstrapPath` or no tenant folder) removes the engine first, then releases its protection; a failed reload changes
-neither. A template store without `ITemplateLifecycle` cannot change templates, so nothing is protected there.
+leaves more protected than needed, with the new engine still installed. Hosted SQL tenant-lock contention returns
+`ServiceUnavailable` rather than an exception; other timeouts do not get this mapping. A confirmed absence (no
+`BootstrapPath` or no tenant folder) removes the engine first, then releases its protection; contention on that
+release can likewise leave the old protection in place after removal. Retry reload to settle protection. A template
+store without `ITemplateLifecycle` cannot change templates, so nothing is protected there.
+
+If releasing a pending reservation also throws while bootstrap is failing, the original exception still determines
+the outcome. The cleanup failure is reported with a fixed warning and no exception details.
 
 Trust model: `BootstrapPath` and everything under it is operator-owned configuration, like the configuration file that
 names it, and must be writable only by the operator. Bootstrap refuses a `BootstrapPath` that is itself a link and any
@@ -1210,6 +1200,7 @@ Bootstrap results name files only by their path relative to the tenant's folder 
 | Engine installed | (none: `FhirConnectBootstrapView`: `EngineRegistered`, `TemplatesProvisioned`, `TemplatesUnchanged`, `MappingDocumentsLoaded`, `MappableTemplates`, `Warnings`, all counts) | 200 | |
 | No `BootstrapPath`, or no `{tenantId}` folder (confirmed absent: nothing at that path, and the bootstrap path confirmed again to be a folder and not a link, and the tenant folder still not found; a bootstrap path removed or replaced since its first check is `Invalid` with the `BootstrapPath` rows below, a tenant folder that appears by then is `Invalid` with the "changed during the reload" row, and one that cannot be inspected then with the "cannot be inspected" row, keeping the engine in place) | (none: `EngineRegistered` false; this reload installed no engine and removed the tenant's, then released its templates' protection, unless a newer concurrent reload has already installed one, which then stays) | 200 | |
 | Tenant not configured | `NotSupported` | 501 | `FHIR Connect is not configured for this tenant.` |
+| Hosted SQL tenant write lock is contended | `ServiceUnavailable` | 503, `Retry-After: 1` | `The server cannot reload FHIR Connect now; retry later.` Before publication the previous engine stays; after publication the new engine (or confirmed absence) stays with the wider protection. |
 | `BootstrapPath` does not exist | `Invalid` | 400 | `The FHIR integration bootstrap path does not exist.` |
 | `BootstrapPath` is a link | `Invalid` | 400 | `The FHIR integration bootstrap path is a link, which bootstrap does not follow.` |
 | The bootstrap path, tenant folder or a subfolder cannot be inspected (including a tenant folder whose existence cannot be told: access denied or an I/O error, so the engine in place is kept rather than removed) | `Invalid` | 400 | `The FHIR integration bootstrap folders cannot be read.` |

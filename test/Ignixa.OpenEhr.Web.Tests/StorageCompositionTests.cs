@@ -10,6 +10,7 @@ using System.Reflection;
 using Autofac;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.DataLayer.SqlServer;
+using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Web.Composition;
 using Microsoft.Extensions.DependencyInjection;
@@ -49,6 +50,18 @@ public sealed class StorageCompositionTests
         using IServiceScope secondRequest = factory.Services.CreateScope();
         firstRequest.ServiceProvider.GetRequiredService<IAqlExecutor>()
             .ShouldBeSameAs(secondRequest.ServiceProvider.GetRequiredService<IAqlExecutor>());
+    }
+
+    // The application finds both capabilities by type on the ports it injects, not in the container.
+    [Fact]
+    public async Task GivenTheSqlServerProvider_WhenHostStarts_ThenItsPortsServeDirectoriesButNotPhysicalDeletion()
+    {
+        await using WebFactory factory = SqlServer();
+
+        factory.Services.GetRequiredService<IVersionedObjectStore>().ShouldBeAssignableTo<IFolderStore>();
+        IOpenEhrUnitOfWork unitOfWork = factory.Services.GetRequiredService<IOpenEhrUnitOfWork>();
+        unitOfWork.ShouldBeAssignableTo<IFolderStore>();
+        unitOfWork.ShouldNotBeAssignableTo<IPhysicalDelete>();
     }
 
     [Fact]

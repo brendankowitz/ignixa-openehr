@@ -7,6 +7,7 @@ using System.Globalization;
 using Ignixa.OpenEhr.Api.Errors;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.FhirSync;
+using Ignixa.OpenEhr.DataLayer.SqlServer;
 using Medino;
 
 namespace Ignixa.OpenEhr.Web.Composition;
@@ -51,6 +52,15 @@ internal sealed partial class FhirSyncHostedService(
     IDatabaseErrorDescriber databaseErrors,
     ILogger<FhirSyncHostedService> logger) : BackgroundService
 {
+    private SqlTemplateAuthority? _authority;
+
+    // The SQL coordinator is the sole starter on this path and has already reconciled and bootstrapped.
+    internal Task StartWithAuthorityAsync(SqlTemplateAuthority authority, CancellationToken cancellationToken)
+    {
+        _authority = authority;
+        return StartAsync(cancellationToken);
+    }
+
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -150,8 +160,13 @@ internal sealed partial class FhirSyncHostedService(
         try
         {
             await using AsyncServiceScope scope = scopes.CreateAsyncScope();
-            result = await scope.ServiceProvider.GetRequiredService<IMediator>()
-                .SendAsync(new RunFhirSyncCommand(tenant.TenantId), stoppingToken);
+            var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+            if (_authority is { IsHeld: false })
+            {
+                return;
+            }
+
+            result = await mediator.SendAsync(new RunFhirSyncCommand(tenant.TenantId), stoppingToken);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {

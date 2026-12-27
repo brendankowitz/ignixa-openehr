@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.Abstractions;
 using Ignixa.OpenEhr.Fhir.DataTypes;
 using Ignixa.OpenEhr.FhirConnect.Reading;
 using Xunit.Abstractions;
@@ -90,18 +91,21 @@ public class SourceWorkTests(ITestOutputHelper output)
     [Fact]
     public void GivenAReadOfManyMoreThanTheMatchCap_WhenEvaluated_ThenOnlyOnePastTheCapIsCollected()
     {
-        var source = SourceFixture.Read(GivenNames(60_000));
+        const int GivenCount = 60_000;
+        var source = SourceFixture.Read(GivenNames(GivenCount));
         var patient = source.Entries[0].Element;
-        _ = source.TrySelect("name.given", patient); // Index the given names outside the measured read.
+        var name = patient.Element.Children("name").ShouldHaveSingleItem();
+        var givenNames = name.Children("given");
+        givenNames.Count.ShouldBe(GivenCount);
+        var collected = 0;
+        IElement[] observed = [.. givenNames.Select(element => new MatchProbe(element, () => collected++))];
+        var focus = patient with { Element = new MatchProbe(name, given: observed) };
 
-        var start = GC.GetAllocatedBytesForCurrentThread();
-        var given = source.TrySelect("name.given", patient);
-        var bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+        var given = source.TrySelect("given", focus);
 
-        output.WriteLine($"bytes={bytes}");
         given.ShouldBeNull();
-        source.Codes().ShouldBe([(FhirConnectIssueCodes.MappingLimit, "name.given"), (FhirConnectIssueCodes.MappingLimit, "name.given")]);
-        bytes.ShouldBeLessThan(4L * 1024 * 1024);
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.MappingLimit, "given")]);
+        collected.ShouldBe(SourceLimits.MaxMatches + 1);
     }
 
     [Theory]
@@ -157,4 +161,28 @@ public class SourceWorkTests(ITestOutputHelper output)
     private static string Bundle(int entries) =>
         """{"resourceType":"Bundle","type":"collection","entry":["""
         + string.Join(",", Enumerable.Range(0, entries).Select(_ => """{"resource":{"resourceType":"Observation","status":"final"}}""")) + "]}";
+
+    // The collector looks up the owner by location as it turns each evaluated result into a source match.
+    private sealed class MatchProbe(IElement element, Action? onLocationRead = null, IReadOnlyList<IElement>? given = null) : IElement
+    {
+        public string Name => element.Name;
+        public object? Value => element.Value;
+        public string InstanceType => element.InstanceType;
+        public IType? Type => element.Type;
+        public bool HasPrimitiveValue => element.HasPrimitiveValue;
+
+        public string Location
+        {
+            get
+            {
+                onLocationRead?.Invoke();
+                return element.Location;
+            }
+        }
+
+        public IReadOnlyList<IElement> Children(string? name = null) =>
+            name == "given" && given is not null ? given : element.Children(name);
+
+        public T? Meta<T>() where T : class => element.Meta<T>();
+    }
 }

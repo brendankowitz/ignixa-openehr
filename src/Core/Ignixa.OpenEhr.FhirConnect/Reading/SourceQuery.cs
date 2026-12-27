@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using Ignixa.FhirPath.Expressions;
 using Ignixa.OpenEhr.FhirConnect.Writing;
 using IgnixaFhirPathParser = Ignixa.FhirPath.Parser.FhirPathParser;
@@ -27,6 +28,7 @@ internal sealed class SourceQuery
 {
     private const string ResourceVariable = "fcResource";
     private const string FhirRootVariable = "fcFhirRoot";
+    private const string ParseRefusal = "does not parse as FHIRPath";
 
     private SourceQuery(string text, IReadOnlyList<Expression?> segments, int nodeCount) => (Text, Segments, NodeCount) = (text, segments, nodeCount);
 
@@ -46,7 +48,11 @@ internal sealed class SourceQuery
     internal static (string Resource, string FhirRoot) VariableNames => (ResourceVariable, FhirRootVariable);
 
     /// <summary>Compiles <paramref name="text"/>, or returns a fixed reason (never quoting the expression) why it is outside the dialect.</summary>
-    public static bool TryCompile(string text, [NotNullWhen(true)] out SourceQuery? query, [NotNullWhen(false)] out string? problem)
+    public static bool TryCompile(string text, [NotNullWhen(true)] out SourceQuery? query, [NotNullWhen(false)] out string? problem) =>
+        TryCompile(text, RuntimeHelpers.TryEnsureSufficientExecutionStack, out query, out problem);
+
+    internal static bool TryCompile(
+        string text, Func<bool> hasSufficientStack, [NotNullWhen(true)] out SourceQuery? query, [NotNullWhen(false)] out string? problem)
     {
         query = null;
         problem = text.Length > SourceLimits.MaxExpressionLength
@@ -63,9 +69,10 @@ internal sealed class SourceQuery
         }
 
         // The parser reads decimal literals with the current culture (see CultureNeutral).
-        if (CultureNeutral.Run(() => (new IgnixaFhirPathParser(preserveTrivia: false).TryParse(body, out var tree, out _), tree)) is not (true, { } parsed))
+        if (CultureNeutral.Run(() => hasSufficientStack()
+            && new IgnixaFhirPathParser(preserveTrivia: false).TryParse(body, out var tree, out _) ? tree : null) is not { } parsed)
         {
-            problem = "does not parse as FHIRPath";
+            problem = ParseRefusal;
             return false;
         }
 
@@ -158,9 +165,8 @@ internal sealed class SourceQuery
 
     // Scans the text as the parser tokenizes it, before parsing (the parser recurses on nesting and on chained
     // operators). Only single-quoted strings with \ escapes are text; a comment, a delimited identifier (`…`) or a double
-    // quote would make the scan and the parser disagree about what is text, so each is refused. Outside strings,
-    // parentheses nest at most MaxExpressionNodes deep, and there are at most four punctuation characters per allowed
-    // step (a dot, parentheses, an operator). Returns the problem, or null.
+    // quote would make the scan and the parser disagree about what is text, so each is refused. Square and curly brackets
+    // are outside the dialect. Parentheses have a separate nesting cap from the punctuation and AST budgets.
     private static string? Precheck(string text)
     {
         int depth = 0, punctuation = 0;
@@ -185,16 +191,35 @@ internal sealed class SourceQuery
                 return "has a delimited identifier or a double quote, which the read dialect does not allow";
             }
 
+            if (character is '[' or ']')
+            {
+                return "uses an indexer or an operator outside the supported where criteria";
+            }
+
+            if (character is '{' or '}')
+            {
+                return "uses a brace, which the read dialect does not allow";
+            }
+
             quoted = character == '\'';
-            depth += character == '(' ? 1 : character == ')' ? -1 : 0;
+            if (character == '(' && ++depth > SourceLimits.MaxExpressionNesting)
+            {
+                return $"has more than {SourceLimits.MaxExpressionNesting} levels of parenthesis nesting";
+            }
+
+            if (character == ')' && --depth < 0)
+            {
+                return ParseRefusal;
+            }
+
             punctuation += char.IsAsciiLetterOrDigit(character) || char.IsWhiteSpace(character) || character == '_' ? 0 : 1;
-            if (depth > SourceLimits.MaxExpressionNodes || punctuation > 4 * SourceLimits.MaxExpressionNodes)
+            if (punctuation > 4 * SourceLimits.MaxExpressionNodes)
             {
                 return $"is longer than {SourceLimits.MaxExpressionLength} characters, or has more structure than {SourceLimits.MaxExpressionNodes} steps can need";
             }
         }
 
-        return quoted ? "has a string that is not closed" : null;
+        return quoted ? "has a string that is not closed" : depth != 0 ? ParseRefusal : null;
     }
 
     // FHIR Connect writes $resource and $fhirRoot, which FHIRPath has no syntax for; only a leading one is bound.

@@ -45,7 +45,7 @@ This is the v0.1 CORE endpoint set from ADR 2612, decision 5. Paths are relative
 | COMPOSITION | `GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}`, `.../revision_history`, `.../version[?version_at_time=]`, `.../version/{version_uid}` | Implemented |
 | CONTRIBUTION | `POST /ehr/{ehr_id}/contribution` | Implemented |
 | CONTRIBUTION | `GET /ehr/{ehr_id}/contribution/{contribution_uid}` | Implemented |
-| DIRECTORY | `POST`, `PUT`, `DELETE /ehr/{ehr_id}/directory`; `GET /ehr/{ehr_id}/directory` (latest or `version_at_time`) or `GET /ehr/{ehr_id}/directory/{version_uid}`; either GET accepts `path` | In-memory only for now; 501 without directory storage. SQL Server directory support is planned. Repeating DELETE with the current deletion version returns 400. |
+| DIRECTORY | `POST`, `PUT`, `DELETE /ehr/{ehr_id}/directory`; `GET /ehr/{ehr_id}/directory` (latest or `version_at_time`) or `GET /ehr/{ehr_id}/directory/{version_uid}`; either GET accepts `path` | Implemented (SQL Server from schema version 7); 501 without directory storage. Repeating DELETE with the current deletion version returns 400. |
 | Query | `GET /query/aql` and `POST /query/aql` (ad-hoc AQL) | Implemented; off by default (see [AQL queries](#aql-queries)) |
 | Query | `GET /query/{name}[/{version}]` and `POST /query/{name}[/{version}]` (stored AQL) | Implemented; off by default (see [AQL queries](#aql-queries)) |
 
@@ -90,8 +90,9 @@ a pending ingestion receipt or a purge over the synchronous limit returns 409 wi
 
 The routes require tenant access and the `OpenEhrAdmin` policy. The authenticated identity must carry a nonblank `oid`
 or `sub`; the name-only `LocalDemo` identity is refused. Physical delete returns 501 if the
-store does not support it or the host has not configured a tenant purge key. Purges leave audit tombstones, but there
-is no API for reading them.
+store does not support it or the host has no [purge-key configuration](/ignixa-openehr/server/configuration/#purge-keys).
+Only `InMemory` supports physical delete today. Purges leave audit tombstones with no read API; in-memory data and
+tombstones do not survive a restart.
 
 ## `OPTIONS /` (system information)
 
@@ -420,7 +421,8 @@ The [Api reference](/ignixa-openehr/reference/api/#sql-workload-isolation) has a
   `MaxResultBytes`. Keep `MaxResultBytes` modest and bound connections at the server or a reverse proxy.
 - The query `200` carries no `ETag`: results are not cached or addressable.
 - Stored query definitions are available under `/definition/query`. Stored execution routes under `/query` are mapped
-  when AQL is enabled, but no shipped storage provider supports both stored definitions and AQL execution.
+  when AQL is enabled. SQL Server with schema `0006` or later supports both stored definitions and AQL execution; `InMemory`
+  supports definitions but does not execute AQL.
 
 ## Content negotiation
 

@@ -178,6 +178,7 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesSubjectLinkIdentity
             versions.Select(v => new ContributionVersionRef(ObjectVersionId.Parse(v.Uid), v.Kind)).ToArray(),
             contribution.TimeCommitted));
 
+        ThrowIfTemplatesNotCovered(contribution, versions);
         return await RunInWriteTransactionAsync(
             tenantId,
             async (transaction, ct) =>
@@ -217,7 +218,13 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesSubjectLinkIdentity
                     }
                 }
 
+                if (await CheckTemplateRevisionsAsync(transaction, tenantId, contribution, ct) is { } templateChanged)
+                {
+                    return templateChanged;
+                }
+
                 await WriteContributionAsync(transaction, tenantId, contribution, auditJson, versions, ct);
+                await WriteTemplateReferencesAsync(transaction, tenantId, contribution, versions, ct);
                 if (ingestion is not null)
                 {
                     await WriteIngestionAsync(transaction, tenantId, ingestion, receipt, contribution.Uid, ct);
@@ -393,6 +400,19 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesSubjectLinkIdentity
     {
         if (version.Operation == VersionOperation.Create)
         {
+            // Before the uid check, so that creating the directory again with its own uid is also DirectoryAlreadyExists.
+            // The tenant lock is held, so no other commit can add a directory between this check and the write.
+            if (version.Kind == VersionedObjectKind.Folder
+                && await ExistsAsync(
+                    transaction,
+                    tenantId,
+                    SelectDirectoryUidSql,
+                    cancellationToken,
+                    SqlParameters.UniqueIdentifier("@ehrId", contribution.EhrId)))
+            {
+                return new CommitResult.DirectoryAlreadyExists(contribution.EhrId);
+            }
+
             // Object uids are unique across the tenant's EHRs.
             return await ExistsAsync(
                 transaction,

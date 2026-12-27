@@ -28,9 +28,12 @@ public sealed class PublishedFhirPathRouteTests
 
         writer.Resolve(writer.Root, Overflowing + ".code", false, WriterSession.Origin).ShouldBeNull();
 
-        var issue = _session.SingleIssue();
+        var issue = _session.Issues[0];
         (issue.Code, issue.Message, issue.FhirPath).ShouldBe((FhirConnectIssueCodes.FhirPath, OverflowMessage, "Observation." + Overflowing + ".code"));
-        writer.Build().ShouldNotBeNull();
+
+        // The published parser refuses the literal too, so no tree proves what the path addressed.
+        _session.Issues.Skip(1).ShouldHaveSingleItem().Code.ShouldBe(FhirConnectIssueCodes.ResourceWithheld);
+        writer.Build().ShouldBeNull();
     }
 
     [Fact]
