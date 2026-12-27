@@ -461,7 +461,7 @@ a parameter name or a value; a 400's reason is an item in `errors`, under the me
 | Status | When |
 | --- | --- |
 | 200 | The RESULT_SET (below). |
-| 400 | The request is malformed or over a bound; the query does not parse (`The AQL query is not valid (line L, column C).`); `ehr_id` is given for a query it does not apply to; or the store cannot execute the query or its result is over a cap (`The AQL query uses a construct, value or result size this server cannot execute.`). |
+| 400 | The request is malformed or over a bound; the query does not parse (`The AQL query is not valid (line L, column C).`); `ehr_id` is given for a query it does not apply to; or the executor refuses the query or result (see below). |
 | 404 | The `ehr_id` EHR does not exist in the tenant. |
 | 406 | `Accept` excludes JSON. |
 | 413 | The `POST` body is over `OpenEhr:Api:MaxJsonBodyBytes`. |
@@ -484,6 +484,22 @@ A `200` is `application/json; charset=utf-8`:
 - `_schema_version` is `1.1.0`. `_executed_aql` and `name` are not written.
 - Cells are JSON null, strings (temporal values included), Booleans, exact numbers or JSON values.
 - `columns[].path` is omitted for an aggregate column.
+
+### Whole objects in SQL Server AQL
+
+`SELECT` can return a whole COMPOSITION, contained LOCATABLE, EHR_STATUS or FOLDER, or a supported single
+object-valued path such as `c/context`. The EHR attributes `e/ehr_id`, `e/system_id`, `e/time_created` and
+`e/ehr_status` can also be selected whole. `e/ehr_status` returns the current status document, not a reference.
+The current EHR_STATUS decides whether the EHR is queryable even when selecting historical versions.
+
+`CONTAINS` accepts abstract classes such as `ENTRY`, `CARE_ENTRY`, `EVENT` and `CONTENT_ITEM`, matching their
+concrete stored descendants. `LOCATABLE` directly under `EHR` or `VERSION` is not supported. Whole documents and
+contained objects use the selected version's stored canonical JSON, including the concrete `_type`. That JSON
+need not use the spelling in the original request. See [Whole objects](/ignixa-openehr/reference/sqlserver/#whole-objects).
+
+`COUNT(c)` counts bound compositions. A query can select an object and order by a scalar path such as `c/name/value`.
+SQL Server does not select a whole EHR, VERSION, VERSIONED_OBJECT or repeated attribute. On an object-valued
+operand it refuses `DISTINCT`, `ORDER BY`, comparisons, `MIN`, `MAX`, `SUM`, `AVG` and scalar functions.
 
 ### AQL limits
 
@@ -510,12 +526,16 @@ enforces them independently; they are not cluster-wide.
 | `MaxJoinUnits` | 128 | Estimated containment and path joins. |
 | `MaxProjectedPaths` | 32 | SELECT columns plus ORDER BY paths. |
 | `MaxPredicateTerms` | 64 | Predicate terms, Boolean nodes and `MATCHES` values included. |
-| `MaxRows` | 1000 | Rows one execution returns. |
-| `MaxResultBytes` | 8388608 | Bytes of returned values one execution reads. |
+| `MaxRows` | 1,000 | Rows one execution returns. |
+| `MaxResultBytes` | 8,388,608 | Bytes of returned values one execution reads. A whole object counts as the UTF-8 byte length of its JSON text plus 64 bytes. This is a materialization budget, not the size of the HTTP response. |
 | `CommandTimeout` | `00:00:30` | SQL command timeout, rounded up to whole seconds. The admission wait, compilation and opening the connection come before the command, so it is not an end-to-end deadline. |
 
-A shape budget or a result cap that is exceeded answers 400 (the query is not executable); a query the command timeout
-stops is answered with the generic 500, not the spec's 408.
+The executor refuses an over-limit result rather than truncating it. The 400 `errors` item for a result above
+`MaxRows` or `MaxResultBytes` is `The result of the AQL query is above this server's row or size limit; select fewer or smaller values, or page with a smaller LIMIT or fetch.`
+For an unsupported query or a shape budget refusal it is `The AQL query uses a construct, value or result size this server cannot execute.`
+The SQL Server executor exposes `unsupportedFeature` only for refusals involving a whole object or a value that
+may be one, not for result limits or other unsupported constructs. The field names the feature, not any part of the
+query. A query the command timeout stops is answered with the generic 500, not the spec's 408.
 
 ### SQL workload isolation
 
