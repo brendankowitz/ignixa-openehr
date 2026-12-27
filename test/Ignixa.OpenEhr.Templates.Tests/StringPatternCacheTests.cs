@@ -74,6 +74,27 @@ public class StringPatternCacheTests
         compiled.ShouldBe(1);
     }
 
+    [Fact]
+    public void GivenNinetyFiveDistinctLiteralKeys_WhenRequestedInRotation_ThenEachIsCompiledOnce()
+    {
+        var prepared = StringPatternCache.Compile("word").ShouldNotBeNull();
+        var compiled = 0;
+        var cache = new StringPatternCache(_ => { compiled++; return prepared; });
+        var constraints = Enumerable.Range(0, 95).Select(i => Constraint($"word{i}")).ToArray();
+
+        foreach (var constraint in constraints)
+        {
+            Get(cache, constraint).ShouldNotBeNull();
+        }
+
+        foreach (var constraint in constraints)
+        {
+            Get(cache, constraint).ShouldNotBeNull();
+        }
+
+        compiled.ShouldBe(95);
+    }
+
     [Theory]
     [InlineData("a", "a", false, null)]
     [InlineData("a", "ba", false, "primitive")]
@@ -161,21 +182,47 @@ public class StringPatternCacheTests
     }
 
     [Fact]
-    public void GivenAFullCache_WhenAnEntryIsAdded_ThenItEvictsTheLeastRecentlyUsedResult()
+    public void GivenALargeCompilation_WhenItsWeightIsAdded_ThenItEvictsTheLeastRecentlyUsedResults()
     {
-        var cache = new StringPatternCache(StringPatternCache.Compile);
-        var first = Get(cache, Constraint("first"));
-        var second = Get(cache, Constraint("second"));
-        for (var i = 0; i < 14; i++)
+        var prepared = StringPatternCache.Compile("word").ShouldNotBeNull();
+        long allocated = 0;
+        var cache = new StringPatternCache(pattern =>
         {
-            Get(cache, Constraint($"word{i}"));
-        }
+            allocated += pattern == "d" ? 300 : 0;
+            return prepared;
+        }, cacheBudgetBytes: 900, readAllocatedBytes: () => allocated);
+        var first = Get(cache, Constraint("a"));
+        var second = Get(cache, Constraint("b"));
+        var third = Get(cache, Constraint("c"));
 
-        Get(cache, Constraint("first")).ShouldBeSameAs(first);
-        Get(cache, Constraint("new"));
+        Get(cache, Constraint("a")).ShouldBeSameAs(first);
+        var large = Get(cache, Constraint("d"));
 
-        Get(cache, Constraint("first")).ShouldBeSameAs(first);
-        Get(cache, Constraint("second")).ShouldNotBeSameAs(second);
+        Get(cache, Constraint("a")).ShouldBeSameAs(first);
+        Get(cache, Constraint("d")).ShouldBeSameAs(large);
+        Get(cache, Constraint("b")).ShouldNotBeSameAs(second);
+        Get(cache, Constraint("c")).ShouldNotBeSameAs(third);
+    }
+
+    [Fact]
+    public void GivenZeroAllocationUnsupportedResults_WhenKeyWeightExceedsTheByteBudget_ThenTheOlderResultIsRetried()
+    {
+        var attempted = new List<string>();
+        var cache = new StringPatternCache(pattern =>
+        {
+            attempted.Add(pattern);
+            return null;
+        }, cacheBudgetBytes: 600, readAllocatedBytes: static () => 0);
+        var shortKey = Constraint("a");
+        var longPattern = new string('b', 50);
+        var longKey = Constraint(longPattern);
+
+        Get(cache, shortKey).ShouldBeNull();
+        Get(cache, longKey).ShouldBeNull();
+        Get(cache, longKey).ShouldBeNull();
+        Get(cache, shortKey).ShouldBeNull();
+
+        attempted.ShouldBe(["a", longPattern, "a"]);
     }
 
     [Theory]
@@ -224,19 +271,127 @@ public class StringPatternCacheTests
     }
 
     [Fact]
-    public void GivenASlowSuccessfulMatch_WhenNextRequested_ThenItsEvictionDoesNotChangeTheMatch()
+    public void GivenAZeroAllocationShortMatch_WhenRepeatedAndSlow_ThenTheResultStaysCached()
     {
         var clock = new ManualClock();
-        var cache = new StringPatternCache(StringPatternCache.Compile, (regex, value) =>
+        var prepared = StringPatternCache.Compile("a").ShouldNotBeNull();
+        var cache = new StringPatternCache(_ => prepared, (regex, value) =>
         {
             clock.Advance(TimeSpan.FromMilliseconds(100));
             return regex.IsMatch(value);
-        });
+        }, entryBudgetBytes: 258, readAllocatedBytes: static () => 0);
         var budget = new TemplateValidationWorkBudget(1, clock);
         var matchers = cache.Get("a", budget, CancellationToken.None).ShouldNotBeNull();
 
-        cache.IsMatch("a", matchers, "a", budget, CancellationToken.None).ShouldBeTrue();
-        cache.Get("a", budget, CancellationToken.None).ShouldNotBeSameAs(matchers);
+        for (var i = 0; i < 20; i++)
+        {
+            cache.IsMatch("a", matchers, "a", budget, CancellationToken.None).ShouldBeTrue();
+        }
+
+        cache.Get("a", budget, CancellationToken.None).ShouldBeSameAs(matchers);
+    }
+
+    [Fact]
+    public void GivenAMatchThatGrowsPastItsOwnLimit_WhenMatchedAgain_ThenBothResultsRemainValid()
+    {
+        long allocated = 0;
+        var prepared = StringPatternCache.Compile("a").ShouldNotBeNull();
+        var cache = new StringPatternCache(_ => prepared, (regex, value) =>
+        {
+            allocated += 200;
+            return regex.IsMatch(value);
+        }, cacheBudgetBytes: 600, entryBudgetBytes: 400, readAllocatedBytes: () => allocated);
+        var budget = new TemplateValidationWorkBudget(1);
+        var other = cache.Get("b", budget, CancellationToken.None);
+        var first = cache.Get("a", budget, CancellationToken.None).ShouldNotBeNull();
+
+        cache.IsMatch("a", first, "a", budget, CancellationToken.None).ShouldBeTrue();
+        var second = cache.Get("a", budget, CancellationToken.None).ShouldNotBeNull();
+
+        second.ShouldNotBeSameAs(first);
+        cache.Get("b", budget, CancellationToken.None).ShouldBeSameAs(other);
+        cache.IsMatch("a", first, "a", budget, CancellationToken.None).ShouldBeTrue();
+        cache.Get("a", budget, CancellationToken.None).ShouldBeSameAs(second);
+        cache.IsMatch("a", second, "b", budget, CancellationToken.None).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void GivenAMatchThatGrowsWithinItsOwnLimit_WhenTheCacheExceedsBudget_ThenTheOlderResultIsEvicted()
+    {
+        long allocated = 0;
+        var prepared = StringPatternCache.Compile("a").ShouldNotBeNull();
+        var cache = new StringPatternCache(_ => prepared, (regex, value) =>
+        {
+            allocated += 200;
+            return regex.IsMatch(value);
+        }, cacheBudgetBytes: 600, entryBudgetBytes: 500, readAllocatedBytes: () => allocated);
+        var budget = new TemplateValidationWorkBudget(1);
+        var older = cache.Get("b", budget, CancellationToken.None);
+        var newer = cache.Get("a", budget, CancellationToken.None).ShouldNotBeNull();
+
+        cache.IsMatch("a", newer, "a", budget, CancellationToken.None).ShouldBeTrue();
+
+        cache.Get("a", budget, CancellationToken.None).ShouldBeSameAs(newer);
+        cache.Get("b", budget, CancellationToken.None).ShouldNotBeSameAs(older);
+    }
+
+    [Theory]
+    [InlineData(1000, 400)]
+    [InlineData(400, 1000)]
+    public void GivenACompilationTooHeavyToRetain_WhenRequestedAgain_ThenItRecompilesWithoutRefusing(
+        int cacheBudgetBytes, int entryBudgetBytes)
+    {
+        long allocated = 0;
+        var prepared = StringPatternCache.Compile("a").ShouldNotBeNull();
+        var cache = new StringPatternCache(pattern =>
+        {
+            allocated += pattern == "a" ? 200 : 0;
+            return prepared;
+        }, cacheBudgetBytes: cacheBudgetBytes, entryBudgetBytes: entryBudgetBytes, readAllocatedBytes: () => allocated);
+        var budget = new TemplateValidationWorkBudget(1);
+        var other = cache.Get("b", budget, CancellationToken.None);
+
+        var first = cache.Get("a", budget, CancellationToken.None).ShouldNotBeNull();
+        var second = cache.Get("a", budget, CancellationToken.None).ShouldNotBeNull();
+
+        second.ShouldNotBeSameAs(first);
+        cache.IsMatch("a", first, "a", budget, CancellationToken.None).ShouldBeTrue();
+        cache.Get("b", budget, CancellationToken.None).ShouldBeSameAs(other);
+    }
+
+    [Fact]
+    public async Task GivenAnActiveMatch_WhenItsEntryIsEvictedAndRecompiled_ThenItCannotChargeTheReplacement()
+    {
+        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var releaseMatch = new ManualResetEventSlim();
+        using var allocated = new ThreadLocal<long>();
+        var matching = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var prepared = StringPatternCache.Compile("a").ShouldNotBeNull();
+        var cache = new StringPatternCache(_ => prepared, (regex, value) =>
+        {
+            matching.TrySetResult();
+            releaseMatch.Wait(watchdog.Token);
+            allocated.Value += 200;
+            return regex.IsMatch(value);
+        }, cacheBudgetBytes: 400, entryBudgetBytes: 400, readAllocatedBytes: () => allocated.Value);
+        var first = Get(cache, Constraint("a")).ShouldNotBeNull();
+        var active = Start(() => cache.IsMatch("a", first, "a", new TemplateValidationWorkBudget(1), watchdog.Token));
+        try
+        {
+            await matching.Task.WaitAsync(watchdog.Token);
+            Get(cache, Constraint("b")).ShouldNotBeNull();
+            var replacement = Get(cache, Constraint("a")).ShouldNotBeNull();
+            replacement.ShouldNotBeSameAs(first);
+
+            releaseMatch.Set();
+            (await active).ShouldBeTrue();
+            Get(cache, Constraint("a")).ShouldBeSameAs(replacement);
+        }
+        finally
+        {
+            releaseMatch.Set();
+            await active;
+        }
     }
 
     [Fact]
@@ -260,7 +415,7 @@ public class StringPatternCacheTests
     }
 
     [Fact]
-    public async Task GivenAFullCacheAndAFlight_WhenAWaiterCancels_ThenTheOwnerAndOtherWaiterStillShareTheResult()
+    public async Task GivenEvictionDuringAFlight_WhenAWaiterCancels_ThenTheOwnerAndOtherWaiterStillShareTheResult()
     {
         // Only a deadlock watchdog; all ordering and measured durations below use gates and the fake clock.
         using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -275,6 +430,7 @@ public class StringPatternCacheTests
         var cancelBudget = new TemplateValidationWorkBudget(1, cancelClock);
         var waitBudget = new TemplateValidationWorkBudget(1, otherClock);
         var compiled = 0;
+        var prepared = StringPatternCache.Compile("held").ShouldNotBeNull();
         var cache = new StringPatternCache(pattern =>
         {
             if (pattern == "held")
@@ -284,17 +440,16 @@ public class StringPatternCacheTests
                 releaseOwner.Wait(callerToken);
             }
 
-            return StringPatternCache.Compile(pattern);
-        });
+            return prepared;
+        }, cacheBudgetBytes: 400, readAllocatedBytes: static () => 0);
 
         var owner = Start(() => Get(cache, Constraint("held")));
         try
         {
             await compiling.Task.WaitAsync(callerToken);
-            for (var i = 0; i < 17; i++)
-            {
-                Get(cache, Constraint($"other{i}"));
-            }
+            var first = Get(cache, Constraint("first")).ShouldNotBeNull();
+            Get(cache, Constraint("second")).ShouldNotBeNull();
+            Get(cache, Constraint("first")).ShouldNotBeSameAs(first);
 
             var waiter = Start(() => cache.Get("held", cancelBudget, canceled.Token));
             var survivor = Start(() => cache.Get("held", waitBudget, callerToken));

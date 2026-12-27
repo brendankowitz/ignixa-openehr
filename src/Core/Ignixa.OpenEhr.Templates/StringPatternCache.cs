@@ -10,13 +10,18 @@ using static Ignixa.OpenEhr.Templates.TemplateValidationWorkBudget;
 namespace Ignixa.OpenEhr.Templates;
 
 /// <summary>
-/// Shares synchronous construction by pattern text and retains a bounded LRU of completed results.
+/// Shares synchronous construction by pattern text and retains a byte-weighted LRU of completed results.
 /// In-progress construction is tracked separately so eviction cannot split a flight.
 /// </summary>
 internal sealed class StringPatternCache(
-    Func<string, StringPatternCache.Matchers?> compile, Func<Regex, string, bool>? match = null)
+    Func<string, StringPatternCache.Matchers?> compile,
+    Func<Regex, string, bool>? match = null,
+    int cacheBudgetBytes = 512 * 1024 * 1024,
+    int entryBudgetBytes = 32 * 1024 * 1024,
+    Func<long>? readAllocatedBytes = null)
 {
-    private const int Capacity = 16;
+    // Covers the string header, result handle, entry, LRU node and share of dictionary storage.
+    private const int EntryOverheadBytes = 256;
     private const int MaxPatternLength = 4096;
     private const int MaxNonBacktrackingValueLength = 65536;
 
@@ -24,6 +29,8 @@ internal sealed class StringPatternCache(
     private readonly Dictionary<string, LinkedListNode<Entry>> _results = new(StringComparer.Ordinal);
     private readonly LinkedList<Entry> _recent = new();
     private readonly Dictionary<string, TaskCompletionSource<FlightResult>> _flights = new(StringComparer.Ordinal);
+    private readonly int _maxRetainableEntryBytes = Math.Min(cacheBudgetBytes, entryBudgetBytes);
+    private long _retainedBytes;
 
     internal static Matchers? Compile(string pattern)
     {
@@ -84,33 +91,39 @@ internal sealed class StringPatternCache(
     internal bool IsMatch(
         string pattern, Matchers matchers, string value, TemplateValidationWorkBudget budget, CancellationToken cancellationToken)
     {
-        var useNonBacktracking = value.Length <= MaxNonBacktrackingValueLength;
-        var regex = useNonBacktracking ? matchers.ShortValue : matchers.LongValue;
-        return budget.RunPattern(_ =>
+        var regex = value.Length <= MaxNonBacktrackingValueLength ? matchers.ShortValue : matchers.LongValue;
+        long allocated = 0;
+        try
         {
-            try
+            return budget.RunPattern(_ =>
             {
-                return match is null ? regex.IsMatch(value) : match(regex, value);
-            }
-            catch (RegexMatchTimeoutException)
-            {
-                // Do not pass through the engine's exception: it carries the pattern and value.
-                throw new PatternLimitExceededException();
-            }
-        }, cancellationToken, elapsed =>
-        {
-            if ((useNonBacktracking && matchers.RecordInput(pattern.Length, value.Length))
-                || elapsed >= TimeSpan.FromMilliseconds(100))
-            {
-                lock (_gate)
+                try
                 {
-                    if (_results.TryGetValue(pattern, out var entry) && ReferenceEquals(entry.Value.Matchers, matchers))
+                    var start = ReadAllocatedBytes();
+                    try
                     {
-                        Remove(entry);
+                        return match is null ? regex.IsMatch(value) : match(regex, value);
+                    }
+                    finally
+                    {
+                        allocated = ReadAllocatedBytes() - start;
                     }
                 }
+                catch (RegexMatchTimeoutException)
+                {
+                    // Do not pass through the engine's exception: it carries the pattern and value.
+                    throw new PatternLimitExceededException();
+                }
+            }, cancellationToken);
+        }
+        finally
+        {
+            // Charge even when the budget or cancellation unwinds after the engine ran.
+            if (allocated > 0)
+            {
+                ChargeMatch(pattern, matchers, allocated);
             }
-        });
+        }
     }
 
     private Matchers? GetOrCompile(
@@ -151,9 +164,14 @@ internal sealed class StringPatternCache(
         }
 
         Matchers? matchers;
+        long allocated;
         try
         {
-            matchers = compile(pattern);
+            var start = ReadAllocatedBytes();
+            var compiled = compile(pattern);
+            allocated = ReadAllocatedBytes() - start;
+            // Each flight gets its own identity, even if the compiler supplies a shared pair.
+            matchers = compiled is null ? null : new Matchers(compiled.ShortValue, compiled.LongValue);
         }
         catch (Exception error)
         {
@@ -168,10 +186,13 @@ internal sealed class StringPatternCache(
 
         lock (_gate)
         {
-            _results.Add(pattern, _recent.AddFirst(new Entry(pattern, matchers)));
-            if (_results.Count > Capacity)
+            var keyWeight = EntryOverheadBytes + sizeof(char) * pattern.Length;
+            if (allocated <= _maxRetainableEntryBytes - keyWeight)
             {
-                Remove(_recent.Last!);
+                var weight = keyWeight + allocated;
+                _results.Add(pattern, _recent.AddFirst(new Entry(pattern, matchers, weight)));
+                _retainedBytes += weight;
+                TrimToBudget();
             }
 
             _flights.Remove(pattern);
@@ -179,6 +200,29 @@ internal sealed class StringPatternCache(
         }
 
         return matchers;
+    }
+
+    private long ReadAllocatedBytes() => readAllocatedBytes?.Invoke() ?? GC.GetAllocatedBytesForCurrentThread();
+
+    private void ChargeMatch(string pattern, Matchers matchers, long allocated)
+    {
+        lock (_gate)
+        {
+            if (!_results.TryGetValue(pattern, out var entry) || !ReferenceEquals(entry.Value.Matchers, matchers))
+            {
+                return;
+            }
+
+            if (allocated > _maxRetainableEntryBytes - entry.Value.Weight)
+            {
+                Remove(entry);
+                return;
+            }
+
+            entry.Value.Weight += allocated;
+            _retainedBytes += allocated;
+            TrimToBudget();
+        }
     }
 
     private LinkedListNode<Entry>? Touch(string pattern)
@@ -195,24 +239,34 @@ internal sealed class StringPatternCache(
 
     private void Remove(LinkedListNode<Entry> entry)
     {
+        _retainedBytes -= entry.Value.Weight;
         _results.Remove(entry.Value.Pattern);
         _recent.Remove(entry);
     }
 
+    private void TrimToBudget()
+    {
+        while (_retainedBytes > cacheBudgetBytes)
+        {
+            Remove(_recent.Last!);
+        }
+    }
+
     internal sealed class Matchers(Regex shortValue, Regex longValue)
     {
-        private long _inputProxy;
-
         internal Regex ShortValue { get; } = shortValue;
 
         internal Regex LongValue { get; } = longValue;
-
-        // This estimates opportunity for the symbolic engine to grow state, not allocated bytes.
-        internal bool RecordInput(int patternLength, int valueLength) =>
-            Interlocked.Add(ref _inputProxy, (long)(patternLength + 1) * (valueLength + 1)) >= 4_194_304;
     }
 
-    private sealed record Entry(string Pattern, Matchers? Matchers);
+    private sealed class Entry(string pattern, Matchers? matchers, long weight)
+    {
+        internal string Pattern { get; } = pattern;
+
+        internal Matchers? Matchers { get; } = matchers;
+
+        internal long Weight { get; set; } = weight;
+    }
 
     private readonly record struct FlightResult(Matchers? Matchers, ExceptionDispatchInfo? Fault);
 }

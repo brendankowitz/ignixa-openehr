@@ -130,15 +130,18 @@ truncation from ordinary validation findings without comparing display messages.
   with no per-match timeout. Longer values use the same wrapped pattern with the ordinary .NET interpreter
   and a one-second match timeout; they do not bypass the nonbacktracking support check.
   Concurrent requests for the same pattern text share synchronous construction on one caller. The
-  process-wide cache retains at most 16 completed results (matchers or deterministic unsupported outcomes
-  for length-admitted patterns), least recently used first; unexpected faults are not cached. Slow
-  matches or accumulated nonbacktracking input work can evict a retained result early. Eviction is not
-  a refusal and does not invalidate work already using that result. A .NET 10.0.16 probe of 30
-  distinct corpus patterns measured about 1.35 MB retained per matcher pair on average, or about
-  22 MB at that average for 16 entries. Approximately 24 MB per matcher was the highest observed in
-  prior stress measurements; 16 entries of that size would be roughly 384 MB, not a memory ceiling.
-  The eviction heuristic does not measure allocations, and active compilation and matches can hold
-  additional state outside the retained cache.
+  process-wide cache retains completed results (matchers or deterministic unsupported outcomes for
+  length-admitted patterns) under a 512 MiB byte-weight budget. Weight includes a fixed bookkeeping
+  charge, the UTF-16 key length, and same-thread allocations during regex construction and matching.
+  The cache evicts least-recently looked-up results to stay within budget and drops any result that
+  exceeds 32 MiB of its own weight, including after matching. Eviction is not a refusal and does not
+  invalidate work already using that result. Unexpected faults are not cached, and pending
+  constructions do not count toward the budget. Cumulative allocation is an accounting estimate,
+  not a measurement of retained memory or a process memory ceiling: temporary allocations are
+  charged, and in-flight work and evicted results still in use can hold additional state.
+  On .NET 10.0.16, 30 distinct fixture patterns allocated about 71 MB in total during construction,
+  averaging 2.36 MB allocated and 1.35 MB retained per matcher pair. Of those patterns, 28 allocated
+  nothing over 1,000 repeats of the same warm short input; the other two still allocated.
   Only `ACTIVITY.action_archetype_id`
   also accepts the exact `C_STRING` pattern text (ordinal equality), for CNF data that stores the
   escaped pattern rather than the archetype id it matches. Any string list constraint still applies.
