@@ -379,6 +379,12 @@ A failing test that is expected, with a reason, is listed in `named-exceptions.j
   failed setup of the parent suite rather than the test body. Each signature either lists exact `tests` or covers
   the remaining cases (at most one such default). Every case must have exactly one signature; an additional
   independent failing keyword is not covered. Match against local Robot evidence; raw messages are not published.
+- `DIFF DETECTED!` also requires complete actual and expected JSON from the same Robot AQL comparison, even for
+  a single-case exception. NS-011 and NSV-001 require identical row sets with the reviewed excess multiplicities
+  on the actual side. NS-010 and NSV-002 allow only the documented name substitutions. NCV-001 allows only the
+  actual comma versus expected period in the fractional seconds. Query text, columns, and all other row values
+  must match; top-level query metadata is not compared. Missing, ambiguous, or malformed operands leave the test
+  failed. Operand values are not included in published reports or errors.
 - A matching approved failure is `named-exception`; a different failure, an unsigned skip under a signed entry,
   or an unlisted failure/skip is `fail`. A listed test that actually passes is **stale** (`staleTests` plus a warning)
   and counts as a pass: remove it from the exception.

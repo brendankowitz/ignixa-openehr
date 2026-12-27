@@ -10,6 +10,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from aql_difference import DIFF_EXCEPTIONS, DIFF_MESSAGE
 from errors import ConformanceError
 from named_exceptions import NamedException, check_tests_exist
 from robot_results import KeywordEvidence, keyword_evidence, load_execution_result, not_run_steps, passed_through_pass_execution, relative_source
@@ -391,6 +392,16 @@ def _suite_entry(
 
 
 def matches_signature(test: CollectedTest, exception: NamedException) -> bool:
+    if (
+        exception.id in DIFF_EXCEPTIONS
+        or _failure_message(test.message) == DIFF_MESSAGE
+        or any(line.strip() == DIFF_MESSAGE for keyword in test.keywords for line in keyword.message.splitlines())
+    ):
+        if (
+            test.status != "FAIL" or test.suite_setup_failed or len(test.keywords) != 1
+            or test.keywords[0].difference_exception != exception.id
+        ):
+            return False
     if exception.signatures is None:
         return True  # Single-test exceptions may omit a signature.
     signature = exception.signatures[test.id]

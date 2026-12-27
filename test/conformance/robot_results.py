@@ -6,6 +6,7 @@ from typing import NamedTuple
 from robot.api import ExecutionResult
 from robot.errors import DataError
 
+from aql_difference import DIFF_MESSAGE, verified_difference
 from errors import ConformanceError
 
 _PASS_EXECUTION = "Pass Execution"
@@ -20,8 +21,9 @@ def load_execution_result(output_xml: Path):
         raise ConformanceError(f"Robot output not found: {output_xml}")
     try:
         return ExecutionResult(str(output_xml))
-    except DataError as error:
-        raise ConformanceError(f"Cannot read Robot output {output_xml}: {error}") from error
+    except DataError:
+        # Parser details can quote raw content from the local Robot output.
+        raise ConformanceError(f"Cannot read Robot output {output_xml}; inspect the local Robot output.") from None
 
 
 def test_ids(suite, robot_root: Path) -> list[str]:
@@ -53,6 +55,7 @@ class KeywordEvidence(NamedTuple):
     status: str
     message: str
     parents: tuple[str, ...]
+    difference_exception: str | None = None
 
 
 def keyword_evidence(test, setup_failures: dict[str, tuple[KeywordEvidence, ...]]) -> tuple[bool, tuple[KeywordEvidence, ...]]:
@@ -89,7 +92,8 @@ def _failed_keywords(item, parents=()):
         yield from descendants
     elif keyword and item.status == "FAIL":
         messages = [msg.message for msg in item.messages if msg.level == "FAIL"]
-        yield KeywordEvidence(item.name, item.status, "\n".join(messages), parents)
+        difference = verified_difference(item) if messages == [DIFF_MESSAGE] else None
+        yield KeywordEvidence(item.name, item.status, "\n".join(messages), parents, difference)
 
 
 def _pass_execution_keywords(items):
