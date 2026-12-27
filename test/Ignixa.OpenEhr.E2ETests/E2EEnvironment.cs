@@ -94,7 +94,11 @@ internal static class E2EEnvironment
 
     /// <summary>The mock OIDC issuer's root; healthy whenever <see cref="RequireHealthyPurgeBaseUri"/> returned.</summary>
     /// <exception cref="InvalidOperationException">The probe failed or the configured address is unusable.</exception>
-    public static Uri RequireHealthyOidcBaseUri() => RequireHealthy(ResolvedOidc.Value);
+    public static Uri RequireHealthyOidcBaseUri()
+    {
+        RequireHealthyPurgeBaseUri();
+        return RequireHealthy(ResolvedOidc.Value);
+    }
 
     internal static Uri RequireHealthy(StackTarget target)
     {
@@ -155,11 +159,18 @@ internal static class E2EEnvironment
     /// <summary>
     /// The gate of the purge scenarios, which need the purge server and the mock OIDC issuer of the purge overlay, with the
     /// rules of <see cref="ResolveFhirScenario"/>: every configuration error, then every failed probe (purge server, then
-    /// issuer), fail; only when nothing fails do the reasons of the servers that cannot be reached skip.
+    /// issuer), fail. Unlike the FHIR gate, an unreachable endpoint fails when the other endpoint is healthy;
+    /// skipping requires both endpoints to be unreachable.
     /// </summary>
     /// <param name="purge">The resolved and probed purge server; its root is the gate's.</param>
     /// <param name="oidc">The resolved and probed mock OIDC issuer.</param>
-    internal static StackTarget ResolvePurgeScenario(StackTarget purge, StackTarget oidc) => Combine(purge.BaseUri, settingError: null, purge, oidc);
+    internal static StackTarget ResolvePurgeScenario(StackTarget purge, StackTarget oidc)
+    {
+        StackTarget gate = Combine(purge.BaseUri, settingError: null, purge, oidc);
+        return gate.SkipReason is { } unavailable && (purge.SkipReason is null || oidc.SkipReason is null)
+            ? new StackTarget(gate.BaseUri, SkipReason: null, FailureReason: unavailable)
+            : gate;
+    }
 
     // A gate over several servers: their configuration errors and one more setting's, then their failed probes; or, when
     // nothing fails, the skip reasons of those that cannot be reached.

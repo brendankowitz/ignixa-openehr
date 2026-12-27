@@ -7,9 +7,8 @@ using System.Net;
 namespace Ignixa.OpenEhr.E2ETests;
 
 /// <summary>
-/// The combined gate of the purge scenarios, which need the purge overlay's openEHR server and its token issuer. As with
-/// the FHIR gate, a failure of either fails the scenarios and they are skipped only when one cannot be reached. These need
-/// no stack, so they are not E2E tests and run in CI.
+/// The combined gate of the purge scenarios: a broken or partial overlay fails; only a wholly unreachable overlay
+/// skips. These tests use HTTP stubs and run in CI without the stack.
 /// </summary>
 public sealed class E2EPurgeScenarioGateTests
 {
@@ -24,6 +23,24 @@ public sealed class E2EPurgeScenarioGateTests
         gate.FailureReason.ShouldBeNull();
         gate.SkipReason.ShouldNotBeNull().ShouldContain(purge.SkipReason.ShouldNotBeNull());
         gate.SkipReason.ShouldContain(oidc.SkipReason.ShouldNotBeNull());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GivenExactlyOneEndpointReachable_WhenResolvePurgeScenario_ThenFailsNamingTheUnreachableEndpoint(bool purgeReachable)
+    {
+        using var healthy = new StubHttpServer(HttpStatusCode.OK);
+        string unreachable = StubHttpServer.ClosedPort().ToString();
+        StackTarget purge = E2EEnvironment.ResolvePurge(purgeReachable ? healthy.Root.ToString() : unreachable);
+        StackTarget oidc = E2EEnvironment.ResolveOidc(purgeReachable ? unreachable : healthy.Root.ToString());
+        string unavailable = (purgeReachable ? oidc : purge).SkipReason.ShouldNotBeNull();
+
+        StackTarget gate = E2EEnvironment.ResolvePurgeScenario(purge, oidc);
+
+        gate.SkipReason.ShouldBeNull();
+        gate.FailureReason.ShouldNotBeNull().ShouldContain(unavailable);
+        Should.Throw<InvalidOperationException>(() => E2EEnvironment.RequireHealthy(gate)).Message.ShouldContain(unavailable);
     }
 
     [Fact]
