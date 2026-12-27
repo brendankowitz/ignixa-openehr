@@ -117,6 +117,16 @@ and each closes with integrated acceptance at the main head.
    - Re-upload behaviour as CNF expects.
    - An admin path to replace or delete a template that no data references.
    - ADL 1.4 template listing with metadata.
+
+   **Erratum (2026-12-28), proposed by the coordinator and pending the project owner's agreement at M1
+   acceptance.** "Re-upload behaviour as CNF expects" cannot be met as written:
+   - ITS-REST 1.1.0 requires `409 Conflict` when a template with the same `template_id` already exists,
+     identical content included (`definition_template_adl1.4_upload` in the
+     [published Definition OpenAPI](https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/computable/OAS/definition-validation.openapi.yaml)).
+   - CNF contradicts itself: the `upload_opt-valid_opt_twice_conflict` suite expects that 409, while some
+     preconditions expect 201 for an identical re-upload.
+
+   The default is therefore 409, and NE-013 remains as a cited upstream CNF defect.
 4. **ITS-REST 1.1.0 completeness.**
    - DIRECTORY (FOLDER) as a versioned object, with `If-Match` and RM validation.
    - Stored queries, under `definition/query`: store, list, get, and execute by qualified name and
@@ -136,7 +146,9 @@ and each closes with integrated acceptance at the main head.
    - string, temporal and arithmetic functions;
    - TOP/LIMIT/OFFSET;
    - VERSION and VERSIONED_OBJECT queries, including all versions;
-   - EHR and composition metadata paths.
+   - EHR and composition metadata paths;
+   - canonical RM object projection, as defined in the
+     [addendum of 2026-12-28](#addendum-2026-12-28-aql-object-projection-in-m1).
 
    This runs on SQL Server with indexes good enough for population queries (see M3 for numbers).
    Unsupported constructs keep answering 400 with a named reason.
@@ -397,6 +409,9 @@ Every check is observed at the integrated main head of its milestone.
      exceptions; RAW_XML and TDD are out of M1 scope. Any other exception may be kept only with a
      primary-spec citation and is then recorded as an upstream CNF issue. NE-011 is tracked
      separately as harness configuration. The API author (m1-10a) owns NE-008.
+
+     **Erratum (2026-12-28), pending the project owner's agreement at M1 acceptance:** NE-013 is not
+     resolved but kept, cited as an upstream CNF defect (see the erratum under M1 goal 3).
    - The re-run shows 0 failures, with pass counts going up by the resolved tests.
    - STANDARD-profile suites that cover M1 features are added and pass, or carry named exceptions
      that are upstream or fixture defects only.
@@ -572,6 +587,24 @@ The ADL2 and ODIN grammars in M4 follow these rules from the start.
   verifies that version from the published package's nuspec, not from the shared cache, which holds
   a local build.
 - Combinators can hide backtracking or recursion costs. The guarantees above are the mitigation.
+
+## Addendum (2026-12-28): AQL object projection in M1
+
+Decided by the coordinator on 2026-12-28: the STANDARD-profile CNF suites show that ordinary clients depend
+on object projection, so it is part of M1's AQL breadth (goal 5).
+
+> M1 SQL Server AQL includes canonical RM object projection for bound COMPOSITION, contained LOCATABLEs, EHR_STATUS
+> and FOLDER, supported object-valued paths, and EHR identifier and creation-time objects. Abstract LOCATABLE
+> containment expands to concrete stored descendants from the RM model. Projection uses the data of the selected
+> version and preserves tenant, queryability and deletion semantics. Whole EHR and version wrappers, and DISTINCT,
+> ordering, comparison and value aggregates over object cells, are not required; COUNT of bound objects is supported.
+> Object results are subject to the existing streaming materialization-size and row limits and are refused rather
+> than truncated.
+
+The supported whole EHR attributes are `e/ehr_id`, `e/system_id`, `e/time_created` and `e/ehr_status`.
+The last is the current EHR_STATUS document, not the status reference in the REST EHR response.
+
+M3 retains implicit grouping, class predicates, AVG coercion, date-only comparison and DV_DURATION ordering.
 
 ## What is left to the builder
 
