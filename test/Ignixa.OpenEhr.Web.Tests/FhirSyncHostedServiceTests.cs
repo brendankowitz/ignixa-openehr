@@ -6,6 +6,10 @@
 using System.Data.Common;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.FhirSync;
+using Ignixa.OpenEhr.Application.Templates;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Web.Composition;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
@@ -193,6 +197,31 @@ public sealed class FhirSyncHostedServiceTests
             "The FHIR sync run of tenant 4 failed; it tries again after its interval. Exception types: System.InvalidOperationException, System.FormatException. Stack frames:");
         entry.Message.ShouldContain("   at ");
         entry.Texts.ShouldAllBe(text => !text.Contains("Zq7", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task GivenAWrappedStoredTemplateFailure_WhenSyncLogsTheFailure_ThenItIncludesTheEscapedIdButNotTheOpt()
+    {
+        const string templateId = "legacy\nopt";
+        var tenantId = new TenantId(4);
+        ITemplateStore store = Substitute.For<ITemplateStore>();
+        store.GetAsync(tenantId, templateId, Arg.Any<CancellationToken>()).Returns(
+            new TemplateRecord(templateId, "<template><concept>Zq7SecretOpt", null, null, DateTimeOffset.UnixEpoch));
+        var catalog = new TemplateCatalog(store, new OpenEhrApplicationOptions());
+        StoredTemplateUnparseableException failure = await Should.ThrowAsync<StoredTemplateUnparseableException>(
+            () => catalog.GetAsync(tenantId, templateId, CancellationToken.None));
+        await using var harness = new FhirSyncJobHarness(FhirSyncJobHarness.Tenant(4));
+        harness.Run = (_, _) => throw new InvalidOperationException("Zq7SecretWrapper", failure);
+        await harness.Service.StartAsync(CancellationToken.None);
+        harness.SignalStarted();
+
+        await harness.Logs.WaitForAsync(entry => entry.EventId.Id == 3, 1, TimeSpan.FromSeconds(5));
+
+        RecordedLogEntry entry = harness.ServiceLogs().ShouldHaveSingleItem();
+        entry.StateValue("TemplateId").ShouldBe(@"legacy\u000Aopt");
+        entry.Message.ShouldContain(@"Template id: legacy\u000Aopt.");
+        entry.Exception.ShouldBeNull();
+        entry.Texts.ShouldAllBe(text => !text.Contains("Zq7Secret", StringComparison.Ordinal));
     }
 
     [Fact]
