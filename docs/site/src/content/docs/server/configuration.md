@@ -140,7 +140,7 @@ keys and non-empty scalar values, and each setting must be a scalar with no chil
 | `AqlGuardrails:DefaultFetch` | unset | Fetch to apply to an ad-hoc or stored query when the request has no `fetch` and the query has no `LIMIT`. |
 | `AqlGuardrails:MaxFetch` | unset | Largest explicit `fetch` a query request may ask for. |
 | `AqlGuardrails:MaxLimit` | unset | Largest `LIMIT` a query may specify. |
-| `TemplateUpload:Reupload` | `ReplaceUnreferenced` | Identical reuploads succeed without changes; different content can replace a template only if it is unreferenced, not needed by FHIR Connect bootstrap, and storage supports replacement. `Reject` refuses all reuploads of an existing id. |
+| `TemplateUpload:Reupload` | `Reject` | `Reject` answers 409 to any upload of an existing `template_id`, as the ITS-REST 1.1.0 ADL 1.4 template upload does. `ReplaceUnreferenced` opts in to a deviation from it: identical reuploads succeed without changes; different content can replace a template only if it is unreferenced, not needed by FHIR Connect bootstrap, and storage supports replacement. |
 | `DirectoryGuardrails:MaxDepth` | 32 | Maximum DIRECTORY nesting depth; the root folder is depth 1. |
 | `DirectoryGuardrails:MaxItemsPerFolder` | 1000 | Maximum item references in any one DIRECTORY folder. |
 | `DirectoryGuardrails:MaxFolders` | 1000 | Maximum total folders in one DIRECTORY, including the root. |
