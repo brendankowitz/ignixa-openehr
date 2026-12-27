@@ -19,7 +19,11 @@ internal sealed class WebTemplateReferences(WebTemplateGenerationContext context
     /// <summary>Maximum number of hops the template resolver permits.</summary>
     internal const int MaxReferenceHops = TemplateConstraintResolver.MaxHops;
 
-    /// <summary>Returns the objects of <paramref name="attribute"/> on <paramref name="parent"/>'s effective constraint, references resolved.</summary>
+    /// <summary>
+    /// Returns the objects of <paramref name="attribute"/> on <paramref name="parent"/>'s effective constraint, references
+    /// resolved. This is where the generator takes every object below the root from the template, so each object's RM type
+    /// name (its use site's and its effective one's) is prepared here, charged by its length (<see cref="WebTemplateRmTypes.Prepare"/>).
+    /// </summary>
     /// <param name="parent">The node whose attribute is descended.</param>
     /// <param name="attribute">The attribute constraint.</param>
     /// <param name="path">The attribute's path, where a refusal is reported.</param>
@@ -33,7 +37,25 @@ internal sealed class WebTemplateReferences(WebTemplateGenerationContext context
                 : WebTemplateGenerationContext.Refusal(path, WebTemplateIssueCodes.UnresolvedReference, WebTemplateIssueCodes.UnresolvedReferenceMessage);
         }
 
+        foreach (var node in descent.Nodes)
+        {
+            Prepare(node, context, path);
+        }
+
         return descent.Nodes;
+    }
+
+    /// <summary>
+    /// Prepares the RM type names of <paramref name="node"/>, its effective object's and, for an internal reference, its
+    /// use site's, charged at <paramref name="path"/>.
+    /// </summary>
+    public static void Prepare(TemplateNode node, WebTemplateGenerationContext context, string path)
+    {
+        WebTemplateRmTypes.Prepare(node.Effective.RmTypeName, units => context.ChargeWork((int)Math.Min(units, int.MaxValue), path));
+        if (!ReferenceEquals(node.UseSite, node.Effective))
+        {
+            WebTemplateRmTypes.Prepare(node.UseSite.RmTypeName, units => context.ChargeWork((int)Math.Min(units, int.MaxValue), path));
+        }
     }
 
     /// <summary>Returns every object of the attributes named <paramref name="attribute"/>, each with its attribute constraint.</summary>

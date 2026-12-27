@@ -172,7 +172,7 @@ internal sealed class SdtMaterializer
         WebTemplateNode node = staged.Node!;
         _routes.Check(value, node, staged.Step, SdtRmPathNode.Under(path), reading: true, MaxOrdinal(staged));
         if (value is Locatable locatable && IsDiscriminated(node, retained)
-            && locatable.Name?.Value != SdtLocatableIdentity.NodeName(_template, node, _plan.Language)?.Value)
+            && locatable.Name?.Value != SdtLocatableIdentity.NodeName(_template, node, _plan.Language, _ledger)?.Value)
         {
             throw SdtRefusals.Refuse(SdtIssueCodes.TemplateMismatch, SdtIssueCodes.TemplateMismatchMessage, MaxOrdinal(staged), path);
         }
@@ -201,9 +201,9 @@ internal sealed class SdtMaterializer
         locatable.ArchetypeDetails = details;
         DvText? derived = staged.Role switch
         {
-            SdtStagedObjectRole.Root => SdtLocatableIdentity.RootName(_source, _plan.Language, _template.DefaultLanguage),
-            SdtStagedObjectRole.Occurrence => SdtLocatableIdentity.NodeName(_template, staged.Node!, _plan.Language),
-            _ => SdtLocatableIdentity.LevelName(_source, staged.Step!, _plan.Language, _template.DefaultLanguage),
+            SdtStagedObjectRole.Root => SdtLocatableIdentity.RootName(_source, _plan.Language, _template.DefaultLanguage, _ledger),
+            SdtStagedObjectRole.Occurrence => SdtLocatableIdentity.NodeName(_template, staged.Node!, _plan.Language, _ledger),
+            _ => SdtLocatableIdentity.LevelName(_source, staged.Step!, _plan.Language, _template.DefaultLanguage, _ledger),
         };
         if (Has(staged, NameAttribute))
         {
@@ -354,7 +354,7 @@ internal sealed class SdtMaterializer
         {
             locatable.ArchetypeNodeId = step is null ? null : SdtLocatableIdentity.NodeId(_source, step);
             locatable.ArchetypeDetails = step is null ? null : SdtLocatableIdentity.Details(_source, step);
-            locatable.Name = (step is null ? null : SdtLocatableIdentity.LevelName(_source, step, _plan.Language, _template.DefaultLanguage))
+            locatable.Name = (step is null ? null : SdtLocatableIdentity.LevelName(_source, step, _plan.Language, _template.DefaultLanguage, _ledger))
                 ?? throw SdtRefusals.Refuse(SdtIssueCodes.MissingRequired, SdtIssueCodes.MissingRequiredMessage, ordinal: null, Append(path, NameAttribute, null));
             foreach (SdtContextDefault links in _plan.CreatedLocatableDefaults)
             {

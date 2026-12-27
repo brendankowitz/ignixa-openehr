@@ -52,7 +52,7 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
         await using WebFactory factory = Host(applySchema: true);
         using HttpClient client = factory.CreateClient();
 
-        await WaitForReadyAsync(client);
+        await WaitForReadyAsync(factory, client);
 
         factory.Services.GetRequiredService<FhirConnectEngineRegistry>().TryGet(new TenantId(Tenant), out _).ShouldBeTrue();
         (await ScalarAsync("SELECT COUNT(*) FROM dbo.TemplateProtection;")).ShouldBe(1);
@@ -75,12 +75,12 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
         _folder.CopyBloodPressure(Tenant);
         await using WebFactory factory = Host();
         using HttpClient client = factory.CreateClient();
-        await AssertNotReadyAsync(client, "SQL storage is not ready: the database is unreachable.");
+        await AssertNotReadyAsync(factory, client, "SQL storage is not ready: the database is unreachable.");
 
         await CreateDatabaseAsync();
         await SchemaDeployer.DeployAsync(DatabaseConnection, default);
 
-        await WaitForReadyAsync(client);
+        await WaitForReadyAsync(factory, client);
         factory.Services.GetRequiredService<FhirConnectEngineRegistry>().TryGet(new TenantId(Tenant), out _).ShouldBeTrue();
     }
 
@@ -91,7 +91,7 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
         await using WebFactory factory = Host();
         using HttpClient client = factory.CreateClient();
 
-        await AssertNotReadyAsync(client, "SQL storage is not ready: the schema ledger dbo.SchemaVersion does not exist.");
+        await AssertNotReadyAsync(factory, client, "SQL storage is not ready: the schema ledger dbo.SchemaVersion does not exist.");
 
         (await ScalarAsync("SELECT COUNT(*) FROM sys.tables;")).ShouldBe(0);
         factory.Services.GetServices<IHostedService>().OfType<SqlServerSchemaDeploymentService>().ShouldBeEmpty();
@@ -106,7 +106,7 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
         await using WebFactory factory = Host();
         using HttpClient client = factory.CreateClient();
 
-        await AssertNotReadyAsync(client, "SQL storage is not ready: the schema is older than this server requires.");
+        await AssertNotReadyAsync(factory, client, "SQL storage is not ready: the schema is older than this server requires.");
         (await factory.Logs.WaitForAsync(
             entry => entry.Message == $"SQL schema is at version {SchemaDeployer.LatestVersion - 1}, older than the required version "
                 + $"{SchemaDeployer.LatestVersion}; upgrade it out of band; the probe will retry.", 1, Deadline)).ShouldBe(1);
@@ -117,7 +117,7 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
 
         await SchemaDeployer.DeployAsync(DatabaseConnection, default);
 
-        await WaitForReadyAsync(client);
+        await WaitForReadyAsync(factory, client);
         (await ScalarAsync("SELECT COUNT(*) FROM dbo.TemplateProtection;")).ShouldBe(1);
         factory.Services.GetRequiredService<FhirConnectEngineRegistry>().TryGet(new TenantId(Tenant), out _).ShouldBeTrue();
     }
@@ -131,7 +131,7 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
         await using WebFactory factory = Host();
         using HttpClient client = factory.CreateClient();
 
-        await WaitForReadyAsync(client);
+        await WaitForReadyAsync(factory, client);
 
         string expected = $"SQL schema is at version {SchemaDeployer.LatestVersion + 1}, newer than the required version "
             + $"{SchemaDeployer.LatestVersion}; it is accepted because the required version is present.";
@@ -150,7 +150,7 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
         using HttpClient client = factory.CreateClient();
 
         await AssertNotReadyAsync(
-            client, "SQL storage is not ready: the schema ledger dbo.SchemaVersion does not record the version this server requires.");
+            factory, client, "SQL storage is not ready: the schema ledger dbo.SchemaVersion does not record the version this server requires.");
 
         string expected = $"SQL schema ledger dbo.SchemaVersion is at version {SchemaDeployer.LatestVersion + 1} but does not record the required version "
             + $"{SchemaDeployer.LatestVersion}; reconcile the schema out of band; the probe will retry.";
@@ -189,7 +189,7 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
             using HttpClient client = factory.CreateClient();
 
             await AssertNotReadyAsync(
-                client, "SQL storage is not ready: the schema ledger dbo.SchemaVersion cannot be read; the runtime login needs SELECT on it.");
+                factory, client, "SQL storage is not ready: the schema ledger dbo.SchemaVersion cannot be read; the runtime login needs SELECT on it.");
 
             await ScalarAsync(
                 """
@@ -199,12 +199,13 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
                 """, login: login);
 
             // The ledger is now readable; the login lacks the rest of the runtime grants, so authority is what remains.
-            await WaitUntilAsync(async () =>
+            await SqlHostWait.ObserveAsync(factory, DatabaseConnection, stopping => WaitUntilAsync(async () =>
             {
                 using HttpResponseMessage ready = await client.GetAsync("/health/ready");
+                stopping.ThrowIfCancellationRequested();
                 using JsonDocument body = JsonDocument.Parse(await ready.Content.ReadAsStringAsync());
                 return body.RootElement.GetProperty("message").GetString() == "SQL storage is not ready.";
-            });
+            }));
         }
         finally
         {
@@ -224,7 +225,7 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
         await CreateDatabaseAsync();
         await using WebFactory first = Host(applySchema: true);
         using HttpClient firstClient = first.CreateClient();
-        await WaitForReadyAsync(firstClient);
+        await WaitForReadyAsync(first, firstClient);
         await using WebFactory second = Host();
         using HttpClient secondClient = second.CreateClient();
 
@@ -237,7 +238,7 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
         await AssertUnavailableAsync(secondClient);
 
         await first.DisposeAsync();
-        await WaitForReadyAsync(secondClient);
+        await WaitForReadyAsync(second, secondClient);
     }
 
     [SqlServerFact]
@@ -249,7 +250,7 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
         await using (WebFactory seed = _folder.Configure(Host(applySchema: true), withBootstrapPath: true, Tenant, 5))
         {
             using HttpClient client = seed.CreateClient();
-            await WaitForReadyAsync(client);
+            await WaitForReadyAsync(seed, client);
         }
 
         await ScalarAsync(
@@ -264,7 +265,7 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
 
         await using WebFactory factory = BootstrapFolder.Serve(Host(), Tenant, 6);
         using HttpClient restarted = factory.CreateClient();
-        await WaitForReadyAsync(restarted);
+        await WaitForReadyAsync(factory, restarted);
 
         (await OwnerCountAsync(Tenant, Pending)).ShouldBe(0);
         (await OwnerCountAsync(Tenant, "fhir-connect")).ShouldBe(1);
@@ -279,7 +280,7 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
             new WebFactory().WithSetting("OpenEhr:Storage:Provider", "SqlServer")
                 .WithSetting("OpenEhr:Storage:SqlServer:ConnectionString", DatabaseConnection), Tenant);
         using HttpClient withoutIntegration = disabled.CreateClient();
-        await WaitForReadyAsync(withoutIntegration);
+        await WaitForReadyAsync(disabled, withoutIntegration);
         (await OwnerCountAsync(Tenant, "fhir-connect")).ShouldBe(0);
         (await OwnerCountAsync(Tenant, "fhir-connect ")).ShouldBe(1);
     }
@@ -291,7 +292,7 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
         _folder.CopyBloodPressure(Tenant);
         await using WebFactory factory = Host(applySchema: true);
         using HttpClient client = factory.CreateClient();
-        await WaitForReadyAsync(client);
+        await WaitForReadyAsync(factory, client);
         var registry = factory.Services.GetRequiredService<FhirConnectEngineRegistry>();
         var tenant = new TenantId(Tenant);
         registry.TryGet(tenant, out var original).ShouldBeTrue();
@@ -333,7 +334,7 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
         await CreateDatabaseAsync();
         await using WebFactory factory = Host(applySchema: true);
         using HttpClient client = factory.CreateClient();
-        await WaitForReadyAsync(client);
+        await WaitForReadyAsync(factory, client);
         _folder.CopyBloodPressure(Tenant);
         await ScalarAsync(FailPendingRelease);
 
@@ -363,7 +364,7 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
         await using (WebFactory factory = Host(applySchema: true))
         {
             using HttpClient client = factory.CreateClient();
-            await WaitForReadyAsync(client);
+            await WaitForReadyAsync(factory, client);
             _folder.CopyBloodPressure(Tenant);
             await ScalarAsync(FailPendingRelease);
             using HttpResponseMessage reload = await client.PostAsync($"/tenant/{Tenant}/admin/fhir-connect/$reload", null);
@@ -375,7 +376,7 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
 
         await using WebFactory restarted = Host();
         using HttpClient restartedClient = restarted.CreateClient();
-        await WaitForReadyAsync(restartedClient);
+        await WaitForReadyAsync(restarted, restartedClient);
         (await ScalarAsync("SELECT COUNT(*) FROM dbo.TemplateProtection;")).ShouldBe(1);
         (await OwnerCountAsync(Tenant, "fhir-connect")).ShouldBe(1);
     }
@@ -397,7 +398,7 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
             .WithSetting("OpenEhr:FhirSync:Tenants:0:InitialStart", "2026-12-01T00:00:00Z")
             .WithSetting("OpenEhr:FhirSync:Tenants:0:TemplateId", BootstrapFolder.BloodPressureTemplateId);
         using HttpClient client = factory.CreateClient();
-        await WaitForReadyAsync(client);
+        await WaitForReadyAsync(factory, client);
         await sourceStarted.Task.WaitAsync(Deadline);
         CancellationToken stopping = factory.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
         var shutdownStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -472,7 +473,7 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
             .WithSetting("OpenEhr:FhirSync:Tenants:0:InitialStart", "2026-12-01T00:00:00Z")
             .WithSetting("OpenEhr:FhirSync:Tenants:0:TemplateId", BootstrapFolder.BloodPressureTemplateId);
         using HttpClient client = factory.CreateClient();
-        await WaitForReadyAsync(client);
+        await WaitForReadyAsync(factory, client);
         await sourceStarted.Task.WaitAsync(Deadline);
         var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using CancellationTokenRegistration onStopping = factory.Services.GetRequiredService<IHostApplicationLifetime>()
@@ -625,25 +626,29 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
         body.RootElement.GetProperty("message").GetString().ShouldBe("SQL storage is not ready.");
     }
 
-    private static async Task AssertNotReadyAsync(HttpClient client, string reason)
-    {
-        await WaitUntilAsync(async () =>
+    private Task AssertNotReadyAsync(WebFactory factory, HttpClient client, string reason) =>
+        SqlHostWait.ObserveAsync(factory, DatabaseConnection, async stopping =>
+        {
+            await WaitUntilAsync(async () =>
+            {
+                using HttpResponseMessage ready = await client.GetAsync("/health/ready");
+                stopping.ThrowIfCancellationRequested();
+                using JsonDocument body = JsonDocument.Parse(await ready.Content.ReadAsStringAsync());
+                return ready.StatusCode == HttpStatusCode.ServiceUnavailable && body.RootElement.GetProperty("message").GetString() == reason;
+            });
+            using HttpResponseMessage ready = await client.GetAsync("/health/ready", stopping);
+            ready.Headers.RetryAfter?.Delta.ShouldBe(TimeSpan.FromSeconds(1));
+            using HttpResponseMessage live = await client.GetAsync("/health/live", stopping);
+            live.StatusCode.ShouldBe(HttpStatusCode.OK);
+        });
+
+    private Task WaitForReadyAsync(WebFactory factory, HttpClient client) =>
+        SqlHostWait.ObserveAsync(factory, DatabaseConnection, stopping => WaitUntilAsync(async () =>
         {
             using HttpResponseMessage ready = await client.GetAsync("/health/ready");
-            using JsonDocument body = JsonDocument.Parse(await ready.Content.ReadAsStringAsync());
-            return ready.StatusCode == HttpStatusCode.ServiceUnavailable && body.RootElement.GetProperty("message").GetString() == reason;
-        });
-        using HttpResponseMessage ready = await client.GetAsync("/health/ready");
-        ready.Headers.RetryAfter?.Delta.ShouldBe(TimeSpan.FromSeconds(1));
-        using HttpResponseMessage live = await client.GetAsync("/health/live");
-        live.StatusCode.ShouldBe(HttpStatusCode.OK);
-    }
-
-    private static Task WaitForReadyAsync(HttpClient client) => WaitUntilAsync(async () =>
-    {
-        using HttpResponseMessage ready = await client.GetAsync("/health/ready");
-        return ready.IsSuccessStatusCode;
-    });
+            stopping.ThrowIfCancellationRequested();
+            return ready.IsSuccessStatusCode;
+        }));
 
     private static async Task WaitUntilAsync(Func<Task<bool>> condition)
     {

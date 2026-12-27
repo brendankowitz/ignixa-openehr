@@ -44,6 +44,7 @@ internal sealed class SdtContextResolver
     private readonly SdtContextValues _values;
     private readonly string? _contextLanguage;
     private readonly string _language;
+    private readonly bool _inDefaultLanguage;
     private readonly List<SdtContextTarget> _targets = [];
     private readonly Dictionary<SdtStagedObject, List<SdtContextDefault>> _nested = new(ReferenceEqualityComparer.Instance);
     private readonly List<SdtIssue> _warnings = [];
@@ -65,7 +66,10 @@ internal sealed class SdtContextResolver
         // they are reported by SdtContextPlan.UnusedReferenceWarnings, not with the families resolution leaves unused.
         _fields.Use("language", "id_namespace", "id_scheme", "composer_self");
         _scope = new SdtValueScope(ledger, _language) { References = references, Terminology = terminology };
-        _values = SdtContextValues.Read(_fields, _scope, SettingNode(), document.Template.DefaultLanguage);
+        // An unlocalized label stands for the template's default language: compared once here, not per listed item.
+        ledger.ChargeKey(_language);
+        _inDefaultLanguage = _language == document.Template.DefaultLanguage;
+        _values = SdtContextValues.Read(_fields, _scope, SettingNode(), _inDefaultLanguage);
         foreach (SdtIssue warning in _scope.Warnings)
         {
             Warn(warning.Code, warning.Message, "ctx:" + warning.FieldOrdinal?.ToString(CultureInfo.InvariantCulture), warning.Path, warning.FieldOrdinal);
@@ -167,7 +171,7 @@ internal sealed class SdtContextResolver
             return ((DvCodedText)SdtValueCodec.Read(SdtValueInput.FromStaged(staged, "/category", 1, _ledger), slot, _scope)).DefiningCode?.CodeString;
         }
 
-        DvCodedText fixedCategory = SdtContextTerms.Fixed(node, "composition category", _scope, _document.Template.DefaultLanguage, out bool unresolved, out bool assumed)
+        DvCodedText fixedCategory = SdtContextTerms.Fixed(node, "composition category", _scope, _inDefaultLanguage, out bool unresolved, out bool assumed)
             ?? throw (unresolved ? Unresolved("/category") : Missing("/category"));
         defaults.Add(new SdtContextDefault(["category"], SdtContextSource.Template, fixedCategory));
         if (assumed)
@@ -216,7 +220,7 @@ internal sealed class SdtContextResolver
     /// <summary>The setting the template fixes uniquely, applied as the default: reported when its terminology is assumed.</summary>
     private DvCodedText? FixedSetting(string slotPath)
     {
-        DvCodedText? setting = SdtContextTerms.Fixed(SettingNode(), SdtContextTerms.SettingGroup, _scope, _document.Template.DefaultLanguage, out bool unresolved, out bool assumed)
+        DvCodedText? setting = SdtContextTerms.Fixed(SettingNode(), SdtContextTerms.SettingGroup, _scope, _inDefaultLanguage, out bool unresolved, out bool assumed)
             ?? (unresolved ? throw Unresolved(slotPath) : null);
         if (assumed)
         {
@@ -275,7 +279,7 @@ internal sealed class SdtContextResolver
         bool assumed = false;
         DvCodedText? state = hasState || _values.CurrentState is not { } text
             ? null
-            : SdtContextTerms.Resolve(text, node, SdtContextTerms.StateGroup, null, _scope, _document.Template.DefaultLanguage, out assumed)
+            : SdtContextTerms.Resolve(text, node, SdtContextTerms.StateGroup, null, _scope, _inDefaultLanguage, out assumed)
                 ?? throw SdtContextValues.Unresolved(_fields.Ordinal("action_ism_transition_current_state"));
         if (assumed)
         {
@@ -296,7 +300,7 @@ internal sealed class SdtContextResolver
     private DvCodedText? FixedState(WebTemplateNode? node, string transitionPath)
     {
         string slotPath = Join(transitionPath, [CurrentState]);
-        DvCodedText? state = SdtContextTerms.Fixed(node, SdtContextTerms.StateGroup, _scope, _document.Template.DefaultLanguage, out bool unresolved, out bool assumed)
+        DvCodedText? state = SdtContextTerms.Fixed(node, SdtContextTerms.StateGroup, _scope, _inDefaultLanguage, out bool unresolved, out bool assumed)
             ?? (unresolved ? throw Unresolved(slotPath) : null);
         if (assumed)
         {
@@ -340,7 +344,7 @@ internal sealed class SdtContextResolver
             states.Add(null);
         }
 
-        if (!states.Any(node => SdtContextTerms.Resolve(text, node, SdtContextTerms.StateGroup, null, _scope, _document.Template.DefaultLanguage, out _) is not null))
+        if (!states.Any(node => SdtContextTerms.Resolve(text, node, SdtContextTerms.StateGroup, null, _scope, _inDefaultLanguage, out _) is not null))
         {
             throw SdtContextValues.Unresolved(_fields.Ordinal("action_ism_transition_current_state"));
         }
