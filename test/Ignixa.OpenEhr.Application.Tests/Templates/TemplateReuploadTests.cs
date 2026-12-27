@@ -35,8 +35,11 @@ public sealed class TemplateReuploadTests
 
     private readonly ApplicationHarness _app = new();
 
+    // Replacement is opt-in; the tests of the Reject policy set it explicitly.
+    public TemplateReuploadTests() => _app.UploadOptions.Reupload = TemplateReuploadPolicy.ReplaceUnreferenced;
+
     [Fact]
-    public async Task GivenTheDefaultPolicyAndTheStoredText_WhenUploadedAgain_ThenTheStoredTemplatesViewIsReturnedAndNothingChanges()
+    public async Task GivenTheReplaceUnreferencedPolicyAndTheStoredText_WhenUploadedAgain_ThenTheStoredTemplatesViewIsReturnedAndNothingChanges()
     {
         TemplateView first = await UploadAsync(Original);
         _app.Time.Advance(TimeSpan.FromMinutes(5));
@@ -48,7 +51,7 @@ public sealed class TemplateReuploadTests
     }
 
     [Fact]
-    public async Task GivenTheDefaultPolicyAndAnUnreferencedTemplate_WhenDifferentTextIsUploaded_ThenItReplacesTheTemplateWithANewCreatedTimestamp()
+    public async Task GivenTheReplaceUnreferencedPolicyAndAnUnreferencedTemplate_WhenDifferentTextIsUploaded_ThenItReplacesTheTemplateWithANewCreatedTimestamp()
     {
         TemplateView first = await UploadAsync(Original);
         _app.Time.Advance(TimeSpan.FromMinutes(5));
@@ -76,7 +79,7 @@ public sealed class TemplateReuploadTests
     }
 
     [Fact]
-    public async Task GivenTheDefaultPolicyAndATemplateAStoredCompositionUses_WhenDifferentTextIsUploaded_ThenAlreadyExistsInUseAndItIsKept()
+    public async Task GivenTheReplaceUnreferencedPolicyAndATemplateAStoredCompositionUses_WhenDifferentTextIsUploaded_ThenAlreadyExistsInUseAndItIsKept()
     {
         await UploadAsync(Original);
         await CreateCompositionAsync(Tenant);
@@ -88,7 +91,7 @@ public sealed class TemplateReuploadTests
     }
 
     [Fact]
-    public async Task GivenTheDefaultPolicyAndATemplateAStoredCompositionUses_WhenTheStoredTextIsUploadedAgain_ThenTheStoredViewIsReturned()
+    public async Task GivenTheReplaceUnreferencedPolicyAndATemplateAStoredCompositionUses_WhenTheStoredTextIsUploadedAgain_ThenTheStoredViewIsReturned()
     {
         TemplateView first = await UploadAsync(Original);
         await CreateCompositionAsync(Tenant);

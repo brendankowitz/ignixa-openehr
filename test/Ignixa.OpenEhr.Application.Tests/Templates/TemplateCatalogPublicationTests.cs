@@ -27,6 +27,8 @@ public sealed class TemplateCatalogPublicationTests
 
     private readonly ApplicationHarness _app = new();
 
+    public TemplateCatalogPublicationTests() => _app.UploadOptions.Reupload = TemplateReuploadPolicy.ReplaceUnreferenced;
+
     [Fact]
     public async Task GivenAReplacementPausedAfterTheStoreAppliedIt_WhenTheTemplateIsDeletedBeforeItResumes_ThenTheCatalogDoesNotHoldTheReplacement()
     {

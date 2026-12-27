@@ -275,7 +275,7 @@ internal sealed partial class FhirSyncHostedService(
     private static partial void Failure(ILogger logger, int tenantId, string exceptionTypes, string stackFrames);
 
     [LoggerMessage(
-        EventId = 3,
+        EventId = 8,
         Level = LogLevel.Error,
         Message = "The FHIR sync run of tenant {TenantId} failed; it tries again after its interval. Template id: {TemplateId}. Exception types: {ExceptionTypes}. {Diagnostics}")]
     private static partial void StoredTemplateFailure(ILogger logger, int tenantId, string templateId, string exceptionTypes, string diagnostics);

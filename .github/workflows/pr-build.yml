@@ -57,3 +57,7 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/sqlserver-integration.yml
+
+  docker-smoke:
+    name: Docker Smoke
+    uses: ./.github/workflows/docker-smoke.yml
