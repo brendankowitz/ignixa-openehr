@@ -1,0 +1,2825 @@
+{
+  "schemaVersion": "1.0",
+  "generatedAt": "2026-12-27T23:32:37Z",
+  "cnf": {
+    "repository": "https://github.com/openEHR/specifications-CNF",
+    "commit": "239dfb4ed2c634ca713aee95df074604a6f5ab56",
+    "vendorPath": "vendor/openehr-cnf-robot",
+    "profile": "STANDARD"
+  },
+  "server": {
+    "commit": "4063862c5c48649ed5e2515e1d0c2095774425be1ced13bafe918110f7e284e2",
+    "storage": "SqlServer",
+    "tenancyMode": "MultiTenant",
+    "baseUrlTemplate": "/tenant/{tenantId}/openehr/v1",
+    "authentication": "LocalDemo",
+    "aqlEnabled": true,
+    "compatibility": {
+      "Api:Compatibility:EmbedEhrStatusInEhr": "true",
+      "Application:TemplateUpload:Reupload": "Reject"
+    }
+  },
+  "runner": {
+    "python": "3.12.10",
+    "robotFramework": "6.1.1",
+    "adaptations": [
+      {
+        "id": "RA-1",
+        "description": "Robot variable file ignixa_variables.py (outranks the suite's sut_config import): no authentication header (LocalDemo), system id, CONTROL_MODE NONE (remote SUT), the data-set path variables, which upstream builds from a ${PROJECT_ROOT}/tests/robot/... path that is wrong after upstream's own relocation, and the EHRbase-only URLs ECISURL, ADMIN_BASEURL, HEARTBEAT_URL, KEYCLOAK_URL, KC_AUTH_URL, KC_ACCESS_TOKEN_URL, JWT_ISSUERURI pointed at hosts under the RFC 6761 reserved domain .invalid, which never resolve, so no request can reach any server."
+      },
+      {
+        "id": "RA-2",
+        "description": "Pre-run modifier ignixa_prerun.py removes only the suite setups and teardowns `startup SUT` and `shutdown SUT`, which control EHRbase's docker and postgres and parse an EHRbase pom.xml.",
+        "removed": 4
+      },
+      {
+        "id": "RA-3",
+        "description": "Tenant per leaf suite file: each .robot file with tests runs against its own tenant (consecutive ids in sorted staged path order, starting at firstTenantId: 1 for the in-memory store, unique per run for SQL Server so no run sees an earlier run's data; defined in the file's own variable table by the pre-run modifier ignixa_tenants.py before any import, so libraries imported with ${BASE_URL} get it too), so the state left by one leaf cannot affect another. Upstream expects a fresh SUT per top-level run. Tests within a leaf still share its tenant; the shipped TemplateUpload:Reupload default (Reject) returns the 409 Conflict required by ITS-REST 1.1.0 for an existing ADL 1.4 template_id (see NE-010 and NE-013). The runner verifies from output.xml that no file sent a request to another tenant (check tenant-isolation).",
+        "leafFiles": 47,
+        "firstTenantId": 1135013862
+      },
+      {
+        "id": "RA-4",
+        "description": "Layout shim in the staged tree only: upstream moved the I_DEFINITION_ADL14 leaf files one directory deeper without fixing their `../_resources/...` Resource imports, so a forwarding stub is written at each missing path that imports the real resource file. Nothing is copied, vendor/ is never touched, and it applies only to suites in layoutShim.allowedSuites.",
+        "files": [],
+        "evidence": "https://github.com/openEHR/specifications-CNF commit 239dfb4ed2c634ca713aee95df074604a6f5ab56, I_DEFINITION_ADL14/upload_opt/I_DEFINITION_ADL14.upload_opt-valid_opt.robot:39 (`Resource ../_resources/keywords/template_opt1.4_keywords.robot`)"
+      },
+      {
+        "id": "RA-5",
+        "description": "AQL suite seeds its leaf tenants over HTTP using staged upstream data and blueprints; EHRbase dump and restore are disabled and its dump-only cleanup case is explicitly skipped."
+      }
+    ]
+  },
+  "summary": {
+    "total": 162,
+    "passed": 67,
+    "failed": 0,
+    "namedExceptions": 94,
+    "skipped": 1
+  },
+  "suites": [
+    {
+      "id": "I_DEFINITION_QUERY",
+      "title": "Definition (stored queries)",
+      "summary": {
+        "total": 6,
+        "passed": 0,
+        "failed": 0,
+        "namedExceptions": 6,
+        "skipped": 0
+      },
+      "tests": [
+        {
+          "id": "I_DEFINITION_QUERY/list_queries/I_DEFINITION_QUERY.list_queries-empty.robot::TODO: implement me!",
+          "name": "TODO: implement me!",
+          "file": "vendor/openehr-cnf-robot/robot/I_DEFINITION_QUERY/list_queries/I_DEFINITION_QUERY.list_queries-empty.robot",
+          "tags": [
+            "AQL_list-query",
+            "not-ready",
+            "refactor",
+            "TODO"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-001",
+          "message": "Placeholder - no impact on CI!"
+        },
+        {
+          "id": "I_DEFINITION_QUERY/list_queries/I_DEFINITION_QUERY.list_queries-non_empty.robot::TODO: implement me!",
+          "name": "TODO: implement me!",
+          "file": "vendor/openehr-cnf-robot/robot/I_DEFINITION_QUERY/list_queries/I_DEFINITION_QUERY.list_queries-non_empty.robot",
+          "tags": [
+            "AQL_list-query",
+            "not-ready",
+            "refactor",
+            "TODO"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-001",
+          "message": "Placeholder - no impact on CI!"
+        },
+        {
+          "id": "I_DEFINITION_QUERY/list_queries/I_DEFINITION_QUERY.list_queries-select_items.robot::TODO: implement me!",
+          "name": "TODO: implement me!",
+          "file": "vendor/openehr-cnf-robot/robot/I_DEFINITION_QUERY/list_queries/I_DEFINITION_QUERY.list_queries-select_items.robot",
+          "tags": [
+            "AQL_list-query",
+            "not-ready",
+            "refactor",
+            "TODO"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-001",
+          "message": "Placeholder - no impact on CI!"
+        },
+        {
+          "id": "I_DEFINITION_QUERY/store_query/I_DEFINITION_QUERY.valid_query-bad_formalism.robot::TODO: implement me!",
+          "name": "TODO: implement me!",
+          "file": "vendor/openehr-cnf-robot/robot/I_DEFINITION_QUERY/store_query/I_DEFINITION_QUERY.valid_query-bad_formalism.robot",
+          "tags": [
+            "AQL_register-query",
+            "not-ready",
+            "refactor",
+            "TODO"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-001",
+          "message": "Placeholder - no impact on CI!"
+        },
+        {
+          "id": "I_DEFINITION_QUERY/store_query/I_DEFINITION_QUERY.valid_query-invalid.robot::TODO: implement me!",
+          "name": "TODO: implement me!",
+          "file": "vendor/openehr-cnf-robot/robot/I_DEFINITION_QUERY/store_query/I_DEFINITION_QUERY.valid_query-invalid.robot",
+          "tags": [
+            "AQL_register-query",
+            "not-ready",
+            "refactor",
+            "TODO"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-001",
+          "message": "Placeholder - no impact on CI!"
+        },
+        {
+          "id": "I_DEFINITION_QUERY/store_query/I_DEFINITION_QUERY.valid_query-valid.robot::TODO: implement me!",
+          "name": "TODO: implement me!",
+          "file": "vendor/openehr-cnf-robot/robot/I_DEFINITION_QUERY/store_query/I_DEFINITION_QUERY.valid_query-valid.robot",
+          "tags": [
+            "AQL_register-query",
+            "not-ready",
+            "refactor",
+            "TODO"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-001",
+          "message": "Placeholder - no impact on CI!"
+        }
+      ]
+    },
+    {
+      "id": "I_QUERY_SERVICE",
+      "title": "Query (AQL)",
+      "summary": {
+        "total": 109,
+        "passed": 36,
+        "failed": 0,
+        "namedExceptions": 72,
+        "skipped": 1
+      },
+      "tests": [
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::A-100 Execute Ad-Hoc Query - Get EHR(s)",
+          "name": "A-100 Execute Ad-Hoc Query - Get EHR(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::A-101 Execute Ad-Hoc Query - Get EHR(s)",
+          "name": "A-101 Execute Ad-Hoc Query - Get EHR(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::A-103 Execute Ad-Hoc Query - Get EHR(s)",
+          "name": "A-103 Execute Ad-Hoc Query - Get EHR(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::A-107 Execute Ad-Hoc Query - Get EHR(s)",
+          "name": "A-107 Execute Ad-Hoc Query - Get EHR(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-004",
+          "message": "400 is not one of [200]"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::A-200 Execute Ad-Hoc Query - Get EHR(s)",
+          "name": "A-200 Execute Ad-Hoc Query - Get EHR(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::A-202 Execute Ad-Hoc Query - Get EHR(s)",
+          "name": "A-202 Execute Ad-Hoc Query - Get EHR(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::A-202 Execute invalid Ad-Hoc Query - Get EHR(s)",
+          "name": "A-202 Execute invalid Ad-Hoc Query - Get EHR(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-002",
+          "message": "Several failures occurred:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::A-300 Execute Ad-Hoc Query - Get EHR(s)",
+          "name": "A-300 Execute Ad-Hoc Query - Get EHR(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::A-400 Execute Ad-Hoc Query - Get EHR(s)",
+          "name": "A-400 Execute Ad-Hoc Query - Get EHR(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::A-500 Execute Ad-Hoc Query - Get EHR(s)",
+          "name": "A-500 Execute Ad-Hoc Query - Get EHR(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::A-600 Execute Ad-Hoc Query - Get EHR(s)",
+          "name": "A-600 Execute Ad-Hoc Query - Get EHR(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::B-100 Execute Ad-Hoc Query - Get Composition(s)",
+          "name": "B-100 Execute Ad-Hoc Query - Get Composition(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-012",
+          "message": "Failure message withheld (not a recognised safe shape); see the Robot log."
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::B-200 Execute Ad-Hoc Query - Get Composition(s)",
+          "name": "B-200 Execute Ad-Hoc Query - Get Composition(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::B-300 Execute Ad-Hoc Query - Get Composition(s)",
+          "name": "B-300 Execute Ad-Hoc Query - Get Composition(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::B-400 Execute Ad-Hoc Query - Get Composition(s)",
+          "name": "B-400 Execute Ad-Hoc Query - Get Composition(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::B-500 Execute Ad-Hoc Query - Get Composition(s)",
+          "name": "B-500 Execute Ad-Hoc Query - Get Composition(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::B-600 Execute Ad-Hoc Query - Get Composition(s)",
+          "name": "B-600 Execute Ad-Hoc Query - Get Composition(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::B-700 Execute Ad-Hoc Query - Get Composition(s)",
+          "name": "B-700 Execute Ad-Hoc Query - Get Composition(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::B-800 Execute Ad-Hoc Query - Get Composition(s)",
+          "name": "B-800 Execute Ad-Hoc Query - Get Composition(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "109",
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "bug",
+            "future",
+            "not-ready",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::B-802 Execute Ad-Hoc Query - Get Composition(s)",
+          "name": "B-802 Execute Ad-Hoc Query - Get Composition(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::C-100 Execute Ad-Hoc Query - Get Entrie(s)",
+          "name": "C-100 Execute Ad-Hoc Query - Get Entrie(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "AQL_entry",
+            "future",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::C-101 Execute Ad-Hoc Query - Get Entries (filtered: top 5)",
+          "name": "C-101 Execute Ad-Hoc Query - Get Entries (filtered: top 5)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "AQL_entry",
+            "future",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::C-102 Execute Ad-Hoc Query - Get Entries (ordered by: name)",
+          "name": "C-102 Execute Ad-Hoc Query - Get Entries (ordered by: name)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "AQL_entry",
+            "future",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::C-200 Execute Ad-Hoc Query - Get Entrie(s)",
+          "name": "C-200 Execute Ad-Hoc Query - Get Entrie(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "AQL_entry",
+            "future",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::C-300 Execute Ad-Hoc Query - Get Entrie(s)",
+          "name": "C-300 Execute Ad-Hoc Query - Get Entrie(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "AQL_entry",
+            "future",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::C-400 Execute Ad-Hoc Query - Get Entrie(s)",
+          "name": "C-400 Execute Ad-Hoc Query - Get Entrie(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "AQL_entry",
+            "future",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::C-500 Execute Ad-Hoc Query - Get Entrie(s)",
+          "name": "C-500 Execute Ad-Hoc Query - Get Entrie(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_empty_db",
+            "AQL_entry",
+            "future",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::D-200 Execute Ad-Hoc Query - Get Data",
+          "name": "D-200 Execute Ad-Hoc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_data",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::D-300 Execute Ad-Hoc Query - Get Data",
+          "name": "D-300 Execute Ad-Hoc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_data",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::D-306 Execute Ad-Hoc Query - Get Data",
+          "name": "D-306 Execute Ad-Hoc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_data",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::D-307 Execute Ad-Hoc Query - Get Data",
+          "name": "D-307 Execute Ad-Hoc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_data",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::D-311 Execute Ad-Hoc Query - Get Data",
+          "name": "D-311 Execute Ad-Hoc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_data",
+            "AQL_empty_db",
+            "future",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-013",
+          "message": "DIFF DETECTED!"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::D-400 Execute Ad-Hoc Query - Get Data",
+          "name": "D-400 Execute Ad-Hoc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_data",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::D-500 Execute Ad-Hoc Query - Get Data",
+          "name": "D-500 Execute Ad-Hoc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_data",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::D-504 Execute Ad-Hoc Query - Get archetype_details",
+          "name": "D-504 Execute Ad-Hoc Query - Get archetype_details",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_data",
+            "AQL_empty_db",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-100 Execute Ad-Hoc Query - Get EHRs",
+          "name": "A-100 Execute Ad-Hoc Query - Get EHRs",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-101 Execute Ad-Hoc Query - Get EHRs",
+          "name": "A-101 Execute Ad-Hoc Query - Get EHRs",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-102 Execute Ad-Hoc Query - Get EHRs",
+          "name": "A-102 Execute Ad-Hoc Query - Get EHRs",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-103 Execute Ad-Hoc Query - Get EHRs",
+          "name": "A-103 Execute Ad-Hoc Query - Get EHRs",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-105 Execute Ad-Hoc Query - Get EHRs",
+          "name": "A-105 Execute Ad-Hoc Query - Get EHRs",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor",
+            "TODO"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-107 Execute Ad-Hoc Query - Get EHRs (filtered: top 5)",
+          "name": "A-107 Execute Ad-Hoc Query - Get EHRs (filtered: top 5)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor",
+            "TODO"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-108 Execute Ad-Hoc Query - Get EHRs (ordered by: time-created)",
+          "name": "A-108 Execute Ad-Hoc Query - Get EHRs (ordered by: time-created)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor",
+            "TODO"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-200 Execute Ad-Hoc Query - Get EHR By ID",
+          "name": "A-200 Execute Ad-Hoc Query - Get EHR By ID",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-202 Execute Ad-Hoc Query - Get EHR By ID",
+          "name": "A-202 Execute Ad-Hoc Query - Get EHR By ID",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-300 Execute Ad-Hoc Query - Get EHRs Which Have Compositions",
+          "name": "A-300 Execute Ad-Hoc Query - Get EHRs Which Have Compositions",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-400 Execute Ad-Hoc Query - Get EHRs Which Have Compositions",
+          "name": "A-400 Execute Ad-Hoc Query - Get EHRs Which Have Compositions",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-500 Execute Ad-Hoc Query - Get EHRs Which Have Compositions",
+          "name": "A-500 Execute Ad-Hoc Query - Get EHRs Which Have Compositions",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-600 Execute Ad-Hoc Query - Get EHRs Which Have Compositions",
+          "name": "A-600 Execute Ad-Hoc Query - Get EHRs Which Have Compositions",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-100 Execute Ad-Hoc Query - Get Compositions From All EHRs",
+          "name": "B-100 Execute Ad-Hoc Query - Get Compositions From All EHRs",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "not-ready",
+            "not-ready_test-issue",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-101 Execute Ad-Hoc Query - Get Compositions (filtered: top 5)",
+          "name": "B-101 Execute Ad-Hoc Query - Get Compositions (filtered: top 5)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor",
+            "TODO"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-102 Execute Ad-Hoc Query - Get Compositions (ordered by: name)",
+          "name": "B-102 Execute Ad-Hoc Query - Get Compositions (ordered by: name)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor",
+            "TODO"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-104 Get Compositions (filtered: top 5, ordered by: start_time ASC)",
+          "name": "B-104 Get Compositions (filtered: top 5, ordered by: start_time ASC)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor",
+            "TODO"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-105 Get Compositions (filtered: top 5, ordered by: start_time DESC)",
+          "name": "B-105 Get Compositions (filtered: top 5, ordered by: start_time DESC)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor",
+            "TODO"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-200 Execute Ad-Hoc Query - Get Compositions From All EHRs",
+          "name": "B-200 Execute Ad-Hoc Query - Get Compositions From All EHRs",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "357",
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "not-ready",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-300 Execute Ad-Hoc Query - Get Compositions From All EHRs",
+          "name": "B-300 Execute Ad-Hoc Query - Get Compositions From All EHRs",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "357",
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "not-ready",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-400 Execute Ad-Hoc Query - Get Composition(s)",
+          "name": "B-400 Execute Ad-Hoc Query - Get Composition(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "463",
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "not-ready",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-500 Execute Ad-Hoc Query - Get Composition(s)",
+          "name": "B-500 Execute Ad-Hoc Query - Get Composition(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "357",
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "not-ready",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-502 Execute Ad-Hoc Query - Get Composition(s)",
+          "name": "B-502 Execute Ad-Hoc Query - Get Composition(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "357",
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "not-ready",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-503 Execute Ad-Hoc Query - Get Composition(s)",
+          "name": "B-503 Execute Ad-Hoc Query - Get Composition(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "357",
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "not-ready",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-600 Execute Ad-Hoc Query - Get Composition(s)",
+          "name": "B-600 Execute Ad-Hoc Query - Get Composition(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "not-ready_test-issue",
+            "refactor",
+            "TODO"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-700 Execute Ad-Hoc Query - Get Composition(s)",
+          "name": "B-700 Execute Ad-Hoc Query - Get Composition(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "not-ready_test-issue",
+            "refactor",
+            "TODO"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-800 Execute Ad-Hoc Query - Get Compositions By UID",
+          "name": "B-800 Execute Ad-Hoc Query - Get Compositions By UID",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "109",
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "future",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-802 Execute Ad-Hoc Query - Get Compositions By UID",
+          "name": "B-802 Execute Ad-Hoc Query - Get Compositions By UID",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor",
+            "TODO"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-200 Execute Ad-HOc Query - Get Data",
+          "name": "D-200 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-201 Execute Ad-HOc Query - Get Data",
+          "name": "D-201 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-300 Execute Ad-HOc Query - Get Data",
+          "name": "D-300 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-301 Execute Ad-HOc Query - Get Data",
+          "name": "D-301 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-302 Execute Ad-HOc Query - Get Data",
+          "name": "D-302 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-303 Execute Ad-HOc Query - Get Data",
+          "name": "D-303 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-304 Execute Ad-HOc Query - Get Data",
+          "name": "D-304 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-306 Execute Ad-HOc Query - Get Data",
+          "name": "D-306 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-307 Execute Ad-HOc Query - Get Data",
+          "name": "D-307 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-308 Execute Ad-HOc Query - Get Data",
+          "name": "D-308 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-309 Execute Ad-HOc Query - Get Data",
+          "name": "D-309 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-310 Execute Ad-HOc Query - Get Data",
+          "name": "D-310 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-311 Execute Ad-HOc Query - Get Data",
+          "name": "D-311 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-312 Execute Ad-HOc Query - Get Data",
+          "name": "D-312 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor",
+            "TODO"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-400 Execute Ad-HOc Query - Get Data",
+          "name": "D-400 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-401 Execute Ad-HOc Query - Get Data",
+          "name": "D-401 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-402 Execute Ad-HOc Query - Get Data",
+          "name": "D-402 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-403 Execute Ad-HOc Query - Get Data",
+          "name": "D-403 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-404 Execute Ad-HOc Query - Get Data",
+          "name": "D-404 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-405 Execute Ad-HOc Query - Get Data",
+          "name": "D-405 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-500 Execute Ad-HOc Query - Get Data",
+          "name": "D-500 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "361",
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "not-ready",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-501 Execute Ad-HOc Query - Get Data",
+          "name": "D-501 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "361",
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "not-ready",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-502 Execute Ad-HOc Query - Get Data",
+          "name": "D-502 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "361",
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "not-ready",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-503 Execute Ad-HOc Query - Get Data",
+          "name": "D-503 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "361",
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "not-ready",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-504 Execute Ad-HOc Query - Get archetype_details",
+          "name": "D-504 Execute Ad-HOc Query - Get archetype_details",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "464",
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "not-ready",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::C-100 Execute Ad-Hoc Query - Get Entries from EHR",
+          "name": "C-100 Execute Ad-Hoc Query - Get Entries from EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_entry",
+            "AQL_loaded_db",
+            "future",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::C-101 Execute Ad-Hoc Query - Get Entries (filtered: top 5)",
+          "name": "C-101 Execute Ad-Hoc Query - Get Entries (filtered: top 5)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_entry",
+            "AQL_loaded_db",
+            "future",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::C-102 Execute Ad-Hoc Query - Get Entries (ordered by: name)",
+          "name": "C-102 Execute Ad-Hoc Query - Get Entries (ordered by: name)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_entry",
+            "AQL_loaded_db",
+            "future",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::C-200 Execute Ad-Hoc Query - Get Entries from EHR",
+          "name": "C-200 Execute Ad-Hoc Query - Get Entries from EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_entry",
+            "AQL_loaded_db",
+            "future",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::C-300 Execute Ad-Hoc Query - Get Entries from EHR",
+          "name": "C-300 Execute Ad-Hoc Query - Get Entries from EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_entry",
+            "AQL_loaded_db",
+            "future",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::C-400 Execute Ad-Hoc Query - Get Entries from EHR",
+          "name": "C-400 Execute Ad-Hoc Query - Get Entries from EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_entry",
+            "AQL_loaded_db",
+            "future",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::C-500 Execute Ad-Hoc Query - Get Entries from EHR",
+          "name": "C-500 Execute Ad-Hoc Query - Get Entries from EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_entry",
+            "AQL_loaded_db",
+            "future",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::Query For Not-Existing Composition Should Return Empty Result",
+          "name": "Query For Not-Existing Composition Should Return Empty Result",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_adhoc-query",
+            "AQL_loaded_db",
+            "refactor",
+            "xxx"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "Parent suite setup failed:"
+        },
+        {
+          "id": "I_QUERY_SERVICE/execute_stored_query/I_QUERY_SERVICE.execute_stored_query-loaded_db.robot::TODO: implement me!",
+          "name": "TODO: implement me!",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/execute_stored_query/I_QUERY_SERVICE.execute_stored_query-loaded_db.robot",
+          "tags": [
+            "AQL",
+            "AQL_stored-query",
+            "not-ready",
+            "refactor",
+            "TODO"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-001",
+          "message": "Placeholder - no impact on CI!"
+        },
+        {
+          "id": "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::AQL LOADED DB SMOKE TEST - Preconditions",
+          "name": "AQL LOADED DB SMOKE TEST - Preconditions",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot",
+          "tags": [
+            "AQL",
+            "AQL_smoke",
+            "AQL_smoke_loaded_db",
+            "AQL_temp"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-005",
+          "message": "422 is not one of [201]"
+        },
+        {
+          "id": "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::AQL LOADED DB SMOKE TEST - Queries",
+          "name": "AQL LOADED DB SMOKE TEST - Queries",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot",
+          "tags": [
+            "AQL",
+            "AQL_smoke",
+            "AQL_smoke_loaded_db",
+            "AQL_temp"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-011",
+          "message": "DIFF DETECTED!"
+        },
+        {
+          "id": "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::B-100 Execute Ad-Hoc Query - Get Compositions From All EHRs",
+          "name": "B-100 Execute Ad-Hoc Query - Get Compositions From All EHRs",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot",
+          "tags": [
+            "AQL",
+            "AQL_smoke_loaded_db",
+            "AQL_temp",
+            "not-ready",
+            "not-ready_test-issue"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::B-102 Execute Ad-Hoc Query - Get Compositions (ordered by: name)",
+          "name": "B-102 Execute Ad-Hoc Query - Get Compositions (ordered by: name)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot",
+          "tags": [
+            "AQL",
+            "AQL_smoke_loaded_db",
+            "AQL_temp",
+            "not-ready_test-issue",
+            "TODO"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-014",
+          "message": "DIFF DETECTED!"
+        },
+        {
+          "id": "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::B-200 Execute Ad-Hoc Query - Get Compositions From All EHRs",
+          "name": "B-200 Execute Ad-Hoc Query - Get Compositions From All EHRs",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot",
+          "tags": [
+            "357",
+            "358",
+            "359",
+            "AQL",
+            "AQL_smoke_loaded_db",
+            "AQL_temp",
+            "bug",
+            "not-ready"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::B-400 Execute Ad-Hoc Query - Get Composition(s)",
+          "name": "B-400 Execute Ad-Hoc Query - Get Composition(s)",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot",
+          "tags": [
+            "463",
+            "AQL",
+            "AQL_smoke_loaded_db",
+            "AQL_temp",
+            "bug",
+            "not-ready"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::B-800 Execute Ad-Hoc Query - Get Compositions By UID",
+          "name": "B-800 Execute Ad-Hoc Query - Get Compositions By UID",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot",
+          "tags": [
+            "109",
+            "AQL",
+            "AQL_smoke_loaded_db",
+            "AQL_temp",
+            "bug",
+            "future",
+            "not-ready"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::D-312 Execute Ad-HOc Query - Get Data",
+          "name": "D-312 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot",
+          "tags": [
+            "AQL",
+            "AQL_smoke_loaded_db",
+            "AQL_temp",
+            "TODO"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-004",
+          "message": "400 is not one of [200]"
+        },
+        {
+          "id": "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::D-500 Execute Ad-HOc Query - Get Data",
+          "name": "D-500 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot",
+          "tags": [
+            "361",
+            "AQL",
+            "AQL_smoke_loaded_db",
+            "AQL_temp",
+            "bug",
+            "not-ready"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-010",
+          "message": "DIFF DETECTED!"
+        },
+        {
+          "id": "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::D-501 Execute Ad-HOc Query - Get Data",
+          "name": "D-501 Execute Ad-HOc Query - Get Data",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot",
+          "tags": [
+            "361",
+            "AQL",
+            "AQL_smoke_loaded_db",
+            "AQL_temp",
+            "bug",
+            "not-ready"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-010",
+          "message": "DIFF DETECTED!"
+        },
+        {
+          "id": "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::D-504 Execute Ad-HOc Query - Get archetype_details",
+          "name": "D-504 Execute Ad-HOc Query - Get archetype_details",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot",
+          "tags": [
+            "464",
+            "AQL",
+            "AQL_smoke_loaded_db",
+            "AQL_temp",
+            "bug",
+            "not-ready"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::CLEAN UP SUT",
+          "name": "CLEAN UP SUT",
+          "file": "vendor/openehr-cnf-robot/robot/I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot",
+          "tags": [
+            "AQL",
+            "AQL_smoke_loaded_db",
+            "AQL_temp"
+          ],
+          "robotStatus": "SKIP",
+          "outcome": "skip",
+          "exceptionId": "NS-003",
+          "message": "Failure message withheld (not a recognised safe shape); see the Robot log."
+        }
+      ]
+    },
+    {
+      "id": "I_EHR_DIRECTORY",
+      "title": "DIRECTORY",
+      "summary": {
+        "total": 47,
+        "passed": 31,
+        "failed": 0,
+        "namedExceptions": 16,
+        "skipped": 0
+      },
+      "tests": [
+        {
+          "id": "I_EHR_DIRECTORY/create_directory/I_EHR_DIRECTORY.create_directory-bad_ehr.robot::Alternative flow 2: create directory on non-existent EHR",
+          "name": "Alternative flow 2: create directory on non-existent EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/create_directory/I_EHR_DIRECTORY.create_directory-bad_ehr.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_create"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/create_directory/I_EHR_DIRECTORY.create_directory-ehr_with_directory.robot::Alternative flow 1: create directory on EHR with directory",
+          "name": "Alternative flow 1: create directory on EHR with directory",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/create_directory/I_EHR_DIRECTORY.create_directory-ehr_with_directory.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_create"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-008",
+          "message": "Failure message withheld (not a recognised safe shape); see the Robot log."
+        },
+        {
+          "id": "I_EHR_DIRECTORY/create_directory/I_EHR_DIRECTORY.create_directory-empty_ehr.robot::Main flow: create directory on empty EHR",
+          "name": "Main flow: create directory on empty EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/create_directory/I_EHR_DIRECTORY.create_directory-empty_ehr.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_create"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-008",
+          "message": "Failure message withheld (not a recognised safe shape); see the Robot log."
+        },
+        {
+          "id": "I_EHR_DIRECTORY/delete_directory/I_EHR_DIRECTORY.delete_directory-bad_ehr.robot::Alternative flow 2: delete directory from non-existent EHR",
+          "name": "Alternative flow 2: delete directory from non-existent EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/delete_directory/I_EHR_DIRECTORY.delete_directory-bad_ehr.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_delete"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/delete_directory/I_EHR_DIRECTORY.delete_directory-ehr_with_directory.robot::Alternative flow 1: delete directory from EHR with directory",
+          "name": "Alternative flow 1: delete directory from EHR with directory",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/delete_directory/I_EHR_DIRECTORY.delete_directory-ehr_with_directory.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_delete"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/delete_directory/I_EHR_DIRECTORY.delete_directory-empty_ehr.robot::Main flow: delete directory on empty EHR",
+          "name": "Main flow: delete directory on empty EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/delete_directory/I_EHR_DIRECTORY.delete_directory-empty_ehr.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_delete"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-006",
+          "message": "404 != 412"
+        },
+        {
+          "id": "I_EHR_DIRECTORY/get_directory/I_EHR_DIRECTORY.get_directory-bad_ehr.robot::Alternative flow 3: get directory on non-existent EHR",
+          "name": "Alternative flow 3: get directory on non-existent EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/get_directory/I_EHR_DIRECTORY.get_directory-bad_ehr.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_get"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/get_directory/I_EHR_DIRECTORY.get_directory-directory_with_structure.robot::Alternative flow 2: get directory on EHR with complex directory structure and items",
+          "name": "Alternative flow 2: get directory on EHR with complex directory structure and items",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/get_directory/I_EHR_DIRECTORY.get_directory-directory_with_structure.robot",
+          "tags": [
+            "353",
+            "bug",
+            "DIRECTORY",
+            "DIRECTORY_get",
+            "not-ready"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/get_directory/I_EHR_DIRECTORY.get_directory-ehr_root_directory.robot::Alternative flow 1: get directory on EHR with just a root directory",
+          "name": "Alternative flow 1: get directory on EHR with just a root directory",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/get_directory/I_EHR_DIRECTORY.get_directory-ehr_root_directory.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_get"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/get_directory/I_EHR_DIRECTORY.get_directory-empty_ehr.robot::Main flow: get directory on empty EHR",
+          "name": "Main flow: get directory on empty EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/get_directory/I_EHR_DIRECTORY.get_directory-empty_ehr.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_get"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-bad_ehr.robot::Alternative flow 7: get directory at time on non existent EHR",
+          "name": "Alternative flow 7: get directory at time on non existent EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-bad_ehr.robot",
+          "tags": [
+            "353",
+            "bug",
+            "DIRECTORY",
+            "DIRECTORY_get_@time",
+            "not-ready"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-ehr_with_directory.robot::Alternative flow 2: get directory at time on EHR with directory",
+          "name": "Alternative flow 2: get directory at time on EHR with directory",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-ehr_with_directory.robot",
+          "tags": [
+            "353",
+            "bug",
+            "DIRECTORY",
+            "DIRECTORY_get_@time",
+            "not-ready"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-ehr_with_directory_empty_time.robot::Alternative flow 3: get directory at time on EHR with directory with empty time",
+          "name": "Alternative flow 3: get directory at time on EHR with directory with empty time",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-ehr_with_directory_empty_time.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_get_@time"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-007",
+          "message": "400 != 200"
+        },
+        {
+          "id": "I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-ehr_with_directory_versions.robot::Alternative flow 4: get directory at time on EHR with directory with multiple versions",
+          "name": "Alternative flow 4: get directory at time on EHR with directory with multiple versions",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-ehr_with_directory_versions.robot",
+          "tags": [
+            "353",
+            "bug",
+            "DIRECTORY",
+            "DIRECTORY_get_@time",
+            "not-ready"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-ehr_with_directory_versions_empty_time.robot::Alternative flow 5: get directory at time on EHR with directory with multiple versions with empty time",
+          "name": "Alternative flow 5: get directory at time on EHR with directory with multiple versions with empty time",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-ehr_with_directory_versions_empty_time.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_get_@time"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-007",
+          "message": "400 != 200"
+        },
+        {
+          "id": "I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-empty_ehr.robot::Main flow: get directory at time on empty EHR",
+          "name": "Main flow: get directory at time on empty EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-empty_ehr.robot",
+          "tags": [
+            "353",
+            "bug",
+            "DIRECTORY",
+            "DIRECTORY_get_@time",
+            "not-ready"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-empty_ehr_empty_time.robot::Alternative flow 1: get directory at time on empty EHR with empty time",
+          "name": "Alternative flow 1: get directory at time on empty EHR with empty time",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-empty_ehr_empty_time.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_get_@time"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-007",
+          "message": "400 != 404"
+        },
+        {
+          "id": "I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-multiple_versions_first.robot::Alternative flow 6: get directory at time on EHR with directory with multiple versions first version",
+          "name": "Alternative flow 6: get directory at time on EHR with directory with multiple versions first version",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-multiple_versions_first.robot",
+          "tags": [
+            "353",
+            "bug",
+            "DIRECTORY",
+            "DIRECTORY_get_@time",
+            "not-ready"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/get_directory_at_version/I_EHR_DIRECTORY.get_directory_at_version-bad_ehr.robot::Alternative flow 2: get directory at version from non existent EHR",
+          "name": "Alternative flow 2: get directory at version from non existent EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/get_directory_at_version/I_EHR_DIRECTORY.get_directory_at_version-bad_ehr.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_get_@version"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/get_directory_at_version/I_EHR_DIRECTORY.get_directory_at_version-directory_with_two_versions.robot::Alternative flow 1: get directory at version from existent EHR that has two versions of directory",
+          "name": "Alternative flow 1: get directory at version from existent EHR that has two versions of directory",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/get_directory_at_version/I_EHR_DIRECTORY.get_directory_at_version-directory_with_two_versions.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_get_@version",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-008",
+          "message": "Failure message withheld (not a recognised safe shape); see the Robot log."
+        },
+        {
+          "id": "I_EHR_DIRECTORY/get_directory_at_version/I_EHR_DIRECTORY.get_directory_at_version-empty_ehr.robot::Main flow: get directory at version from existent and empty EHR",
+          "name": "Main flow: get directory at version from existent and empty EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/get_directory_at_version/I_EHR_DIRECTORY.get_directory_at_version-empty_ehr.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_get_@version"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/get_versioned_directory/I_EHR_DIRECTORY.get_versioned_directory-bad_ehr.robot::Alternative flow 2: get versioned directory from non-existent EHR",
+          "name": "Alternative flow 2: get versioned directory from non-existent EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/get_versioned_directory/I_EHR_DIRECTORY.get_versioned_directory-bad_ehr.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_get_versioned"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/get_versioned_directory/I_EHR_DIRECTORY.get_versioned_directory-directory_with_two_versions.robot::Alternative flow 1: get versioned directory from existent EHR that has two versions of directory",
+          "name": "Alternative flow 1: get versioned directory from existent EHR that has two versions of directory",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/get_versioned_directory/I_EHR_DIRECTORY.get_versioned_directory-directory_with_two_versions.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_get_versioned"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/get_versioned_directory/I_EHR_DIRECTORY.get_versioned_directory-empty_ehr.robot::Main flow: get versioned directory from existent and empty EHR",
+          "name": "Main flow: get versioned directory from existent and empty EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/get_versioned_directory/I_EHR_DIRECTORY.get_versioned_directory-empty_ehr.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_get_versioned"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/has_directory/I_EHR_DIRECTORY.has_directory-bad_ehr.robot::Alternative flow 2: has directory on non-existent EHR",
+          "name": "Alternative flow 2: has directory on non-existent EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/has_directory/I_EHR_DIRECTORY.has_directory-bad_ehr.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_has",
+            "future"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/has_directory/I_EHR_DIRECTORY.has_directory-ehr_with_directory.robot::Alternative flow 1: has directory on existing EHR with directory",
+          "name": "Alternative flow 1: has directory on existing EHR with directory",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/has_directory/I_EHR_DIRECTORY.has_directory-ehr_with_directory.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_has",
+            "future"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/has_directory/I_EHR_DIRECTORY.has_directory-empty_ehr.robot::Main flow: has directory on empty existing EHR",
+          "name": "Main flow: has directory on empty existing EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/has_directory/I_EHR_DIRECTORY.has_directory-empty_ehr.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_has",
+            "future"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/has_directory_version/I_EHR_DIRECTORY.has_directory_version-bad_ehr.robot::Alternative flow 2: has directory from non existent EHR",
+          "name": "Alternative flow 2: has directory from non existent EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/has_directory_version/I_EHR_DIRECTORY.has_directory_version-bad_ehr.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_has_version",
+            "future",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/has_directory_version/I_EHR_DIRECTORY.has_directory_version-directory_with_two_versions.robot::Alternative flow 1: has directory from existent EHR that has two versions of directory",
+          "name": "Alternative flow 1: has directory from existent EHR that has two versions of directory",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/has_directory_version/I_EHR_DIRECTORY.has_directory_version-directory_with_two_versions.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_has_version",
+            "future",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/has_directory_version/I_EHR_DIRECTORY.has_directory_version-empty_ehr.robot::Main flow: has directory from existent and empty EHR",
+          "name": "Main flow: has directory from existent and empty EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/has_directory_version/I_EHR_DIRECTORY.has_directory_version-empty_ehr.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_has_version",
+            "future",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-bad_ehr.robot::Alternative flow 3: has path on non-existent EHR",
+          "name": "Alternative flow 3: has path on non-existent EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-bad_ehr.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_has_path"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-ehr_root_directory.robot::Alternative flow 1: has path on EHR with just root directory (DS 1)",
+          "name": "Alternative flow 1: has path on EHR with just root directory (DS 1)",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-ehr_root_directory.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_has_path"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-ehr_root_directory.robot::Alternative flow 1: has path on EHR with just root directory (DS 2)",
+          "name": "Alternative flow 1: has path on EHR with just root directory (DS 2)",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-ehr_root_directory.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_has_path"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-empty_ehr.robot::Main flow: has path on empty EHR",
+          "name": "Main flow: has path on empty EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-empty_ehr.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_has_path"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-01 - has path on EHR with given folder structure",
+          "name": "DS-01 - has path on EHR with given folder structure",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_has_path",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-02 - has path on EHR with given folder structure",
+          "name": "DS-02 - has path on EHR with given folder structure",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_has_path",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-009",
+          "message": "Failure message withheld (not a recognised safe shape); see the Robot log."
+        },
+        {
+          "id": "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-03 - has path on EHR with given folder structure",
+          "name": "DS-03 - has path on EHR with given folder structure",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_has_path",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-009",
+          "message": "Failure message withheld (not a recognised safe shape); see the Robot log."
+        },
+        {
+          "id": "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-04 - has path on EHR with given folder structure",
+          "name": "DS-04 - has path on EHR with given folder structure",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_has_path",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-009",
+          "message": "Failure message withheld (not a recognised safe shape); see the Robot log."
+        },
+        {
+          "id": "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-05 - has path on EHR with given folder structure",
+          "name": "DS-05 - has path on EHR with given folder structure",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_has_path",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-009",
+          "message": "Failure message withheld (not a recognised safe shape); see the Robot log."
+        },
+        {
+          "id": "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-06 - has path on EHR with given folder structure",
+          "name": "DS-06 - has path on EHR with given folder structure",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_has_path",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-009",
+          "message": "Failure message withheld (not a recognised safe shape); see the Robot log."
+        },
+        {
+          "id": "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-07 - has path on EHR with given folder structure",
+          "name": "DS-07 - has path on EHR with given folder structure",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_has_path",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-009",
+          "message": "Failure message withheld (not a recognised safe shape); see the Robot log."
+        },
+        {
+          "id": "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-08 - has path on EHR with given folder structure",
+          "name": "DS-08 - has path on EHR with given folder structure",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_has_path",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-009",
+          "message": "Failure message withheld (not a recognised safe shape); see the Robot log."
+        },
+        {
+          "id": "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-09 - retrieving non-existing (random) path",
+          "name": "DS-09 - retrieving non-existing (random) path",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_has_path",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-10 - has path with special characters",
+          "name": "DS-10 - has path with special characters",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_has_path",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-009",
+          "message": "Failure message withheld (not a recognised safe shape); see the Robot log."
+        },
+        {
+          "id": "I_EHR_DIRECTORY/update_directory/I_EHR_DIRECTORY.update_directory-bad_ehr.robot::Alternative flow 2: update directory on non-existing EHR",
+          "name": "Alternative flow 2: update directory on non-existing EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/update_directory/I_EHR_DIRECTORY.update_directory-bad_ehr.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_update",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/update_directory/I_EHR_DIRECTORY.update_directory-ehr_with_directory.robot::Main flow: update directory from EHR with directory",
+          "name": "Main flow: update directory from EHR with directory",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/update_directory/I_EHR_DIRECTORY.update_directory-ehr_with_directory.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_update",
+            "refactor"
+          ],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_DIRECTORY/update_directory/I_EHR_DIRECTORY.update_directory-empty_ehr.robot::Alternative flow 1: update directory on empty EHR",
+          "name": "Alternative flow 1: update directory on empty EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_DIRECTORY/update_directory/I_EHR_DIRECTORY.update_directory-empty_ehr.robot",
+          "tags": [
+            "DIRECTORY",
+            "DIRECTORY_update",
+            "refactor"
+          ],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NS-006",
+          "message": "404 != 412"
+        }
+      ]
+    }
+  ],
+  "namedExceptions": [
+    {
+      "id": "NS-001",
+      "title": "Upstream stored-query placeholders",
+      "category": "upstream-not-ready",
+      "reason": "All seven test bodies call `THIS IS JUST A PLACEHOLDER!`, which explicitly fails without making an HTTP request. They do not measure stored-query behavior.",
+      "reference": "vendor/openehr-cnf-robot/SOURCE.md#standard-suites",
+      "approval": "approved",
+      "tests": [
+        "I_DEFINITION_QUERY/list_queries/I_DEFINITION_QUERY.list_queries-empty.robot::TODO: implement me!",
+        "I_DEFINITION_QUERY/list_queries/I_DEFINITION_QUERY.list_queries-non_empty.robot::TODO: implement me!",
+        "I_DEFINITION_QUERY/list_queries/I_DEFINITION_QUERY.list_queries-select_items.robot::TODO: implement me!",
+        "I_DEFINITION_QUERY/store_query/I_DEFINITION_QUERY.valid_query-bad_formalism.robot::TODO: implement me!",
+        "I_DEFINITION_QUERY/store_query/I_DEFINITION_QUERY.valid_query-invalid.robot::TODO: implement me!",
+        "I_DEFINITION_QUERY/store_query/I_DEFINITION_QUERY.valid_query-valid.robot::TODO: implement me!",
+        "I_QUERY_SERVICE/execute_stored_query/I_QUERY_SERVICE.execute_stored_query-loaded_db.robot::TODO: implement me!"
+      ]
+    },
+    {
+      "id": "NS-002",
+      "title": "EHRbase-specific invalid AQL error text",
+      "category": "upstream-defect",
+      "reason": "Both inputs are correctly rejected with HTTP 400. The assertion requires the literal EHRbase diagnostic `WHERE variable should be a path`; ITS-REST defines the status but not that message.",
+      "reference": "https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/query.html",
+      "approval": "approved",
+      "tests": [
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::A-202 Execute invalid Ad-Hoc Query - Get EHR(s)"
+      ]
+    },
+    {
+      "id": "NS-003",
+      "title": "Upstream Docker dump is not a conformance assertion",
+      "category": "upstream-not-ready",
+      "reason": "The case only dumps the shared EHRbase PostgreSQL database. RA-5 explicitly skips it instead of accessing Docker from Robot or counting it as a test of the REST API.",
+      "reference": "test/conformance/README.md#runner-adaptations",
+      "approval": "approved",
+      "tests": [
+        "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::CLEAN UP SUT"
+      ]
+    },
+    {
+      "id": "NS-004",
+      "title": "LIMIT before ORDER BY in upstream AQL",
+      "category": "upstream-defect",
+      "reason": "Both query fixtures put LIMIT before ORDER BY. The AQL 1.1 grammar puts orderByClause before limitClause; both inputs get a syntax 400 before execution.",
+      "reference": "https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html",
+      "approval": "approved",
+      "tests": [
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::A-107 Execute Ad-Hoc Query - Get EHR(s)",
+        "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::D-312 Execute Ad-HOc Query - Get Data"
+      ]
+    },
+    {
+      "id": "NS-006",
+      "title": "Update or delete when no directory exists",
+      "category": "upstream-defect",
+      "reason": "Unspecified by ITS-REST: CNF asserts 412, but the directory operations describe 412 for a nonmatching latest-version ETag, not when no directory or version exists. Ignixa returns 404. RFC 9110 section 13.2.1 says to ignore preconditions if the response without them would be neither 2xx nor 412.",
+      "reference": "https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/ehr.html#tag/DIRECTORY; https://www.rfc-editor.org/rfc/rfc9110.html#section-13.2.1",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_DIRECTORY/delete_directory/I_EHR_DIRECTORY.delete_directory-empty_ehr.robot::Main flow: delete directory on empty EHR",
+        "I_EHR_DIRECTORY/update_directory/I_EHR_DIRECTORY.update_directory-empty_ehr.robot::Alternative flow 1: update directory on empty EHR"
+      ]
+    },
+    {
+      "id": "NS-007",
+      "title": "Empty DIRECTORY version_at_time is not an ISO 8601 value",
+      "category": "upstream-defect",
+      "reason": "CNF supplies version_at_time= and expects the same behavior as omitting it. ITS-REST specifies an ISO 8601 value when supplied; the supplied empty string is not one, and Ignixa rejects it with 400.",
+      "reference": "https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/ehr.html#tag/DIRECTORY/operation/directory_get",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-ehr_with_directory_empty_time.robot::Alternative flow 3: get directory at time on EHR with directory with empty time",
+        "I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-ehr_with_directory_versions_empty_time.robot::Alternative flow 5: get directory at time on EHR with directory with multiple versions with empty time",
+        "I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-empty_ehr_empty_time.robot::Alternative flow 1: get directory at time on empty EHR with empty time"
+      ]
+    },
+    {
+      "id": "NS-008",
+      "title": "DIRECTORY assertions expect strong resource ETags",
+      "category": "upstream-defect",
+      "reason": "CNF expects the resource UID as a strong ETag. ITS-REST 1.1.0 requires a weakness indicator W/ for a resource-identifier ETag; Ignixa returns W/.",
+      "reference": "https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/overview.html",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_DIRECTORY/create_directory/I_EHR_DIRECTORY.create_directory-ehr_with_directory.robot::Alternative flow 1: create directory on EHR with directory",
+        "I_EHR_DIRECTORY/create_directory/I_EHR_DIRECTORY.create_directory-empty_ehr.robot::Main flow: create directory on empty EHR",
+        "I_EHR_DIRECTORY/get_directory_at_version/I_EHR_DIRECTORY.get_directory_at_version-directory_with_two_versions.robot::Alternative flow 1: get directory at version from existent EHR that has two versions of directory"
+      ]
+    },
+    {
+      "id": "NS-009",
+      "title": "DIRECTORY path fixture omits the optional folder UID",
+      "category": "upstream-defect",
+      "reason": "None of the nine submitted FOLDER objects contains a uid. The eight successful GETs by path fail CNF's uid assertion, but RM LOCATABLE.uid has cardinality 0..1 and no specification requires the server to generate a UID for these sub-folders.",
+      "reference": "https://specifications.openehr.org/releases/RM/Release-1.1.0/common.html#_locatable_class",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-02 - has path on EHR with given folder structure",
+        "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-03 - has path on EHR with given folder structure",
+        "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-04 - has path on EHR with given folder structure",
+        "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-05 - has path on EHR with given folder structure",
+        "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-06 - has path on EHR with given folder structure",
+        "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-07 - has path on EHR with given folder structure",
+        "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-08 - has path on EHR with given folder structure",
+        "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-10 - has path with special characters"
+      ]
+    },
+    {
+      "id": "NS-010",
+      "title": "Observation projections are compared with the composition name",
+      "category": "upstream-defect",
+      "reason": "D-500 selects o/name/value and D-501 selects o/name, where o is the OBSERVATION named Minimal. The upstream keyword instead builds both expectations from the COMPOSITION name G_Minimal (response.body.name at lines 676-677, used by D/500 and D/501 at lines 1685-1709).",
+      "reference": "https://github.com/openEHR/specifications-CNF/blob/239dfb4ed2c634ca713aee95df074604a6f5ab56/tests/platform/robot/_resources/keywords/aql_query_keywords.robot#L676-L677; https://github.com/openEHR/specifications-CNF/blob/239dfb4ed2c634ca713aee95df074604a6f5ab56/tests/platform/robot/_resources/keywords/aql_query_keywords.robot#L1685-L1709",
+      "approval": "approved",
+      "tests": [
+        "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::D-500 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::D-501 Execute Ad-HOc Query - Get Data"
+      ]
+    },
+    {
+      "id": "NS-011",
+      "title": "AQL smoke test expects DISTINCT without requesting it",
+      "category": "upstream-defect",
+      "reason": "For the A/300 query, SELECT e/ehr_id/value FROM EHR e CONTAINS COMPOSITION c, CNF appends one expected row for the EHR although five compositions match. AQL 1.1 section 3.13.4.2 preserves duplicate rows unless DISTINCT is requested, so five matching rows are expected. Robot stops at that comparison; this case does not prove its later A/400 check.",
+      "reference": "https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html#_distinct",
+      "approval": "approved",
+      "tests": [
+        "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::AQL LOADED DB SMOKE TEST - Queries"
+      ]
+    },
+    {
+      "id": "NS-012",
+      "title": "Empty-DB B-100 template lists a query file upstream does not contain",
+      "category": "upstream-defect",
+      "reason": "The empty-DB B-100 template lists B/101_get_compositions_top_5.json (I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot line 135), but _resources/test_data_sets/query/aql_queries_valid/B/ goes from 100 to 102 and has no such file, so JSONLibrary.Load JSON From File raises OSError before any request is made. The other two iterations, SELECT c FROM COMPOSITION c and SELECT c FROM COMPOSITION c ORDER BY c/name/value ASC, were sent, answered 200 and returned rows [] as expected. The report waives only that load failure, and only when those two requests were sent and passed.",
+      "reference": "https://github.com/openEHR/specifications-CNF/blob/239dfb4ed2c634ca713aee95df074604a6f5ab56/tests/platform/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot#L135",
+      "approval": "approved",
+      "tests": [
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::B-100 Execute Ad-Hoc Query - Get Composition(s)"
+      ]
+    },
+    {
+      "id": "NS-013",
+      "title": "Empty-DB D-311 expects a quoted AQL parameter",
+      "category": "upstream-defect",
+      "reason": "The request file aql_queries_valid/D/311_select_data_values_from_all_ehrs_contains_composition_with_archetype.json sends WHERE c/archetype_node_id=$archetype_id with query_parameters archetype_id openEHR-EHR-COMPOSITION.minimal.v1, and the server echoes that q. Only expected_results/empty_db/D/311_... expects the quoted echo c/archetype_node_id='$archetype_id'; expected_results/loaded_db/D/311_... and the empty_db D/309 and D/310 files use the unquoted form. AQL 1.1 Parameters (https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html#_parameters) define $name as a parameter reference substituted by its value, not a quoted string. The columns and rows are identical on both sides (three columns, rows []), so q is the only difference; the report waives it only for exactly these two q texts.",
+      "reference": "https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html#_parameters; https://github.com/openEHR/specifications-CNF/blob/239dfb4ed2c634ca713aee95df074604a6f5ab56/tests/platform/robot/_resources/test_data_sets/query/expected_results/empty_db/D/311_select_data_values_from_all_ehrs_contains_composition_with_archetype.json#L7",
+      "approval": "approved",
+      "tests": [
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::D-311 Execute Ad-Hoc Query - Get Data"
+      ]
+    },
+    {
+      "id": "NS-014",
+      "title": "Smoke B-102 keeps an empty expected result for a seed it loads",
+      "category": "upstream-defect",
+      "reason": "Keyword B/102 (aql_query_keywords.robot lines 1136-1171) fills B/102.tmp.json only when ehr_index == 2 and compo_index == 18, and documents that these must be adjusted when the precondition changes. The smoke preconditions load one EHR, so B/102.tmp.json keeps the template's empty blueprint (rows []), while SELECT c FROM COMPOSITION c ORDER BY c/name/value ASC returns the tenant's five whole compositions A_Minimal, C_Minimal, E_Minimal, G_Minimal and I_Minimal, in that order; the smoke tenant holds exactly those five: the expected operand of the smoke B-100 test, which passes immediately before B-102 in the same suite, compares them in full, and the report requires the five B-102 rows to be equal in every nested field to that B-100 expected operand (row order aside, as B-100 ignores it for its independent source). The comparator ignores meta and columns[*].path, so the recorded column spelling (name:#0 against name:#0,path:/) is invisible to it. The report waives only that rows difference, for exactly those five compositions.",
+      "reference": "https://github.com/openEHR/specifications-CNF/blob/239dfb4ed2c634ca713aee95df074604a6f5ab56/tests/platform/robot/_resources/keywords/aql_query_keywords.robot#L1136-L1171",
+      "approval": "approved",
+      "tests": [
+        "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::B-102 Execute Ad-Hoc Query - Get Compositions (ordered by: name)"
+      ]
+    },
+    {
+      "id": "NS-005",
+      "title": "Loaded DB and smoke seeds violate their OPT date precision",
+      "category": "upstream-defect",
+      "reason": "Loaded-DB setup POSTs all_types_v2.composition.json and smoke preconditions POST all_types.composition.json. The instruction at /content/2/items/0/items/0/items/0/activities/0/description/items/0/value/value contains 2021-10-20 and 2021-10-18 respectively, but both OPTs constrain it to yyyy-??-XX (optional month, no day). Ignixa and the pinned EHRbase oracle both return 422. Replacing only those fixture values with 2021-10 is a supplementary diagnostic, not a conformance assertion.",
+      "reference": "https://specifications.openehr.org/releases/AM/latest/ADL1.4.html#date_time_constraint_patterns",
+      "approval": "approved",
+      "tests": [
+        "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::AQL LOADED DB SMOKE TEST - Preconditions",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-100 Execute Ad-Hoc Query - Get EHRs",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-101 Execute Ad-Hoc Query - Get EHRs",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-102 Execute Ad-Hoc Query - Get EHRs",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-103 Execute Ad-Hoc Query - Get EHRs",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-105 Execute Ad-Hoc Query - Get EHRs",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-107 Execute Ad-Hoc Query - Get EHRs (filtered: top 5)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-108 Execute Ad-Hoc Query - Get EHRs (ordered by: time-created)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-200 Execute Ad-Hoc Query - Get EHR By ID",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-202 Execute Ad-Hoc Query - Get EHR By ID",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-300 Execute Ad-Hoc Query - Get EHRs Which Have Compositions",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-400 Execute Ad-Hoc Query - Get EHRs Which Have Compositions",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-500 Execute Ad-Hoc Query - Get EHRs Which Have Compositions",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-600 Execute Ad-Hoc Query - Get EHRs Which Have Compositions",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-100 Execute Ad-Hoc Query - Get Compositions From All EHRs",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-101 Execute Ad-Hoc Query - Get Compositions (filtered: top 5)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-102 Execute Ad-Hoc Query - Get Compositions (ordered by: name)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-104 Get Compositions (filtered: top 5, ordered by: start_time ASC)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-105 Get Compositions (filtered: top 5, ordered by: start_time DESC)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-200 Execute Ad-Hoc Query - Get Compositions From All EHRs",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-300 Execute Ad-Hoc Query - Get Compositions From All EHRs",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-400 Execute Ad-Hoc Query - Get Composition(s)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-500 Execute Ad-Hoc Query - Get Composition(s)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-502 Execute Ad-Hoc Query - Get Composition(s)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-503 Execute Ad-Hoc Query - Get Composition(s)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-600 Execute Ad-Hoc Query - Get Composition(s)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-700 Execute Ad-Hoc Query - Get Composition(s)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-800 Execute Ad-Hoc Query - Get Compositions By UID",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-802 Execute Ad-Hoc Query - Get Compositions By UID",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::C-100 Execute Ad-Hoc Query - Get Entries from EHR",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::C-101 Execute Ad-Hoc Query - Get Entries (filtered: top 5)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::C-102 Execute Ad-Hoc Query - Get Entries (ordered by: name)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::C-200 Execute Ad-Hoc Query - Get Entries from EHR",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::C-300 Execute Ad-Hoc Query - Get Entries from EHR",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::C-400 Execute Ad-Hoc Query - Get Entries from EHR",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::C-500 Execute Ad-Hoc Query - Get Entries from EHR",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-200 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-201 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-300 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-301 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-302 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-303 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-304 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-306 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-307 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-308 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-309 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-310 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-311 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-312 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-400 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-401 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-402 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-403 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-404 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-405 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-500 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-501 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-502 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-503 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-504 Execute Ad-HOc Query - Get archetype_details",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::Query For Not-Existing Composition Should Return Empty Result"
+      ]
+    }
+  ],
+  "runnerChecks": [
+    {
+      "id": "tenant-zero-unreachable",
+      "status": "PASS",
+      "detail": "OPTIONS /tenant/0/openehr/v1/ -> 404; GET /tenant/0/openehr/v1/ehr/7d44b88c-4199-4bad-97dc-d78268e01398 -> 404; POST /tenant/0/openehr/v1/ehr -> 404; GET /tenant/00/openehr/v1/ehr/7d44b88c-4199-4bad-97dc-d78268e01398 -> 404; OPTIONS /tenant/1135013862/openehr/v1/ -> 200 (positive control)"
+    },
+    {
+      "id": "tenant-isolation",
+      "status": "PASS",
+      "detail": "Tenant ids 1135013862..1135013908: 40 of 47 leaf suite files sent requests; foreign-host requests: 0. Ran tests without any request and without a pass: I_DEFINITION_QUERY/list_queries/I_DEFINITION_QUERY.list_queries-empty.robot, I_DEFINITION_QUERY/list_queries/I_DEFINITION_QUERY.list_queries-non_empty.robot, I_DEFINITION_QUERY/list_queries/I_DEFINITION_QUERY.list_queries-select_items.robot, I_DEFINITION_QUERY/store_query/I_DEFINITION_QUERY.valid_query-bad_formalism.robot, I_DEFINITION_QUERY/store_query/I_DEFINITION_QUERY.valid_query-invalid.robot, I_DEFINITION_QUERY/store_query/I_DEFINITION_QUERY.valid_query-valid.robot, I_QUERY_SERVICE/execute_stored_query/I_QUERY_SERVICE.execute_stored_query-loaded_db.robot"
+    }
+  ]
+}
