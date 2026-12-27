@@ -28,16 +28,7 @@ public sealed class SchemaProbeTests(SqlServerTestDatabases databases) : IClassF
         {
             try
             {
-                await TestSql.ExecuteAsync(
-                    SqlServerTestConnection.Required,
-                    """
-                    IF EXISTS (SELECT 1 FROM sys.server_principals WHERE name = @login)
-                    BEGIN
-                        DECLARE @sql nvarchar(max) = N'DROP LOGIN ' + QUOTENAME(@login);
-                        EXEC sys.sp_executesql @sql;
-                    END
-                    """,
-                    ("@login", login));
+                await SqlLoginSupport.DropLoginAsync(SqlServerTestConnection.Required, login);
             }
             catch (SqlException exception)
             {
@@ -142,6 +133,48 @@ public sealed class SchemaProbeTests(SqlServerTestDatabases databases) : IClassF
         await SchemaDeployer.DeployAsync(database, CancellationToken.None);
 
         (await SchemaProbe.ProbeAsync(database, CancellationToken.None)).Status.ShouldBe(SchemaProbeStatus.Compatible);
+    }
+
+    [SqlLoginFact]
+    public async Task GivenAnUnpooledLoginSessionStillExists_WhenCleaningUp_ThenTheLoginIsDroppedAfterTheSessionCloses()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        string runtime = await CreateLoginAsync(database, grantLedgerSelect: false);
+        string login = new SqlConnectionStringBuilder(runtime).UserID;
+        await using var session = new SqlConnection(runtime);
+        await session.OpenAsync();
+
+        Task cleanup = DisposeAsync();
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            await session.CloseAsync();
+        }
+        finally
+        {
+            await cleanup;
+        }
+
+        await using var admin = new SqlConnection(SqlServerTestConnection.Required);
+        await admin.OpenAsync();
+        await using var command = new SqlCommand("SELECT COUNT(*) FROM sys.server_principals WHERE name = @login;", admin);
+        command.Parameters.Add("@login", System.Data.SqlDbType.NVarChar, 128).Value = login;
+        (await command.ExecuteScalarAsync()).ShouldBe(0);
+    }
+
+    [SqlLoginFact]
+    public async Task GivenTheLoginSessionDoesNotClose_WhenDroppingTheLogin_ThenTheBusySessionErrorSurfaces()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        string runtime = await CreateLoginAsync(database, grantLedgerSelect: false);
+        string login = new SqlConnectionStringBuilder(runtime).UserID;
+        await using var session = new SqlConnection(runtime);
+        await session.OpenAsync();
+
+        var error = await Should.ThrowAsync<SqlException>(
+            () => SqlLoginSupport.DropLoginAsync(SqlServerTestConnection.Required, login));
+
+        error.Number.ShouldBe(15434);
     }
 
     [SqlLoginFact]

@@ -209,12 +209,7 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
         }
         finally
         {
-            await ScalarAsync(
-                """
-                DECLARE @sql nvarchar(max) = N'DROP LOGIN ' + QUOTENAME(@login) + N';';
-                EXEC sys.sp_executesql @sql;
-                SELECT 1;
-                """, SqlServerFactAttribute.ServerConnection!, login: login);
+            await SqlLoginSupport.DropLoginAsync(SqlServerFactAttribute.ServerConnection!, login);
         }
     }
 
