@@ -68,6 +68,20 @@ internal sealed class ApplicationFeatureOptionsSetup(IConfiguration configuratio
     public void Configure(SdtOptions options) =>
         ConfigureSection<SdtOptions>(SdtSection, (setting, failures) =>
         {
+            if (setting.Key.Equals(nameof(SdtOptions.MaxElapsedTime), StringComparison.OrdinalIgnoreCase))
+            {
+                if (StrictSettingParsers.TryParseDuration(setting.ScalarValue(), out TimeSpan limit))
+                {
+                    options.MaxElapsedTime = limit;
+                }
+                else
+                {
+                    failures.Add($"{setting.Path} must be a time span ({StrictSettingParsers.DurationFormat}).");
+                }
+
+                return;
+            }
+
             if (!setting.Key.Equals(nameof(SdtOptions.TerminologyRows), StringComparison.OrdinalIgnoreCase))
             {
                 failures.Add(UnknownSetting(setting));

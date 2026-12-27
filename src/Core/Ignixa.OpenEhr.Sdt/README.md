@@ -356,9 +356,7 @@ anyway (a slow machine, a slow host callback, an opaque call). No timer or task 
 The Application gives every operation its configured limit, with the host's `TimeProvider` as the work clock and the
 request's token (see the Application README, "Simplified formats"). Its configuration key is
 `OpenEhr:Application:Sdt:MaxElapsedTime` (`TimeSpan`, greater than zero and less than `TimeSpan.MaxValue`, default
-`00:00:30`), but the shipped Web host does not bind the `OpenEhr:Application:Sdt` section yet: any key under it,
-`TerminologyRows` included, fails startup. As this release ships, the library default of 30 seconds therefore applies and
-the host cannot change it; the key becomes configurable when the host binding lands.
+`00:00:30`). The shipped Web host binds it as `[d.]hh:mm:ss[.fffffff]`; omit it to keep the 30-second default.
 
 - **Polling.** The start is read when the operation begins (a generation before it indexes the ontologies). Every
   charge, zero units included (work, text, nodes, keys, leaves, depth), checks the token first; the first charge and

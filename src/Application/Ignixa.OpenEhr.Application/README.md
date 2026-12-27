@@ -870,12 +870,9 @@ immutable `ImmutableArray<SdtTerminologyRow>` when the container is built, so ma
 the failures listed, each naming the row index, the field and the rule and never a configured value. Changes take effect
 on restart. The module only validates what it is given. Defaults: no rows, a 30-second elapsed-time limit.
 
-**What the shipped host does today.** The Web host does not bind this section yet: it rejects any key under
-`OpenEhr:Application:Sdt`, `TerminologyRows` and `MaxElapsedTime` alike, and startup fails with `OpenEhr:Application:Sdt
-is not a setting of OpenEhr:Application.` So, as this release ships, every simplified-format operation runs with the
-defaults, and in particular the library default of 30 seconds for `MaxElapsedTime`, which the host cannot change. The
-key the limit will be read from is `OpenEhr:Application:Sdt:MaxElapsedTime`; it becomes configurable when the host
-binding lands (a follow-up in the Web layer). Until then, leave the section out of the host's configuration.
+The Web host binds `TerminologyRows` and `MaxElapsedTime` under `OpenEhr:Application:Sdt`. Leave the section out
+to use the defaults, or set `OpenEhr:Application:Sdt:MaxElapsedTime` as `[d.]hh:mm:ss[.fffffff]`. A malformed
+setting fails startup without echoing the configured value.
 
 | `TerminologyRows[i]` field | Rule |
 | --- | --- |
@@ -893,7 +890,7 @@ checking its rows.
 
 | Option | Type | Range | Default | Configuration key |
 | --- | --- | --- | --- | --- |
-| `MaxElapsedTime` | `TimeSpan` (`hh:mm:ss`) | greater than zero and less than `TimeSpan.MaxValue`; a host that binds it fails startup otherwise, with `MaxElapsedTime: the elapsed-time limit is not greater than zero and less than TimeSpan.MaxValue.` (never the value) | `00:00:30` | `OpenEhr:Application:Sdt:MaxElapsedTime`, not bound by the shipped host yet (above) |
+| `MaxElapsedTime` | `TimeSpan` (`[d.]hh:mm:ss[.fffffff]`) | greater than zero and less than `TimeSpan.MaxValue`; the host fails startup otherwise, with `MaxElapsedTime: the elapsed-time limit is not greater than zero and less than TimeSpan.MaxValue.` (never the value) | `00:00:30` | `OpenEhr:Application:Sdt:MaxElapsedTime` |
 
 `SdtFormatOptionsFactory.Create(capturedUtc, payloadCount = 1)` builds the `SdtFormatOptions` of one read or write, which
 reads and writes alike use (every request below calls it once per command): a clock fixed at the attempt's captured UTC
