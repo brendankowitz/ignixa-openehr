@@ -12,6 +12,31 @@ namespace Ignixa.OpenEhr.Api.Tests.Endpoints;
 public sealed class TemplateExampleEndpointTests
 {
     [Fact]
+    public async Task GivenATemplateOnlyInTenantOne_WhenReadingWebTemplateAndExampleInTenantTwo_ThenBothReturn404()
+    {
+        await using OpenEhrFactory factory = WithCategory(OpenEhrFactory.MultiTenantJwt());
+        using HttpClient client = factory.CreateClient();
+        const string tenantOne = "/tenant/1/openehr/v1";
+        const string tenantTwo = "/tenant/2/openehr/v1";
+        string token = TestTokens.Valid(TestTokens.Claim("tenant_id", "1 2"));
+        client.DefaultRequestHeaders.Authorization = new("Bearer", token);
+        await client.UploadEvaluationTemplateAsync(tenantOne);
+        string template = $"/definition/template/adl1.4/{Templates.MinimalEvaluationId}";
+
+        using HttpResponseMessage webInOne = await client.SendJsonAsync(
+            HttpMethod.Get, tenantOne + template, null, Header("Accept", "application/openehr.wt+json"));
+        using HttpResponseMessage exampleInOne = await client.GetAsync($"{tenantOne}{template}/example");
+        using HttpResponseMessage webInTwo = await client.SendJsonAsync(
+            HttpMethod.Get, tenantTwo + template, null, Header("Accept", "application/openehr.wt+json"));
+        using HttpResponseMessage exampleInTwo = await client.GetAsync($"{tenantTwo}{template}/example");
+
+        webInOne.StatusCode.ShouldBe(HttpStatusCode.OK, await webInOne.Content.ReadAsStringAsync());
+        exampleInOne.StatusCode.ShouldBe(HttpStatusCode.OK, await exampleInOne.Content.ReadAsStringAsync());
+        await webInTwo.ShouldBeOpenEhrErrorAsync(404);
+        await exampleInTwo.ShouldBeOpenEhrErrorAsync(404);
+    }
+
+    [Fact]
     public async Task GivenAProvisionedTemplate_WhenExampleOptionsAreOmitted_ThenAJsonCompositionIsNotCacheable()
     {
         await using OpenEhrFactory factory = FactoryWithCategory();
@@ -97,10 +122,12 @@ public sealed class TemplateExampleEndpointTests
         (await response.Content.ReadAsByteArrayAsync()).ShouldNotBeEmpty();
     }
 
-    private static OpenEhrFactory FactoryWithCategory()
+    private static OpenEhrFactory FactoryWithCategory() => WithCategory(OpenEhrFactory.LocalDemo());
+
+    private static OpenEhrFactory WithCategory(OpenEhrFactory factory)
     {
         const string row = "OpenEhr:Application:Sdt:TerminologyRows:0:";
-        return OpenEhrFactory.LocalDemo()
+        return factory
             .WithSetting(row + "Group", "composition category")
             .WithSetting(row + "Language", "en")
             .WithSetting(row + "Code", "433")

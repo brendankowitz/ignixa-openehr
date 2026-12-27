@@ -381,9 +381,8 @@ request's token (see the Application README, "Simplified formats"). Its configur
   separate checks; neither replaces the other.
 
 **Outcome per request.** The library's codes and refusals become the Application's problems as below. Each cell gives
-the problem kind and the Application's text, then the status the Api maps that kind to; the simplified-format requests
-are **planned routes** (the Api does not route them yet), so a status is the mapping of the kind, not a documented
-answer. `Invalid` is 400 and `Unprocessable` 422, each with the text in `errors[]`, except that a contribution's
+the problem kind and the Application's text, then the HTTP status the Api route returns.
+`Invalid` is 400 and `Unprocessable` 422, each with the text in `errors[]`, except that a contribution's
 `Unprocessable` is **400**, as on the existing contribution endpoint. `NotAcceptable` is 406 with the Api's own fixed
 text `The requested media type is not supported.`: the Application's text quoted below is not sent. "Decode" is reading
 a body (or the keys an example is built from); "render" is writing FLAT or STRUCTURED.

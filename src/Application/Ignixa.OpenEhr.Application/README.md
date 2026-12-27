@@ -852,8 +852,8 @@ The FLAT and STRUCTURED simplified data formats (`Ignixa.OpenEhr.Sdt`, C-SDT@1) 
 `OpenEhrApplicationModule`: `FlatFormat` as `IFlatFormat` and `StructuredFormat` as `IStructuredFormat` (stateless,
 single instances), `SdtSettings` (below) and the `SdtFormatOptionsFactory` over it, each a single instance unless the
 host registered its own. The Application serves the web template, the template example, the simplified-format composition writes and read,
-and the simplified-format contribution (the [requests and outcomes](#simplified-formats-requests) below); the Api maps
-them to HTTP by the [wire rules](#simplified-formats-wire-rules), and its routes for them are still pending.
+and the simplified-format contribution (the [requests and outcomes](#simplified-formats-requests) below). The Api
+maps and routes them over HTTP as described in its [Simplified formats section](../Ignixa.OpenEhr.Api/README.md#simplified-formats).
 
 > **Operator terminology interop dependency.** The server bundles no openEHR terminology (the terminology is CC BY-SA 3.0,
 > and the package must not carry its share-alike terms). A text-only `|mode` of a participation, which EHRbase writes
@@ -939,9 +939,7 @@ See “Blind intervals” in the Sdt README for work that can run past a poll.
   (`OpenEhrApplicationOptions.TemplateIdMaxUtf8Bytes`, `Invalid` 400 `The template id is longer than the server
   accepts.`) are separate checks; neither replaces the other.
 
-Each cell gives the Application's problem kind and its text, then the status the Api maps that kind to. The
-simplified-format requests are **planned routes**: the Api does not route them yet, so a status here is the mapping the
-Api applies to the kind, not a route's documented answer (template upload, and the stored-template 500, are routes today).
+Each cell gives the Application's problem kind and its text, then the HTTP status the Api route returns.
 The Api answers `Invalid` 400 with `errors[]` holding the text; `Unprocessable` 422 with the message `The request content
 is not acceptable openEHR content.` and the text in `errors[]`, but **400 for a contribution**, as the existing
 contribution endpoint does (ITS-REST lists no 422 there); and `NotAcceptable` 406 with the Api's own fixed text `The
