@@ -244,6 +244,11 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     public const string UnorderedError = FhirSourceCommitter.UnorderedSourceVersion;
     public const string NoSourceVersionError = FhirSourceCommitter.NoStoredSourceVersion;
 
+    // The committer's VERSIONED_COMPOSITION refusals (VersionedCompositionRules), each recorded with its own fixed text, so
+    // the failed receipts listing names the rule rather than the generic refusal.
+    public const string ArchetypeChangedError = VersionedCompositionRules.ArchetypeChanged;
+    public const string PersistenceChangedError = VersionedCompositionRules.PersistenceChanged;
+
     private const string PatientType = "Patient";
 
     private readonly FhirSyncSettings _settings;
@@ -354,6 +359,12 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         // The committer's ordering refusals (FhirSourceCommitter's remarks), each with its fixed text.
         OpenEhrProblem.VersionConflict { Message: UnorderedError } => Step.Fail(UnorderedError),
         OpenEhrProblem.VersionConflict { Message: NoSourceVersionError } => Step.Fail(NoSourceVersionError),
+
+        // The update breaks a VERSIONED_COMPOSITION invariant against the version it follows: the first rule it breaks
+        // (the committer lists them in a fixed order). Retryable as every refusal: correcting the mapping (or the stored
+        // composition) lets a later attempt commit it.
+        OpenEhrProblem.Unprocessable { Errors: [ArchetypeChangedError, ..] } => Step.Fail(ArchetypeChangedError),
+        OpenEhrProblem.Unprocessable { Errors: [PersistenceChangedError, ..] } => Step.Fail(PersistenceChangedError),
         OpenEhrProblem.Unprocessable => Step.Fail(RefusedError),
 
         // The store refused an erased source (or its Patient): terminal, nothing to record (FhirSyncItemOutcome.Purged).
