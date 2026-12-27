@@ -15,6 +15,12 @@ namespace Ignixa.OpenEhr.Web.Tests;
 /// time, so <see cref="RequirePrerequisitesAsync"/> makes an enabled test fail, with the reason, on a server that cannot create
 /// SQL logins; it is never a silent pass.
 /// </summary>
+/// <remarks>
+/// This is a copy of the SqlServer data layer tests' <c>SqlLoginSupport</c>, kept on purpose: sharing it through
+/// <c>Ignixa.OpenEhr.DataLayer.TestSupport</c> would make that project depend on <c>Microsoft.Data.SqlClient</c> and
+/// give this test project a new reference to it (and through it to the Aql and Serialization projects), a dependency
+/// expansion for about eighty lines. Keep the two copies in step.
+/// </remarks>
 internal static class SqlLoginSupport
 {
     /// <summary>Set to <c>1</c> to run the login tests on an Integrated or Entra test connection that can create logins.</summary>
