@@ -66,7 +66,7 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
             return WebTemplateIdentity.Unnamed(predicate);
         }
 
-        var path = WebTemplatePaths.Prefix(parentPath, attribute, predicate);
+        var path = WebTemplatePaths.Prefix(parentPath, attribute, predicate, context);
         var code = node.UseSite is CArchetypeRoot root ? root.NodeId : node.NodeId;
         var term = code is null ? null : context.Localize(node.Archetype, code, path);
         var names = Explicit(node, path) ?? [Default(term, code ?? attribute, path)];

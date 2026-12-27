@@ -128,12 +128,25 @@ internal sealed class WebTemplateGenerationContext
     /// <summary>Counts <paramref name="length"/> UTF-16 code units of text about to be built against <see cref="WebTemplateOptions.MaxTextCharacters"/>.</summary>
     public void ChargeTextLength(long length, string path)
     {
-        if (length > Options.MaxTextCharacters - TextUsed)
+        if (!TryChargeTextLength(length))
         {
             throw Refusal(path, WebTemplateIssueCodes.TextLimit, WebTemplateIssueCodes.TextLimitMessage);
         }
+    }
+
+    /// <summary>
+    /// Counts <paramref name="length"/> code units of text about to be built when they fit; <see langword="false"/>, with
+    /// nothing counted, when they do not, for a caller that builds its refusal's location only then.
+    /// </summary>
+    public bool TryChargeTextLength(long length)
+    {
+        if (length > Options.MaxTextCharacters - TextUsed)
+        {
+            return false;
+        }
 
         TextUsed += length;
+        return true;
     }
 
     /// <summary>Records a warning at <paramref name="path"/> (the root's empty path is reported as <c>/</c>).</summary>
