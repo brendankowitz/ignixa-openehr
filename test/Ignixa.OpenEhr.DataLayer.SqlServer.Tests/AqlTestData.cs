@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text;
+using System.Text.Json;
 using Ignixa.OpenEhr.Aql;
 using Ignixa.OpenEhr.Aql.Ast;
 using Ignixa.OpenEhr.Domain;
@@ -158,6 +160,18 @@ internal static class AqlTestData
     /// <summary>The rows of a successful result, one list of values per row.</summary>
     public static IReadOnlyList<IReadOnlyList<object?>> RowsOf(AqlExecutionResult result) =>
         result.ShouldBeOfType<AqlExecutionResult.Rows>().Values;
+
+    /// <summary>The exact text of a whole-object cell.</summary>
+    public static string TextOf(object? cell)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            cell.ShouldBeOfType<AqlJsonObject>().WriteTo(writer);
+        }
+
+        return Encoding.UTF8.GetString(stream.ToArray());
+    }
 
     /// <summary>Commits a new EHR holding one composition per entry of <paramref name="compositions"/>.</summary>
     public static async Task<Guid> NewEhrWithAsync(SqlServerOpenEhrStore store, TenantId tenant, params Composition[] compositions)

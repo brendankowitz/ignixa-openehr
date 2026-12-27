@@ -61,6 +61,14 @@ internal sealed record OracleCase
     public string? ExpectedIgnixaRowsJson { get; private init; }
 
     /// <summary>
+    /// Gets the <c>_type</c> members EHRbase omits from the object in the first column, for a
+    /// <see cref="OracleDisposition.KnownDifference"/> that is nothing else: the path of each owning object (property names
+    /// and array indexes separated by <c>/</c>) and the type Ignixa states. Ignixa must return the capture's rows with
+    /// exactly these members added.
+    /// </summary>
+    public IReadOnlyList<(string Path, string Type)> OmittedTypes { get; private init; } = [];
+
+    /// <summary>
     /// Gets the phrases of which the NotSupported reason must contain at least one, for
     /// <see cref="OracleDisposition.IgnixaNotSupported"/>. A query with two independent gaps lists both phrases, because which
     /// one the compiler reports first is not part of the contract.
@@ -96,6 +104,10 @@ internal sealed record OracleCase
     /// <summary>A shared feature on which Ignixa deliberately returns <paramref name="ignixaRowsJson"/> instead of the capture's rows.</summary>
     public static OracleCase KnownDifference(string id, string reason, string ignixaRowsJson) =>
         new(id, OracleDisposition.KnownDifference, reason) { ExpectedIgnixaRowsJson = ignixaRowsJson };
+
+    /// <summary>A capture Ignixa reproduces except for the <c>_type</c> members EHRbase omits; see <see cref="OmittedTypes"/>.</summary>
+    public static OracleCase KnownOmittedTypes(string id, string reason, params (string Path, string Type)[] omitted) =>
+        new(id, OracleDisposition.KnownDifference, reason) { OmittedTypes = omitted };
 
     /// <summary>A query Ignixa does not support, with the key phrase(s) of its refusal; see <see cref="UnsupportedFragments"/>.</summary>
     public static OracleCase NotSupported(string id, string reason, params string[] fragments) =>

@@ -4,7 +4,6 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Text;
-using System.Text.Json;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Aql;
 using Ignixa.OpenEhr.Rm;
@@ -164,17 +163,6 @@ public sealed class SqlServerAqlExecutorResultLimitTests(SqlServerTestDatabases 
             () => ExecuteAsync(database, "SELECT o" + FromNote, new SqlServerAqlOptions()));
 
         error.ToString().ShouldNotContain("zq-secret");
-    }
-
-    private static string TextOf(object? cell)
-    {
-        using var stream = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(stream))
-        {
-            cell.ShouldBeOfType<AqlJsonObject>().WriteTo(writer);
-        }
-
-        return Encoding.UTF8.GetString(stream.ToArray());
     }
 
     private static Composition NoteComposition(string name, string note) =>
