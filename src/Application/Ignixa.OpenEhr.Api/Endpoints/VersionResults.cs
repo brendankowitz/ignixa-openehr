@@ -61,7 +61,7 @@ internal static class VersionResults
         return result;
     }
 
-    private static void SetVersionHeaders(HttpResponse response, VersionView version)
+    internal static void SetVersionHeaders(HttpResponse response, VersionView version)
     {
         response.Headers.ETag = OpenEhrETag.Weak(version.Uid.ToString());
         response.Headers.LastModified = OpenEhrLastModified.Format(version.TimeCommitted);

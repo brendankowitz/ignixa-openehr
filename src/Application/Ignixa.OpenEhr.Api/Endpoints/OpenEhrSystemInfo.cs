@@ -17,6 +17,7 @@ public sealed record OpenEhrSystemInfo
     [
         "/definition/template/adl1.4",
         "/definition/template/adl1.4/{template_id}",
+        "/definition/template/adl1.4/{template_id}/example",
         "/definition/query/{pattern?}",
         "/definition/query/{name}/{version?}",
         "/definition/query/{name}/{version}",
@@ -73,9 +74,14 @@ public sealed record OpenEhrSystemInfo
     [JsonPropertyName("endpoints")]
     public IReadOnlyList<string> Endpoints { get; }
 
-    /// <summary>Gets the canonical resource media types, an Ignixa extension to the system statement.</summary>
+    /// <summary>Gets the resource media types available on applicable routes, an Ignixa extension to the system statement.</summary>
     [JsonPropertyName("media_types")]
-    public IReadOnlyList<string> MediaTypes { get; } = ImmutableArray.Create(OpenEhrMediaTypes.Json, OpenEhrMediaTypes.Xml);
+    public IReadOnlyList<string> MediaTypes { get; } = ImmutableArray.Create(
+        OpenEhrMediaTypes.Json,
+        OpenEhrMediaTypes.Xml,
+        OpenEhrMediaTypes.WebTemplate,
+        OpenEhrMediaTypes.FlatWebTemplate,
+        OpenEhrMediaTypes.StructuredWebTemplate);
 
     private static string ReadSolutionVersion()
     {

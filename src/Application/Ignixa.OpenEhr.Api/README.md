@@ -341,10 +341,10 @@ digits; time spans are `[d.]hh:mm:ss[.fffffff]`. A result that would exceed a re
   (`OpenEhrSystemInfo`): `/definition`, `/ehr` and `/admin` plus selected mapped template, DIRECTORY, item tag and
   tenant-qualified admin route templates, including FHIR Connect reload and FHIR sync failed receipts.
   Stored query definition routes are always listed; `/query` and its execution
-  routes are listed only when `Api:Aql:Enabled` (see [AQL](#aql)). These entries do not imply tenant authorization
+  routes are listed only when `OpenEhr:Api:Aql:Enabled` is `true` (see [AQL](#aql)). These entries do not imply tenant authorization
   or backend capability.
-  The additive `media_types` property is an Ignixa extension to ITS-REST 1.1.0, listing canonical JSON and XML
-  for applicable resources; the OPTIONS response itself remains JSON only.
+  The additive `media_types` property is an Ignixa extension to ITS-REST 1.1.0, listing canonical JSON and XML,
+  Web Template, FLAT and STRUCTURED for applicable resources; the OPTIONS response itself remains JSON only.
 - Every endpoint calls Medino requests only, with the request's `CancellationToken`, and passes the resolved
   `TenantContext.TenantId` (the Domain `TenantId`) on every request.
 
@@ -354,7 +354,8 @@ digits; time spans are `[d.]hh:mm:ss[.fffffff]`. A result that would exceed a re
 | --- | --- |
 | `POST /definition/template/adl1.4` (`application/xml`) | 201, `Location` to the template, body per `Prefer`: none (`return=minimal`, default), `{"template_id": "..."}` (`return=identifier`, JSON) or the OPT (`return=representation`, XML). No `ETag`. 400 not a valid OPT or undecodable, or a template id over `Application:TemplateIdMaxUtf8Bytes` UTF-8 bytes or not usable as one path segment (see below), 406 when `Accept` refuses the preferred body (checked before anything is stored), 409 template id taken, 413 over `MaxTemplateUploadBytes`, 415 another content type. |
 | `GET /definition/template/adl1.4` | 200, JSON array of `{template_id, concept, archetype_id, created_timestamp}` in template id order (`created_timestamp` UTC with milliseconds; a value the store did not record is omitted). |
-| `GET /definition/template/adl1.4/{template_id}` | 200, the OPT as `application/xml` (see the encoding rules). 400 a `template_id` over `Application:TemplateIdMaxUtf8Bytes` UTF-8 bytes (default 256; `template_id exceeds N UTF-8 bytes.` with N the setting, checked before Medino, counted in bytes, not characters), 404 unknown id, 406 any `Accept` without XML (web templates are not served). |
+| `GET /definition/template/adl1.4/{template_id}` | 200, the OPT as `application/xml` by default (see the encoding rules), or Web Template as `application/openehr.wt+json`. 400 a `template_id` over `Application:TemplateIdMaxUtf8Bytes` UTF-8 bytes (default 256; `template_id exceeds N UTF-8 bytes.` with N the setting, checked before Medino, counted in bytes, not characters), 404 unknown id, 406 when neither media type is acceptable, 422 when the template cannot be expressed as a Web Template. |
+| `GET /definition/template/adl1.4/{template_id}/example` | Generates an input example without storing it. `type=input` and `detail_level=required` are the defaults and the only supported values. Returns 200 with canonical JSON by default; negotiate XML, FLAT or STRUCTURED with `Accept`. Repeated or unsupported selectors, or an example that cannot be constructed or validated, return 400 (including when a required term has no display in the template or configured terminology). Unknown template returns 404; an unsupported representation returns 406. Responses from the route carry `Cache-Control: no-store`; a 503 from the SQL readiness gate can precede the route and omit it. Successful responses can include `OpenEhr-Sdt-Warnings`. |
 
 Upload and read share one template id bound (F84), `Application:TemplateIdMaxUtf8Bytes`: upload refuses a longer id
 (400, `The template id is longer than the server accepts.`) before anything is stored, and the get route reads the same
@@ -487,7 +488,8 @@ EHR_STATUS body on an EHR create still gets the default status). See [Problem ma
   before anything reaches Medino). A version uid (`uuid::system_id::version`) is read as before.
 - **Order of checks.** The content negotiation filter runs before the endpoint: an `Accept` that allows no
   representation the route produces (406) and a request body of a content type the route does not consume (415) are
-  answered first, so a 415 is given before the `return=identifier` 406 below, whatever `Prefer` and `Accept` say. Then
+  answered first. For COMPOSITION POST and PUT, the filter negotiates `Accept` only with `return=representation`.
+  A 415 is given before the `return=identifier` 406 below, whatever `Prefer` and `Accept` say. Then
   for RM writes, a `return=identifier` that `Accept` refuses (406), then route identifiers, then
   `If-Match`, then the audit headers, then the body
   (over `Api:MaxJsonBodyBytes`: 413); the first that fails is the answer (400 otherwise), before
@@ -614,9 +616,45 @@ representation"; the EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION pages at spec
   answered as above; with JSON acceptable the JSON writer's own failure is unchanged.
 - **Errors** are the JSON error body whatever `Accept` says.
 - **Not XML.** The definition, query, system and FHIR Connect routes keep their own representations.
+### Simplified formats
+
+- **Web Template.** `GET /definition/template/adl1.4/{template_id}` returns the OPT as XML by default or
+  `application/openehr.wt+json` by `Accept`.
+- **COMPOSITION.** GET accepts `application/openehr.wt.flat+json` (FLAT) and
+  `application/openehr.wt.structured+json` (STRUCTURED), in addition to canonical JSON/XML. POST and PUT accept both
+  simplified input media types. With simplified input and `return=representation`, `Accept` can select any of the four
+  formats. With canonical input, writes can return only canonical JSON or XML; a simplified-only `Accept` with
+  `return=representation` is 406 before dispatch. To get simplified output after a canonical write, read the
+  composition with GET and the desired `Accept`. `return=minimal` does not negotiate a body, and `return=identifier`
+  remains JSON.
+- **CONTRIBUTION.** With simplified input, the JSON envelope is unchanged and each `versions[i].data` is a simplified
+  COMPOSITION in the indicated format; deletions omit `data`. POST representations and GET return only version
+  references. A simplified `Accept` selects canonical JSON for those responses.
+- **406 on writes.** A 406 from COMPOSITION create or update or CONTRIBUTION commit means nothing was committed.
+  Representation negotiation and any required simplified rendering happen before commit.
+- **Example negotiation.** The example route negotiates `Accept` before validating `type` and `detail_level`: if both
+  the media type and a selector would be refused, the response is 406 rather than 400.
+- **Template selection.** Simplified COMPOSITION and CONTRIBUTION writes require exactly one nonblank
+  `openehr-template-id` value (or the deprecated `openEHR-TEMPLATE_ID` alias). Repeated values, both names, or a
+  comma in either value return the same 400. HTTP intermediaries can coalesce repeated values with commas, so a
+  stored template id containing a comma cannot be selected for FLAT or STRUCTURED writes; use canonical JSON or XML.
+  Send non-ASCII header values as UTF-8. The shipped Kestrel host rejects invalid UTF-8 with 400 before the API runs.
+  Some HTTP clients, including .NET's `HttpClient` by default, refuse to send non-ASCII header values, and intermediaries
+  may alter them. HTTP also strips leading and trailing spaces from header values. Use canonical JSON or XML if the
+  client cannot send the id intact or the stored id starts or ends with a space.
+  The server uses the exact id subject to the configured UTF-8 length and template-id path rules. Neither `format`
+  nor `templateId` query parameters select an input or output.
+- **Warnings and terminology.** The non-standard `OpenEhr-Sdt-Warnings` response header can appear on successful
+  simplified writes, FLAT or STRUCTURED composition GET 200 responses, Web Template reads, and template examples.
+  It carries at most 14 `code=count` pairs, with unrecognized codes counted as `other`, and is omitted when there are
+  no warnings. Canonical composition reads and deleted composition 204 reads omit it. No warning text or input is
+  echoed. For interoperability with text-only context terms (including EHRbase participation mode),
+  configure operator-owned `OpenEhr:Application:Sdt:TerminologyRows`; no terminology is bundled.
+
 ### Contributions
 
-The body is the spec's `NewContribution`, in canonical JSON or canonical XML by its `Content-Type`, read as strictly as
+Except for the simplified input described above, the body is the spec's `NewContribution`, in canonical JSON or
+canonical XML by its `Content-Type`, read as strictly as
 `OpenEhrJson` and `OpenEhrXml` read RM objects (`ContributionRequest`). In JSON it is
 a JSON object with only the spec's attributes, each at most once (`null` is absent), every RM value in it read by
 `OpenEhrJson` at its static type; XML is described [below](#a-newcontribution-in-xml).
@@ -942,8 +980,9 @@ AQL execution unmaps all `/query` routes but leaves `/definition/query` availabl
 
 The [Application stored-query contract](../Ignixa.OpenEhr.Application/README.md#stored-queries) owns tenant isolation,
 name and version resolution, and capability refusals (501). End-to-end stored execution needs both the stored-query
-port and a working AQL executor in the same deployment. At this revision, in-memory storage supports definitions
-but does not execute AQL; SQL Server executes supported AQL but does not implement the stored-query port.
+port and a working AQL executor in the same deployment, with `OpenEhr:Api:Aql:Enabled` set to `true`. In-memory storage
+supports definitions but does not execute AQL. SQL Server supports stored queries, item tags, and template lifecycle,
+and executes supported AQL when enabled.
 
 ## FHIR Connect
 
@@ -1057,8 +1096,8 @@ object or message is logged; every placeholder is also a structured state value.
 | --- | --- | --- | --- |
 | 1 | Information | a run returned its summary (`Completed` or `Failed`) | `FHIR sync run of tenant <id>: <outcome>, window <start> to <end>, <n> pages read; <n> committed, <n> updated, <n> replayed, <n> deleted, <n> skipped, <n> failed, <n> poison, <n> deferred, <n> lossy; checkpoint advanced <True or False>. Reason: <reason> Foreign entry error: <error>`, the instants in the round-trip format, `Reason` and `Foreign entry error` the run view's fixed sentences or `(null)` |
 | 2 | Warning | a refusal (a problem) | `The FHIR sync job did not run for tenant <id>; it tries again after its interval. <the problem's fixed text>` |
-| 3 | Error | the run threw (a store failure, a bug) | `The FHIR sync run of tenant <id> failed; it tries again after its interval. Exception types: <every type in the chain>. Stack frames:` then each exception's frames as method signatures (`ExceptionDescription`, as the exception middleware and the bootstrap log a failure) |
-| 4 | Error | the run threw with a `DbException` in its chain | the same line ending `Database error numbers: <numbers>.` instead of the frames |
+| 3 | Error | the run threw (a store failure, a bug) | `The FHIR sync run of tenant <id> failed; it tries again after its interval. Exception types: <every type in the chain>. Stack frames:` then each exception's frames as method signatures (`ExceptionDescription`, as the exception middleware and the bootstrap log a failure). If the chain contains an unreadable stored template, the line includes `Template id: <escaped, bounded id>.` and gives database error numbers instead of frames when a `DbException` is also present. |
+| 4 | Error | the run threw with a `DbException` but no unreadable stored template in its chain | the same line ending `Database error numbers: <numbers>.` instead of the frames |
 | 5 | Error | a sensitive HTTP EventSource is enabled (below) | `The FHIR sync job did not run for tenant <id>: the <name> EventSource is enabled, and it would record the sync job's request URLs or headers. It tries again after its interval.` |
 | 6 | Error | such an EventSource cannot be found to check (below) | `The FHIR sync job did not run for tenant <id>: the <name> EventSource could not be found to check that it is disabled. It tries again after its interval.` |
 | 7 | Error | anything else the turn threw (a log sink that fails while the run is logged, say) | `The FHIR sync job's turn for tenant <id> faulted unexpectedly; it tries again after its interval. Exception types: <every type in the chain>. Stack frames:` then the frames as for event 3; a failure to log this is dropped, and the loop goes on either way |
@@ -1311,9 +1350,7 @@ parses client XML answers the client's errors itself (template upload: the Appli
 - `GET /definition/template/adl1.4`: the optional query parameters `template_id`, `concept`, `version`, `offset`,
   and `fetch` are ignored. The spec's default of returning only the latest version of each template when `version`
   is absent is not applied either; every stored template is returned (see [Definition endpoints](#definition-endpoints)).
-- EHR API representations other than canonical JSON and canonical XML (`application/openehr.wt+json`,
-  `application/openehr.wt.flat+json`, `application/openehr.wt.structured+json`) are not supported: 406 for `Accept`,
-  415 for a request body.
+- Canonical COMPOSITION writes cannot return a simplified representation. See [Simplified formats](#simplified-formats).
 - In canonical XML, the EHR resource's `ehr_status` with `Api:Compatibility:EmbedEhrStatusInEhr` carries
   `xsi:type="EHR_STATUS"`, which the XSD's OBJECT_REF does not admit; off by default.
 - The EHR resource omits `ehr_access`, which the RM makes mandatory: this server has no EHR_ACCESS. The RM's optional
