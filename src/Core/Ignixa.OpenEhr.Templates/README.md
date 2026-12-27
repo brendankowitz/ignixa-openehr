@@ -150,7 +150,9 @@ truncation from ordinary validation findings without comparing display messages.
   `:59` and before the next minute's `:00`, including across midnight for date-times. For `C_TIME`,
   if normalizing the value or either bound to UTC moves it to another day, the range reports
   `unsupported-constraint` rather than assuming a date or wrapping the clock. A leap second
-  belongs to its containing minute. Duration ranges use nominal openEHR magnitudes.
+  belongs to its containing minute. Year `0000` is valid ISO 8601, so a template with a year-`0000`
+  bound loads; but if the value or a bound it is compared with is in year `0000`, the range
+  reports `unsupported-constraint`. Duration ranges use nominal openEHR magnitudes.
 - Unsupported applicable forms produce `unsupported-constraint`, including external constraint or
   terminology-set references in a form the validator does not recognize (see
   [Code references](#code-references-c_code_reference)), negated attributes, unsupported assertion expressions, constrained
