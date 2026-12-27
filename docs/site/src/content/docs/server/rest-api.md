@@ -197,10 +197,14 @@ See [Simplified formats](#simplified-formats) for FLAT and STRUCTURED media type
 payloads, warnings and terminology.
 
 - **Route identifiers.** `ehr_id`, a versioned object uid and a `contribution_uid` must be a canonical hyphenated UUID
-  (8-4-4-4-12 hexadecimal digits, nothing around it); a version uid must be an `OBJECT_VERSION_ID`. Anything else is
-  400, naming the parameter.
-- **Order of checks.** Route identifiers, then `If-Match`, then the audit headers, then the body (413 over
-  `OpenEhr:Api:MaxJsonBodyBytes`); the first that fails is the answer, before anything reaches the Application.
+  (8-4-4-4-12 hexadecimal digits, nothing around it); a version uid must be an `OBJECT_VERSION_ID`. Malformed
+  identifiers normally return 400, naming the parameter. A malformed `ehr_id` returns 404 on the versioned
+  EHR_STATUS and versioned COMPOSITION GETs; on the versioned COMPOSITION GETs a malformed `versioned_object_uid`
+  also returns the same 404 as an unknown UID.
+- **Order of checks.** For writes: route identifiers, then `If-Match`, then the audit headers, then the body (413 over
+  `OpenEhr:Api:MaxJsonBodyBytes`); the first that fails is the answer, before anything reaches the Application. On
+  versioned COMPOSITION GETs a malformed `versioned_object_uid` is handled before the version selector. If `ehr_id`
+  is well formed, the endpoint checks whether the caller can see that EHR before choosing the fixed EHR or COMPOSITION 404.
 - **EHR create.** The body is an optional EHR_STATUS (none: the default status). 201 with `Location` `ehr/{ehr_id}` and
   the EHR id as `ETag`. A supplied EHR_STATUS without `subject` is 400 with the fixed message
   `EHR_STATUS.subject is mandatory.` and nothing is committed, on `POST /ehr`, `PUT /ehr/{ehr_id}`,
@@ -607,7 +611,7 @@ gives the reasons.
 | EHR resource | `ehr_access` is omitted: the server has no EHR_ACCESS. |
 | EHR resource `ehr_status` | Opt-in `Api:Compatibility:EmbedEhrStatusInEhr`: off by default; it embeds the current EHR_STATUS where the spec has an OBJECT_REF, for the openEHR CNF conformance (Robot) suite. Spec clients leave it off. |
 | `openehr-audit-details` | `committer.external_ref.id` must be a `HIER_OBJECT_ID`; any other `OBJECT_ID` subtype is 400. |
-| Malformed identifiers | A malformed `ehr_id` returns 404 on the versioned EHR_STATUS and versioned COMPOSITION GETs; on other routes it returns 400. A malformed versioned object uid, version uid or `contribution_uid` still returns 400. |
+| Malformed identifiers | A malformed `ehr_id` returns 404 on the versioned EHR_STATUS and versioned COMPOSITION GETs; on other routes it returns 400. A malformed `versioned_object_uid` returns 404 on the versioned COMPOSITION GETs, as an unknown one does, and 400 on COMPOSITION `PUT`. A malformed version uid or `contribution_uid` returns 400. |
 | Tags | RM reads and writes ignore `openehr-item-tag` and `openehr-version-item-tag`; use the standalone `/tags` routes instead. |
 | Contributions | `signature` and non-empty `attestations` are 400. Only on a version whose `_type` is `ORIGINAL_VERSION`, its `uid` and `contribution` are accepted: they must be a well-formed `OBJECT_VERSION_ID` and `OBJECT_REF` (else 400), and are then ignored, since the server assigns both and never stores or echoes the client's values. Elsewhere they are 400, as unknown attributes. The ORIGINAL_VERSION-only `other_input_version_uids` is 400. A version without `change_type` is 400; other missing required audit fields take the defaults. |
 | EHR_STATUS update | A new status whose `subject` another EHR of the tenant already has is 409 (`The EHR_STATUS subject already has an EHR.`, no `ETag`, nothing committed), although the spec's `ehr_status_update` lists only 200, 204, 400, 404 and 412. |

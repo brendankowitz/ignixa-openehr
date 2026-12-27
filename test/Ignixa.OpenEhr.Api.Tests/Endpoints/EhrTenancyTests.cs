@@ -171,6 +171,26 @@ public sealed class EhrTenancyTests
     }
 
     [Theory]
+    [InlineData("")]
+    [InlineData("/revision_history")]
+    [InlineData("/version")]
+    [InlineData("/version/8849182c-82ad-4088-a07f-48ead4180515::ignixa-openehr::1")]
+    public async Task GivenAnEhrInTenantOne_WhenAMalformedVersionedObjectUidIsReadInTenantTwo_ThenTheEhrIsNotFound(string suffix)
+    {
+        await using OpenEhrFactory factory = OpenEhrFactory.MultiTenantJwt();
+        using HttpClient client = factory.CreateClient();
+        (string, string) token = Bearer(BothTenants);
+        string ehrId = await client.CreateEhrAsync(TenantOne, token);
+        string read = $"ehr/{ehrId}/versioned_composition/Zq7Secret{suffix}";
+
+        using HttpResponseMessage inTwo = await client.SendJsonAsync(HttpMethod.Get, $"{TenantTwo}/{read}", null, token);
+        using HttpResponseMessage inOne = await client.SendJsonAsync(HttpMethod.Get, $"{TenantOne}/{read}", null, token);
+
+        (await inTwo.ShouldBeOpenEhrErrorAsync(404)).ShouldBe(OpenEhrProblemResults.EhrNotFoundMessage);
+        (await inOne.ShouldBeOpenEhrErrorAsync(404)).ShouldBe("The EHR has no composition with this uid.");
+    }
+
+    [Theory]
     [InlineData("POST", "ehr")]
     [InlineData("GET", "ehr/7d44b88c-4199-4bad-97dc-d78268e01398/ehr_status")]
     [InlineData("DELETE", "ehr/7d44b88c-4199-4bad-97dc-d78268e01398/composition/8849182c-82ad-4088-a07f-48ead4180515::ignixa-openehr::1")]

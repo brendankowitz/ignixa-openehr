@@ -342,6 +342,8 @@ public sealed class EhrStatusEndpointsTests
     [Theory]
     [InlineData("ehr_status/not-a-version")]
     [InlineData("versioned_ehr_status/version/not-a-version")]
+    [InlineData("versioned_ehr_status/version/8849182c-82ad-4088-a07f-48ead4180515::ignixa-openehr::-2")]
+    [InlineData("versioned_ehr_status/version/8849182c-82ad-4088-a07f-48ead4180515::ignixa-openehr::2.0")]
     public async Task GivenAMalformedVersionUid_WhenRead_Then400(string path)
     {
         await using OpenEhrFactory factory = Factory();
