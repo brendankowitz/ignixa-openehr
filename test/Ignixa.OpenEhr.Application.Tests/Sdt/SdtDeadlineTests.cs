@@ -208,6 +208,34 @@ public sealed class SdtDeadlineTests
         App.UnitOfWork.Commits.Count.ShouldBe(commits);
     }
 
+    [Theory]
+    [InlineData(SdtShape.Flat)]
+    [InlineData(SdtShape.Structured)]
+    public async Task GivenDecodeSpendsThreeOfFiveSeconds_WhenResponseEncodingSpendsTheRemainingTwo_ThenTheStoreIsNotSubmitted(SdtShape shape)
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        int commits = App.UnitOfWork.Commits.Count;
+        var flat = new RecordingFlat
+        {
+            BeforeRead = () => _clock.AdvanceOnNextPoll(TimeSpan.FromSeconds(3)),
+            BeforeWrite = () => _clock.AdvanceOnNextPoll(TimeSpan.FromSeconds(2)),
+        };
+        var structured = new RecordingStructured(() => _clock.AdvanceOnNextPoll(TimeSpan.FromSeconds(2)));
+        var handler = new CreateFormattedCompositionHandler(
+            App.Store, App.Store, App.UnitOfWork, App.SystemIds, App.Options, App.Time,
+            App.Templates, App.CodeMemberships, flat, structured, _fixture.SdtOptions);
+        CompositionOutput output = shape == SdtShape.Flat ? new CompositionOutput.Flat() : new CompositionOutput.Structured();
+
+        OpenEhrResult<FormattedCompositionView> result = await handler.HandleAsync(
+            new CreateFormattedCompositionCommand(Tenant, ehr.EhrId, FlatBody(FlatFields()), AuditInput.Empty, output),
+            CancellationToken.None);
+
+        (shape == SdtShape.Flat ? flat.Writes : structured.Writes).ShouldHaveSingleItem().MaxElapsedTime.ShouldBe(TimeSpan.FromSeconds(2));
+        result.Problem.ShouldBeOfType<OpenEhrProblem.NotAcceptable>().Message.ShouldBe(
+            "The composition cannot be represented in the requested format; nothing was committed.");
+        App.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
     [Fact]
     public async Task GivenThreeVersionsEachTakingTwoSeconds_WhenCommittedWithFiveSeconds_ThenTheThirdIsRefusedAndNothingIsStored()
     {
@@ -475,6 +503,23 @@ public sealed class SdtDeadlineTests
                 WriteCanceled = canceled;
                 throw;
             }
+        }
+    }
+
+    private sealed class RecordingStructured(System.Action beforeWrite) : IStructuredFormat
+    {
+        private readonly StructuredFormat _inner = new();
+
+        public List<SdtFormatOptions> Writes { get; } = [];
+
+        public SdtReadResult Read(System.Text.Json.JsonElement input, WebTemplate webTemplate, SdtFormatOptions? options = null) =>
+            _inner.Read(input, webTemplate, options);
+
+        public System.Text.Json.JsonElement Write(Composition composition, WebTemplate webTemplate, SdtFormatOptions? options = null)
+        {
+            Writes.Add(options!);
+            beforeWrite();
+            return _inner.Write(composition, webTemplate, options);
         }
     }
 }

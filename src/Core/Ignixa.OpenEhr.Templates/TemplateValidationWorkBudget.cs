@@ -58,6 +58,7 @@ public sealed class TemplateValidationWorkBudget
             cancellationToken.ThrowIfCancellationRequested();
             var outerRemaining = operationTime(start);
             remaining = outerRemaining < remaining ? outerRemaining : remaining;
+            // Don't start expired work or pass a negative timeout to WaitAsync.
             if (remaining <= TimeSpan.Zero)
             {
                 throw new PatternLimitExceededException();

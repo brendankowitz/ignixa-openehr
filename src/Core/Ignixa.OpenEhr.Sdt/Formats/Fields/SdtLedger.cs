@@ -165,6 +165,7 @@ internal sealed class SdtLedger
         }
         catch (TemplateValidationWorkBudget.PatternLimitExceededException)
         {
+            // Cancellation racing expiry takes precedence over the work-limit refusal.
             ThrowIfCanceled();
             throw Expired();
         }
