@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Aql;
 using Ignixa.OpenEhr.Rm;
@@ -66,7 +67,7 @@ public sealed class SqlServerAqlExecutorResultLimitTests(SqlServerTestDatabases 
 
         // first(5) + abcd(4) + second(6) + efgh(4) = 19 characters, 38 bytes.
         Values(await ExecuteAsync(database, aql, new SqlServerAqlOptions { MaxResultBytes = 38 })).ShouldBe([["first", "abcd"], ["second", "efgh"]]);
-        (await ExecuteAsync(database, aql, new SqlServerAqlOptions { MaxResultBytes = 37 })).ShouldBeOfType<AqlExecutionResult.NotSupported>();
+        (await ExecuteAsync(database, aql, new SqlServerAqlOptions { MaxResultBytes = 37 })).ShouldBeOfType<AqlExecutionResult.NotSupported>().IsResultLimit.ShouldBeTrue();
     }
 
     [SqlServerFact]
@@ -105,6 +106,63 @@ public sealed class SqlServerAqlExecutorResultLimitTests(SqlServerTestDatabases 
 
         await Should.ThrowAsync<OperationCanceledException>(() =>
             executor.ExecuteAsync(Tenant, Parse("SELECT " + NoteValue + FromNote), new Dictionary<string, object?>(), null, null, cancellation.Token));
+    }
+
+    [SqlServerTheory]
+    [InlineData("SELECT c", "SELECT v.DataJson FROM dbo.ObjectVersion v JOIN dbo.VersionedObject o ON o.ObjectUid = v.ObjectUid WHERE o.Kind = 1")]
+    [InlineData("SELECT o", "SELECT JsonFragment FROM dbo.Node WHERE ArchetypeNodeId = N'" + Note + "'")]
+    public async Task GivenAWholeObject_WhenSelectingItAtItsExactCharge_ThenItsStoredTextIsReturnedAndOneByteLessIsALimitRefusal(string select, string stored)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(store, Tenant, NoteComposition("caf\u00e9 \ud83d\ude00", new string('v', 9000)));
+        string text = await TestSql.ScalarAsync<string>(database, stored);
+        int charge = Encoding.UTF8.GetByteCount(text) + 64;
+
+        object? cell = Values(await ExecuteAsync(database, select + FromNote, new SqlServerAqlOptions { MaxResultBytes = charge }))
+            .ShouldHaveSingleItem().ShouldHaveSingleItem();
+
+        TextOf(cell).ShouldBe(text);
+        (await ExecuteAsync(database, select + FromNote, new SqlServerAqlOptions { MaxResultBytes = charge - 1 }))
+            .ShouldBeOfType<AqlExecutionResult.NotSupported>().IsResultLimit.ShouldBeTrue();
+    }
+
+    [SqlServerFact]
+    public async Task GivenAHundredWholeCompositionsOf30Kilobytes_WhenSelectingThemAtTheDefaultCap_ThenAllAreReturned()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(store, Tenant, [.. Enumerable.Range(0, 100).Select(i => NoteComposition("c" + i, new string('v', 30 * 1024)))]);
+
+        IReadOnlyList<IReadOnlyList<object?>> rows = Values(await ExecuteAsync(database, "SELECT c" + FromNote, new SqlServerAqlOptions()));
+
+        rows.Count.ShouldBe(100);
+        rows.ShouldAllBe(row => ((AqlJsonObject)row[0]!).Utf8Length > 30 * 1024);
+    }
+
+    [SqlServerFact]
+    public async Task GivenACompositionOf4Mebibytes_WhenSelectingItAtTheDefaultCap_ThenItIsReturned()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(store, Tenant, NoteComposition("large", new string('v', 4 * 1024 * 1024)));
+
+        Values(await ExecuteAsync(database, "SELECT c" + FromNote, new SqlServerAqlOptions()))
+            .ShouldHaveSingleItem().ShouldHaveSingleItem().ShouldBeOfType<AqlJsonObject>().Utf8Length.ShouldBeGreaterThan(4 * 1024 * 1024);
+    }
+
+    // Corruption is a server fault, not a refused query and not a missing value.
+    [SqlServerTheory]
+    [InlineData("[\"zq-secret\"]")]
+    [InlineData("{\"a\":\"zq-secret\"")]
+    public async Task GivenACorruptStoredFragment_WhenSelectingItWhole_ThenItIsInvalidDataWithoutTheText(string fragment)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(store, Tenant, NoteComposition("corrupt", "value"));
+        await TestSql.ExecuteAsync(
+            database, "UPDATE dbo.Node SET JsonFragment = @fragment WHERE ArchetypeNodeId = @node", ("@fragment", fragment), ("@node", Note));
+
+        InvalidDataException error = await Should.ThrowAsync<InvalidDataException>(
+            () => ExecuteAsync(database, "SELECT o" + FromNote, new SqlServerAqlOptions()));
+
+        error.ToString().ShouldNotContain("zq-secret");
     }
 
     private static Composition NoteComposition(string name, string note) =>

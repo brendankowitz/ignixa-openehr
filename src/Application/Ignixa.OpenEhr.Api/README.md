@@ -301,7 +301,8 @@ transaction under a database-wide lock, so concurrent deployers run one after an
 `SqlServerAqlExecutor`. Each server instance enforces these caps independently; they are not cluster-wide. An absent
 setting keeps its default; a bad value or an unknown key fails startup naming the key. Integers are invariant-culture
 digits; time spans are `[d.]hh:mm:ss[.fffffff]`. A result that would exceed a result limit is refused with 400
-(`The AQL query uses a construct, value or result size this server cannot execute.`), never truncated.
+(`The result of the AQL query is above this server's row or size limit; select fewer or smaller values, or page with a
+smaller LIMIT or fetch.`), never truncated.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -313,7 +314,7 @@ digits; time spans are `[d.]hh:mm:ss[.fffffff]`. A result that would exceed a re
 | `MaxProjectedPaths` | 32 | SELECT columns plus ORDER BY paths (positive). |
 | `MaxPredicateTerms` | 64 | Predicate terms, Boolean nodes and MATCHES values included (positive). |
 | `MaxRows` | 1000 | Rows one execution returns; a larger fetch, or a larger result without one, is not supported (positive, below 2147483647). |
-| `MaxResultBytes` | 8388608 | Bytes of returned values one execution reads (positive). |
+| `MaxResultBytes` | 8388608 | Bytes of returned values one execution reads (positive). A whole object, such as `SELECT c`, counts as its UTF-8 text plus 64 bytes. |
 | `CommandTimeout` | `00:00:30` | SQL command timeout, rounded up to whole seconds (positive, at most 2147483647 seconds). |
 
 ## Routes and tenants
@@ -347,6 +348,14 @@ digits; time spans are `[d.]hh:mm:ss[.fffffff]`. A result that would exceed a re
   Web Template, FLAT and STRUCTURED for applicable resources; the OPTIONS response itself remains JSON only.
 - Every endpoint calls Medino requests only, with the request's `CancellationToken`, and passes the resolved
   `TenantContext.TenantId` (the Domain `TenantId`) on every request.
+- **Patient data is never cached.** Every answer of the EHR, EHR status, composition, directory, contribution, item tag
+  and query execution routes, the FHIR Connect operations and physical delete, successful or not, carries exactly one
+  `Cache-Control: no-store`; `ETag` and `Last-Modified` are unchanged. `MapOpenEhrApi` maps them on groups carrying
+  `OpenEhrNoStoreMetadata`, so a route added there inherits it. A step right after routing sets the header when the
+  response starts, so it covers the refusals of authorization and content negotiation and survives the exception
+  middleware clearing a failed response's headers. Template and stored query definitions are not patient data and are
+  not marked (the template example route, and the FHIR Connect and FHIR sync admin operations, ask for `no-store`
+  themselves); an unmatched request is not marked either.
 
 ## Definition endpoints
 
@@ -355,7 +364,7 @@ digits; time spans are `[d.]hh:mm:ss[.fffffff]`. A result that would exceed a re
 | `POST /definition/template/adl1.4` (`application/xml`) | 201, `Location` to the template, body per `Prefer`: none (`return=minimal`, default), `{"template_id": "..."}` (`return=identifier`, JSON) or the OPT (`return=representation`, XML). No `ETag`. 400 not a valid OPT or undecodable, or a template id over `Application:TemplateIdMaxUtf8Bytes` UTF-8 bytes or not usable as one path segment (see below), 406 when `Accept` refuses the preferred body (checked before anything is stored), 409 template id taken, 413 over `MaxTemplateUploadBytes`, 415 another content type. |
 | `GET /definition/template/adl1.4` | 200, JSON array of `{template_id, concept, archetype_id, created_timestamp}` in template id order (`created_timestamp` UTC with milliseconds; a value the store did not record is omitted). |
 | `GET /definition/template/adl1.4/{template_id}` | 200, the OPT as `application/xml` by default (see the encoding rules), or Web Template as `application/openehr.wt+json`. 400 a `template_id` over `Application:TemplateIdMaxUtf8Bytes` UTF-8 bytes (default 256; `template_id exceeds N UTF-8 bytes.` with N the setting, checked before Medino, counted in bytes, not characters), 404 unknown id, 406 when neither media type is acceptable, 422 when the template cannot be expressed as a Web Template. |
-| `GET /definition/template/adl1.4/{template_id}/example` | Generates an input example without storing it. `type=input` and `detail_level=required` are the defaults and the only supported values. Returns 200 with canonical JSON by default; negotiate XML, FLAT or STRUCTURED with `Accept`. Repeated or unsupported selectors, or an example that cannot be constructed or validated, return 400 (including when a required term has no display in the template or configured terminology). Unknown template returns 404; an unsupported representation returns 406. Responses from the route carry `Cache-Control: no-store`; a 503 from the SQL readiness gate can precede the route and omit it. Successful responses can include `OpenEhr-Sdt-Warnings`. |
+| `GET /definition/template/adl1.4/{template_id}/example` | Generates an input example without storing it. `type=input` and `detail_level=required` are the defaults and the only supported values. Returns 200 with canonical JSON by default; negotiate XML, FLAT or STRUCTURED with `Accept`. Repeated or unsupported selectors, or an example that cannot be constructed or validated, return 400 (including when a required term has no display in the template or configured terminology). Unknown template returns 404; an unsupported representation returns 406. Responses from the route carry `Cache-Control: no-store`. Successful responses can include `OpenEhr-Sdt-Warnings`. |
 
 Upload and read share one template id bound (F84), `Application:TemplateIdMaxUtf8Bytes`: upload refuses a longer id
 (400, `The template id is longer than the server accepts.`) before anything is stored, and the get route reads the same
@@ -396,7 +405,9 @@ These are Ignixa extensions, not openEHR ITS-REST template lifecycle routes. [AD
 limits replacement and deletion to unreferenced templates; [EHRbase Admin REST](https://docs.ehrbase.org/docs/EHRbase/Explore/Admin-REST)
 is precedent for exposing template management as an admin operation, not a compatibility guarantee.
 Both methods require tenant access and the `OpenEhrAdmin` policy.
-Under `ReplaceUnreferenced`, ordinary POST re-upload is intentionally not admin-gated, as described in ADR 2613.
+Under the opt-in `ReplaceUnreferenced` policy, ordinary POST re-upload is intentionally not admin-gated, as described in
+ADR 2613. The policy deviates from ITS-REST 1.1.0, whose ADL 1.4 template upload answers 409 when a template with the
+same `template_id` already exists; the default, `Reject`, does that.
 
 | Endpoint | Answer |
 | --- | --- |
@@ -478,8 +489,9 @@ EHR_STATUS body on an EHR create still gets the default status). See [Problem ma
 - **Route identifiers.** `ehr_id`, a versioned object uid (`PUT` composition, `versioned_composition`) and a
   `contribution_uid` must be a UUID in its canonical hyphenated form with nothing around it: 8-4-4-4-12 ASCII
   hexadecimal digits (either case) and nothing else, so no braces, no `0x` prefix or sign within a group, and no
-  surrounding whitespace (`%20` before or after it is refused too); else 400, naming the parameter. On the four
-  `versioned_ehr_status` GETs, a malformed `ehr_id` instead returns 404 (see [Deviations](#deviations-from-the-specification)).
+  surrounding whitespace (`%20` before or after it is refused too); else 400, naming the parameter. On the
+  `versioned_ehr_status` and `versioned_composition` GETs, a malformed `ehr_id` instead returns 404 (see
+  [Deviations](#deviations-from-the-specification)).
   A version uid
   (`ehr_status/{version_uid}`, `version/{version_uid}`, `DELETE`) must be an OBJECT_VERSION_ID (else 400).
   `uid_based_id` on the composition read is passed on as text for the Application to read as either form, but first
@@ -490,7 +502,9 @@ EHR_STATUS body on an EHR create still gets the default status). See [Problem ma
   representation the route produces (406) and a request body of a content type the route does not consume (415) are
   answered first. For COMPOSITION POST and PUT, the filter negotiates `Accept` only with `return=representation`.
   A 415 is given before the `return=identifier` 406 below, whatever `Prefer` and `Accept` say. Then
-  for RM writes, a `return=identifier` that `Accept` refuses (406), then route identifiers, then
+  for RM writes, a `return=identifier` that `Accept` refuses (406), then for a CONTRIBUTION a `return=representation`
+  whose `Accept` leaves no representation (see [Simplified formats](#simplified-formats); 406), then route identifiers,
+  then
   `If-Match`, then the audit headers, then the body
   (over `Api:MaxJsonBodyBytes`: 413); the first that fails is the answer (400 otherwise), before
   anything reaches Medino. `version_at_time` is read only where the spec declares it: on
@@ -629,7 +643,10 @@ representation"; the EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION pages at spec
   remains JSON.
 - **CONTRIBUTION.** With simplified input, the JSON envelope is unchanged and each `versions[i].data` is a simplified
   COMPOSITION in the indicated format; deletions omit `data`. POST representations and GET return only version
-  references. A simplified `Accept` selects canonical JSON for those responses.
+  references, which have no simplified form. A simplified `Accept` selects canonical JSON for those responses unless it
+  rules JSON out (the most specific range matching `application/json` has `q=0`). Then the answer is canonical XML if
+  `Accept` allows it, and otherwise 406 `The requested media type is not supported; this resource produces
+  application/json, application/xml.`, which a POST with `return=representation` gets before anything is committed.
 - **406 on writes.** A 406 from COMPOSITION create or update or CONTRIBUTION commit means nothing was committed.
   Representation negotiation and any required simplified rendering happen before commit.
 - **Example negotiation.** The example route negotiates `Accept` before validating `type` and `detail_level`: if both
@@ -753,8 +770,9 @@ Every error above is the Api's, found while reading the body: one error, naming 
 (`versions[0].signature is not supported.`), 400 `The request is not valid.`. A body that reads is then judged by the
 Application (`CommitContributionHandler`) in the phases below; the first phase that fails is the answer and nothing
 is committed. An error the Application reports about one version starts with its label and a colon
-(`versions[i]: `); errors about the contribution as a whole (its uid, its audit, a template limit) and every error
-found against the store carry no version label.
+(`versions[i]: `); errors about the contribution as a whole (its uid, its audit, a template limit) carry no version
+label, and nor does any error found against the store (phase 5) except the labelled invariant findings of a composition
+update (below).
 
 1. **No versions.** `"versions": []` is 400 `The request is not valid.` with the one error
    `A contribution needs at least one version.`.
@@ -799,7 +817,7 @@ found against the store carry no version label.
    read from the EHR, so it wins over every later error, the EHR's absence included; and when the commit then fails for
    any reason and the uid has been used since (a replay racing the request it replays), the answer is the same 409
    rather than the commit's failure.
-5. **The store**, one error alone and unlabelled, the first that fails: the EHR (404 `The EHR was not found.`), its
+5. **The store**, one error alone and unlabelled except for the one case below, the first that fails: the EHR (404 `The EHR was not found.`), its
    modifiability when a version writes a COMPOSITION or the directory (409; a contribution that only updates the
    EHR_STATUS is accepted), then each update or delete in version order: a delete without `data` whose preceding
    version is the directory, on storage without directory support (501
@@ -811,7 +829,14 @@ found against the store carry no version label.
    a delete of a deleted composition or directory (400 `The request is not valid.` with the one error
    `The composition is already deleted.` or `The directory is already deleted.`), and a preceding version numbered the
    last a version can have (400 `The request is not valid.` with the one error
-   `The preceding version is the last version a versioned object can have; no version can follow it.`). After these,
+   `The preceding version is the last version a versioned object can have; no version can follow it.`). A composition
+   update that changes its versioned object's archetype or persistence is refused, judged against the latest version
+   with content of the object, with the content message `The request content is not acceptable openEHR content.` as 400
+   here. This is the one store-phase failure that is labelled: the first failing version returns one or both findings,
+   in this order, each as `versions[i]: The composition's archetype differs from that of its latest version with content: an update keeps the archetype.`
+   or `versions[i]: The composition's category differs in persistence from that of its latest version with content: an update keeps a composition persistent, or keeps it not persistent.`;
+   every other store-phase error stays unlabelled and alone.
+   After these,
    when a delete without `data` proved to delete the directory and another version also changes it, 400 with
    `versions: a contribution can change the EHR's directory only once.`. Then the creates, in version order: a FOLDER
    create in an EHR that already has a directory, a deleted one included (409
@@ -923,17 +948,18 @@ ALTER RESOURCE GOVERNOR RECONFIGURE;
 - **Answers.** 200 with the RESULT_SET; 400 (the request; a query that does not parse, named only by line and column:
   `The AQL query is not valid (line L, column C).`; `ehr_id` on a query it does not apply to; a query the store cannot
   execute: `The AQL query uses a construct, value or result size this server cannot execute.`, never the store's
-  reason. The query-scoped refusal may add `unsupportedFeature` to the error object, containing only the name of a
-  defined `AqlFeature` supplied by the executor. The current executor contract cannot report that feature, so the
-  field is omitted and the 400 body is unchanged); 404 the `ehr_id` EHR; 406 an `Accept` without JSON;
+  reason. That refusal adds `unsupportedFeature` to the error object, containing only the name of a defined
+  `AqlFeature`, when the executor marks the feature as public: a supported feature applied to a whole object, such as
+  `OrderBy` for `ORDER BY c`. For any other refusal the field is omitted. A result above the store's row or byte limit
+  has its own sentence, see [AQL limits](#aql-limits)); 404 the `ehr_id` EHR; 406 an `Accept` without JSON;
   413 and 415 (`POST`); 501 the store executes no AQL;
   503 the store did not admit the query now (`The server cannot run the query now; retry later.`, `Retry-After: 1`).
   Every request carries the route's tenant to Medino (`ExecuteAqlQuery`).
 - **`Cache-Control: no-store`** on every answer of both endpoints, the RESULT_SET and every error alike, whichever
   component writes it: the handler, the content negotiation filter (406, 415), authorization (401, 403, the unknown
-  tenant's 404) or the exception middleware (413, 500). The endpoints carry `OpenEhrNoStoreMetadata`; a step right
-  after routing sets the header when the response starts, so the exception middleware clearing a failed response's
-  headers does not drop it. An unmatched route (AQL disabled, a method other than `GET`/`POST`) is not marked.
+  tenant's 404) or the exception middleware (413, 500), as for every patient data route (see
+  [Routes and tenants](#routes-and-tenants)). An unmatched route (AQL disabled, a method other than `GET`/`POST`) is
+  not marked.
 
 ### RESULT_SET
 
@@ -1096,11 +1122,12 @@ object or message is logged; every placeholder is also a structured state value.
 | --- | --- | --- | --- |
 | 1 | Information | a run returned its summary (`Completed` or `Failed`) | `FHIR sync run of tenant <id>: <outcome>, window <start> to <end>, <n> pages read; <n> committed, <n> updated, <n> replayed, <n> deleted, <n> skipped, <n> failed, <n> poison, <n> deferred, <n> lossy; checkpoint advanced <True or False>. Reason: <reason> Foreign entry error: <error>`, the instants in the round-trip format, `Reason` and `Foreign entry error` the run view's fixed sentences or `(null)` |
 | 2 | Warning | a refusal (a problem) | `The FHIR sync job did not run for tenant <id>; it tries again after its interval. <the problem's fixed text>` |
-| 3 | Error | the run threw (a store failure, a bug) | `The FHIR sync run of tenant <id> failed; it tries again after its interval. Exception types: <every type in the chain>. Stack frames:` then each exception's frames as method signatures (`ExceptionDescription`, as the exception middleware and the bootstrap log a failure). If the chain contains an unreadable stored template, the line includes `Template id: <escaped, bounded id>.` and gives database error numbers instead of frames when a `DbException` is also present. |
+| 3 | Error | the run threw (a store failure, a bug) with neither a `DbException` nor an unreadable stored template in its chain | `The FHIR sync run of tenant <id> failed; it tries again after its interval. Exception types: <every type in the chain>. Stack frames:` then each exception's frames as method signatures (`ExceptionDescription`, as the exception middleware and the bootstrap log a failure) |
 | 4 | Error | the run threw with a `DbException` but no unreadable stored template in its chain | the same line ending `Database error numbers: <numbers>.` instead of the frames |
 | 5 | Error | a sensitive HTTP EventSource is enabled (below) | `The FHIR sync job did not run for tenant <id>: the <name> EventSource is enabled, and it would record the sync job's request URLs or headers. It tries again after its interval.` |
 | 6 | Error | such an EventSource cannot be found to check (below) | `The FHIR sync job did not run for tenant <id>: the <name> EventSource could not be found to check that it is disabled. It tries again after its interval.` |
 | 7 | Error | anything else the turn threw (a log sink that fails while the run is logged, say) | `The FHIR sync job's turn for tenant <id> faulted unexpectedly; it tries again after its interval. Exception types: <every type in the chain>. Stack frames:` then the frames as for event 3; a failure to log this is dropped, and the loop goes on either way |
+| 8 | Error | the run threw with an unreadable stored template in its chain (`StoredTemplateUnparseableException`) | `The FHIR sync run of tenant <id> failed; it tries again after its interval. Template id: <escaped, bounded id>. Exception types: <every type in the chain>. Stack frames:` then the frames as for event 3, or, when a `DbException` is also present, `Database error numbers: <numbers>.` in place of `Stack frames:` and the frames |
 
 A `Failed` run is a result, not a problem (the source misbehaved, or the run's bounds or time ran out), so it is event
 1 with its `Reason`; alert on that or on the metrics. A foreign entry (`Foreign entry error`) leaves no receipt, so event 1
@@ -1272,7 +1299,7 @@ and what its response set allows: `IfMatchUpdate`, `DirectDelete`, `Unprocessabl
 | `Unprocessable` | 422, `errors[]` from the problem (bounded, below); 400 with the same message and `errors[]` (`UnprocessableAsBadRequest`) on `POST /ehr`, `PUT /ehr/{ehr_id}`, `PUT /ehr/{ehr_id}/ehr_status`, `POST /ehr/{ehr_id}/contribution`, and directory POST/PUT |
 | `NotSupported` | 501 |
 | `ServiceUnavailable` | 503 with `Retry-After: 1` (a short fixed back-off: the store refuses only after a brief admission wait) |
-| `AqlUnsupported` | 400, fixed `errors[]` item; `unsupportedFeature` only for a defined feature supplied by the executor |
+| `AqlUnsupported` | 400, fixed `errors[]` item; `unsupportedFeature` only for a defined feature the executor marks as public |
 
 Messages are fixed per kind, except `NotFound`, `AlreadyExists`, `VersionConflict`, `NotLatest`, `NotSupported` and
 `ServiceUnavailable`, whose handler messages never quote client values. An `Unprocessable` answered 400 keeps its own
@@ -1365,13 +1392,13 @@ parses client XML answers the client's errors itself (template upload: the Appli
   identifier"), for every EHR API write but a composition `DELETE` (always 204, no body): the EHR id for an EHR create,
   the contribution uid for a contribution commit, the new version uid otherwise (EHR_STATUS update, composition create
   and update).
-- A malformed `ehr_id`, versioned object uid, version uid or `contribution_uid` is 400, also on reads whose spec lists
-  only 200 and 404: it is a malformed request URL, which the spec's 400 covers. The one exception is the four versioned
-  EHR_STATUS reads, `GET /ehr/{ehr_id}/versioned_ehr_status`, `.../versioned_ehr_status/revision_history`,
-  `.../versioned_ehr_status/version` and `.../versioned_ehr_status/version/{version_uid}`: their spec responses have
-  no 400 for `ehr_id`, so an `ehr_id` that cannot name an EHR returns 404, addressing the behavior recorded as NE-008.
-  Every other route, the EHR_STATUS ones (`.../ehr_status`, update included) and the versioned COMPOSITION reads
-  among them, answers 400 for it. A malformed `version_uid` on these reads is still 400.
+- A malformed `ehr_id` normally returns 400. For the four versioned EHR_STATUS GETs (`.../versioned_ehr_status`)
+  and the four versioned COMPOSITION GETs (`.../versioned_composition/{versioned_object_uid}`), an `ehr_id` that
+  cannot name an EHR instead returns the fixed EHR-not-found 404, as for a well-formed but unknown EHR id (NE-008
+  for EHR_STATUS). This applies to metadata, revision history, version at time and version by id. The pinned ITS-REST
+  1.1.0 EHR OpenAPI document defines 404 for a missing EHR and no 400 for `ehr_id` on these reads. A malformed
+  versioned object uid, version uid or `contribution_uid` still returns 400, as does a malformed `version_at_time`
+  where it is read, even on routes whose OpenAPI response list omits 400.
 - Standalone [item-tag routes](#item-tags) are supported, but RM reads and writes do not integrate the
   `openehr-item-tag` or `openehr-version-item-tag` headers; those request headers are ignored.
 - `POST /ehr/{ehr_id}/contribution`: a version's `signature` and non-empty `attestations` are refused (400) rather
@@ -1427,5 +1454,9 @@ parses client XML answers the client's errors itself (template upload: the Appli
   `OpenEhr:Storage:SqlServer:Aql:MaxResultBytes` (the rows and their serialized JSON) at once, bounded by the server's
   connection and request limits rather than by the AQL settings. Kestrel's minimum response data rate (by default 240
   bytes per second after a 5 second grace period) drops a reader that stalls, not one that reads just above it. Keep
-  `MaxResultBytes` modest and bound connections at the server or a reverse proxy. Streaming the RESULT_SET, or holding
+  `MaxResultBytes` modest and bound connections at the server or a reverse proxy. For whole objects the buffers were
+  measured at the default 8 MiB: 1.07 times the body for 100 objects of 30 KB, and about twice the body for objects just
+  over 32 KB, of 64 KB, of 128 KB and of 4 MiB, because a raw value needs one contiguous span and the pool rents powers of
+  two. Objects just over 64 KB alternating with tiny cells can reach about three times (an estimate). With its rows, such
+  a response therefore holds about 24 MiB until it is sent, and up to about 32 MiB. Streaming the RESULT_SET, or holding
   admission until it is written, is future work; no code addresses this yet.

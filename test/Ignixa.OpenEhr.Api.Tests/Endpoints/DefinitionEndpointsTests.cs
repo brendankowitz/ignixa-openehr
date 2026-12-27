@@ -107,11 +107,37 @@ public sealed class DefinitionEndpointsTests
         read.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
 
-    [Fact]
-    public async Task GivenATemplateIdAlreadyUploaded_WhenTheSameOptIsUploadedAgain_Then201AndTheStoredTemplateIsUnchanged()
+    [Theory]
+    [InlineData("")]
+    [InlineData("<!-- revised -->")]
+    public async Task GivenTheDefaultHost_WhenATakenTemplateIdIsUploadedAgain_Then409AndTheOriginalIsKept(string revision)
     {
         var clock = new ManualClock(new DateTimeOffset(2026, 12, 17, 9, 30, 0, TimeSpan.Zero));
         await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithContainer(clock.Register);
+        using HttpClient client = factory.CreateClient();
+        using HttpResponseMessage first = await client.UploadAsync("/openehr/v1", Templates.Bytes(Evaluation));
+        clock.Now = clock.Now.AddMinutes(5);
+        byte[] again = revision.Length == 0 ? Templates.Bytes(Evaluation) : Encoding.UTF8.GetBytes(Templates.Text(Evaluation) + revision);
+
+        using HttpResponseMessage second = await client.UploadAsync("/openehr/v1", again);
+
+        first.StatusCode.ShouldBe(HttpStatusCode.Created);
+        (await second.ShouldBeOpenEhrErrorAsync(409)).ShouldBe("A template with this template id already exists in the tenant.");
+        second.Headers.Location.ShouldBeNull();
+        using HttpResponseMessage read = await client.GetTemplateAsync("/openehr/v1", Templates.MinimalEvaluationId);
+        (await read.Content.ReadAsByteArrayAsync()).ShouldBe(Templates.Bytes(Evaluation));
+        using HttpResponseMessage listed = await client.ListTemplatesAsync("/openehr/v1");
+        using JsonDocument document = await listed.ReadJsonAsync();
+        document.RootElement.EnumerateArray().ShouldHaveSingleItem().GetProperty("created_timestamp").GetString().ShouldBe("2026-12-17T09:30:00.000Z");
+    }
+
+    [Fact]
+    public async Task GivenTheReplaceUnreferencedPolicy_WhenTheSameOptIsUploadedAgain_Then201AndTheStoredTemplateIsUnchanged()
+    {
+        var clock = new ManualClock(new DateTimeOffset(2026, 12, 17, 9, 30, 0, TimeSpan.Zero));
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo()
+            .WithSetting("OpenEhr:Application:TemplateUpload:Reupload", "ReplaceUnreferenced")
+            .WithContainer(clock.Register);
         using HttpClient client = factory.CreateClient();
         using HttpResponseMessage first = await client.UploadAsync("/openehr/v1", Templates.Bytes(Evaluation));
         clock.Now = clock.Now.AddMinutes(5);
@@ -130,7 +156,8 @@ public sealed class DefinitionEndpointsTests
     [Fact]
     public async Task GivenATemplateAStoredCompositionUses_WhenADifferentOptIsUploadedUnderItsId_Then409WithTheHandlersMessageAndItIsKept()
     {
-        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo()
+            .WithSetting("OpenEhr:Application:TemplateUpload:Reupload", "ReplaceUnreferenced");
         using HttpClient client = factory.CreateClient();
         await client.UploadEvaluationTemplateAsync();
         string ehrId = await client.CreateEhrAsync();

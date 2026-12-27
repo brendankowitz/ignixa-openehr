@@ -24,9 +24,9 @@ The store checks optional subject and source-association expectations under the 
 
 ## AQL execution
 
-`SqlServerAqlExecutor` implements the Domain `IAqlExecutor` port. It queries only the given tenant's currently queryable EHRs. Ordinary composition containment reads latest live compositions; `VERSION` and `VERSIONED_OBJECT` support historical access, with `ALL_VERSIONS` selecting across revisions. Named containment binds node occurrences; anonymous containment and `OR` qualify the parent without adding rows. Variables declared inside an `OR` cannot be used outside it. Without a contained class, both cover every stored kind, directories included: `VERSION` returns and counts one row per version its selector matches, a directory's deletion among them, while `VERSIONED_OBJECT` returns and counts one row per object, so a directory is one row however many versions it has, even after a logical delete. `FOLDER` as a class and a directory's content are refused.
+`SqlServerAqlExecutor` implements the Domain `IAqlExecutor` port. It queries only the given tenant's currently queryable EHRs. Ordinary composition containment reads latest live compositions; `VERSION` and `VERSIONED_OBJECT` support historical access, with `ALL_VERSIONS` selecting across revisions. Named containment binds node occurrences; anonymous containment and `OR` qualify the parent without adding rows. Variables declared inside an `OR` cannot be used outside it. Without a contained class, both cover every stored kind, directories included: `VERSION` returns and counts one row per version its selector matches, a directory's deletion among them, while `VERSIONED_OBJECT` returns and counts one row per object, so a directory is one row however many versions it has, even after a logical delete. `FOLDER` directly under `EHR` or `VERSION` returns the directory; predicates on it and `CONTAINS` below it are refused.
 
-Current `EHR_STATUS` scalar paths work through `e/ehr_status`, `EHR CONTAINS EHR_STATUS`, or `FROM EHR_STATUS`. `VERSION CONTAINS EHR_STATUS` reads the selected version's own status, but still requires the EHR's current status to be queryable. Supported status paths are `uid/value`, `name/value`, `archetype_node_id`, `is_modifiable`, `is_queryable`, and `subject/external_ref/{namespace,type,id/value,id/scheme}`. Whole status, `other_details`, and class predicates on `EHR_STATUS` are not supported.
+Current `EHR_STATUS` scalar paths work through `e/ehr_status`, `EHR CONTAINS EHR_STATUS`, or `FROM EHR_STATUS`. `VERSION CONTAINS EHR_STATUS` reads the selected version's own status, but still requires the EHR's current status to be queryable. Supported status paths are `uid/value`, `name/value`, `archetype_node_id`, `is_modifiable`, `is_queryable`, and `subject/external_ref/{namespace,type,id/value,id/scheme}`. The whole status and `other_details` are returned as objects; scalar paths inside `other_details` and class predicates on `EHR_STATUS` are not supported.
 
 `SELECT` supports literals (including `NULL`), `DISTINCT`, `COUNT`, `COUNT(DISTINCT ...)`, `MIN`, `MAX`, `SUM` and `AVG`. Aggregate and nonaggregate paths cannot be mixed; implicit grouping is not supported. `WHERE` supports `AND`, `OR`, `NOT`, `EXISTS`, `LIKE` and literal-list `MATCHES`. Remote terminology expansion is not supported. `TOP BACKWARD` requires `ORDER BY`; `LIMIT` and `OFFSET` are applied to the AQL result window.
 
@@ -34,7 +34,7 @@ Supported scalar functions are `LENGTH`, `CONTAINS`, `POSITION`, `SUBSTRING`, `C
 
 Repeated steps shared by projected paths bind the same occurrence. Missing optional values are returned as `null`. In `WHERE`, conjuncts on the same unprojected repeated step must match the same occurrence, without adding result rows. Negating the whole conjunction is supported; combining a negated test with a sibling test on the same unprojected repeated step returns `NotSupported` because the scope of the negation is ambiguous.
 
-The executor rejects whole LOCATABLE or container projections, unknown attributes, unpredicated multivalued traversal, and independent repeated projection branches. Structured data values such as `DV_QUANTITY` remain selectable. Text comparisons and ordering are ordinal; offset-bearing `DV_DATE_TIME` values order chronologically, preserving the original text in results. Partial date, time and duration ordering is unsupported.
+A COMPOSITION, EHR_STATUS, FOLDER or contained LOCATABLE can be selected whole (see [Whole objects](#whole-objects)), as can structured data values such as `DV_QUANTITY`. The executor rejects whole `EHR`, `VERSION` and `VERSIONED_OBJECT` projections, a repeated attribute selected whole, unknown attributes, unpredicated multivalued traversal, and independent repeated projection branches. Text comparisons and ordering are ordinal; offset-bearing `DV_DATE_TIME` values order chronologically, preserving the original text in results. Partial date, time and duration ordering is unsupported.
 
 For chronological comparisons, `ORDER BY`, and `MIN`/`MAX`, use complete extended `DV_DATE_TIME` values: `yyyy-MM-ddTHH:mm:ss`, optionally followed by a dot and up to seven fractional-second digits, then `Z` or `±hh:mm`. More than seven dot-fraction digits return `NotSupported` instead of rounding or skipping the value. Raw string projections still return the stored text unchanged.
 
@@ -45,6 +45,32 @@ A complete offset-bearing value that cannot be converted exactly by the SQL exec
 Short numeric offsets (`±hh` and `±hhmm`) count as offsets, not as missing offsets. Complete values with those spellings, such as `2026-01-01T10:00:00+02` and `20260101T100000+0200`, return `NotSupported` for chronological operations; incomplete hour and hour-minute forms still match no instant comparison.
 
 Numeric comparisons use exact decimals with magnitude below `10^20` and no nonzero digits after the 18th fractional place; stored exponential notation is unsupported. Returned numeric scalars, including extrema, must also fit the materializer's 28-significant-digit limit. An unsupported scalar encountered during evaluation can fail the query as a whole with `NotSupported`.
+
+### Whole objects
+
+A COMPOSITION, EHR_STATUS or FOLDER is returned from its own version's `ObjectVersion.DataJson`, and a LOCATABLE inside a composition from its `Node.JsonFragment`, which is the exact text of that subtree in the version. Selecting an object does not change which rows match: tenant, current queryability, latest or `ALL_VERSIONS` selection, and tombstones apply as they do to scalars.
+
+An abstract class such as `ENTRY`, `CARE_ENTRY` or `CONTENT_ITEM` matches every stored class that conforms to it, and each object keeps its concrete `_type`. `DISTINCT`, `ORDER BY`, comparisons and value aggregates over an object, or over a value that may be one, return `NotSupported`; order or filter by a scalar path instead.
+
+The text returned is the text stored, not necessarily the text a client sent. The writer normalizes a composition before storing it: a `DV_QUANTITY` magnitude sent as `1.0` or `1e2` is stored as `1` or `100`, and an escaped `é` or `/` as the character itself, while characters outside the Basic Multilingual Plane are stored as `\uXXXX` pairs. Rows written before schema 5 whose nodes that migration rebuilds keep whatever number, escape and whitespace spelling they already had. Returning a number is not the same as comparing it: an object holding `1e2` is returned intact, but a comparison that evaluates that number still returns `NotSupported`.
+
+#### Plans over 10,000 compositions
+
+`SqlServerAqlObjectPlanTests` records actual plans for whole compositions beside a scalar control with the same fetch of 1,001 rows. It is opt-in like the benchmark below, and is run by name. These figures describe access paths and work, not latency. They come from one execution of each query on SQL Server 2022 CU28 (16.0.4335.5, Linux, compatibility 160, RCSI on): 1,000 EHRs, ten synthetic compositions of 11 nodes each, statistics updated.
+
+| Query | Rows | Estimated cost | Logical reads | LOB reads | Result text (UTF-8) | Grant / used | Sort spill |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| One EHR, `SELECT c` | 10 | 0.0356 | 495 | 0 | 23,698 B | 1,024 / 88 KB | none |
+| One EHR, `SELECT c ORDER BY c/name/value` | 10 | 0.0358 | 495 | 0 | 23,698 B | 1,024 / 88 KB | none |
+| One EHR, `SELECT c/name/value` | 10 | 0.0291 | 97 | 0 | 210 B | 1,024 / 0 KB | none |
+| Population, `SELECT c` | 1,001 | 3.271 | 113,691 | 0 | 2,372,199 B | 1,024 / 1,024 KB | level 2, 21,553 pages |
+| Population, `SELECT c ORDER BY c/name/value` | 1,001 | 3.272 | 113,691 | 0 | 2,372,199 B | 1,296 / 1,264 KB | level 2, 19,524 pages |
+| Population, `SELECT c/name/value` | 1,001 | 3.258 | 101,679 | 0 | 21,021 B | 1,024 / 1,024 KB | level 2, 21,553 pages |
+
+- Every `Node` access is a seek keyed on tenant and EHR, for objects and scalars alike.
+- For one EHR, the object plans seek `IX_Node_Parent` and then look up each of the 110 nodes in `PK_Node` (440 of the 495 reads); the control reads the EHR's nodes in one `PK_Node` seek.
+- A population query reads all 110,000 nodes and sorts all 10,000 compositions before it returns 1,001. The sort is estimated at 5 to 37 rows, so its grant is too small and it spills. The unordered scalar control spills by the same amount, so whole objects are not the cause.
+- **LOB reads are 0 because these documents are about 2.4 KB and fit in the row.** Text above SQL Server's 8,000-byte in-row limit is stored off the row and adds LOB reads that this fixture does not show.
 
 ### Numeric population counts (schema 5)
 
@@ -70,7 +96,15 @@ The fact key does not prove the number of matching COMPOSITION ancestors. The st
 
 `SUM` and `AVG` are exact in that domain and ignore missing values; over no values they return `null` and `COUNT` returns 0. SQL Server sums the integer parts and the fractions separately, so totals never overflow and SQL `AVG` is never used. The materializer returns `AVG` only when the exact mean has at most 18 decimal places, never rounding it, and either result only when it fits 28 significant digits. A path that also yields a string, date-time, Boolean, object or array, or an unsupported number, returns `NotSupported` for the whole query.
 
-`SqlServerAqlOptions` controls the result row cap (1,000 by default), result byte cap (8 MiB by default), and command timeout (30 seconds by default). REST paging slices the AQL `LIMIT`/`OFFSET` window. Exceeding a cap returns `NotSupported` rather than silently truncating the result. Cancellation and SQL failures propagate to the caller.
+`SqlServerAqlOptions` controls the result row cap (1,000 by default), result byte cap (8 MiB by default), and command timeout (30 seconds by default). REST paging slices the AQL `LIMIT`/`OFFSET` window. Exceeding a cap returns `NotSupported` with `IsResultLimit` rather than silently truncating the result. A compile-time refusal about a feature sets `Feature`; `IsFeaturePublic` is set only by a refusal of an operation on a whole object, or on a value that may be one, and the caller may then be told the feature. The same feature refused for a repeated attribute (`LENGTH(c/content)`) stays private. Cancellation and SQL failures propagate to the caller.
+
+A whole object (`SELECT c`, `SELECT o`) is returned as an `AqlJsonObject`: the stored canonical text as UTF-8, checked to be one JSON object of at most 256 levels and never parsed into a document. Text that is not one, or a type code that does not fit it, is corrupt stored data: it throws `InvalidDataException`, whose message holds none of the text, and no rows are returned. Its memory:
+
+- **Retained:** its UTF-8 size plus 64 bytes, charged for every occurrence before the copy is allocated, so at most the byte cap for the whole result. 100 objects of 30 KB take 3 MiB, and one of 4 MiB takes 4 MiB.
+- **Transient:** one cell at a time is staged in a pooled buffer that doubles as it grows, beside an 8 KB read chunk. At the default cap, growing it was measured at 12 MiB for an 8 MiB object. Copying it out then holds the 8 MiB buffer and the 8 MiB of results, so one query peaks at about 16 MiB. The array pool may keep the buffer afterwards.
+- **Response:** the serialized body is buffered as well, after the executor has returned and released its [admission](#work-admission). `MaxConcurrentQueries` therefore bounds the memory of running queries, not that of rows and bodies waiting to be sent; see F109 in the [Api README](../../Application/Ignixa.OpenEhr.Api/README.md).
+
+The project's own client reads a RESULT_SET with the default JSON depth of 64, three of which are the result set's, so it cannot read an object nested deeper than 61 levels. It also refuses an escaped unpaired surrogate such as `"\ud800"`. Either fails the whole call after the server has answered 200; no rows are returned.
 
 Separate from output bounds, the SQL compiler checks static shape budgets on every AST before lowering or resolving a connection:
 
@@ -85,7 +119,7 @@ Separate from output bounds, the SQL compiler checks static shape budgets on eve
 
 Function arguments are let-bound, so the emitted SQL grows linearly with nesting, but SQL Server may inline a let-bound argument everywhere the function body reads it. A nested call is then evaluated as often as the product of those reads along its path (for example six for `POSITION`'s search string and fifteen for `SUBSTRING`'s start). Each nested call charges its 1 + arguments terms once per extra copy against a fixed, non-configurable budget of 2,048 repeated function terms. An eight-level chain of `CONCAT` calls of up to seven arguments fits (1,976 of 2,048) and eight arguments does not; a chain ending in a much wider call can be refused even within the default term budget. Alternating `POSITION` and `SUBSTRING` stops at three levels, and a chain of `MOD`, `CEIL`, `FLOOR` or `SUBSTRING` text stops at six calls. The outermost call counts as one copy; a `DISTINCT` query may read its result five to eight times (a plain selection two or three), a constant factor the term budget and workload isolation must absorb. A `CONCAT_WS` separator is repeated between every pair of values, so it must be a literal, parameter or path, never a function call. If SQL Server still reports a statement as too complex (error 8632), the executor returns a fixed `NotSupported` reason without the server's message.
 
-The [EHRbase oracle corpus](../../../vendor/ehrbase-oracle/) pins four result differences. EHRbase returns all rows for the literal-only `select-literals-limit` case despite the [AQL 1.1 LIMIT clause](https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html#_limit), and does not match offset-equivalent instants in `where-temporal-utc-equivalent` despite [AQL 1.1's rules for date/time literals](https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html#_literals). The two duration cases differ because EHRbase renders `PT60M` as `PT1H` and the scalar comparison sees that string; [RM 1.1.0 DV_DURATION](https://specifications.openehr.org/releases/RM/Release-1.1.0/data_types.html#_dv_duration_class) distinguishes ISO 8601 representation from magnitude. None of these cases counts as a direct match.
+The [EHRbase oracle corpus](../../../vendor/ehrbase-oracle/) pins six result differences. Two are whole objects: EHRbase omits `_type` where the attribute's declared class is already concrete (seven members in `comp-whole`, four in `contains-observation-object`), while this server returns the stored text, which has it. The test allows exactly those omissions and compares everything else. EHRbase returns all rows for the literal-only `select-literals-limit` case despite the [AQL 1.1 LIMIT clause](https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html#_limit), and does not match offset-equivalent instants in `where-temporal-utc-equivalent` despite [AQL 1.1's rules for date/time literals](https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html#_literals). The two duration cases differ because EHRbase renders `PT60M` as `PT1H` and the scalar comparison sees that string; [RM 1.1.0 DV_DURATION](https://specifications.openehr.org/releases/RM/Release-1.1.0/data_types.html#_dv_duration_class) distinguishes ISO 8601 representation from magnitude. None of these cases counts as a direct match.
 
 ### Work admission
 
@@ -107,7 +141,7 @@ The executor acquires capacity before compiling a query and holds it through SQL
 $env:IGNIXA_OPENEHR_SQLSERVER_TEST_CONNECTION = '<connection string of a scratch SQL Server 2022>'
 $env:IGNIXA_OPENEHR_SQLSERVER_BENCHMARK = '1'                  # opt in; without it the test is skipped
 $env:IGNIXA_OPENEHR_BENCHMARK_OUTPUT = "$PWD\benchmark.txt"    # optional: also write the full report to this file
-dotnet test test\Ignixa.OpenEhr.DataLayer.SqlServer.Tests --filter "Category=Benchmark" --logger "console;verbosity=detailed"
+dotnet test test\Ignixa.OpenEhr.DataLayer.SqlServer.Tests --filter "FullyQualifiedName~SqlServerAqlBenchmarkTests" --logger "console;verbosity=detailed"
 ```
 
 Allow hours and sufficient space for data, the atomic migration log and tempdb. Use a fresh output path per run. The scratch login needs database creation, plan and server performance DMV permissions. `IGNIXA_OPENEHR_BENCHMARK_LABEL` labels the report. The output file records progress during the run; xUnit prints the report at the end.
@@ -253,7 +287,7 @@ Migration `0006` (`DomainPorts`) follows `0005` (`NumericPathFacts`) and adds st
 - **Item tags.** The same migration adds `dbo.ItemTag`; deploy it before enabling the new binary. The runtime role needs `GRANT SELECT, INSERT, DELETE ON OBJECT::dbo.ItemTag TO [runtime_role];` in addition to the existing EHR and version read permissions.
 - **Template lifecycle and commits.** In addition to existing template permissions, the runtime role needs `GRANT UPDATE, DELETE ON OBJECT::dbo.Template TO [runtime_role];` for lifecycle changes and `GRANT SELECT, INSERT ON OBJECT::dbo.CompositionTemplateReference TO [runtime_role];` for reference checks and composition commits.
 
-SQL Server now enforces the documented `ReplaceUnreferenced` default: a re-upload with changed text replaces the stored template only if it is unreferenced and unprotected.
+SQL Server enforces the opt-in `ReplaceUnreferenced` re-upload policy (the default, `Reject`, refuses every upload of a taken template id): a re-upload with changed text replaces the stored template only if it is unreferenced and unprotected.
 
 Migration `0007` (`Directory`) adds the EHR directory: `dbo.VersionedObject` accepts the FOLDER kind, and the unique filtered index `UX_VersionedObject_Directory` allows one FOLDER object per tenant and EHR. That row is the EHR's link to its directory; a logical delete keeps it. The migration changes no existing row and needs no new grants. The same order applies: deploy the schema before the new binary, because on a version 6 database a directory creation fails on the old kind constraint. Stop the service, or deploy in a maintenance window: the migration takes a schema-modification (Sch-M) lock on `dbo.VersionedObject`. It first waits for the statements and open write transactions already using the table, and statements that arrive meanwhile queue behind it. It then blocks every read and write that touches the table, including reads under `READ_COMMITTED_SNAPSHOT`, until the deployment transaction commits or rolls back.
 
@@ -299,8 +333,8 @@ is not configured. All hosted protection, provisioning, and release operations u
 taking its async gate before acquiring the ordinary transaction-owned tenant lock with zero wait.
 Reconciliation also uses zero tenant-lock wait: it yields on contention rather than postponing
 renewal and retries classified transient failures only while the same lease remains valid; it never admits traffic
-in between. For reload, only tenant lock return codes `-1` and `-3` signal typed contention, which the Application
-maps to 503 with `Retry-After: 1`. Before publication the prior engine stays; after publication a blocked narrowing
+in between. For reload, tenant lock return codes `-1` and `-3` and an inconclusive authority probe signal typed
+contention, which the Application maps to 503 with `Retry-After: 1`. Before publication the prior engine stays; after publication a blocked narrowing
 leaves the new engine (or its confirmed removal) in effect with wider protection retained until a reload settles it.
 An ended reload's pending-owner release instead uses the deferred cleanup described below. Each authority-bound
 transaction checks the durable owner, generation, and server expiry inside the
@@ -310,13 +344,30 @@ and `UPDATE` on `dbo.TemplateAuthorityLease` in addition to the template store's
 Under `OpenEhr:Storage:SqlServer:Lease`, `LifetimeSeconds` (`L`, default 30), `RenewalIntervalSeconds` (`R`, default 5),
 and `SafetyMarginSeconds` (default 5) are positive whole seconds. `L` is 4–300 seconds, `R < L / 3`, and the margin
 is at least `R` and leaves more than two renewal intervals before the cutoff. `W` is the SQL connection string's
-positive `Command Timeout` (30 seconds by default); `0` (unbounded) is not accepted. Each command on the dedicated
-authority connection is capped at `min(W, L - margin - R - 1)` seconds (individual commands may use a lower timeout).
+positive `Command Timeout` (30 seconds by default); `0` (unbounded) is not accepted. Acquisition and authority-bound
+transaction commands on the dedicated connection are capped at `min(W, L - margin - R - 1)` seconds (individual commands
+may use a lower timeout). Verification and renewal commands instead use the old local cutoff as their SQL cancellation
+deadline, with no shorter driver timeout.
 Ordinary writers still use `W`, and the takeover deadline calculation uses the original `W`. The holder renews every `R` on
 the verified session. The local cutoff is `L - margin` from the process's **monotonic renewal-start** timestamp,
 published only after confirmed renewal; it does not depend on comparing the host's wall clock to SQL Server's.
-Failed or ambiguous renewal or reaching the local cutoff closes admission and signals application stopping, including
-sync cancellation. A host that has held authority never reconnects or reacquires. An ended reload's failed release is
+An inconclusive SQL probe on an open session can recover within the old window. A five-second wait budget bounds
+callers, not the SQL probe: cancelling the command early can break the original connection if SQL Server cannot
+acknowledge cancellation. The outstanding probe retains the session gate until its result or failure is observed.
+Completed, inconclusive SQL probes can be retried after a pause outside the gate. A shutdown with an outstanding
+probe leaves the durable lease in place rather than waiting for SQL to acknowledge cancellation or clearing the lease.
+Readiness and ordinary traffic remain admitted until the cutoff: a standby cannot claim the durable
+lease during that window. Authority-bound work requires a fresh positive probe before starting its transaction. An
+ambiguous renewal may extend the SQL row, but cannot extend the local window without a timely confirmation.
+If a request is cancelled during authority-bound SQL work, or a command in that work reaches its timeout while SQL
+Server is stalled, the driver may break the owning session if the server cannot acknowledge cancellation. The host
+then stops even if the local cutoff has not been reached.
+A missing session lock, mismatched or expired lease row, closed or broken session, unexpected non-SQL verification
+failure, or reaching the local cutoff
+closes admission and signals application stopping, including sync cancellation. Loss and recovery logs carry fixed
+reason and stage codes, SQL error numbers if available, renewal age and attempt count; no SQL exception text.
+On loss, `ProbeStage` identifies the in-flight or last unsuccessful verification attempt, or `none` if unavailable.
+A host that has held authority never reconnects or reacquires. An ended reload's failed release is
 reported and keeps protection until its exact release succeeds or a replacement host reconciles it. Live processing
 does not sweep the pending namespace.
 

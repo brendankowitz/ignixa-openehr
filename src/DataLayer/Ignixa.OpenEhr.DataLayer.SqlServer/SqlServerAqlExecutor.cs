@@ -25,7 +25,8 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// (see <see cref="AqlUnsupportedValue"/>), a statement SQL Server reports as too complex to evaluate (error 8632, see
 /// <see cref="DescribeQueryLimit"/>), or a result larger than <see cref="SqlServerAqlOptions"/> allows, is
 /// reported as <see cref="AqlExecutionResult.NotSupported"/>. An admission timeout is reported as
-/// <see cref="AqlExecutionResult.Busy"/>. Each thread-safe executor instance shares its admission limits across callers.
+/// <see cref="AqlExecutionResult.Busy"/>. A stored value that is not what the statement promises is an
+/// <see cref="InvalidDataException"/> and returns no rows. Each thread-safe executor instance shares its admission limits across callers.
 /// </remarks>
 public sealed class SqlServerAqlExecutor : IAqlExecutor
 {
@@ -103,7 +104,10 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
         if (fetch > _options.MaxRows || take > _options.MaxRows)
         {
             return new AqlExecutionResult.NotSupported(
-                $"The requested row count exceeds the configured limit of {_options.MaxRows} rows. Ask for at most {_options.MaxRows} and page through the rest.");
+                $"The requested row count exceeds the configured limit of {_options.MaxRows} rows. Ask for at most {_options.MaxRows} and page through the rest.")
+            {
+                IsResultLimit = true,
+            };
         }
 
         // Keep the lease through compilation and disposal of the reader, command, and connection.
@@ -123,7 +127,11 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
         catch (AqlNotSupportedException ex)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return new AqlExecutionResult.NotSupported(ex.Message) { Feature = ex.Feature };
+            return new AqlExecutionResult.NotSupported(ex.Message)
+            {
+                Feature = ex.Feature,
+                IsFeaturePublic = ex.IsFeaturePublic,
+            };
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -170,7 +178,7 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
         }
         catch (AqlNotSupportedException ex)
         {
-            return new AqlExecutionResult.NotSupported(ex.Message);
+            return new AqlExecutionResult.NotSupported(ex.Message) { IsResultLimit = ex.IsResultLimit };
         }
         catch (SqlException ex) when (AqlUnsupportedValue.TryGetReason(ex, out string? reason))
         {

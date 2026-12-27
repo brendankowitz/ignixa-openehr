@@ -4,14 +4,15 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Net;
+using Ignixa.OpenEhr.Aql.Ast;
 using Ignixa.OpenEhr.Client;
 using Ignixa.OpenEhr.Domain.Aql;
 
 namespace Ignixa.OpenEhr.Web.Tests.ClientRoundTrip;
 
 /// <summary>
-/// A refused AQL query through the client. The server's only refusal path today, an executor that cannot run one query, names
-/// no unsupported feature, so <see cref="OpenEhrApiException.UnsupportedFeature"/> is null on the real 400.
+/// A refused AQL query through the client: <see cref="OpenEhrApiException.UnsupportedFeature"/> is the feature the executor
+/// made public, and null for any other refusal, including a result above the store's limit.
 /// </summary>
 public sealed class UnsupportedAqlRoundTripTests
 {
@@ -48,5 +49,48 @@ public sealed class UnsupportedAqlRoundTripTests
 
         refused.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         refused.UnsupportedFeature.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenAnExecutorThatNamesAPublicFeature_WhenTheQueryIsExecuted_ThenTheClientReportsIt(bool stored)
+    {
+        OpenEhrApiException refused = await RefusedAsync(
+            new AqlExecutionResult.NotSupported("This reason is not for callers.") { Feature = AqlFeature.OrderBy, IsFeaturePublic = true }, stored);
+
+        refused.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        refused.Errors.Select(error => error.Message).ShouldBe(["The AQL query uses a construct, value or result size this server cannot execute."]);
+        refused.UnsupportedFeature.ShouldBe("OrderBy");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenAResultAboveTheStoresLimit_WhenTheQueryIsExecuted_ThenTheClientReportsTheLimitSentence(bool stored)
+    {
+        OpenEhrApiException refused = await RefusedAsync(
+            new AqlExecutionResult.NotSupported("This reason is not for callers.") { IsResultLimit = true }, stored);
+
+        refused.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        refused.Errors.Select(error => error.Message).ShouldBe(
+            ["The result of the AQL query is above this server's row or size limit; select fewer or smaller values, or page with a smaller LIMIT or fetch."]);
+        refused.UnsupportedFeature.ShouldBeNull();
+    }
+
+    private static async Task<OpenEhrApiException> RefusedAsync(AqlExecutionResult result, bool stored)
+    {
+        const string Query = "SELECT e/ehr_id/value FROM EHR e";
+        await using WebFactory factory = ClientHosts.WithAql(new FixedAqlExecutor(result));
+        using HttpClient http = factory.CreateClient();
+        OpenEhrClient client = ClientHosts.Client(http, factory);
+        if (!stored)
+        {
+            return await Should.ThrowAsync<OpenEhrApiException>(() => client.ExecuteAqlAsync(new OpenEhrAqlQuery(Query)));
+        }
+
+        await client.StoreQueryAsync("org.example::refused", Query, "1.0.0");
+        return await Should.ThrowAsync<OpenEhrApiException>(
+            () => client.ExecuteStoredQueryWithGetAsync(new OpenEhrStoredQueryRequest("org.example::refused") { Version = "1.0.0" }));
     }
 }

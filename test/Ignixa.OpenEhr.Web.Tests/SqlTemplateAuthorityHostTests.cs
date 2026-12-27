@@ -209,12 +209,7 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
         }
         finally
         {
-            await ScalarAsync(
-                """
-                DECLARE @sql nvarchar(max) = N'DROP LOGIN ' + QUOTENAME(@login) + N';';
-                EXEC sys.sp_executesql @sql;
-                SELECT 1;
-                """, SqlServerFactAttribute.ServerConnection!, login: login);
+            await SqlLoginSupport.DropLoginAsync(SqlServerFactAttribute.ServerConnection!, login);
         }
     }
 
@@ -314,7 +309,7 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
         using HttpResponseMessage busy = await client.PostAsync(path, null, deadline.Token);
 
         busy.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
-        busy.Headers.RetryAfter?.Delta.ShouldBe(TimeSpan.FromSeconds(1));
+        busy.Headers.RetryAfter.ShouldNotBeNull().Delta.ShouldBe(TimeSpan.FromSeconds(1));
         using var body = JsonDocument.Parse(await busy.Content.ReadAsStringAsync(deadline.Token));
         body.RootElement.GetProperty("code").GetInt32().ShouldBe(503);
         body.RootElement.GetProperty("message").GetString().ShouldBe("The server cannot reload FHIR Connect now; retry later.");
@@ -494,7 +489,8 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
             var diagnostic = await lossLog.Entered.Task.WaitAsync(Deadline);
             await Task.WhenAll(sourceCanceled.Task, stopping.Task).WaitAsync(TimeSpan.FromSeconds(5));
             lossLog.Calls.ShouldBe(1);
-            diagnostic.Message.ShouldBe("SQL template authority was lost; admission is closed and the host is stopping.");
+            diagnostic.Message.ShouldStartWith("SQL template authority was lost; admission is closed and the host is stopping.");
+            diagnostic.Message.ShouldContain("Reason=session-unavailable Stage=renew");
             diagnostic.Exception.ShouldBeNull();
         }
         finally
@@ -620,7 +616,7 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
         ready.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
         using HttpResponseMessage request = await client.GetAsync($"/tenant/4/openehr/v1/ehr?marker={RefusalMarker}");
         request.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
-        request.Headers.RetryAfter?.Delta.ShouldBe(TimeSpan.FromSeconds(1));
+        request.Headers.RetryAfter.ShouldNotBeNull().Delta.ShouldBe(TimeSpan.FromSeconds(1));
         using JsonDocument body = JsonDocument.Parse(await request.Content.ReadAsStringAsync());
         body.RootElement.GetProperty("message").GetString().ShouldBe("SQL storage is not ready.");
     }

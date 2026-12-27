@@ -16,48 +16,103 @@ public sealed partial class SqlTemplateAuthority
     private readonly Guid _owner = Guid.NewGuid();
     private readonly int _ordinaryWriterCommandTimeout;
     private readonly SqlTemplateLeaseOptions _lease;
+    private VerificationDiagnostic? _uncertainty;
+    private VerificationDiagnostic? _recovery;
+    private string? _inFlightProbeStage;
+    private bool _pendingProbeRecorded;
 
-    /// <summary>Renews the durable lease on the original verified session, or permanently fences this holder.</summary>
-    public async Task RenewAsync(CancellationToken cancellationToken)
+    /// <summary>Value-free evidence from the first loss or a recovered verification outage.</summary>
+    public sealed record VerificationDiagnostic(
+        string Reason, string Stage, string ProbeStage, string SqlErrors, TimeSpan RenewalAge, int Attempts);
+
+    /// <summary>Gets the first terminal loss, if one was observed.</summary>
+    public VerificationDiagnostic? LossDiagnostic { get; private set; }
+
+    /// <summary>Consumes the most recent recovered verification outage.</summary>
+    public VerificationDiagnostic? TakeRecoveryDiagnostic() => Interlocked.Exchange(ref _recovery, null);
+
+    /// <summary>Fences this incarnation when its monitor cannot continue.</summary>
+    public void FenceAfterMonitorFailure(Exception exception) => MarkLost("monitor-failed", "renew", SqlNumbers(exception));
+
+    /// <summary>Renews the durable lease on the original session, retrying uncertainty within the old local window.</summary>
+    public Task RenewAsync(CancellationToken cancellationToken) => VerifyUntilResolvedAsync("renew", renew: true, cancellationToken);
+
+    private static string SqlNumbers(Exception exception) => exception is SqlException sql
+        ? string.Join(",", sql.Errors.Cast<SqlError>().Take(8).Select(error => error.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)))
+        : string.Empty;
+
+    private async Task<bool> ProbeAsync(string stage, bool renew)
     {
         TimeSpan remaining = RemainingLease();
         if (remaining <= TimeSpan.Zero)
         {
-            return;
+            return true;
         }
 
-        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        attempt.CancelAfter(remaining);
-        bool entered = false;
-        bool probing = false;
+        using var cutoff = new CancellationTokenSource(remaining);
+        lock (_leaseClock)
+        {
+            _inFlightProbeStage = stage;
+            _pendingProbeRecorded = false;
+        }
         try
         {
-            await _gate.WaitAsync(attempt.Token);
-            entered = true;
-            if (!IsHeld)
+            return await ProbeSessionAsync(stage, renew, cutoff.Token);
+        }
+        catch (Exception exception) when (IsOperationFailure(exception) && _session is { State: ConnectionState.Closed or ConnectionState.Broken })
+        {
+            if (RemainingLease() > TimeSpan.Zero)
             {
-                return;
+                MarkLost("session-unavailable", stage, SqlNumbers(exception), stage);
             }
 
-            // Once issued, await a definite renew outcome within the old lease window even if normal shutdown starts.
-            // Shutdown already closed admission; canceling an in-flight renewal would make an early release ambiguous.
-            TimeSpan window = RemainingLease();
-            if (window <= TimeSpan.Zero)
+            return true;
+        }
+        catch (Exception exception) when (exception is SqlException or TimeoutException or OperationCanceledException)
+        {
+            return RecordSqlFailure(stage, exception);
+        }
+        catch (Exception exception)
+        {
+            MarkLost("monitor-failed", stage, SqlNumbers(exception), stage);
+            throw;
+        }
+        finally
+        {
+            lock (_leaseClock)
             {
-                return;
+                _inFlightProbeStage = null;
             }
+        }
+    }
 
-            probing = true;
-            using var renewal = new CancellationTokenSource(window);
-            if (!await OwnsSessionLockAsync(_session!, renewal.Token))
-            {
-                MarkLost();
-                return;
-            }
+    private async Task<bool> ProbeSessionAsync(string stage, bool renew, CancellationToken cancellationToken)
+    {
+        SqlConnection session = _session!;
+        if (session.State is ConnectionState.Closed or ConnectionState.Broken)
+        {
+            MarkLost("session-unavailable", stage);
+            return true;
+        }
 
-            long started = Stopwatch.GetTimestamp();
-            await using SqlCommand command = LeaseCommand(
-                _session!,
+        bool ownsLock = await OwnsSessionLockAsync(session, cancellationToken, probe: true);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!ownsLock)
+        {
+            MarkLost("session-lock-missing", stage);
+            return true;
+        }
+
+        if (RemainingLease() <= TimeSpan.Zero)
+        {
+            return true;
+        }
+
+        long started = Stopwatch.GetTimestamp();
+        await using SqlCommand command = LeaseCommand(
+            session,
+            renew
+                ?
                 """
                 DECLARE @now datetime2(7) = SYSUTCDATETIME();
                 DECLARE @expires datetime2(7) = DATEADD(second, @lifetime, @now);
@@ -65,36 +120,40 @@ public sealed partial class SqlTemplateAuthority
                 SET LeaseExpiresUtc = @expires, TakeoverNotBeforeUtc = DATEADD(second, @work, DATEADD(second, @lifetime, @expires))
                 OUTPUT inserted.Generation
                 WHERE
-                """ + " " + OwnerMatches + " AND LeaseExpiresUtc > @now;");
-            if (await command.ExecuteScalarAsync(renewal.Token) is not long)
-            {
-                MarkLost();
-                return;
-            }
+                """ + " " + OwnerMatches + " AND LeaseExpiresUtc > @now;"
+                : "SELECT Generation FROM dbo.TemplateAuthorityLease WITH (READCOMMITTEDLOCK) WHERE "
+                    + OwnerMatches + " AND LeaseExpiresUtc > SYSUTCDATETIME();");
+        command.CommandTimeout = 0;
+        object? generation = await command.ExecuteScalarAsync(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (generation is not long)
+        {
+            MarkLost("lease-row-not-owned-or-expired", stage);
+            return true;
+        }
 
-            lock (_leaseClock)
+        lock (_leaseClock)
+        {
+            // A late or canceled acknowledgement never extends the old local window.
+            bool held = RemainingLeaseUnderLock() > TimeSpan.Zero;
+            _inFlightProbeStage = null;
+            if (held && !_stopping.IsCancellationRequested)
             {
-                // A late reply cannot revive a holder already fenced by a request, the idle watchdog, or its old deadline.
-                if (RemainingLeaseUnderLock() > TimeSpan.Zero)
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_uncertainty is { } recovered)
+                {
+                    Interlocked.Exchange(ref _recovery, recovered with { RenewalAge = Stopwatch.GetElapsedTime(_lastRenewalStarted) });
+                    _uncertainty = null;
+                }
+
+                if (renew)
                 {
                     _lastRenewalStarted = started;
                 }
             }
         }
-        catch (Exception exception) when (IsOperationFailure(exception))
-        {
-            if (probing || !cancellationToken.IsCancellationRequested)
-            {
-                MarkLost();
-            }
-        }
-        finally
-        {
-            if (entered)
-            {
-                _gate.Release();
-            }
-        }
+
+        return true;
     }
 
     /// <summary>Watches the local monotonic deadline independently of the SQL command and session gate.</summary>
@@ -115,29 +174,41 @@ public sealed partial class SqlTemplateAuthority
             return false;
         }
 
-        await _gate.WaitAsync(cancellationToken);
+        if (!await _gate.WaitAsync(RetryPause, cancellationToken))
+        {
+            // Give a normally completing probe time to yield, but don't wait out a stalled command at shutdown.
+            return false;
+        }
+
+        Task<bool> release = ReleaseDrainedLeaseAsync(cancellationToken);
         try
         {
-            if (RemainingLease() <= TimeSpan.Zero
-                || !await OwnsSessionLockAsync(_session!, cancellationToken)
-                || RemainingLease() <= TimeSpan.Zero)
-            {
-                return false;
-            }
-
-            await using SqlCommand command = LeaseCommand(
-                _session!,
-                """
-                UPDATE dbo.TemplateAuthorityLease SET OwnerId = NULL, LeaseExpiresUtc = NULL, TakeoverNotBeforeUtc = NULL
-                OUTPUT inserted.Generation
-                WHERE
-                """ + " " + OwnerMatches + " AND LeaseExpiresUtc > SYSUTCDATETIME();");
-            return await command.ExecuteScalarAsync(cancellationToken) is long;
+            return await release.WaitAsync(cancellationToken);
         }
         finally
         {
-            _gate.Release();
+            ReleaseGateAfter(release);
         }
+    }
+
+    private async Task<bool> ReleaseDrainedLeaseAsync(CancellationToken cancellationToken)
+    {
+        if (RemainingLease() <= TimeSpan.Zero
+            || !await OwnsSessionLockAsync(_session!, cancellationToken)
+            || RemainingLease() <= TimeSpan.Zero)
+        {
+            return false;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        await using SqlCommand command = LeaseCommand(
+            _session!,
+            """
+            UPDATE dbo.TemplateAuthorityLease SET OwnerId = NULL, LeaseExpiresUtc = NULL, TakeoverNotBeforeUtc = NULL
+            OUTPUT inserted.Generation
+            WHERE
+            """ + " " + OwnerMatches + " AND LeaseExpiresUtc > SYSUTCDATETIME();");
+        return await command.ExecuteScalarAsync(cancellationToken) is long;
     }
 
     internal async Task RequireGenerationAsync(SqlTransaction transaction, CancellationToken cancellationToken)
@@ -152,9 +223,11 @@ public sealed partial class SqlTemplateAuthority
         command.Transaction = transaction;
         if (await command.ExecuteScalarAsync(cancellationToken) is not long)
         {
-            MarkLost();
+            MarkLost("lease-row-not-owned-or-expired", "check");
             throw new InvalidOperationException(NotHeld);
         }
+
+        RequireHeld();
     }
 
     private async Task<object?> ClaimLeaseAsync(SqlConnection connection, CancellationToken cancellationToken)
@@ -173,15 +246,15 @@ public sealed partial class SqlTemplateAuthority
         return await command.ExecuteScalarAsync(cancellationToken);
     }
 
-    private TimeSpan RemainingLease()
+    private TimeSpan RemainingLease(string stage = "cutoff")
     {
         lock (_leaseClock)
         {
-            return RemainingLeaseUnderLock();
+            return RemainingLeaseUnderLock(stage);
         }
     }
 
-    private TimeSpan RemainingLeaseUnderLock()
+    private TimeSpan RemainingLeaseUnderLock(string stage = "cutoff")
     {
         if (_held != 1)
         {
@@ -192,11 +265,32 @@ public sealed partial class SqlTemplateAuthority
             - Stopwatch.GetElapsedTime(_lastRenewalStarted);
         if (remaining <= TimeSpan.Zero)
         {
-            Volatile.Write(ref _held, 2);
-            _lost.TrySetResult();
+            MarkLostUnderLock("local-cutoff", stage, _uncertainty?.SqlErrors ?? string.Empty);
         }
 
         return remaining;
+    }
+
+    private void MarkLost(string reason, string stage, string sqlErrors = "", string? probeStage = null)
+    {
+        lock (_leaseClock)
+        {
+            MarkLostUnderLock(reason, stage, sqlErrors, probeStage);
+        }
+    }
+
+    private void MarkLostUnderLock(string reason, string stage, string sqlErrors, string? probeStage = null)
+    {
+        if (_held == 1)
+        {
+            probeStage ??= _inFlightProbeStage ?? _uncertainty?.ProbeStage ?? "none";
+            bool countCurrent = !_pendingProbeRecorded && (reason != "local-cutoff" || _inFlightProbeStage is not null);
+            LossDiagnostic = new VerificationDiagnostic(reason, stage, probeStage, sqlErrors, Stopwatch.GetElapsedTime(_lastRenewalStarted),
+                (_uncertainty?.Attempts ?? 0) + (countCurrent ? 1 : 0));
+            Volatile.Write(ref _held, 2);
+            Interlocked.Exchange(ref _recovery, null);
+            _lost.TrySetResult();
+        }
     }
 
     [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Callers supply fixed SQL. All lease data is bound as parameters.")]

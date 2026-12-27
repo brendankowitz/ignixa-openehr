@@ -21,7 +21,8 @@ namespace Ignixa.OpenEhr.Application.Queries;
 /// the executor unchanged; it slices the window the query's <c>LIMIT</c>/<c>OFFSET</c> select and refuses, rather than
 /// truncates, a result above the store's configured limits, so the rows it returns are answered as they are. Every
 /// problem is a fixed sentence: none quotes the query, a parameter, the parser's or the store's reason, or the tenant; a
-/// query that does not parse is named by the line and column of its first issue alone.
+/// query that does not parse is named by the line and column of its first issue alone, and a refused feature by its
+/// <see cref="AqlFeature"/>, only when the store marks it as public.
 /// </summary>
 public sealed class ExecuteAqlQueryHandler(
     IAqlExecutor aql, IEhrStore ehrs, TimeProvider timeProvider, AqlGuardrails guardrails)
@@ -32,6 +33,8 @@ public sealed class ExecuteAqlQueryHandler(
     private const string EhrIdNotApplicable =
         "ehr_id applies only to a query whose FROM starts with an EHR that names no EHR id.";
     private const string StoreExecutesNoAql = "This server's storage does not execute AQL queries.";
+    private const string ResultAboveLimit =
+        "The result of the AQL query is above this server's row or size limit; select fewer or smaller values, or page with a smaller LIMIT or fetch.";
     private const string StoreBusy = "The server cannot run the query now; retry later.";
 
     private readonly IAqlExecutor _aql = aql ?? throw new ArgumentNullException(nameof(aql));
@@ -83,8 +86,10 @@ public sealed class ExecuteAqlQueryHandler(
                 new AqlResultSet(request.Q, rows.Columns, rows.Values, request.Offset, fetch, Now()),
             AqlExecutionResult.NotSupported { Scope: AqlNotSupportedScope.Store } =>
                 new OpenEhrProblem.NotSupported(StoreExecutesNoAql),
-            AqlExecutionResult.NotSupported { Scope: AqlNotSupportedScope.Query } =>
-                new OpenEhrProblem.AqlUnsupported(Feature: null),
+            AqlExecutionResult.NotSupported { Scope: AqlNotSupportedScope.Query, IsResultLimit: true } =>
+                new OpenEhrProblem.Invalid([ResultAboveLimit]),
+            AqlExecutionResult.NotSupported { Scope: AqlNotSupportedScope.Query } refused =>
+                new OpenEhrProblem.AqlUnsupported(refused.IsFeaturePublic ? refused.Feature : null),
             AqlExecutionResult.NotSupported notSupported => throw new InvalidOperationException(
                 $"The AQL executor returned an undefined NotSupported scope ({(int)notSupported.Scope})."),
             AqlExecutionResult.Busy => new OpenEhrProblem.ServiceUnavailable(StoreBusy),

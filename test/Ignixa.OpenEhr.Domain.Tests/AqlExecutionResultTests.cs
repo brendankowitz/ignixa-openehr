@@ -88,6 +88,15 @@ public sealed class AqlExecutionResultTests
     }
 
     [Fact]
+    public void GivenANotSupportedResultBuiltWithOnlyAFeature_WhenItsFlagsAreRead_ThenTheFeatureIsNotPublicAndItIsNotAResultLimit()
+    {
+        var notSupported = new AqlExecutionResult.NotSupported("x") { Feature = Ignixa.OpenEhr.Aql.Ast.AqlFeature.OrderBy };
+
+        notSupported.IsFeaturePublic.ShouldBeFalse();
+        notSupported.IsResultLimit.ShouldBeFalse();
+    }
+
+    [Fact]
     public void GivenTwoNotSupportedResultsWithTheSameReasonAndDifferentScopes_WhenCompared_ThenTheyAreNotEqual()
     {
         var query = new AqlExecutionResult.NotSupported("x");

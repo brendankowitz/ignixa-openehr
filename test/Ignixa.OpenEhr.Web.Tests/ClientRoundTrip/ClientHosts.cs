@@ -24,6 +24,21 @@ internal static class ClientHosts
     /// <summary>The shipped single tenant with the <c>LocalDemo</c> authentication, so no token is needed.</summary>
     public static WebFactory LocalDemo() => new WebFactory().WithSetting("OpenEhr:Authentication:Mode", "LocalDemo");
 
+    /// <summary>
+    /// <see cref="LocalDemo"/> with the one terminology row a template example of the minimal templates needs: the server bundles
+    /// no terminology, so without a display for the composition category 433 it cannot construct an example (400,
+    /// <c>unresolved-term</c>). FLAT and STRUCTURED writes and reads do not need it.
+    /// </summary>
+    public static WebFactory SimplifiedFormats()
+    {
+        const string row = "OpenEhr:Application:Sdt:TerminologyRows:0:";
+        return LocalDemo()
+            .WithSetting(row + "Group", "composition category")
+            .WithSetting(row + "Language", "en")
+            .WithSetting(row + "Code", "433")
+            .WithSetting(row + "Display", "event");
+    }
+
     /// <summary><see cref="LocalDemo"/> with the AQL endpoints on and every query answered by <paramref name="executor"/>.</summary>
     public static WebFactory WithAql(FixedAqlExecutor executor) =>
         LocalDemo().WithSetting("OpenEhr:Api:Aql:Enabled", "true").WithContainer(executor.Register);

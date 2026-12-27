@@ -5,6 +5,7 @@
 
 using Ignixa.OpenEhr.Api.Authorization;
 using Ignixa.OpenEhr.Api.ContentNegotiation;
+using Ignixa.OpenEhr.Api.Headers;
 using Ignixa.OpenEhr.Api.Routing;
 using Ignixa.OpenEhr.Api.Tenancy;
 using Microsoft.AspNetCore.Authorization;
@@ -146,6 +147,48 @@ public sealed class TenantRouteGroupGuardTests
         AssertGuarded(unqualifiedEndpoints, routeQualified: false);
     }
 
+    // Patient data must never be cached: every EHR, query, FHIR Connect and physical delete endpoint carries the marker
+    // exactly once. Elsewhere only the endpoints that ask for it for their own reasons do.
+    [Theory]
+    [InlineData("SingleTenant")]
+    [InlineData("MultiTenant")]
+    public async Task GivenEveryGroupMapped_WhenTheWebHostMapsItsEndpoints_ThenOnlyTheExpectedEndpointsAreNoStoreExactlyOnce(string tenancyMode)
+    {
+        bool multiTenant = tenancyMode == "MultiTenant";
+        await using OpenEhrFactory factory = multiTenant
+            ? EveryGroupMapped(tenancyMode).WithSetting("OpenEhr:Tenancy:Tenants:1:TenantId", "2")
+            : EveryGroupMapped(tenancyMode);
+        string[] bases = multiTenant ? [OpenEhrRoutes.TenantBase] : [OpenEhrRoutes.TenantBase, OpenEhrRoutes.SingleTenantBase];
+        string[] patientData =
+        [
+            .. bases.Select(basePath => $"{basePath}/ehr"),
+            .. bases.Select(basePath => $"{basePath}/query"),
+            OpenEhrRoutes.FhirConnectBase,
+            OpenEhrRoutes.PurgeAdminBase,
+        ];
+        string[] otherNoStore =
+        [
+            .. bases.Select(basePath => $"{basePath}/definition/template/adl1.4/{{template_id}}/example"),
+            $"{OpenEhrRoutes.FhirConnectAdminBase}/$reload",
+            $"{OpenEhrRoutes.FhirSyncAdminBase}/failed-receipts",
+        ];
+
+        (RouteEndpoint[] tenantEndpoints, RouteEndpoint[] unqualifiedEndpoints) = OpenEhrEndpoints(factory);
+        RouteEndpoint[] endpoints = [.. tenantEndpoints, .. unqualifiedEndpoints];
+
+        foreach (RouteEndpoint endpoint in endpoints)
+        {
+            string route = endpoint.RoutePattern.RawText!;
+            int expected = patientData.Any(prefix => IsUnder(route, prefix)) || otherNoStore.Contains(route) ? 1 : 0;
+            endpoint.Metadata.GetOrderedMetadata<OpenEhrNoStoreMetadata>().Count.ShouldBe(expected, endpoint.DisplayName);
+        }
+
+        // Every group the expectations name is mapped, so none of them passes vacuously.
+        string[] routes = endpoints.Select(endpoint => endpoint.RoutePattern.RawText!).ToArray();
+        patientData.ShouldAllBe(prefix => routes.Any(route => IsUnder(route, prefix)));
+        otherNoStore.ShouldAllBe(expected => routes.Contains(expected));
+    }
+
     [Fact]
     public async Task GivenAqlNotEnabled_WhenTheWebHostMapsItsEndpoints_ThenNoQueryEndpointIsMapped()
     {
@@ -173,6 +216,9 @@ public sealed class TenantRouteGroupGuardTests
 
         IsUnqualified(pattern).ShouldBe(expected);
     }
+
+    private static bool IsUnder(string route, string prefix) =>
+        route == prefix || route.StartsWith(prefix + "/", StringComparison.Ordinal);
 
     // Selection is structural and case-insensitive rather than by exact template text, so an endpoint mapped outside the
     // groups (a different or missing constraint, other casing) is still held to the guard instead of escaping it.
