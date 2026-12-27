@@ -235,7 +235,7 @@ def test_given_a_dirty_server_build_when_reported_with_a_variant_then_exit_two_a
     variant = stage_dir(tmp_path, "v", {"A": "PASS"}, storage="SqlServer", server_commit=variant_commit)
 
     assert cli("--report-only", primary, "--variant", variant) == 2
-    assert "variant comparison requires clean server builds" in capsys.readouterr().err
+    assert "dirty server build" in capsys.readouterr().err
     assert cli.written == []
 
 

@@ -76,6 +76,8 @@ def _check_stage(config: RunnerConfig, metadata: dict) -> None:
         raise ConformanceError(f"Stage profile {profile!r} does not match reporting profile {config.profile!r}.")
     if config.supplementary:
         return
+    if metadata["server"]["commit"].endswith("-dirty"):
+        raise ConformanceError("Official evidence cannot use a dirty server build; re-run from a clean checkout.")
     if metadata.get("supplementary"):
         raise ConformanceError("A supplementary stage requires a supplementary reporting configuration.")
     if "overlays" not in metadata["cnf"]:

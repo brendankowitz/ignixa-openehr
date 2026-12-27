@@ -256,8 +256,8 @@ python test/conformance/run_cnf.py --report-only test/conformance/.work/<in-memo
   is the primary run, which the report's existing keys describe as before.
 - Each variant directory is validated exactly like the primary one (run.json schema 1.1, recorded inventory against
   its `output.xml`, runner checks) and classified with the same `named-exceptions.json`, before anything is written.
-  Both the primary and every variant must be clean server builds (a server commit ending in `-dirty` exits 2 with
-  "variant comparison requires clean server builds"), the server commits must be exactly equal, and the CNF
+  Both the primary and every variant must be clean server builds (a server commit ending in `-dirty` exits 2),
+  the server commits must be exactly equal, and the CNF
   repository, commit and profile in each run.json must equal the primary's; otherwise exit 2.
 - "Clean" is decided when each run starts, from `git status --porcelain --untracked-files=no` of this checkout, so
   any tracked change counts, including the reports. A full run rewrites the tracked `docs/conformance-report.json`
@@ -282,7 +282,7 @@ These runs never contribute to official counts. The runner records overlay roots
 `run.json`. Inputs that differ from the profile config at Git `HEAD` (`conformance.json` or `standard.json`) are
 automatically supplementary; storage and AQL remain official comparison knobs. Supplementary output filenames
 must start with `conformance-supplementary-`. Use the same supplementary config for `--report-only`; marked
-stages, mismatched inputs, and legacy stages without overlay provenance cannot provide official reports, variants,
+stages, dirty server builds, mismatched inputs, and legacy stages without overlay provenance cannot provide official reports, variants,
 or `--write-evidence` results. The stage and reporting profile must match for both official and supplementary runs.
 
 From the repository root, point `IGNIXA_OPENEHR_CNF_SQLSERVER` at a fresh dedicated database and run:

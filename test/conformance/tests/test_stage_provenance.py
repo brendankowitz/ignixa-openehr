@@ -15,6 +15,7 @@ from run_dir_helpers import CHECKS_PASS, CORE_CONFIG, stage_dir
     ("change", "message"),
     [
         ("marker", "supplementary stage"),
+        ("dirty", "dirty server build"),
         ("overlays", "differ from the committed profile"),
         ("compatibility", "differ from the committed profile"),
         ("legacy", "lacks overlay provenance"),
@@ -27,6 +28,8 @@ def test_given_ineligible_stage_when_used_as_official_evidence_then_refused(cli,
     meta = json.loads(path.read_text(encoding="utf-8"))
     if change == "marker":
         meta["supplementary"] = True
+    elif change == "dirty":
+        meta["server"]["commit"] += "-dirty"
     elif change == "overlays":
         meta["cnf"]["overlays"] = [".work/corrected"]
     elif change == "compatibility":
@@ -69,17 +72,26 @@ def test_given_wrong_supplementary_filenames_when_requested_then_refused_before_
     assert not cli.written
 
 
-def test_given_supplementary_replay_when_stage_profile_differs_then_refused(cli, tmp_path, capsys):
+@pytest.mark.parametrize("profile", ["CORE", "STANDARD"])
+def test_given_dirty_stage_when_replayed_for_supplementary_report_then_only_matching_profile_is_allowed(
+    cli, tmp_path, capsys, profile
+):
     config = dict(CORE_CONFIG, supplementary=True, report={
         "json": "conformance-supplementary-probe.json", "markdown": "conformance-supplementary-probe.md",
     })
     path = tmp_path / "supplementary.json"
     path.write_text(json.dumps(config), encoding="utf-8")
-    stage = stage_dir(tmp_path, "bad", {"A": "PASS"}, profile="STANDARD")
+    stage = stage_dir(tmp_path, "dirty", {"A": "PASS"}, profile=profile, server_commit="c0ffee-dirty")
 
-    assert cli("--config", path, "--report-only", stage) == 2
-    assert "does not match reporting profile" in capsys.readouterr().err
-    assert not cli.written
+    if profile == "CORE":
+        assert cli("--config", path, "--report-only", stage) == 0
+        [report] = cli.written
+        assert report["supplementary"] is True
+        assert report["server"]["commit"] == "c0ffee-dirty"
+    else:
+        assert cli("--config", path, "--report-only", stage) == 2
+        assert "does not match reporting profile" in capsys.readouterr().err
+        assert not cli.written
 
 
 def test_given_edited_worktree_profile_when_effective_config_checked_then_head_is_authoritative(tmp_path, monkeypatch):
