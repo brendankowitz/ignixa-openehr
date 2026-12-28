@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "generatedAt": "2026-12-27T23:30:42Z",
+  "generatedAt": "2026-12-28T17:43:50Z",
   "cnf": {
     "repository": "https://github.com/openEHR/specifications-CNF",
     "commit": "239dfb4ed2c634ca713aee95df074604a6f5ab56",
@@ -8,7 +8,7 @@
     "profile": "CORE"
   },
   "server": {
-    "commit": "4063862c5c48649ed5e2515e1d0c2095774425be1ced13bafe918110f7e284e2",
+    "commit": "3a0412d34ea139bbf17c9472990f213d622085a1d36486790e9d8e5e1c48bbc8",
     "storage": "SqlServer",
     "tenancyMode": "MultiTenant",
     "baseUrlTemplate": "/tenant/{tenantId}/openehr/v1",
@@ -36,7 +36,7 @@
         "id": "RA-3",
         "description": "Tenant per leaf suite file: each .robot file with tests runs against its own tenant (consecutive ids in sorted staged path order, starting at firstTenantId: 1 for the in-memory store, unique per run for SQL Server so no run sees an earlier run's data; defined in the file's own variable table by the pre-run modifier ignixa_tenants.py before any import, so libraries imported with ${BASE_URL} get it too), so the state left by one leaf cannot affect another. Upstream expects a fresh SUT per top-level run. Tests within a leaf still share its tenant; the shipped TemplateUpload:Reupload default (Reject) returns the 409 Conflict required by ITS-REST 1.1.0 for an existing ADL 1.4 template_id (see NE-010 and NE-013). The runner verifies from output.xml that no file sent a request to another tenant (check tenant-isolation).",
         "leafFiles": 103,
-        "firstTenantId": 984261214
+        "firstTenantId": 314359115
       },
       {
         "id": "RA-4",
@@ -4158,12 +4158,12 @@
     {
       "id": "tenant-zero-unreachable",
       "status": "PASS",
-      "detail": "OPTIONS /tenant/0/openehr/v1/ -> 404; GET /tenant/0/openehr/v1/ehr/7d44b88c-4199-4bad-97dc-d78268e01398 -> 404; POST /tenant/0/openehr/v1/ehr -> 404; GET /tenant/00/openehr/v1/ehr/7d44b88c-4199-4bad-97dc-d78268e01398 -> 404; OPTIONS /tenant/984261214/openehr/v1/ -> 200 (positive control)"
+      "detail": "OPTIONS /tenant/0/openehr/v1/ -> 404; GET /tenant/0/openehr/v1/ehr/7d44b88c-4199-4bad-97dc-d78268e01398 -> 404; POST /tenant/0/openehr/v1/ehr -> 404; GET /tenant/00/openehr/v1/ehr/7d44b88c-4199-4bad-97dc-d78268e01398 -> 404; OPTIONS /tenant/314359115/openehr/v1/ -> 200 (positive control)"
     },
     {
       "id": "tenant-isolation",
       "status": "PASS",
-      "detail": "Tenant ids 984261214..984261316: 93 of 103 leaf suite files sent requests; foreign-host requests: 0. Ran tests without any request and without a pass: I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_existing.robot, I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_latest_version.robot, I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_non_existing.robot, I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_specific_version.robot, I_DEFINITION_ADL14/get_opt/I_DEFINITION_ADL14.get_opt-retrieve_latest_version.robot, I_DEFINITION_ADL14/get_opt/I_DEFINITION_ADL14.get_opt-retrieve_specific_version.robot, I_DEFINITION_ADL14/upload_opt/I_DEFINITION_ADL14.upload_opt-valid_opt_twice_no_conflict.robot, I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-existing_subject_id.robot, I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-non_existing_ehr_id.robot, I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-non_existing_subject_id.robot"
+      "detail": "Tenant ids 314359115..314359217: 93 of 103 leaf suite files sent requests; foreign-host requests: 0. Ran tests without any request and without a pass: I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_existing.robot, I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_latest_version.robot, I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_non_existing.robot, I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_specific_version.robot, I_DEFINITION_ADL14/get_opt/I_DEFINITION_ADL14.get_opt-retrieve_latest_version.robot, I_DEFINITION_ADL14/get_opt/I_DEFINITION_ADL14.get_opt-retrieve_specific_version.robot, I_DEFINITION_ADL14/upload_opt/I_DEFINITION_ADL14.upload_opt-valid_opt_twice_no_conflict.robot, I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-existing_subject_id.robot, I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-non_existing_ehr_id.robot, I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-non_existing_subject_id.robot"
     }
   ]
 }
