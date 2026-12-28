@@ -38,7 +38,7 @@ internal static class E2EPurgeStack
         OpenEhrServiceAddress address = OpenEhrServiceAddress.ForTenant(purgeBaseUri, Tenant);
         bool isHttp = purgeBaseUri.Scheme == Uri.UriSchemeHttp;
         bool allowLoopbackHttp = isHttp && purgeBaseUri.IsLoopback;
-        if (token is not null && isHttp && !allowLoopbackHttp)
+        if (token is not null && !AllowsCredentialTransport(purgeBaseUri))
         {
             throw new InvalidOperationException(
                 $"{E2EEnvironment.PurgeBaseUrlVariable} must use HTTPS or loopback HTTP when sending a bearer token.");
@@ -49,9 +49,18 @@ internal static class E2EPurgeStack
     }
 
     /// <summary>A fresh access token from the mock issuer: subject <c>e2e-purge-admin</c>, tenant 1, role <c>openehr.admin</c>.</summary>
-    public static async Task<string> TokenAsync(CancellationToken cancellationToken)
+    public static Task<string> TokenAsync(CancellationToken cancellationToken)
+        => TokenAsync(E2EEnvironment.RequireHealthyOidcBaseUri(), E2EStack.Http, cancellationToken);
+
+    internal static async Task<string> TokenAsync(Uri oidcBaseUri, HttpClient http, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(E2EEnvironment.RequireHealthyOidcBaseUri().AbsoluteUri.TrimEnd('/') + "/e2e/token"))
+        if (!AllowsCredentialTransport(oidcBaseUri))
+        {
+            throw new InvalidOperationException(
+                $"{E2EEnvironment.OidcBaseUrlVariable} must use HTTPS or loopback HTTP when requesting a token.");
+        }
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(oidcBaseUri.AbsoluteUri.TrimEnd('/') + "/e2e/token"))
         {
             Content = new FormUrlEncodedContent(new Dictionary<string, string>
             {
@@ -63,12 +72,15 @@ internal static class E2EPurgeStack
         };
         request.Headers.Host = IssuerHost;
 
-        using HttpResponseMessage response = await E2EStack.Http.SendAsync(request, cancellationToken);
+        using HttpResponseMessage response = await http.SendAsync(request, cancellationToken);
         string body = await response.Content.ReadAsStringAsync(cancellationToken);
         response.IsSuccessStatusCode.ShouldBeTrue($"the mock issuer answered {(int)response.StatusCode} to the token request");
         using JsonDocument document = JsonDocument.Parse(body);
         return document.RootElement.GetProperty("access_token").GetString().ShouldNotBeNull();
     }
+
+    private static bool AllowsCredentialTransport(Uri uri) =>
+        uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback);
 
     /// <summary>Uploads this run's template (<see cref="E2EData.TemplateId"/>) to the purge server on first use.</summary>
     public static Task EnsureTemplateAsync() => TemplateReady.Value;

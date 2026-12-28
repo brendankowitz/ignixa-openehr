@@ -34,6 +34,24 @@ public sealed class E2EPurgeTransportTests
         E2EPurgeStack.Client(new Uri(url), token).ShouldNotBeNull();
     }
 
+    [Theory]
+    [InlineData("http://issuer.example.invalid")]
+    [InlineData("http://localhost.example.invalid")]
+    public async Task GivenNonLoopbackHttpIssuer_WhenRequestingToken_ThenRejectsBeforeSendingCredentials(string url)
+    {
+        using var handler = new SocketsHttpHandler
+        {
+            UseProxy = false,
+            ConnectCallback = (_, _) => throw new InvalidOperationException("Unexpected issuer connection."),
+        };
+        using var http = new HttpClient(handler, disposeHandler: false);
+
+        InvalidOperationException failure = await Should.ThrowAsync<InvalidOperationException>(() =>
+            E2EPurgeStack.TokenAsync(new Uri(url), http, CancellationToken.None));
+
+        failure.Message.ShouldContain(E2EEnvironment.OidcBaseUrlVariable);
+    }
+
     [Fact]
     public async Task GivenLoopbackHttpRedirect_WhenPurgingWithBearer_ThenTheRedirectIsNotFollowed()
     {
