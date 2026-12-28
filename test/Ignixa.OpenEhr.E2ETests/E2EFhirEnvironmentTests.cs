@@ -81,9 +81,9 @@ public sealed class E2EFhirEnvironmentTests
     [Fact]
     public void GivenNothingListeningForFhir_WhenResolveFhir_ThenSkipsNamingTheFhirServerUrlAndVariable()
     {
-        Uri closed = StubHttpServer.ClosedPort();
+        var closed = new Uri("http://fhir.invalid:18081");
 
-        StackTarget target = E2EEnvironment.ResolveFhir(closed + "tenant/1");
+        StackTarget target = E2EEnvironment.ResolveFhir(closed + "tenant/1", StubHttpServer.RefuseConnection);
 
         target.FailureReason.ShouldBeNull();
         target.SkipReason.ShouldNotBeNull().ShouldContain(closed + "tenant/1");

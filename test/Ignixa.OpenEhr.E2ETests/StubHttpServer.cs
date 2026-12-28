@@ -83,13 +83,8 @@ internal sealed class StubHttpServer : IDisposable
         await Task.Delay(Timeout.Infinite, stop);
     });
 
-    /// <summary>A loopback address that nothing listens on: the port was free a moment ago.</summary>
-    public static Uri ClosedPort()
-    {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        return new Uri($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}");
-    }
+    public static void RefuseConnection(SocketsHttpHandler handler) =>
+        handler.ConnectCallback = (_, _) => throw new SocketException((int)SocketError.ConnectionRefused);
 
     public void Dispose()
     {
