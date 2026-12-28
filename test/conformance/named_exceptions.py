@@ -45,9 +45,9 @@ class NamedException:
         return self.approval == APPROVED
 
 
-def load_named_exceptions(path: Path) -> list[NamedException]:
+def load_named_exceptions(path: Path, contents: bytes | None = None) -> list[NamedException]:
     """Load and validate the exceptions file; every violation raises ConformanceError naming the entry."""
-    document = _read_document(path)
+    document = _read_document(path, contents)
     if document.get("schemaVersion") != SCHEMA_VERSION:
         raise ConformanceError(f"{path}: schemaVersion must be {SCHEMA_VERSION!r}.")
     entries = document.get("exceptions")
@@ -92,14 +92,14 @@ def _suite_of(test_id: str) -> str:
     return test_id.split("/", 1)[0]
 
 
-def _read_document(path: Path) -> dict:
+def _read_document(path: Path, contents: bytes | None) -> dict:
     try:
-        text = path.read_text(encoding="utf-8")
+        data = path.read_bytes() if contents is None else contents
     except OSError as error:
         raise ConformanceError(f"Cannot read named exceptions file {path}: {error}") from error
     try:
-        document = json.loads(text)
-    except json.JSONDecodeError as error:
+        document = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ConformanceError(f"{path} is not valid JSON: {error}") from error
     if not isinstance(document, dict):
         raise ConformanceError(f"{path}: the top level must be an object.")

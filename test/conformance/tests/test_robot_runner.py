@@ -37,7 +37,10 @@ def test_given_proxy_and_robot_settings_in_any_case_when_the_child_environment_i
         "ROBOT_OPTIONS": "--dryrun",
         "robot_syslog_file": "syslog.txt",
         "Robot_Syslog_Level": "TRACE",
-        "KEEP_ME": "1",
+        "IGNIXA_OPENEHR_SQLSERVER_TEST_CONNECTION": "dummy-connection-string",
+        "UNRELATED_SECRET": "dummy-secret",
+        "SystemRoot": r"C:\Windows",
+        "TMPDIR": "/tmp/robot",
     }
 
     env = robot_child_environment({"IGNIXA_CNF_STAGE": "s"}, inherited)
@@ -45,7 +48,11 @@ def test_given_proxy_and_robot_settings_in_any_case_when_the_child_environment_i
     removed = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "FTP_PROXY", "ROBOT_OPTIONS", "ROBOT_SYSLOG_FILE", "ROBOT_SYSLOG_LEVEL"}
     assert not {key.upper() for key in env} & removed
     assert (env["NO_PROXY"], env["no_proxy"]) == ("*", "*")
-    assert (env["PATH"], env["KEEP_ME"], env["IGNIXA_CNF_STAGE"]) == ("p", "1", "s")
+    assert "IGNIXA_OPENEHR_SQLSERVER_TEST_CONNECTION" not in env
+    assert "UNRELATED_SECRET" not in env
+    assert (env["PATH"], env["SystemRoot"], env["TMPDIR"], env["IGNIXA_CNF_STAGE"]) == (
+        "p", r"C:\Windows", "/tmp/robot", "s"
+    )
 
 
 def test_given_proxies_in_the_parent_when_requests_runs_in_the_child_then_it_uses_no_proxy_not_even_the_system_one():

@@ -17,9 +17,9 @@ public sealed class E2EEnvironmentTests
     [Fact]
     public void GivenNothingListening_WhenResolve_ThenSkipsNamingTheUrlAndVariable()
     {
-        Uri closed = StubHttpServer.ClosedPort();
+        var closed = new Uri("http://stack.invalid:18080");
 
-        StackTarget target = E2EEnvironment.Resolve(closed.ToString());
+        StackTarget target = E2EEnvironment.Resolve(closed.ToString(), StubHttpServer.RefuseConnection);
 
         target.SkipReason.ShouldNotBeNull().ShouldContain(closed.ToString());
         target.SkipReason.ShouldContain(E2EEnvironment.BaseUrlVariable);
@@ -105,9 +105,10 @@ public sealed class E2EEnvironmentTests
     }
 
     [Fact]
-    public void GivenRedirectToAClosedPort_WhenResolve_ThenFailsWithTheRedirectStatusAndDoesNotSkip()
+    public void GivenRedirectToAnUnhealthyEndpoint_WhenResolve_ThenFailsWithTheRedirectStatusAndDoesNotSkip()
     {
-        using var stub = StubHttpServer.Redirecting(StubHttpServer.ClosedPort());
+        using var unhealthy = new StubHttpServer(HttpStatusCode.ServiceUnavailable);
+        using var stub = StubHttpServer.Redirecting(unhealthy.Root);
 
         StackTarget target = E2EEnvironment.Resolve(stub.Root.ToString());
 

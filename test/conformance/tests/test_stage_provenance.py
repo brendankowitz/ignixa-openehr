@@ -1,6 +1,7 @@
 """Official evidence is restricted to matching, canonical stages (INV-1)."""
 
 import json
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -20,10 +21,13 @@ from run_dir_helpers import CHECKS_PASS, CORE_CONFIG, stage_dir
         ("overlays", "differ from the committed profile"),
         ("compatibility", "differ from the committed profile"),
         ("legacy", "lacks overlay provenance"),
+        ("cnf", "CNF commit differs"),
         ("profile", "does not match reporting profile"),
     ],
 )
-def test_given_ineligible_stage_when_used_as_official_evidence_then_refused(cli, tmp_path, capsys, monkeypatch, operation, change, message):
+def test_given_ineligible_stage_when_used_as_official_evidence_then_refused(
+    cli, registry_repo, tmp_path, capsys, monkeypatch, operation, change, message,
+):
     stage = stage_dir(tmp_path, "bad", {"A": "PASS"})
     path = stage / "run.json"
     meta = json.loads(path.read_text(encoding="utf-8"))
@@ -37,6 +41,8 @@ def test_given_ineligible_stage_when_used_as_official_evidence_then_refused(cli,
         meta["server"]["compatibility"] = {}
     elif change == "legacy":
         del meta["cnf"]["overlays"]
+    elif change == "cnf":
+        meta["cnf"]["commit"] = "1" * 40
     else:
         meta["cnf"]["profile"] = "STANDARD"
     path.write_text(json.dumps(meta), encoding="utf-8")
@@ -46,8 +52,7 @@ def test_given_ineligible_stage_when_used_as_official_evidence_then_refused(cli,
         args = ["--report-only", stage_dir(tmp_path, "primary", {"A": "PASS"}), "--variant", stage]
     elif operation == "evidence":
         exception = named("EX", ("I_EHR_SERVICE/a.robot::A",), evidence=evidence)
-        monkeypatch.setattr(runner, "load_named_exceptions", lambda _: [exception])
-        monkeypatch.setattr(runner, "REPO_ROOT", tmp_path)
+        monkeypatch.setattr(runner, "load_named_exceptions", lambda *_: [exception])
         args = ["--report-only", stage, "--write-evidence", "EX"]
     else:
         args = ["--report-only", stage]
@@ -155,7 +160,7 @@ def test_given_noncanonical_inputs_when_runner_writes_metadata_then_stage_is_mar
     monkeypatch.setattr(runner, "ServerProcess", OfflineServer)
     monkeypatch.setattr(runner, "check_tenant_zero_unreachable", lambda *_: CHECKS_PASS[0])
     monkeypatch.setattr(runner, "check_tenant_isolation", lambda *_: CHECKS_PASS[1])
-    monkeypatch.setattr(runner, "load_named_exceptions", lambda _: [])
+    monkeypatch.setattr(runner, "load_named_exceptions", lambda *_: [])
     written = []
     monkeypatch.setattr(runner, "write_reports", lambda report, *_: written.append(report))
 
@@ -163,6 +168,7 @@ def test_given_noncanonical_inputs_when_runner_writes_metadata_then_stage_is_mar
 
     metadata = json.loads((stage / "run.json").read_text(encoding="utf-8"))
     assert metadata["cnf"]["overlays"] == document["overlays"]
+    assert len(metadata["registrySha256"]) == 64
     assert metadata["supplementary"] is True
     assert written[0]["supplementary"] is True
 
@@ -205,3 +211,51 @@ def test_given_official_inputs_when_the_named_exceptions_registry_is_not_the_com
     path = tmp_path / "config.json"
     path.write_text(json.dumps(document), encoding="utf-8")
     assert _supplementary(path)
+
+
+@pytest.mark.parametrize("has_recorded_digest", [False, True])
+def test_given_edited_registry_when_replaying_then_requires_commit_and_notes_reclassification(
+    cli, registry_repo, tmp_path, capsys, has_recorded_digest,
+):
+    registry, git = registry_repo
+    stage = stage_dir(tmp_path, "run", {"A": "PASS"}, server_commit=git("rev-parse", "HEAD"))
+    if has_recorded_digest:
+        metadata = stage / "run.json"
+        document = json.loads(metadata.read_text(encoding="utf-8"))
+        document["registrySha256"] = sha256(registry.read_bytes()).hexdigest()
+        metadata.write_text(json.dumps(document), encoding="utf-8")
+    registry.write_bytes(registry.read_bytes() + b"\n")
+
+    assert cli("--report-only", stage) == 2
+    assert "registry differs from HEAD" in capsys.readouterr().err
+    assert not cli.written
+
+    git("add", str(registry))
+    git("commit", "-qm", "Reviewed registry change")
+    assert cli("--report-only", stage) == 0
+    assert "registry differs from the one recorded for the stage" in capsys.readouterr().out
+    assert len(cli.written) == 1
+
+
+@pytest.mark.parametrize("revision", ["abbreviated", "HEAD", "1" * 40])
+def test_given_invalid_server_commit_when_replaying_then_refuses_official_report(
+    cli, registry_repo, tmp_path, capsys, revision,
+):
+    _, git = registry_repo
+    if revision == "abbreviated":
+        revision = git("rev-parse", "--short", "HEAD")
+    stage = stage_dir(tmp_path, "run", {"A": "PASS"}, server_commit=revision)
+
+    assert cli("--report-only", stage) == 2
+    assert "server commit" in capsys.readouterr().err
+    assert not cli.written
+
+
+def test_given_clean_lf_registry_under_autocrlf_when_replaying_then_accepts_it(cli, registry_repo, tmp_path):
+    registry, git = registry_repo
+    git("config", "core.autocrlf", "true")
+    assert b"\r\n" not in registry.read_bytes()
+    assert git("status", "--porcelain") == ""
+    stage = stage_dir(tmp_path, "run", {"A": "PASS"})
+
+    assert cli("--report-only", stage) == 0

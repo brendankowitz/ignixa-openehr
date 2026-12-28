@@ -218,21 +218,26 @@ def test_given_a_variant_with_a_failed_runner_check_when_reported_then_exit_one(
     assert cli("--report-only", primary, "--variant", variant) == 1
 
 
-def test_given_a_variant_from_another_server_commit_when_reported_then_exit_two_and_nothing_written(cli, tmp_path, capsys):
+def test_given_a_variant_from_another_server_commit_when_reported_then_exit_two_and_nothing_written(
+    cli, registry_repo, tmp_path, capsys,
+):
+    _, git = registry_repo
     primary = stage_dir(tmp_path, "p", {"A": "PASS"})
-    variant = stage_dir(tmp_path, "v", {"A": "PASS"}, storage="SqlServer", server_commit="deadbeef")
+    git("commit", "--allow-empty", "-qm", "Other server commit")
+    variant = stage_dir(tmp_path, "v", {"A": "PASS"}, storage="SqlServer")
 
     assert cli("--report-only", primary, "--variant", variant) == 2
     assert "server commit" in capsys.readouterr().err
     assert cli.written == []
 
 
-@pytest.mark.parametrize(("primary_commit", "variant_commit"), [("c0ffee", "c0ffee-dirty"), ("c0ffee-dirty", "c0ffee")])
+@pytest.mark.parametrize("dirty_primary", [False, True])
 def test_given_a_dirty_server_build_when_reported_with_a_variant_then_exit_two_and_nothing_written(
-    cli, tmp_path, capsys, primary_commit, variant_commit
+    cli, tmp_path, capsys, dirty_primary,
 ):
-    primary = stage_dir(tmp_path, "p", {"A": "PASS"}, server_commit=primary_commit)
-    variant = stage_dir(tmp_path, "v", {"A": "PASS"}, storage="SqlServer", server_commit=variant_commit)
+    dirty = {"server_commit": "c0ffee-dirty"}
+    primary = stage_dir(tmp_path, "p", {"A": "PASS"}, **(dirty if dirty_primary else {}))
+    variant = stage_dir(tmp_path, "v", {"A": "PASS"}, storage="SqlServer", **({} if dirty_primary else dirty))
 
     assert cli("--report-only", primary, "--variant", variant) == 2
     assert "dirty server build" in capsys.readouterr().err
@@ -289,7 +294,7 @@ def test_given_a_variant_with_an_unknown_named_exception_test_when_reported_then
 
     primary = stage_dir(tmp_path, "p", {"A": "PASS", "B": "FAIL"})
     variant = stage_dir(tmp_path, "v", {"A": "PASS"}, storage="SqlServer")
-    monkeypatch.setattr("runner.load_named_exceptions", lambda _: [named("NE-001", ("I_EHR_SERVICE/a.robot::B",))])
+    monkeypatch.setattr("runner.load_named_exceptions", lambda *_: [named("NE-001", ("I_EHR_SERVICE/a.robot::B",))])
 
     assert cli("--report-only", primary, "--variant", variant) == 2
 
@@ -299,7 +304,7 @@ def test_given_a_variant_when_classified_then_the_same_named_exceptions_apply(cl
 
     primary = stage_dir(tmp_path, "p", {"A": "PASS", "B": "FAIL"})
     variant = stage_dir(tmp_path, "v", {"A": "PASS", "B": "FAIL"}, storage="SqlServer")
-    monkeypatch.setattr("runner.load_named_exceptions", lambda _: [named("NE-001", ("I_EHR_SERVICE/a.robot::B",))])
+    monkeypatch.setattr("runner.load_named_exceptions", lambda *_: [named("NE-001", ("I_EHR_SERVICE/a.robot::B",))])
 
     assert cli("--report-only", primary, "--variant", variant) == 0
     entry = cli.written[0]["variants"][0]

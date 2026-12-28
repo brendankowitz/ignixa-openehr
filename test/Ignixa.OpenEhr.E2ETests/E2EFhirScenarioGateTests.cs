@@ -144,7 +144,7 @@ public sealed class E2EFhirScenarioGateTests
         Should.Throw<InvalidOperationException>(() => E2EEnvironment.RequireHealthy(gate)).Message.ShouldContain("status 503");
     }
 
-    private static StackTarget Unreachable() => E2EEnvironment.Resolve(StubHttpServer.ClosedPort().ToString());
+    private static StackTarget Unreachable() => E2EEnvironment.Resolve("http://stack.invalid:18080", StubHttpServer.RefuseConnection);
 
-    private static StackTarget UnreachableFhir() => E2EEnvironment.ResolveFhir(StubHttpServer.ClosedPort() + "tenant/1");
+    private static StackTarget UnreachableFhir() => E2EEnvironment.ResolveFhir("http://fhir.invalid:18081/tenant/1", StubHttpServer.RefuseConnection);
 }

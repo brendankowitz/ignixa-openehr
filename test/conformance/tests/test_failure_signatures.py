@@ -21,7 +21,7 @@ def test_given_skipped_case_when_replayed_then_only_the_reviewed_reason_is_waive
         tests=["I_EHR_SERVICE/a.robot::A"],
         failureSignatures=[{"status": "SKIP", "keyword": "", "count": 0, "message": "Not a conformance assertion"}],
     )])
-    monkeypatch.setattr("runner.load_named_exceptions", lambda _: load_named_exceptions(registry))
+    monkeypatch.setattr("runner.load_named_exceptions", lambda *_: load_named_exceptions(registry))
 
     assert cli("--report-only", stage) == (0 if outcome == "skip" else 1)
     assert cli.written[0]["suites"][0]["tests"][0]["outcome"] == outcome
@@ -73,7 +73,7 @@ Now Passes
     path = write(tmp_path, [entry(tests=ids, failureSignatures=[
         signature, {**signature, "message": "400 != 201", "tests": [ids[4]]},
     ])])
-    monkeypatch.setattr("runner.load_named_exceptions", lambda _: load_named_exceptions(path))
+    monkeypatch.setattr("runner.load_named_exceptions", lambda *_: load_named_exceptions(path))
     stage = stage_dir(tmp_path, "run", dict.fromkeys(names, "FAIL"), suite_text=robot)
 
     assert cli("--report-only", stage) == 1
@@ -109,7 +109,7 @@ B
             "message": "422 != 201", "suiteSetup": True,
         }],
     )])
-    monkeypatch.setattr("runner.load_named_exceptions", lambda _: load_named_exceptions(path))
+    monkeypatch.setattr("runner.load_named_exceptions", lambda *_: load_named_exceptions(path))
     stage = stage_dir(tmp_path, "run", {"A": "FAIL", "B": "FAIL"}, suite_text=robot)
 
     assert cli("--report-only", stage) == (0 if outcome == "named-exception" else 1)

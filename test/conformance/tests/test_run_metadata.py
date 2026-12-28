@@ -1,11 +1,13 @@
 """run.json: everything about a run that the report needs, persisted at run time so --report-only reproduces it."""
 
 import json
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
 import pytest
 
+import runner
 from errors import ConformanceError
 from report import ReportInput, assemble_report
 from report_helpers import collected, report_input
@@ -38,6 +40,10 @@ def full_input() -> ReportInput:
         runner_checks=CHECKS,
         suites=[("I_EHR_SERVICE", "EHR", []), ("I_EHR_STATUS", "EHR_STATUS", [])],
     )
+
+
+def staged_input() -> ReportInput:
+    return replace(full_input(), server_commit=runner._git("rev-parse", "HEAD"))
 
 
 def test_given_a_run_when_metadata_is_serialised_and_read_back_then_the_report_input_is_identical(tmp_path):
@@ -213,7 +219,7 @@ def test_given_a_recorded_suite_without_test_results_when_report_only_is_run_the
         str(suite_dir), output=str(stage / "results" / "I_EHR_SERVICE" / "output.xml"), log="NONE", report="NONE",
         stdout=None, stderr=None, exclude=["skipme"], runemptysuite=True,
     )
-    meta = {**build_run_metadata(full_input(), 1, 1, "DEBUG", INVENTORIES), "suites": [{"id": "I_EHR_SERVICE", "title": "EHR", "tests": [SERVICE_TEST]}]}
+    meta = {**build_run_metadata(staged_input(), 1, 1, "DEBUG", INVENTORIES), "suites": [{"id": "I_EHR_SERVICE", "title": "EHR", "tests": [SERVICE_TEST]}]}
     write_meta(stage, meta)
     monkeypatch.setattr(run_cnf, "ensure_environment", lambda: None)
     monkeypatch.setattr("runner.write_reports", lambda *_: pytest.fail("no report may be written"))
@@ -225,7 +231,7 @@ def test_given_a_recorded_suite_without_test_results_when_report_only_is_run_the
 def test_given_a_recorded_suite_without_output_when_report_only_is_run_then_exit_two(tmp_path, monkeypatch, capsys):
     import run_cnf
 
-    write_meta(tmp_path, build_run_metadata(full_input(), 1, 1, "DEBUG", INVENTORIES))
+    write_meta(tmp_path, build_run_metadata(staged_input(), 1, 1, "DEBUG", INVENTORIES))
     monkeypatch.setattr(run_cnf, "ensure_environment", lambda: None)
     monkeypatch.setattr("runner.write_reports", lambda *_: pytest.fail("no report may be written"))
 
@@ -295,7 +301,7 @@ def replay_stage(tmp_path: Path, inventory: list[str], tamper=None) -> Path:
         tree.write(output, encoding="UTF-8", xml_declaration=True)
     shutil.rmtree(stage / "robot")
     suites = [{"id": "I_EHR_SERVICE", "title": "EHR", "tests": inventory}]
-    write_meta(stage, {**build_run_metadata(full_input(), 1, 1, "DEBUG", INVENTORIES), "suites": suites})
+    write_meta(stage, {**build_run_metadata(staged_input(), 1, 1, "DEBUG", INVENTORIES), "suites": suites})
     return stage
 
 

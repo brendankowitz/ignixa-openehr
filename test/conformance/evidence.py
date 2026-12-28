@@ -7,7 +7,7 @@ including a missing or extra test, is a runner error, so the reason can never si
 """
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from errors import ConformanceError
@@ -17,13 +17,14 @@ from report import CollectedTest, matches_signature
 _SHOWN_STEPS = 3
 
 
-def load_not_run_evidence(path: Path) -> dict[str, list[str]]:
+def load_not_run_evidence(path: Path, contents: bytes | None = None) -> dict[str, list[str]]:
     """Read and validate an evidence file: an object mapping test ids to non-empty lists of step names."""
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
+        data = path.read_bytes() if contents is None else contents
+        document = json.loads(data.decode("utf-8"))
     except OSError as error:
         raise ConformanceError(f"Cannot read named-exception evidence {path}: {error}") from error
-    except json.JSONDecodeError as error:
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ConformanceError(f"Named-exception evidence {path} is not valid JSON: {error}") from error
     if not isinstance(document, dict):
         raise ConformanceError(f"Named-exception evidence {path} must map test ids to lists of steps.")
@@ -52,7 +53,8 @@ def write_not_run_evidence(path: Path, document: dict[str, list[str]]) -> None:
 
 
 def check_not_run_evidence(
-    exceptions: list[NamedException], tests: Mapping[str, CollectedTest], suites_in_run: set[str], repo_root: Path
+    exceptions: list[NamedException], tests: Mapping[str, CollectedTest], suites_in_run: set[str], repo_root: Path,
+    read_evidence: Callable[[Path], dict[str, list[str]]] = load_not_run_evidence,
 ) -> None:
     """Raise ConformanceError naming the exception and test when recorded and actual NOT RUN steps differ.
 
@@ -62,7 +64,7 @@ def check_not_run_evidence(
     for exception in exceptions:
         if exception.evidence is None:
             continue
-        recorded = load_not_run_evidence(repo_root / exception.evidence)
+        recorded = read_evidence(repo_root / exception.evidence)
         _check_same_tests(exception, recorded)
         for test_id in exception.tests:
             if test_id.split("/", 1)[0] not in suites_in_run:
