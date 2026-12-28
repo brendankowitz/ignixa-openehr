@@ -6,6 +6,7 @@ from pathlib import Path
 
 from robot import run as robot_run
 
+import runner
 from report_helpers import report_input
 from run_metadata import build_run_metadata
 
@@ -34,7 +35,7 @@ def stage_dir(tmp_path: Path, name: str, statuses: dict[str, str], suite_text: s
     )
     shutil.rmtree(stage / "robot")
     fields = dict(
-        runner_checks=CHECKS_PASS, suites=[("I_EHR_SERVICE", "EHR", [])], server_commit="c0ffee",
+        runner_checks=CHECKS_PASS, suites=[("I_EHR_SERVICE", "EHR", [])], server_commit=runner._git("rev-parse", "HEAD"),
         compatibility=CORE_CONFIG["compatibility"],
     )
     fields.update(overrides)

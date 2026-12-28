@@ -296,15 +296,14 @@ CLI_TEST = "I_EHR_SERVICE/a.robot::A"
 
 
 @pytest.fixture
-def evidence_run(tmp_path, monkeypatch):
+def evidence_run(tmp_path, monkeypatch, registry_repo):
     """A completed run with one aborted test listed by an approved NE-013 with evidence; repo root is tmp_path."""
     from run_dir_helpers import stage_dir
 
     stage = stage_dir(tmp_path, "run", {"A": "FAIL"}, suite_text=CLI_SUITE)
-    monkeypatch.setattr("runner.REPO_ROOT", tmp_path)
     monkeypatch.setattr(
         "runner.load_named_exceptions",
-        lambda _: [named("NE-013", (CLI_TEST,), category="sut-configuration", evidence=EVIDENCE_PATH)],
+        lambda *_: [named("NE-013", (CLI_TEST,), category="sut-configuration", evidence=EVIDENCE_PATH)],
     )
     return stage, tmp_path / EVIDENCE_PATH
 
@@ -368,7 +367,7 @@ def test_given_write_evidence_for_an_exception_without_an_evidence_path_when_run
     cli, evidence_run, monkeypatch, capsys
 ):
     stage, _ = evidence_run
-    monkeypatch.setattr("runner.load_named_exceptions", lambda _: [named("NE-013", (CLI_TEST,))])
+    monkeypatch.setattr("runner.load_named_exceptions", lambda *_: [named("NE-013", (CLI_TEST,))])
 
     assert cli("--report-only", stage, "--write-evidence", "NE-013") == 2
     assert "evidence" in capsys.readouterr().err

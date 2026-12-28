@@ -60,7 +60,7 @@ def test_given_a_proposed_exception_when_rendered_then_the_markdown_marks_it_pen
 
 def test_given_a_proposed_exception_whose_tests_all_pass_when_reported_then_exit_one(cli, tmp_path, monkeypatch, capsys):
     stage = stage_dir(tmp_path, "p", {"A": "PASS"})
-    monkeypatch.setattr("runner.load_named_exceptions", lambda _: [named("NE-099", (TEST_ID,), approval="proposed")])
+    monkeypatch.setattr("runner.load_named_exceptions", lambda *_: [named("NE-099", (TEST_ID,), approval="proposed")])
 
     assert cli("--report-only", stage) == 1
     assert "NE-099" in capsys.readouterr().out
@@ -69,7 +69,7 @@ def test_given_a_proposed_exception_whose_tests_all_pass_when_reported_then_exit
 
 def test_given_the_same_exception_approved_when_reported_then_exit_zero(cli, tmp_path, monkeypatch):
     stage = stage_dir(tmp_path, "p", {"A": "PASS"})
-    monkeypatch.setattr("runner.load_named_exceptions", lambda _: [named("NE-099", (TEST_ID,), approval="approved")])
+    monkeypatch.setattr("runner.load_named_exceptions", lambda *_: [named("NE-099", (TEST_ID,), approval="approved")])
 
     assert cli("--report-only", stage) == 0
 

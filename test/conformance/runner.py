@@ -4,11 +4,13 @@ import argparse
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 from collections import Counter
 from dataclasses import replace
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 
 from robot.version import get_version as robot_version
@@ -74,23 +76,60 @@ def _matches_canonical(
     )
 
 
-def _check_stage(config: RunnerConfig, metadata: dict) -> None:
+def _registry_digest(contents: bytes) -> str:
+    return sha256(contents.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def _registry_snapshot(config: RunnerConfig) -> bytes:
+    path = REPO_ROOT / config.named_exceptions
+    try:
+        contents = path.read_bytes()
+    except OSError as error:
+        raise ConformanceError(f"Cannot read named exceptions file {path}: {error}") from error
+    if not config.supplementary and contents != _git_output("cat-file", "--filters", f"HEAD:{config.named_exceptions}"):
+        raise ConformanceError("Named exceptions registry differs from HEAD; commit the registry before official reporting.")
+    return contents
+
+
+def _check_stage(config: RunnerConfig, metadata: dict, registry_digest: str) -> None:
     profile = metadata["cnf"]["profile"]
     if profile != config.profile:
         raise ConformanceError(f"Stage profile {profile!r} does not match reporting profile {config.profile!r}.")
     if config.supplementary:
         return
-    if metadata["server"]["commit"].endswith("-dirty"):
+    commit = metadata["server"].get("commit")
+    if isinstance(commit, str) and commit.endswith("-dirty"):
         raise ConformanceError("Official evidence cannot use a dirty server build; re-run from a clean checkout.")
     if metadata.get("supplementary"):
         raise ConformanceError("A supplementary stage requires a supplementary reporting configuration.")
     if "overlays" not in metadata["cnf"]:
         raise ConformanceError("Stage lacks overlay provenance; re-run the suite for official evidence.")
+    canonical = _canonical_inputs(profile)
+    if metadata["cnf"].get("commit") != canonical["cnfCommit"]:
+        raise ConformanceError("Stage CNF commit differs from the committed profile.")
     if not _matches_canonical(
-        _canonical_inputs(profile), metadata["cnf"].get("vendorPath"),
+        canonical, metadata["cnf"].get("vendorPath"),
         metadata["cnf"]["overlays"], metadata["server"].get("compatibility"), config.named_exceptions,
     ):
         raise ConformanceError("Stage inputs differ from the committed profile; use a supplementary reporting configuration.")
+    if not isinstance(commit, str) or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", commit):
+        raise ConformanceError("Stage server commit must be a complete Git commit ID.")
+    try:
+        resolved = _git("rev-parse", "--verify", f"{commit}^{{commit}}")
+    except ConformanceError as error:
+        raise ConformanceError(
+            f"Stage server commit {commit} is unavailable; fetch the branch or pull request head that contains it."
+        ) from error
+    if resolved != commit:
+        raise ConformanceError("Stage server commit must identify a commit object directly.")
+    if "registrySha256" in metadata:
+        stage_digest = metadata["registrySha256"]
+        if not isinstance(stage_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", stage_digest):
+            raise ConformanceError("Stage named exceptions registry digest is invalid.")
+    else:
+        stage_digest = _registry_digest(_git_output("cat-file", "blob", f"{commit}:{config.named_exceptions}"))
+    if stage_digest != registry_digest:
+        _announce("The committed named exceptions registry differs from the one recorded for the stage; reclassifying with HEAD.")
 
 
 def execute(args: argparse.Namespace) -> int:
@@ -113,16 +152,18 @@ def execute(args: argparse.Namespace) -> int:
         for path in (config.report_json, config.report_markdown)
     ):
         raise ConformanceError("Supplementary output filenames must start with conformance-supplementary-.")
-    exceptions = load_named_exceptions(REPO_ROOT / config.named_exceptions)
+    registry = _registry_snapshot(config)
+    registry_digest = _registry_digest(registry)
+    exceptions = load_named_exceptions(REPO_ROOT / config.named_exceptions, registry)
     if args.write_evidence:
-        return _write_evidence(config, Path(args.report_only).resolve(), args.write_evidence, exceptions)
+        return _write_evidence(config, Path(args.report_only).resolve(), args.write_evidence, exceptions, registry_digest)
     if args.report_only:
         stage = Path(args.report_only).resolve()
     else:
-        stage = _run(config, set(_select_suites(config, args.suite)), args)
+        stage = _run(config, set(_select_suites(config, args.suite)), args, registry_digest)
     metadata = load_run_metadata(stage / RUN_METADATA)
-    primary = _build_report(config, metadata, stage, exceptions)
-    variants = [variant_entry(primary, _variant_report(config, Path(path), exceptions)) for path in args.variant]
+    primary = _build_report(config, metadata, stage, exceptions, registry_digest)
+    variants = [variant_entry(primary, _variant_report(config, Path(path), exceptions, registry_digest)) for path in args.variant]
     report = with_variants(primary, variants)
     write_reports(report, REPO_ROOT / config.report_json, REPO_ROOT / config.report_markdown)
     _print_summary(report, stage, REPO_ROOT / config.report_json, exceptions, set(suite_ids(metadata)))
@@ -132,9 +173,9 @@ def execute(args: argparse.Namespace) -> int:
     return EXIT_TEST_FAILURES if failed else EXIT_OK
 
 
-def _variant_report(config: RunnerConfig, path: Path, exceptions: list[NamedException]) -> dict:
+def _variant_report(config: RunnerConfig, path: Path, exceptions: list[NamedException], registry_digest: str) -> dict:
     stage = path.resolve()
-    return _build_report(config, load_run_metadata(stage / RUN_METADATA), stage, exceptions)
+    return _build_report(config, load_run_metadata(stage / RUN_METADATA), stage, exceptions, registry_digest)
 
 
 def _failed(result: dict) -> bool:
@@ -166,7 +207,7 @@ def _select_suites(config: RunnerConfig, requested: list[str] | None) -> list[st
     return [suite_id for suite_id in known if suite_id in requested]
 
 
-def _run(config: RunnerConfig, suites_in_run: set[str], args: argparse.Namespace) -> Path:
+def _run(config: RunnerConfig, suites_in_run: set[str], args: argparse.Namespace, registry_digest: str) -> Path:
     now = datetime.now(timezone.utc)
     stage = CONFORMANCE_DIR / ".work" / new_run_id(now)
     if stage.exists():
@@ -218,6 +259,7 @@ def _run(config: RunnerConfig, suites_in_run: set[str], args: argparse.Namespace
     checks.append(check_tenant_isolation(expected, observation))
     inp = _run_input(config, shim_plan, checks, suites_in_run, len(tenants), first_id, _read_lines(stage / "prerun.log"))
     metadata = build_run_metadata(inp, first_id, len(tenants), args.loglevel, inventories, overlays=config.overlays)
+    metadata["registrySha256"] = registry_digest
     if config.supplementary:
         metadata["supplementary"] = True
     (stage / RUN_METADATA).write_text(
@@ -307,13 +349,13 @@ def _sqlserver_connection(config: RunnerConfig, variable_name: str) -> str | Non
     return value
 
 
-def _build_report(config: RunnerConfig, metadata: dict, stage: Path, exceptions: list[NamedException]) -> dict:
+def _build_report(config: RunnerConfig, metadata: dict, stage: Path, exceptions: list[NamedException], registry_digest: str) -> dict:
     """Build the report from run.json and Robot results after validating eligibility against the committed profile.
 
     Each recorded test inventory must match output.xml exactly, even after robot/ is deleted. For each named exception
     claimed by a result, any registered NOT RUN evidence must also match before the report can be written.
     """
-    _check_stage(config, metadata)
+    _check_stage(config, metadata, registry_digest)
     suites = _collect_suites(metadata, stage)
     report = assemble_report(
         report_input_from_metadata(metadata, suites),
@@ -341,7 +383,9 @@ def _collect_suites(metadata: dict, stage: Path) -> list[tuple[str, str, list[Co
     return suites
 
 
-def _write_evidence(config: RunnerConfig, stage: Path, exception_id: str, exceptions: list[NamedException]) -> int:
+def _write_evidence(
+    config: RunnerConfig, stage: Path, exception_id: str, exceptions: list[NamedException], registry_digest: str,
+) -> int:
     """--write-evidence: regenerate one exception's NOT RUN evidence file from a validated run; no report."""
     exception = next((e for e in exceptions if e.id == exception_id), None)
     if exception is None:
@@ -349,7 +393,7 @@ def _write_evidence(config: RunnerConfig, stage: Path, exception_id: str, except
     if exception.evidence is None:
         raise ConformanceError(f"--write-evidence: named exception {exception_id} has no 'evidence' path.")
     metadata = load_run_metadata(stage / RUN_METADATA)
-    _check_stage(config, metadata)
+    _check_stage(config, metadata, registry_digest)
     suites = _collect_suites(metadata, stage)
     document = not_run_evidence(exception, {test.id: test for _, _, tests in suites for test in tests})
     write_not_run_evidence(REPO_ROOT / exception.evidence, document)
@@ -363,12 +407,16 @@ def _server_commit() -> str:
 
 
 def _git(*arguments: str) -> str:
+    return _git_output(*arguments).decode("utf-8").strip()
+
+
+def _git_output(*arguments: str) -> bytes:
     completed = subprocess.run(
-        ["git", "-c", "core.longpaths=true", *arguments], cwd=REPO_ROOT, capture_output=True, text=True, check=False
+        ["git", "-c", "core.longpaths=true", *arguments], cwd=REPO_ROOT, capture_output=True, check=False
     )
     if completed.returncode != 0:
-        raise ConformanceError(f"git {' '.join(arguments)} failed: {completed.stderr.strip()}")
-    return completed.stdout.strip()
+        raise ConformanceError(f"git {' '.join(arguments)} failed: {completed.stderr.decode(errors='replace').strip()}")
+    return completed.stdout
 
 
 def _read_lines(path: Path) -> list[str]:
