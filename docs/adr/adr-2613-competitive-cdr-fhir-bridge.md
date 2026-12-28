@@ -639,15 +639,21 @@ the feature with an explicit unsupported outcome. Enabling it with an unsupporte
   creates and updates to be `Applied` or `Skipped`, then run in ordinal order. A dead letter holds
   dependent deletes visibly, not unrelated creates or updates. Report partial delivery; both old
   and replacement resources can be visible until the delete settles.
+- An operator can replay a dead letter to `Pending` or discard it as `Skipped`, releasing any
+  contribution deletes it held. Before confirming discard, name those deletes and warn that
+  both the old and new resource may then be absent from the target. Audit both dispositions.
 - Physical purge, Patient relink and target rebinding are EHR-wide barriers. Stop admission to
   dispatch across the barrier; reconcile in-flight work and supersede stale work before resuming.
   A local lease cannot cancel an HTTP write already sent. No linked Patient means a visible skip.
+- An object stays quarantined across relink or rebinding but does not block resumption for other
+  objects. Local purge never waits for quarantine to clear; treat its target identities as possibly written.
 - Record immutable origin and enforce the audited override at the write boundary. Never republish
   FHIR-derived compositions, even when their source identity is unknown. Identify publisher in `meta.source` as
   `<configured-publication-base>/tenant/<positive-decimal-tenant-id>`; inbound uses the same format.
   Confirm echoes against the ledger, not the marker alone. Unexpected edits are conflicts.
-- Start outbound sync with commits made after it is enabled. To publish older data, an operator
-  must explicitly opt in and see a warning: pre-M2 ID-less inbound data can be indistinguishable
+- Start outbound sync with objects first committed after enablement. Later versions and deletes
+  of older objects produce a visible skip unless an operator explicitly opts in to publishing
+  older objects. Before opt-in, warn that pre-M2 ID-less inbound data can be indistinguishable
   from native data and could be published back to FHIR.
 - Bind the active mapping at first attempt and record its hash in the manifest. Before sending,
   persist the intended identity, expected target version and a random attempt ID. Carry the attempt
@@ -657,18 +663,22 @@ the feature with an explicit unsupported outcome. Enabling it with an unsupporte
   the version token, and complete ordered history or equivalent enumeration. `vread` alone is insufficient.
   Quarantine incomplete history or ambiguous ownership rather than guessing.
 - Reconcile the versions after the expected version: our attempt alone is `Applied`; our attempt with
-  a foreign change is `Conflict`; a missing marker is `NotObserved` at the observation time. After a
-  mapping reload, reconcile before mapping with the active revision; old mappings need not be retained.
+  a foreign change is `Conflict`; a foreign change without our attempt is also `Conflict`. With
+  neither, the result is `NotObserved` at the observation time. After a mapping reload, reconcile
+  before mapping with the active revision; old mappings need not be retained.
 - For an update not observed, a retry or successor may use the same expected `If-Match`. Only one
   can land with that precondition; a late old update cannot overwrite the newer one.
 - For create, require GET `404`, or `410` only for our recorded deletion; then PUT with the attempt
-  marker. Verify the attempt is the first version, or first after our recorded deletion, else
-  record `Conflict`. A foreign create between GET and PUT may be overwritten before detection.
+  marker. Verify the attempt is the first version or preceded only by our own attempts or our
+  recorded deletion; otherwise record `Conflict`. A foreign create between GET and PUT may be
+  overwritten before detection.
   Use a create precondition when binding proves it; R4 does not define one for this PUT.
 - Before retrying an unobserved create, wait for the response or lease expiry plus the writer's hard
   HTTP timeout. Recheck history after the successor settles. Without a proven create precondition,
   an older create can land late and be visible until reconciliation delivers the current version again.
-  Continue to reconcile late attempts found in history; a one-time check is not a final guarantee.
+  Recheck within a configured finite horizon after the successor settles. At the end, record
+  “verified at” the time of the final successful check, or quarantine if verification fails.
+  The timestamp does not guarantee that another late write cannot land.
 - Use the shared facade/outbound ID for composition-derived resources. Require stable semantic
   emission keys, not positions. Refuse collisions, ambiguous identity and targets that cannot safely
   create at that ID or guard mutations; do not fall back to a server-assigned logical ID.
@@ -703,7 +713,8 @@ Candidate invariants:
 | A mapping reload removes a key | Reconcile uncertain prior writes first; only a complete conversion can retire the old owned output | Mapping reload, partial and ambiguous delivery tests |
 | A commit was inbound-derived or a target edit copied the outbound marker | No echo is enqueued for the former; the latter records a conflict without ingestion | Loop tests for shared and separate endpoints |
 | An otherwise valid inbound commit has no logical ID | It succeeds, records FHIR-derived origin, and never enters outbound delivery | ID-less `$commit` and outbox integration case |
-| Outbound sync is enabled over existing data | No earlier commit publishes unless an operator explicitly opts in after seeing the legacy echo warning | Enablement and backfill admission cases |
+| An object was first committed before outbound enablement | Later versions and deletes visibly skip unless an operator explicitly opts in after seeing the legacy echo warning | Enablement, backfill, and an update and a delete of a pre-enablement object |
+| An operator discards a dead letter holding contribution deletes | It becomes `Skipped` and releases those deletes only after the operator sees them and confirms the audited disposition | Replay and discard cases with held deletes |
 | Purge overlaps pending or ambiguous writes | Only owned delete addresses survive as work; remote verification reports what was observed and when | SQL race, delayed response and foreign-target tests |
 
 `link` remains in M2: the pinned prose defines it despite the schema omission. It can produce several
