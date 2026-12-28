@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using System.Net;
+using System.Net.Sockets;
 
 namespace Ignixa.OpenEhr.E2ETests;
 
@@ -15,8 +16,8 @@ public sealed class E2EPurgeScenarioGateTests
     [Fact]
     public void GivenBothUnreachable_WhenResolvePurgeScenario_ThenSkipsNamingBoth()
     {
-        StackTarget purge = E2EEnvironment.ResolvePurge(StubHttpServer.ClosedPort().ToString());
-        StackTarget oidc = E2EEnvironment.ResolveOidc(StubHttpServer.ClosedPort().ToString());
+        StackTarget purge = UnreachablePurge();
+        StackTarget oidc = UnreachableOidc();
 
         StackTarget gate = E2EEnvironment.ResolvePurgeScenario(purge, oidc);
 
@@ -31,9 +32,8 @@ public sealed class E2EPurgeScenarioGateTests
     public void GivenExactlyOneEndpointReachable_WhenResolvePurgeScenario_ThenFailsNamingTheUnreachableEndpoint(bool purgeReachable)
     {
         using var healthy = new StubHttpServer(HttpStatusCode.OK);
-        string unreachable = StubHttpServer.ClosedPort().ToString();
-        StackTarget purge = E2EEnvironment.ResolvePurge(purgeReachable ? healthy.Root.ToString() : unreachable);
-        StackTarget oidc = E2EEnvironment.ResolveOidc(purgeReachable ? unreachable : healthy.Root.ToString());
+        StackTarget purge = purgeReachable ? E2EEnvironment.ResolvePurge(healthy.Root.ToString()) : UnreachablePurge();
+        StackTarget oidc = purgeReachable ? UnreachableOidc() : E2EEnvironment.ResolveOidc(healthy.Root.ToString());
         string unavailable = (purgeReachable ? oidc : purge).SkipReason.ShouldNotBeNull();
 
         StackTarget gate = E2EEnvironment.ResolvePurgeScenario(purge, oidc);
@@ -49,7 +49,7 @@ public sealed class E2EPurgeScenarioGateTests
         using var purge = new StubHttpServer(HttpStatusCode.ServiceUnavailable);
 
         StackTarget gate = E2EEnvironment.ResolvePurgeScenario(
-            E2EEnvironment.ResolvePurge(purge.Root.ToString()), E2EEnvironment.ResolveOidc(StubHttpServer.ClosedPort().ToString()));
+            E2EEnvironment.ResolvePurge(purge.Root.ToString()), UnreachableOidc());
 
         gate.SkipReason.ShouldBeNull();
         gate.FailureReason.ShouldNotBeNull().ShouldContain("status 503");
@@ -59,7 +59,7 @@ public sealed class E2EPurgeScenarioGateTests
     public void GivenUnreachablePurgeServerAndInvalidIssuerUrl_WhenResolvePurgeScenario_ThenFailsNamingTheIssuerVariableAndDoesNotSkip()
     {
         StackTarget gate = E2EEnvironment.ResolvePurgeScenario(
-            E2EEnvironment.ResolvePurge(StubHttpServer.ClosedPort().ToString()), E2EEnvironment.ResolveOidc("not a url"));
+            UnreachablePurge(), E2EEnvironment.ResolveOidc("not a url"));
 
         gate.SkipReason.ShouldBeNull();
         gate.FailureReason.ShouldNotBeNull().ShouldContain(E2EEnvironment.OidcBaseUrlVariable);
@@ -77,4 +77,11 @@ public sealed class E2EPurgeScenarioGateTests
         gate.FailureReason.ShouldBeNull();
         E2EEnvironment.RequireHealthy(gate).ShouldBe(purge.Root);
     }
+
+    private static StackTarget UnreachablePurge() => E2EEnvironment.ResolvePurge(configured: null, RefuseConnection);
+
+    private static StackTarget UnreachableOidc() => E2EEnvironment.ResolveOidc(configured: null, RefuseConnection);
+
+    private static void RefuseConnection(SocketsHttpHandler handler)
+        => handler.ConnectCallback = (_, _) => throw new SocketException((int)SocketError.ConnectionRefused);
 }
