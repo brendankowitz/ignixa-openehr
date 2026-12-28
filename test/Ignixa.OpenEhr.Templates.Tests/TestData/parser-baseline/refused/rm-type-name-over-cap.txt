@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "'rm_type_name' exceeds the maximum length of 256 characters"
+  LineNumber: 10
+  LinePosition: 341
+  Message: "Invalid operational template at line 10, position 341: 'rm_type_name' exceeds the maximum length of 256 characters"

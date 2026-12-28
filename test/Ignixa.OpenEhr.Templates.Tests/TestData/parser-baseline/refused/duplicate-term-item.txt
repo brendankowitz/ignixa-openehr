@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "duplicate item 'text' in term 'at0000'"
+  LineNumber: 12
+  LinePosition: 64
+  Message: "Invalid operational template at line 12, position 64: duplicate item 'text' in term 'at0000'"

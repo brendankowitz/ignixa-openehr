@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "'lower' must be absent when 'lower_unbounded' is true"
+  LineNumber: 10
+  LinePosition: 178
+  Message: "Invalid operational template at line 10, position 178: 'lower' must be absent when 'lower_unbounded' is true"

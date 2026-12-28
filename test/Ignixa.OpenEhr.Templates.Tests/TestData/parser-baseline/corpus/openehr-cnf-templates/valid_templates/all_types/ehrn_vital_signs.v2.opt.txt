@@ -6,4 +6,4 @@ default-values: [1]
     RmAttributeName: "value"
     RmTypeName: "DV_PROPORTION"
     Xml: "<default_value xsi:type=\"DV_PROPORTION\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns=\"http://schemas.openehr.org/v1\">\n                    <numerator>0.0</numerator>\n                    <denominator>0.0</denominator>\n                </default_value>"
-model: sha256 a71219beb69ca462938c481fb66f35532045ace49ae3ef9c2773032924b4dfde (5603 lines)
+model: sha256 0a0083d9d874433a6534acd01d919072aebaca603c69f6a0cfaadada8e334a52 (5603 lines)

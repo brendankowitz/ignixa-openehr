@@ -1,0 +1,57 @@
+outcome: accepted
+issues: [0]
+default-values: [0]
+model: OperationalTemplate
+  ComponentOntologies: [0]
+  Concept: "Synthetic"
+  Definition: CArchetypeRoot
+    ArchetypeId: "openEHR-EHR-COMPOSITION.synthetic.v1"
+    Children: [1]
+      [0]: CAttribute
+        Cardinality: null
+        Children: [1]
+          [0]: CArchetypeRoot
+            ArchetypeId: "openEHR-EHR-OBSERVATION.nested.v1"
+            Children: [0]
+            NodeId: "at0001"
+            Occurrences: Interval<Int32>
+              Lower: 0
+              LowerIncluded: true
+              Upper: 1
+              UpperIncluded: true
+            RmTypeName: "OBSERVATION"
+            TemplateId: "nested.en.v1"
+            TermBindings: [0]
+            TermDefinitions: [1]
+              [0]: KeyValuePair<String, ArchetypeTerm>
+                Key: "at0000"
+                Value: ArchetypeTerm
+                  Code: "at0000"
+                  Items: [1]
+                    [0]: KeyValuePair<String, String>
+                      Key: "text"
+                      Value: "Nested"
+                  Text: "Nested"
+        Existence: Interval<Int32>
+          Lower: 0
+          LowerIncluded: true
+          Upper: 1
+          UpperIncluded: true
+        IsMultiple: false
+        MatchNegated: null
+        RmAttributeName: "content"
+    NodeId: "at0000"
+    Occurrences: Interval<Int32>
+      Lower: 1
+      LowerIncluded: true
+      Upper: 1
+      UpperIncluded: true
+    RmTypeName: "COMPOSITION"
+    TemplateId: null
+    TermBindings: [0]
+    TermDefinitions: [0]
+  Language: CodePhrase
+    CodeString: "en"
+    TerminologyId: "ISO_639-1"
+  Ontology: null
+  TemplateId: "synthetic.en.v1"

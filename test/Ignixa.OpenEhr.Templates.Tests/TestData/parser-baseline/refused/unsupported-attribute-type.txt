@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "unsupported attribute type 'C_ATTRIBUTE'"
+  LineNumber: 10
+  LinePosition: 6
+  Message: "Invalid operational template at line 10, position 6: unsupported attribute type 'C_ATTRIBUTE'"

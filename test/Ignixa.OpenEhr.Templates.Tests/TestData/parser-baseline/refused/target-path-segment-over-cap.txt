@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "'target_path segment' exceeds the maximum length of 256 characters"
+  LineNumber: 10
+  LinePosition: 930
+  Message: "Invalid operational template at line 10, position 930: 'target_path segment' exceeds the maximum length of 256 characters"

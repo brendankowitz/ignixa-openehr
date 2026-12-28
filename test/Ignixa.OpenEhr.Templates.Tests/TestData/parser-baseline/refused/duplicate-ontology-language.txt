@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "duplicate term definitions for language 'de'"
+  LineNumber: 14
+  LinePosition: 184
+  Message: "Invalid operational template at line 14, position 184: duplicate term definitions for language 'de'"

@@ -23,11 +23,11 @@ model: OperationalTemplate
           Code: "at0000"
           Items: [2]
             [0]: KeyValuePair<String, String>
-              Key: "text"
-              Value: "Synthetic"
-            [1]: KeyValuePair<String, String>
               Key: "description"
               Value: "D & E"
+            [1]: KeyValuePair<String, String>
+              Key: "text"
+              Value: "Synthetic"
           Text: "Synthetic"
   Language: CodePhrase
     CodeString: "en"

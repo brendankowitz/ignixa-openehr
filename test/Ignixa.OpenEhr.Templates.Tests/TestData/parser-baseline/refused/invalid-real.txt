@@ -1,0 +1,8 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "invalid real value 'abc' in 'list'"
+  LineNumber: 10
+  LinePosition: 621
+  Message: "Invalid operational template at line 10, position 621: invalid real value 'abc' in 'list'"
+  inner: System.FormatException
+    Message: "The input string 'abc' was not in a correct format."

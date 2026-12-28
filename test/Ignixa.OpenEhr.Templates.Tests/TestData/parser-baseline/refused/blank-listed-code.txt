@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "empty code in 'code_list'"
+  LineNumber: 10
+  LinePosition: 599
+  Message: "Invalid operational template at line 10, position 599: empty code in 'code_list'"

@@ -1,0 +1,87 @@
+outcome: accepted
+issues: [0]
+default-values: [0]
+model: OperationalTemplate
+  ComponentOntologies: [2]
+    [0]: ArchetypeOntology
+      ArchetypeId: "openEHR-EHR-COMPOSITION.synthetic.v1"
+      TermDefinitions: [1]
+        [0]: KeyValuePair<String, IReadOnlyDictionary<String, ArchetypeTerm>>
+          Key: "de"
+          Value: [1]
+            [0]: KeyValuePair<String, ArchetypeTerm>
+              Key: "at0000"
+              Value: ArchetypeTerm
+                Code: "at0000"
+                Items: [1]
+                  [0]: KeyValuePair<String, String>
+                    Key: "text"
+                    Value: "Synthetisch"
+                Text: "Synthetisch"
+    [1]: ArchetypeOntology
+      ArchetypeId: "openEHR-EHR-CLUSTER.other.v1"
+      TermDefinitions: [1]
+        [0]: KeyValuePair<String, IReadOnlyDictionary<String, ArchetypeTerm>>
+          Key: "de"
+          Value: [1]
+            [0]: KeyValuePair<String, ArchetypeTerm>
+              Key: "at0000"
+              Value: ArchetypeTerm
+                Code: "at0000"
+                Items: [1]
+                  [0]: KeyValuePair<String, String>
+                    Key: "text"
+                    Value: "Andere"
+                Text: "Andere"
+  Concept: "Synthetic"
+  Definition: CArchetypeRoot
+    ArchetypeId: "openEHR-EHR-COMPOSITION.synthetic.v1"
+    Children: [0]
+    NodeId: "at0000"
+    Occurrences: Interval<Int32>
+      Lower: 1
+      LowerIncluded: true
+      Upper: 1
+      UpperIncluded: true
+    RmTypeName: "COMPOSITION"
+    TemplateId: null
+    TermBindings: [2]
+      [0]: TermBinding
+        Code: "at0000"
+        Terminology: "SNOMED-CT"
+        Value: CodePhrase
+          CodeString: "12345"
+          TerminologyId: "SNOMED-CT"
+      [1]: TermBinding
+        Code: "at0001"
+        Terminology: "SNOMED-CT"
+        Value: CodePhrase
+          CodeString: "678"
+          TerminologyId: "SNOMED-CT"
+    TermDefinitions: [2]
+      [0]: KeyValuePair<String, ArchetypeTerm>
+        Key: "at0000"
+        Value: ArchetypeTerm
+          Code: "at0000"
+          Items: [2]
+            [0]: KeyValuePair<String, String>
+              Key: "description"
+              Value: "d"
+            [1]: KeyValuePair<String, String>
+              Key: "text"
+              Value: "Synthetic"
+          Text: "Synthetic"
+      [1]: KeyValuePair<String, ArchetypeTerm>
+        Key: "at0001"
+        Value: ArchetypeTerm
+          Code: "at0001"
+          Items: [1]
+            [0]: KeyValuePair<String, String>
+              Key: "text"
+              Value: "B"
+          Text: "B"
+  Language: CodePhrase
+    CodeString: "en"
+    TerminologyId: "ISO_639-1"
+  Ontology: null
+  TemplateId: "synthetic.en.v1"

@@ -9,19 +9,22 @@ namespace Ignixa.OpenEhr.Templates.Tests;
 /// <param name="Name">The '/'-separated case name; its first segment is the category, and it names the baseline file.</param>
 /// <param name="Open">Opens the document.</param>
 /// <param name="MaxCharactersInDocument">The document character limit passed to the parser.</param>
-/// <param name="DiagnosticLimit">A diagnostic budget other than the default, through the internal overload, or <see langword="null"/>.</param>
+/// <param name="DiagnosticLimit">
+/// Computes a diagnostic budget other than the default, used through the internal overload, or <see langword="null"/>.
+/// It runs when the case is parsed, so a limit derived from another parse fails this case alone.
+/// </param>
 internal sealed record ParserBaselineCase(
     string Name,
     Func<Stream> Open,
     long MaxCharactersInDocument = OperationalTemplateParser.DefaultMaxCharactersInDocument,
-    int? DiagnosticLimit = null)
+    Func<int>? DiagnosticLimit = null)
 {
     public OperationalTemplate Parse()
     {
         using var stream = Open();
         if (DiagnosticLimit is { } limit)
         {
-            return OperationalTemplateParser.Parse(stream, MaxCharactersInDocument, new DiagnosticBudget(limit));
+            return OperationalTemplateParser.Parse(stream, MaxCharactersInDocument, new DiagnosticBudget(limit()));
         }
 
         return MaxCharactersInDocument == OperationalTemplateParser.DefaultMaxCharactersInDocument

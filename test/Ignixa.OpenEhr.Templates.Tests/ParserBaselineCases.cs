@@ -11,8 +11,10 @@ namespace Ignixa.OpenEhr.Templates.Tests;
 /// <summary>
 /// The inputs of the parser baseline, by category: <c>corpus/</c> (every vendored OPT, named by its path under
 /// <c>vendor/</c>), <c>testdata/</c> (the repository-authored OPTs), <c>default-xml/</c> (forms of XML inside a retained
-/// template default value), <c>xml-form/</c> (forms of XML elsewhere in a template), <c>limits/</c> (inputs at or around
-/// a parser limit) and <c>refused/</c> (malformed XML and templates the parser refuses). Synthetic documents have their
+/// template default value), <c>xml-form/</c> (forms of XML elsewhere in a template), <c>constructs/</c> (accepted
+/// constraint, assertion and ontology shapes the corpus lacks), <c>limits/</c> (inputs at or around a parser limit) and
+/// <c>refused/</c> (malformed XML and templates the parser refuses). Many synthetic inputs are those of the parser's own
+/// tests, so the baseline pins their whole outcome where a test asserts part of it. Synthetic documents have their
 /// line endings normalized to LF, so they are the same on every platform; raw CR is written only where a case says so.
 /// </summary>
 internal static class ParserBaselineCases
@@ -45,7 +47,7 @@ internal static class ParserBaselineCases
     public static ParserBaselineCase Get(string name) => ByName.Value[name];
 
     private static IEnumerable<ParserBaselineCase> All() =>
-        [.. Corpus(), .. DefaultXml(), .. XmlForm(), .. Limits(), .. Refused()];
+        [.. Corpus(), .. DefaultXml(), .. XmlForm(), .. Constructs(), .. Limits(), .. Refused(), .. RefusedConstructs()];
 
     private static IEnumerable<ParserBaselineCase> Corpus()
     {
@@ -208,6 +210,183 @@ internal static class ParserBaselineCases
         yield return Case("limits/retained-default-xml-within-document-length", withinDocument, withinDocument.Length + 64);
         var overDocument = RetainedAgainstDocument(defaults: 4);
         yield return Case("limits/retained-default-xml-over-document-length", overDocument, overDocument.Length + 64);
+
+        // DiagnosticBoundaryTests: two warnings whose text fits the budget exactly or misses by one, a warning that uses the
+        // whole allowance before an error, and a warning node id clipped inside a surrogate pair.
+        var twoWarnings = Template(definitionContent: StrayElement("at0001") + "\n" + StrayElement("at0002"));
+        yield return Budget("limits/diagnostic-budget-two-warnings-exact-fit", twoWarnings, () => DiagnosticBudget.Reserve + WarningCost(twoWarnings));
+        yield return Budget("limits/diagnostic-budget-two-warnings-one-short", twoWarnings, () => DiagnosticBudget.Reserve + WarningCost(twoWarnings) - 1);
+        var oneWarning = Template(definitionContent: StrayElement("at0001"));
+        yield return Budget(
+            "limits/diagnostic-budget-warning-then-error",
+            Template(definitionContent: StrayElement("at0001"), afterDefinition: "<component_ontologies/>"),
+            () => DiagnosticBudget.Reserve + WarningCost(oneWarning));
+        yield return Case("limits/warning-node-id-clipped", Template(definitionContent: StrayElement(new string('a', 124) + "\U0001f331-tail")));
+    }
+
+    // Accepted shapes the corpus lacks, mostly the inputs of the parser's own tests.
+    private static IEnumerable<ParserBaselineCase> Constructs()
+    {
+        const string Terms = "<term_definitions language=\"en\"><items code=\"at0000\"><items id=\"text\">T</items></items></term_definitions>";
+        const string StringLeaf = "<item xsi:type=\"xs:string\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\">archetype_id/value</item>";
+
+        // ParsedResultOwnershipTests: an assertion with variables, with a tag, a string expression and an exclusion added.
+        yield return Case("constructs/assertion-variables", Template(
+            definitionContent: Attribute(
+                "content",
+                $"<children xsi:type=\"ARCHETYPE_SLOT\"><rm_type_name>SECTION</rm_type_name>{Occurrences("0", "1")}<node_id>at0001</node_id>" +
+                "<includes><tag>t</tag><string_expression>archetype_id/value matches {/x/}</string_expression>" +
+                "<expression xsi:type=\"EXPR_LEAF\"><type>C_STRING</type><item xsi:type=\"C_STRING\"><pattern>x</pattern></item>" +
+                "<reference_type>constraint</reference_type></expression>" +
+                "<variables><name>v</name><definition>d</definition></variables><variables><name>w</name><definition>e</definition></variables></includes>" +
+                $"<excludes><expression xsi:type=\"EXPR_LEAF\"><type>String</type>{StringLeaf}<reference_type>attribute</reference_type></expression></excludes>" +
+                "</children>"),
+            afterDefinition:
+                $"<ontology archetype_id=\"{RootArchetypeId}\">{Terms}</ontology>" +
+                $"<component_ontologies archetype_id=\"{RootArchetypeId}\">{Terms.Replace("\"en\"", "\"de\"", StringComparison.Ordinal)}</component_ontologies>"));
+        yield return Case("constructs/binary-expression", Template(definitionContent: Slot(
+            "<expression xsi:type=\"EXPR_BINARY_OPERATOR\"><type>Boolean</type><operator>2007</operator><precedence_overridden>false</precedence_overridden>" +
+            $"<left_operand xsi:type=\"EXPR_LEAF\"><type>String</type>{StringLeaf}<reference_type>attribute</reference_type></left_operand>" +
+            "<right_operand xsi:type=\"EXPR_LEAF\"><type>C_STRING</type><item xsi:type=\"C_STRING\"><pattern>openEHR-EHR-CLUSTER\\.a\\.v1</pattern></item>" +
+            "<reference_type>constraint</reference_type></right_operand></expression>")));
+
+        // PrimitiveRestrictionTests.Restrictions.
+        yield return Case("constructs/primitive-restrictions", Template(definitionContent: string.Concat(
+            Attribute("string", Primitive("STRING", "C_STRING", "<list>a</list><list>b</list><list_open>true</list_open><assumed_value>b</assumed_value>")),
+            Attribute("integer", Primitive("INTEGER", "C_INTEGER", "<list>1</list><list>3</list><assumed_value>3</assumed_value>")),
+            Attribute("real", Primitive("REAL", "C_REAL", $"<list>0.5</list><list>1.25</list>{Range("range", "0", "1.5", upperIncluded: false)}<assumed_value>0.5</assumed_value>")),
+            Attribute("boolean", Primitive("BOOLEAN", "C_BOOLEAN", "<true_valid>true</true_valid><false_valid>false</false_valid><assumed_value>true</assumed_value>")),
+            Attribute("date", Primitive("DATE", "C_DATE", $"{Range("range", "2020-01-01", upper: null)}<assumed_value>2020-06-15</assumed_value>")),
+            Attribute("date_time", Primitive(
+                "DATE_TIME",
+                "C_DATE_TIME",
+                $"<timezone_validity>mandatory</timezone_validity>{Range("range", lower: null, "2030-01-01T00:00:00Z")}<assumed_value>2024-02-29T12:30:00Z</assumed_value>")),
+            Attribute("duration", Primitive("DURATION", "C_DURATION", "<pattern>PYMWD</pattern><assumed_value>P1D</assumed_value>")),
+            Attribute(
+                "code",
+                "<children xsi:type=\"C_CODE_PHRASE\"><rm_type_name>CODE_PHRASE</rm_type_name>" + Occurrences("1", "1") + "<node_id />" +
+                "<assumed_value>" + Code("local", "at0002") + "</assumed_value><terminology_id><value>local</value></terminology_id>" +
+                "<code_list>at0001</code_list><code_list>at0002</code_list></children>"),
+            Attribute(
+                "quantity",
+                "<children xsi:type=\"C_DV_QUANTITY\"><rm_type_name>DV_QUANTITY</rm_type_name>" + Occurrences("1", "1") + "<node_id />" +
+                "<property>" + Code("openehr", "125") + "</property>" +
+                $"<list>{Range("magnitude", "0", "1000")}{Range("precision", "1", "1")}<units>mmol/l</units>" +
+                "<units_system>http://unitsofmeasure.org</units_system><units_display_name>mmol/L</units_display_name></list>" +
+                "<assumed_value><magnitude>5.5</magnitude><units>mmol/l</units><precision>1</precision></assumed_value></children>"),
+            Attribute(
+                "ordinal",
+                "<children xsi:type=\"C_DV_ORDINAL\"><rm_type_name>DV_ORDINAL</rm_type_name>" + Occurrences("1", "1") + "<node_id />" +
+                "<list><value>1</value><symbol><value>Mild</value><defining_code>" + Code("local", "at0010") + "</defining_code></symbol></list>" +
+                "<assumed_value><value>1</value><symbol>" + Code("local", "at0010") + "</symbol></assumed_value></children>"))));
+
+        // ParserTests.
+        yield return Case("constructs/time-constraint", Template(definitionContent: Attribute("time", Primitive("TIME", "C_TIME",
+            "<pattern>HH:MM:??</pattern><timezone_validity>prohibited</timezone_validity>" +
+            "<range><lower_included>true</lower_included><upper_included>false</upper_included>" +
+            "<lower_unbounded>false</lower_unbounded><upper_unbounded>false</upper_unbounded>" +
+            "<lower>08:00:00</lower><upper>17:30:00</upper></range><assumed_value>09:00:00</assumed_value>"))));
+        yield return Case("constructs/multiple-attribute", Template(definitionContent:
+            "<attributes xsi:type=\"C_MULTIPLE_ATTRIBUTE\"><match_negated>false</match_negated>" +
+            $"<rm_attribute_name>content</rm_attribute_name>{Existence("0", "1")}" +
+            "<cardinality><is_ordered>true</is_ordered><is_unique>false</is_unique><interval>" +
+            "<lower_included>true</lower_included><lower_unbounded>false</lower_unbounded>" +
+            "<upper_unbounded>true</upper_unbounded><lower>0</lower></interval></cardinality></attributes>"));
+        yield return Case("constructs/references", Template(definitionContent:
+            Attribute("protocol", $"<children xsi:type=\"ARCHETYPE_INTERNAL_REF\"><rm_type_name>ITEM_TREE</rm_type_name>{Occurrences("0", "1")}" +
+                "<node_id /><target_path>/data[at0001]/items[openEHR-EHR-CLUSTER.a.v1]</target_path></children>") +
+            Attribute("code", $"<children xsi:type=\"CONSTRAINT_REF\"><rm_type_name>CODE_PHRASE</rm_type_name>{Occurrences("1", "1")}" +
+                "<node_id /><reference>ac0001</reference></children>")));
+        yield return Case("constructs/code-reference", Template(definitionContent: Attribute(
+            "code",
+            $"<children xsi:type=\"C_CODE_REFERENCE\"><rm_type_name>CODE_PHRASE</rm_type_name>{Occurrences("1", "1")}" +
+            "<node_id /><referenceSetUri>terminology:SNOMED-CT?subset=123</referenceSetUri></children>")));
+        yield return Case("constructs/component-ontologies-and-term-bindings", Template(
+            afterDefinition: $"""
+                <component_ontologies archetype_id="{RootArchetypeId}">
+                  <term_definitions language="de"><items code="at0000"><items id="text">Synthetisch</items></items></term_definitions>
+                </component_ontologies>
+                <component_ontologies archetype_id="openEHR-EHR-CLUSTER.other.v1">
+                  <term_definitions language="de"><items code="at0000"><items id="text">Andere</items></items></term_definitions>
+                </component_ontologies>
+                """,
+            termDefinitions:
+                "<term_definitions code=\"at0000\"><items id=\"text\">Synthetic</items><items id=\"description\">d</items></term_definitions>" +
+                "<term_definitions code=\"at0001\"><items id=\"text\">B</items></term_definitions>" +
+                $"<term_bindings terminology=\"SNOMED-CT\"><items code=\"at0000\"><value>{Code("SNOMED-CT", "12345")}</value></items>" +
+                $"<items code=\"at0001\"><value>{Code("SNOMED-CT", "678")}</value></items></term_bindings>"));
+        yield return Case("constructs/nested-archetype-root", Template(definitionContent: Attribute(
+            "content",
+            "<children xsi:type=\"C_ARCHETYPE_ROOT\"><rm_type_name>OBSERVATION</rm_type_name>" + Occurrences("0", "1") + "<node_id>at0001</node_id>" +
+            "<archetype_id><value>openEHR-EHR-OBSERVATION.nested.v1</value></archetype_id><template_id><value>nested.en.v1</value></template_id>" +
+            "<term_definitions code=\"at0000\"><items id=\"text\">Nested</items></term_definitions></children>")));
+    }
+
+    // Refusals of constraint, assertion and ontology content, mostly the inputs of the parser's own tests.
+    private static IEnumerable<ParserBaselineCase> RefusedConstructs()
+    {
+        const string Term = "<term_definitions code=\"at0000\"><items id=\"text\">T</items></term_definitions>";
+        const string German = "<term_definitions language=\"de\"><items code=\"at0000\"><items id=\"text\">T</items></items></term_definitions>";
+        yield return Case("refused/duplicate-term-definition", Template(termDefinitions: Term + Term));
+        yield return Case("refused/duplicate-term-item", Template(termDefinitions:
+            "<term_definitions code=\"at0000\"><items id=\"text\">T</items><items id=\"text\">U</items></term_definitions>"));
+        yield return Case("refused/duplicate-ontology-language", Template(afterDefinition:
+            $"<component_ontologies archetype_id=\"{RootArchetypeId}\">{German}{German}</component_ontologies>"));
+        yield return Case("refused/invalid-timezone-validity", Template(definitionContent:
+            Attribute("time", Primitive("TIME", "C_TIME", "<timezone_validity>sometimes</timezone_validity>"))));
+        yield return Case("refused/invalid-iso-time", Template(definitionContent:
+            Attribute("time", Primitive("TIME", "C_TIME", "<assumed_value>9 o'clock</assumed_value>"))));
+
+        // ParserTests: interval flags that are not XML booleans, on a bounded side, an unbounded side and an ISO range.
+        yield return Case("refused/interval-flag-not-boolean", Template(definitionContent: ExistenceWith(IntervalWithFlag("lower", unbounded: false, "0", "1"))));
+        yield return Case("refused/interval-flag-not-boolean-unbounded", Template(definitionContent: ExistenceWith(IntervalWithFlag("upper", unbounded: true, "0", "1"))));
+        yield return Case("refused/interval-flag-not-boolean-iso-range", Template(definitionContent:
+            Attribute("date", Primitive("DATE", "C_DATE", $"<range>{IntervalWithFlag("lower", unbounded: false, "2020-01-01", "2030-01-01")}</range>"))));
+        yield return Case("refused/interval-missing-bound", Template(definitionContent: ExistenceWith(
+            "<lower_unbounded>false</lower_unbounded><upper_unbounded>false</upper_unbounded><upper>1</upper>")));
+        yield return Case("refused/interval-bound-when-unbounded", Template(definitionContent: ExistenceWith(
+            "<lower_unbounded>true</lower_unbounded><upper_unbounded>false</upper_unbounded><lower>0</lower><upper>1</upper>")));
+        yield return Case("refused/interval-invalid-bound", Template(definitionContent: ExistenceWith(
+            "<lower_unbounded>false</lower_unbounded><upper_unbounded>false</upper_unbounded><lower>zero</lower><upper>1</upper>")));
+
+        yield return Case("refused/unsupported-domain-type", Template(definitionContent: Attribute(
+            "value", $"<children xsi:type=\"C_DV_SCALE\"><rm_type_name>DV_SCALE</rm_type_name>{Occurrences("1", "1")}<node_id /></children>")));
+        yield return Case("refused/unsupported-primitive-type", Template(definitionContent: Attribute("value", Primitive("STRING", "C_FOO", "<pattern>x</pattern>"))));
+        yield return Case("refused/unsupported-attribute-type", Template(definitionContent:
+            Attribute("content", string.Empty).Replace("C_SINGLE_ATTRIBUTE", "C_ATTRIBUTE", StringComparison.Ordinal)));
+        yield return Case("refused/unsupported-expression-type", Template(definitionContent: Slot(
+            "<expression xsi:type=\"EXPR_TERNARY_OPERATOR\"><type>Boolean</type></expression>")));
+        yield return Case("refused/definition-not-archetype-root", Template()
+            .Replace("<definition>", "<definition xsi:type=\"C_COMPLEX_OBJECT\">", StringComparison.Ordinal));
+        yield return Case("refused/override-not-t-complex-object", Defaults(
+            $"<children xsi:type=\"C_COMPLEX_OBJECT\">{Header("DV_TEXT", "at0003")}<default_value xsi:type=\"DV_TEXT\"><value>none</value></default_value></children>"));
+        yield return Case("refused/padded-template-id", Template()
+            .Replace("<value>synthetic.en.v1</value>", "<value> synthetic.en.v1</value>", StringComparison.Ordinal));
+        yield return Case("refused/padded-nested-template-id", Template(definitionContent: Attribute(
+            "content",
+            "<children xsi:type=\"C_ARCHETYPE_ROOT\"><rm_type_name>OBSERVATION</rm_type_name>" + Occurrences("0", "1") + "<node_id>at0001</node_id>" +
+            "<archetype_id><value>openEHR-EHR-OBSERVATION.nested.v1</value></archetype_id>" +
+            "<template_id><value>nested.en.v1&#x9;</value></template_id></children>")));
+        yield return Case("refused/blank-listed-code", Template(definitionContent: Attribute(
+            "code",
+            $"<children xsi:type=\"C_CODE_PHRASE\"><rm_type_name>CODE_PHRASE</rm_type_name>{Occurrences("1", "1")}<node_id /><code_list>  </code_list></children>")));
+        yield return Case("refused/non-finite-real", Template(definitionContent: Attribute("real", Primitive("REAL", "C_REAL", "<list>0.5</list><list>NaN</list>"))));
+        yield return Case("refused/invalid-real", Template(definitionContent: Attribute("real", Primitive("REAL", "C_REAL", "<list>abc</list>"))));
+        yield return Case("refused/non-finite-quantity-magnitude", Template(definitionContent: Attribute(
+            "quantity",
+            $"<children xsi:type=\"C_DV_QUANTITY\"><rm_type_name>DV_QUANTITY</rm_type_name>{Occurrences("1", "1")}<node_id />" +
+            "<assumed_value><magnitude>INF</magnitude><units>mmol/l</units></assumed_value></children>")));
+        yield return Case("refused/duplicate-node-id", Template(definitionContent: "<node_id>at0001</node_id>"));
+        yield return Case("refused/malformed-stray-children", Template(definitionContent:
+            "<children xsi:type=\"C_COMPLEX_OBJECT\"><rm_type_name>ELEMENT</rm_type_name><node_id>at0009</node_id></children>"));
+        yield return Case("refused/nested-element-in-text", WithConcept("<concept>Syn<b/>thetic</concept>"));
+        yield return Case("refused/target-path-segment-over-cap", Template(definitionContent: Attribute(
+            "content",
+            ComplexObject("SECTION", "at0001") +
+            $"<children xsi:type=\"ARCHETYPE_INTERNAL_REF\"><rm_type_name>SECTION</rm_type_name>{Occurrences("0", "1")}<node_id />" +
+            $"<target_path>/content[at0001]/{new string('X', IdentifierCap + 1)}</target_path></children>")));
+        yield return Case("refused/rm-type-name-over-cap", Template(definitionContent:
+            Attribute("content", ComplexObject(new string('S', IdentifierCap + 1), "at0001"))));
     }
 
     private static IEnumerable<ParserBaselineCase> Refused()
@@ -233,8 +412,8 @@ internal static class ParserBaselineCases
         yield return Case("refused/nesting-over-bound", Template(definitionContent: NestedObjects(NestingBound)));
         yield return Case("refused/expression-nesting-over-bound", Template(definitionContent: Slot(NestedExpression("expression", NestingBound))));
         yield return Case("refused/default-depth-over-bound", Defaults($"<children>{NestedDefault(NestingBound)}</children>"));
-        yield return Budget("refused/diagnostic-budget-warning", Template(definitionContent: StrayElement("at0001")), DiagnosticBudget.Reserve + 1);
-        yield return Budget("refused/diagnostic-budget-error", Template(afterDefinition: "<a/>"), DiagnosticBudget.Reserve + 10);
+        yield return Budget("refused/diagnostic-budget-warning", Template(definitionContent: StrayElement("at0001")), () => DiagnosticBudget.Reserve + 1);
+        yield return Budget("refused/diagnostic-budget-error", Template(afterDefinition: "<a/>"), () => DiagnosticBudget.Reserve + 10);
         yield return Case("refused/diagnostic-budget-long-warnings", Template(definitionContent:
             string.Concat(Enumerable.Range(0, 1000).Select(i => StrayElement($"at{i:D4}" + new string('x', IdentifierCap - 6))))));
         yield return Case("refused/parser-warning-limit", Template(definitionContent: string.Concat(Enumerable.Repeat(StrayElement("at0001"), 1025))));
@@ -281,7 +460,7 @@ internal static class ParserBaselineCases
     private static ParserBaselineCase Case(string name, string xml, long maxCharactersInDocument = DefaultMax) =>
         new(name, () => new MemoryStream(Encoding.UTF8.GetBytes(Normalize(xml))), maxCharactersInDocument);
 
-    private static ParserBaselineCase Budget(string name, string xml, int diagnosticLimit) =>
+    private static ParserBaselineCase Budget(string name, string xml, Func<int> diagnosticLimit) =>
         new(name, () => new MemoryStream(Encoding.UTF8.GetBytes(Normalize(xml))), DefaultMax, diagnosticLimit);
 
     private static ParserBaselineCase Bytes(string name, byte[] document) => new(name, () => new MemoryStream(document));
@@ -297,6 +476,40 @@ internal static class ParserBaselineCases
 
     private static string WithConcept(string concept) =>
         Template().Replace("<concept>Synthetic</concept>", concept, StringComparison.Ordinal);
+
+    // The diagnostic text the warnings of xml cost, as DiagnosticBoundaryTests prices them.
+    private static int WarningCost(string xml)
+    {
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(Normalize(xml)));
+        return OperationalTemplateParser.Parse(stream).Issues.Sum(i => i.Code.Length + i.Message.Length + (i.NodeId?.Length ?? 0));
+    }
+
+    private static string Code(string terminology, string code) =>
+        $"<terminology_id><value>{terminology}</value></terminology_id><code_string>{code}</code_string>";
+
+    // PrimitiveRestrictionTests' interval: a null bound is unbounded.
+    private static string Range(string name, string? lower, string? upper, bool upperIncluded = true) =>
+        $"<{name}><lower_included>{Flag(lower is not null)}</lower_included>" +
+        $"<upper_included>{Flag(upper is not null && upperIncluded)}</upper_included>" +
+        $"<lower_unbounded>{Flag(lower is null)}</lower_unbounded>" +
+        $"<upper_unbounded>{Flag(upper is null)}</upper_unbounded>" +
+        (lower is null ? string.Empty : $"<lower>{lower}</lower>") +
+        (upper is null ? string.Empty : $"<upper>{upper}</upper>") +
+        $"</{name}>";
+
+    private static string Flag(bool value) => value ? "true" : "false";
+
+    private static string ExistenceWith(string interval) =>
+        $"<attributes xsi:type=\"C_SINGLE_ATTRIBUTE\"><rm_attribute_name>x</rm_attribute_name><existence>{interval}</existence></attributes>";
+
+    // ParserTests' interval whose side's included flag is 'yes'.
+    private static string IntervalWithFlag(string side, bool unbounded, string bound, string other)
+    {
+        var otherSide = side == "lower" ? "upper" : "lower";
+        return $"\n<{side}_included>yes</{side}_included><{otherSide}_included>true</{otherSide}_included>" +
+            $"<{side}_unbounded>{Flag(unbounded)}</{side}_unbounded><{otherSide}_unbounded>false</{otherSide}_unbounded>" +
+            (unbounded ? string.Empty : $"<{side}>{bound}</{side}>") + $"<{otherSide}>{other}</{otherSide}>";
+    }
 
     private static string Defaults(string children, string constraintsAttributes = "") =>
         Template(afterDefinition: $"<constraints{constraintsAttributes}>{ConstraintAttribute("value", "/a", children)}</constraints>");

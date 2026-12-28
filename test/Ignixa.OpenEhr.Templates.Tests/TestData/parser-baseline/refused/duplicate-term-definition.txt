@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "duplicate term definition 'at0000'"
+  LineNumber: 12
+  LinePosition: 83
+  Message: "Invalid operational template at line 12, position 83: duplicate term definition 'at0000'"

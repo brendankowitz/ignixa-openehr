@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "unsupported constraint type 'C_DV_SCALE' in 'children'"
+  LineNumber: 10
+  LinePosition: 301
+  Message: "Invalid operational template at line 10, position 301: unsupported constraint type 'C_DV_SCALE' in 'children'"
