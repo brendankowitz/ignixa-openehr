@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Text.RegularExpressions;
+
 namespace Ignixa.OpenEhr.Templates;
 
 /// <summary>

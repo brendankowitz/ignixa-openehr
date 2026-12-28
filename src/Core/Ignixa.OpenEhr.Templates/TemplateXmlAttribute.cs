@@ -14,8 +14,8 @@ namespace Ignixa.OpenEhr.Templates;
 /// <param name="namespaceUri">The namespace; empty for an unprefixed attribute.</param>
 /// <param name="localName">The local name.</param>
 /// <param name="value">The value.</param>
-/// <param name="line">The 1-based line the reader reported for the attribute's name; 0 when it had none.</param>
-/// <param name="position">The 1-based position of the attribute's name in that line; 0 when the reader had none.</param>
+/// <param name="line">The 1-based line the reader reported for the attribute's name.</param>
+/// <param name="position">The 1-based position of the attribute's name in that line.</param>
 internal sealed class TemplateXmlAttribute(string namespaceUri, string localName, string value, int line, int position)
 {
     /// <summary>The namespace of prefix declarations (<c>xmlns:p</c>), fixed by Namespaces in XML.</summary>

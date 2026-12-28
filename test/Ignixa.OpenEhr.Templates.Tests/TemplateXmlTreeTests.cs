@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Xml;
 using System.Xml.Linq;
@@ -91,6 +92,16 @@ public class TemplateXmlTreeTests
         return mismatches;
     }
 
+    [Fact]
+    public void GivenAReaderWithoutLineInformation_WhenBuilding_ThenItIsRefusedBeforeReading()
+    {
+        // LINQ to XML merged adjacent text nodes when it had no line information; the tree never needs to.
+        using var reader = new XDocument(new XElement("a", "x")).CreateReader();
+
+        Should.Throw<ArgumentException>(() => TemplateXmlBuilder.Load(reader)).ParamName.ShouldBe("reader");
+        reader.ReadState.ShouldBe(ReadState.Initial);
+    }
+
     // Both trees, or neither when the reader refuses the document, in which case both refusals must be the same.
     private static (XElement? Expected, TemplateXmlElement? Actual) LoadBoth(string name)
     {
@@ -139,7 +150,7 @@ public class TemplateXmlTreeTests
             string.Join(" ", actual.Attributes.Select(a => $"{a.NamespaceUri}|{a.LocalName}={a.Value}@{a.Line}:{a.Position}:{a.IsNamespaceDeclaration}")),
             mismatches);
         var nodes = expected.Nodes().ToList();
-        Check(path, "node count", nodes.Count.ToString(CultureInfo.InvariantCulture), actual.Children.Count.ToString(CultureInfo.InvariantCulture), mismatches);
+        Check(path, "node count", nodes.Count.ToString(CultureInfo.InvariantCulture), actual.Children.Length.ToString(CultureInfo.InvariantCulture), mismatches);
         foreach (var (node, child) in nodes.Zip(actual.Children))
         {
             if (node is XElement element && child is TemplateXmlElement built)
@@ -189,7 +200,7 @@ public class TemplateXmlTreeTests
         var appended = ancestors
             .SelectMany(ancestor => ancestor.Attributes)
             .Where(a => a.IsNamespaceDeclaration && declared.Add((a.NamespaceUri, a.LocalName)))
-            .ToList();
+            .ToImmutableArray();
         return Write(writer => TemplateXmlWriter.WriteElement(writer, element, appended));
     }
 

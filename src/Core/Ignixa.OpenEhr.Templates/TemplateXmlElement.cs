@@ -3,25 +3,25 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections.Immutable;
 using System.Text;
 
 namespace Ignixa.OpenEhr.Templates;
 
 /// <summary>
 /// An element of the parse tree <see cref="TemplateXmlBuilder"/> builds: its expanded name, its attributes and its child
-/// nodes in document order. There are no parent links, so an element answers for itself only.
+/// nodes in document order. There are no parent links, so an element answers for itself only. The element is immutable
+/// once built, apart from its <see cref="Scope"/>, which is set once.
 /// </summary>
 internal sealed class TemplateXmlElement : TemplateXmlNode
 {
-    private readonly TemplateXmlAttribute[] _attributes;
-    private readonly TemplateXmlNode[] _children;
     private ParseScope? _scope;
 
     public TemplateXmlElement(
         string namespaceUri,
         string localName,
-        TemplateXmlAttribute[] attributes,
-        TemplateXmlNode[] children,
+        ImmutableArray<TemplateXmlAttribute> attributes,
+        ImmutableArray<TemplateXmlNode> children,
         bool isEmpty,
         int line,
         int position)
@@ -29,8 +29,8 @@ internal sealed class TemplateXmlElement : TemplateXmlNode
     {
         NamespaceUri = namespaceUri;
         LocalName = localName;
-        _attributes = attributes;
-        _children = children;
+        Attributes = attributes;
+        Children = children;
         IsEmpty = isEmpty;
     }
 
@@ -40,10 +40,10 @@ internal sealed class TemplateXmlElement : TemplateXmlNode
     public string LocalName { get; }
 
     /// <summary>The attributes in document order, the element's own namespace declarations included.</summary>
-    public IReadOnlyList<TemplateXmlAttribute> Attributes => _attributes;
+    public ImmutableArray<TemplateXmlAttribute> Attributes { get; }
 
     /// <summary>The child nodes in document order.</summary>
-    public IReadOnlyList<TemplateXmlNode> Children => _children;
+    public ImmutableArray<TemplateXmlNode> Children { get; }
 
     /// <summary>
     /// Whether the element was written as an empty-element tag (<c>&lt;a/&gt;</c>), as opposed to a start and an end tag
@@ -70,7 +70,7 @@ internal sealed class TemplateXmlElement : TemplateXmlNode
     {
         get
         {
-            if (_children is [TemplateXmlText only])
+            if (Children is [TemplateXmlText only])
             {
                 return only.Value;
             }
@@ -84,7 +84,7 @@ internal sealed class TemplateXmlElement : TemplateXmlNode
     /// <summary>The child elements in document order.</summary>
     public IEnumerable<TemplateXmlElement> Elements()
     {
-        foreach (var child in _children)
+        foreach (var child in Children)
         {
             if (child is TemplateXmlElement element)
             {
@@ -96,7 +96,7 @@ internal sealed class TemplateXmlElement : TemplateXmlNode
     /// <summary>The first attribute with this namespace (empty for none) and local name, or <see langword="null"/>.</summary>
     public TemplateXmlAttribute? FindAttribute(string namespaceUri, string localName)
     {
-        foreach (var attribute in _attributes)
+        foreach (var attribute in Attributes)
         {
             if (attribute.Is(namespaceUri, localName))
             {
@@ -109,7 +109,7 @@ internal sealed class TemplateXmlElement : TemplateXmlNode
 
     private static void AppendText(TemplateXmlElement element, StringBuilder text)
     {
-        foreach (var child in element._children)
+        foreach (var child in element.Children)
         {
             switch (child)
             {

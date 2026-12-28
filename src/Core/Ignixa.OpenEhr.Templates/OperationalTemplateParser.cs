@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Xml;
 
@@ -156,7 +157,7 @@ public static class OperationalTemplateParser
             ?? throw OptElement.Error(element, "A template default value exceeds the in-scope namespace limit.");
 
         var declared = element.Attributes.Where(a => a.IsNamespaceDeclaration).Select(a => (a.NamespaceUri, a.LocalName)).ToHashSet();
-        var appended = inherited.Where(declaration => declared.Add((declaration.NamespaceUri, declaration.LocalName))).ToList();
+        var appended = inherited.Where(declaration => declared.Add((declaration.NamespaceUri, declaration.LocalName))).ToImmutableArray();
 
         var settings = new XmlWriterSettings { OmitXmlDeclaration = true, NewLineHandling = NewLineHandling.Entitize };
         using var text = new DefaultXmlWriter(element, remainingCharacters);

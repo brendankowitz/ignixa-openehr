@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections.Immutable;
 using System.Xml;
 
 namespace Ignixa.OpenEhr.Templates;
@@ -34,7 +35,7 @@ internal static class TemplateXmlWriter
     /// <param name="element">The element to write.</param>
     /// <param name="appended">Attributes written after the element's own.</param>
     /// <param name="visit">Called once per namespace declaration added, removed or examined, to measure the work.</param>
-    public static void WriteElement(XmlWriter writer, TemplateXmlElement element, IReadOnlyList<TemplateXmlAttribute> appended, Action? visit = null)
+    public static void WriteElement(XmlWriter writer, TemplateXmlElement element, ImmutableArray<TemplateXmlAttribute> appended, Action? visit = null)
     {
         var scopes = new TemplateXmlNamespaceIndex(visit);
         WriteStartElement(writer, scopes, element, appended);
@@ -48,7 +49,7 @@ internal static class TemplateXmlWriter
         open.Push((element, 0));
         while (open.TryPop(out var current))
         {
-            if (current.Next == current.Element.Children.Count)
+            if (current.Next == current.Element.Children.Length)
             {
                 writer.WriteFullEndElement();
                 scopes.Pop();
@@ -93,7 +94,7 @@ internal static class TemplateXmlWriter
             return false;
         }
 
-        if (element.Children.Count == 0)
+        if (element.Children.Length == 0)
         {
             writer.WriteString(string.Empty);
             writer.WriteFullEndElement();
@@ -104,7 +105,7 @@ internal static class TemplateXmlWriter
         return true;
     }
 
-    private static void WriteStartElement(XmlWriter writer, TemplateXmlNamespaceIndex scopes, TemplateXmlElement element, IReadOnlyList<TemplateXmlAttribute> appended)
+    private static void WriteStartElement(XmlWriter writer, TemplateXmlNamespaceIndex scopes, TemplateXmlElement element, ImmutableArray<TemplateXmlAttribute> appended)
     {
         scopes.Push();
         Declare(scopes, element.Attributes);
@@ -114,7 +115,7 @@ internal static class TemplateXmlWriter
         WriteAttributes(writer, scopes, appended);
     }
 
-    private static void Declare(TemplateXmlNamespaceIndex scopes, IReadOnlyList<TemplateXmlAttribute> attributes)
+    private static void Declare(TemplateXmlNamespaceIndex scopes, ImmutableArray<TemplateXmlAttribute> attributes)
     {
         foreach (var attribute in attributes)
         {
@@ -125,7 +126,7 @@ internal static class TemplateXmlWriter
         }
     }
 
-    private static void WriteAttributes(XmlWriter writer, TemplateXmlNamespaceIndex scopes, IReadOnlyList<TemplateXmlAttribute> attributes)
+    private static void WriteAttributes(XmlWriter writer, TemplateXmlNamespaceIndex scopes, ImmutableArray<TemplateXmlAttribute> attributes)
     {
         foreach (var attribute in attributes)
         {

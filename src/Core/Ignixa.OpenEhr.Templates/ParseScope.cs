@@ -72,7 +72,7 @@ internal sealed class ParseScope
             var scope = next.Inherited.Declare(next.Element, visit);
             next.Element.Scope = scope;
             var children = next.Element.Children;
-            for (var i = children.Count - 1; i >= 0; i--)
+            for (var i = children.Length - 1; i >= 0; i--)
             {
                 if (children[i] is TemplateXmlElement child)
                 {
