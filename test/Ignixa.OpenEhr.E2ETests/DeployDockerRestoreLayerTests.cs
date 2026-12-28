@@ -45,7 +45,8 @@ public sealed class DeployDockerRestoreLayerTests
             string directory = Path.GetDirectoryName(RepoFile(next))!;
             foreach (XAttribute include in XDocument.Load(RepoFile(next)).Descendants("ProjectReference").Attributes("Include"))
             {
-                pending.Push(Path.GetRelativePath(RepoFile(string.Empty), Path.GetFullPath(Path.Combine(directory, include.Value))).Replace('\\', '/'));
+                string referencePath = include.Value.Replace('\\', Path.DirectorySeparatorChar);
+                pending.Push(Path.GetRelativePath(RepoFile(string.Empty), Path.GetFullPath(Path.Combine(directory, referencePath))).Replace('\\', '/'));
             }
         }
 
