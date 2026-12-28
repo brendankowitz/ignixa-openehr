@@ -31,26 +31,41 @@ public class TemplateXmlWriterWorkTests
         work.ShouldBeLessThanOrEqualTo(Linear(declarations, children), $"{work} units of prefix work");
     }
 
-    // Hashing the namespace name of each element and attribute by content would cost about length * 2 * children
-    // (120 million here), though each name is written once, in its declaration.
+    // The same document with long namespace names, or long prefixes, costs exactly what it costs with short ones: no
+    // dictionary of the index reads a name. Hashing the namespace names by content would add about length * 2 * children
+    // (12 million for the long names here), and the prefixes about length * 4 per declaration.
     [Fact]
-    public void GivenLongNamespaceNames_WhenWritingManyNamesInThem_ThenPrefixWorkDoesNotGrowWithTheirLength()
+    public void GivenLongNamespaceNamesOrPrefixes_WhenWritingManyNamesInThem_ThenPrefixWorkDoesNotGrowWithTheirLength()
     {
-        const int length = 10_000;
-        const int children = 6000;
-        var xml = new StringBuilder($"<w xmlns:f0='urn:{new string('u', length)}' xmlns:f1='urn:{new string('v', length)}'>");
-        for (var i = 0; i < children; i++)
-        {
-            xml.Append(CultureInfo.InvariantCulture, $"<f{i % 2}:b f{(i + 1) % 2}:c='1'/>");
-        }
+        const int children = 600;
+        var work = Work(TwoNamespaces(namespaceLength: 8, prefixLength: 2, children));
 
-        var work = Work(xml.Append("</w>").ToString());
+        var longNamespaces = Work(TwoNamespaces(namespaceLength: 10_000, prefixLength: 2, children));
+        var longPrefixes = Work(TwoNamespaces(namespaceLength: 8, prefixLength: 2_000, children));
 
+        work.ShouldBeGreaterThan(0);
         work.ShouldBeLessThanOrEqualTo(Linear(2, children), $"{work} units of prefix work");
+        longNamespaces.ShouldBe(work, "long namespace names");
+        longPrefixes.ShouldBe(work, "long prefixes");
     }
 
     // Up to a dozen units per declaration (added, then removed) and per name (an element and an attribute per child).
     private static long Linear(int declarations, int children) => 12L * (declarations + (2L * children)) + 64;
+
+    // Two prefixes of prefixLength characters bound to two namespace names of namespaceLength characters, and children
+    // elements alternating between them, each with an attribute in the other.
+    private static string TwoNamespaces(int namespaceLength, int prefixLength, int children)
+    {
+        string[] prefixes = [new string('p', prefixLength - 1) + "0", new string('p', prefixLength - 1) + "1"];
+        var xml = new StringBuilder(
+            $"<w xmlns:{prefixes[0]}='urn:{new string('u', namespaceLength - 4)}' xmlns:{prefixes[1]}='urn:{new string('v', namespaceLength - 4)}'>");
+        for (var i = 0; i < children; i++)
+        {
+            xml.Append(CultureInfo.InvariantCulture, $"<{prefixes[i % 2]}:b {prefixes[(i + 1) % 2]}:c='1'/>");
+        }
+
+        return xml.Append("</w>").ToString();
+    }
 
     private static long Work(string xml)
     {

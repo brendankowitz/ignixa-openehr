@@ -29,15 +29,13 @@ namespace Ignixa.OpenEhr.Templates;
 /// </para>
 /// </remarks>
 /// <param name="work">Called with the work of each declaration added, removed or examined (one) and of each name used as a
-/// key (one, as names are compared by reference), to measure it.</param>
+/// key (one when the dictionary probed compares keys by reference, as both do, else the name's length), to measure it.</param>
 internal sealed class TemplateXmlNamespaceIndex(Action<int>? work = null)
 {
-    private static readonly IEqualityComparer<string> Keys = ReferenceEqualityComparer.Instance;
-
     // In scope, oldest first; the last ones are those of the innermost element.
     private readonly List<TemplateXmlNamespaceDeclaration> _declarations = [];
-    private readonly Dictionary<string, TemplateXmlNamespaceDeclaration> _visibleByPrefix = new(Keys);
-    private readonly Dictionary<string, TemplateXmlNamespaceDeclaration> _newestByNamespace = new(Keys);
+    private readonly Dictionary<string, TemplateXmlNamespaceDeclaration> _visibleByPrefix = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<string, TemplateXmlNamespaceDeclaration> _newestByNamespace = new(ReferenceEqualityComparer.Instance);
     private int _level;
 
     /// <summary>Starts the scope of an element.</summary>
@@ -47,7 +45,7 @@ internal sealed class TemplateXmlNamespaceIndex(Action<int>? work = null)
     public void Add(string prefix, string namespaceUri)
     {
         work?.Invoke(1);
-        var shadowed = _visibleByPrefix.GetValueOrDefault(Key(prefix));
+        var shadowed = _visibleByPrefix.GetValueOrDefault(Key(_visibleByPrefix, prefix));
         if (shadowed is not null)
         {
             Unlink(shadowed);
@@ -55,7 +53,7 @@ internal sealed class TemplateXmlNamespaceIndex(Action<int>? work = null)
 
         var declaration = new TemplateXmlNamespaceDeclaration(prefix, namespaceUri, _level, shadowed);
         LinkAsNewest(declaration);
-        _visibleByPrefix[Key(prefix)] = declaration;
+        _visibleByPrefix[Key(_visibleByPrefix, prefix)] = declaration;
         _declarations.Add(declaration);
     }
 
@@ -71,11 +69,11 @@ internal sealed class TemplateXmlNamespaceIndex(Action<int>? work = null)
             if (declaration.Shadowed is { } shadowed)
             {
                 Relink(shadowed);
-                _visibleByPrefix[Key(declaration.Prefix)] = shadowed;
+                _visibleByPrefix[Key(_visibleByPrefix, declaration.Prefix)] = shadowed;
             }
             else
             {
-                _visibleByPrefix.Remove(Key(declaration.Prefix));
+                _visibleByPrefix.Remove(Key(_visibleByPrefix, declaration.Prefix));
             }
         }
 
@@ -94,7 +92,7 @@ internal sealed class TemplateXmlNamespaceIndex(Action<int>? work = null)
             return string.Empty;
         }
 
-        if (_newestByNamespace.TryGetValue(Key(namespaceUri), out var newest))
+        if (_newestByNamespace.TryGetValue(Key(_newestByNamespace, namespaceUri), out var newest))
         {
             work?.Invoke(1);
             if (allowDefault || newest.Prefix.Length > 0)
@@ -118,17 +116,17 @@ internal sealed class TemplateXmlNamespaceIndex(Action<int>? work = null)
         };
     }
 
-    // Reports the work of using a name as a key: one when names are compared by reference, its length if a content
-    // comparer read it.
-    private string Key(string name)
+    // Reports the work of using a name as a key of the dictionary: one when it compares keys by reference, the name's length
+    // when its comparer reads the name.
+    private string Key(Dictionary<string, TemplateXmlNamespaceDeclaration> dictionary, string name)
     {
-        work?.Invoke(Keys is ReferenceEqualityComparer ? 1 : name.Length + 1);
+        work?.Invoke(dictionary.Comparer is ReferenceEqualityComparer ? 1 : name.Length + 1);
         return name;
     }
 
     private void LinkAsNewest(TemplateXmlNamespaceDeclaration declaration)
     {
-        var newest = _newestByNamespace.GetValueOrDefault(Key(declaration.NamespaceUri));
+        var newest = _newestByNamespace.GetValueOrDefault(Key(_newestByNamespace, declaration.NamespaceUri));
         declaration.Newer = null;
         declaration.Older = newest;
         if (newest is not null)
@@ -136,7 +134,7 @@ internal sealed class TemplateXmlNamespaceIndex(Action<int>? work = null)
             newest.Newer = declaration;
         }
 
-        _newestByNamespace[Key(declaration.NamespaceUri)] = declaration;
+        _newestByNamespace[Key(_newestByNamespace, declaration.NamespaceUri)] = declaration;
     }
 
     // Takes the declaration out of its namespace's list; it keeps its own neighbours for Relink.
@@ -148,11 +146,11 @@ internal sealed class TemplateXmlNamespaceIndex(Action<int>? work = null)
         }
         else if (declaration.Older is { } next)
         {
-            _newestByNamespace[Key(declaration.NamespaceUri)] = next;
+            _newestByNamespace[Key(_newestByNamespace, declaration.NamespaceUri)] = next;
         }
         else
         {
-            _newestByNamespace.Remove(Key(declaration.NamespaceUri));
+            _newestByNamespace.Remove(Key(_newestByNamespace, declaration.NamespaceUri));
         }
 
         if (declaration.Older is { } older)
@@ -170,7 +168,7 @@ internal sealed class TemplateXmlNamespaceIndex(Action<int>? work = null)
         }
         else
         {
-            _newestByNamespace[Key(declaration.NamespaceUri)] = declaration;
+            _newestByNamespace[Key(_newestByNamespace, declaration.NamespaceUri)] = declaration;
         }
 
         if (declaration.Older is { } older)
