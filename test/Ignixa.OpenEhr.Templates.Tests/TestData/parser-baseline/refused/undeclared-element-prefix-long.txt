@@ -1,0 +1,10 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "'pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp..."
+  LineNumber: 5
+  LinePosition: 4
+  Message: "Invalid operational template at line 5, position 4: 'pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp..."
+  inner: System.Xml.XmlException
+    LineNumber: 5
+    LinePosition: 4
+    Message: "Malformed XML. Line 5, position 4."

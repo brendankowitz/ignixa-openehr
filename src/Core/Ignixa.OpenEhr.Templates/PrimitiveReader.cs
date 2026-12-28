@@ -4,7 +4,6 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Text.RegularExpressions;
-using System.Xml.Linq;
 
 namespace Ignixa.OpenEhr.Templates;
 
@@ -35,7 +34,7 @@ internal static partial class PrimitiveReader
     };
 
     /// <summary>Reads a primitive item whose resolved <c>xsi:type</c> is one of <see cref="TypeNames"/>.</summary>
-    public static CPrimitive Read(XElement item, string type)
+    public static CPrimitive Read(TemplateXmlElement item, string type)
     {
         var constraint = ReadItem(item, type);
         TemporalConstraint.PrepareRange(constraint);
@@ -43,7 +42,7 @@ internal static partial class PrimitiveReader
         return constraint;
     }
 
-    private static CPrimitive ReadItem(XElement item, string type) => type switch
+    private static CPrimitive ReadItem(TemplateXmlElement item, string type) => type switch
     {
         "C_STRING" => ReadString(new OptElement(item, StringShape)),
         "C_INTEGER" => ReadInteger(new OptElement(item, NumberShape)),
@@ -57,7 +56,7 @@ internal static partial class PrimitiveReader
     };
 
     /// <summary>Reads an interval whose bounds are converted by <paramref name="bound"/>.</summary>
-    public static Interval<T> ReadInterval<T>(XElement element, Func<XElement, T> bound)
+    public static Interval<T> ReadInterval<T>(TemplateXmlElement element, Func<TemplateXmlElement, T> bound)
         where T : struct
     {
         var interval = new OptElement(element, IntervalShape);
@@ -67,7 +66,7 @@ internal static partial class PrimitiveReader
         return new Interval<T>(lower, lowerIncluded, upper, upperIncluded);
     }
 
-    private static Iso8601Interval ReadIsoInterval(XElement element, IsoKind kind)
+    private static Iso8601Interval ReadIsoInterval(TemplateXmlElement element, IsoKind kind)
     {
         var interval = new OptElement(element, IntervalShape);
         var (lowerFlag, upperFlag) = (Included(interval, "lower"), Included(interval, "upper"));
@@ -86,7 +85,7 @@ internal static partial class PrimitiveReader
     /// unbounded side is never included, whatever its lexed <paramref name="included"/> flag says.
     /// <typeparamref name="T"/> is nullable so that an unbounded side reads as <see langword="null"/>.
     /// </summary>
-    private static (T? Bound, bool Included) Side<T>(OptElement interval, string side, bool included, Func<XElement, T> bound)
+    private static (T? Bound, bool Included) Side<T>(OptElement interval, string side, bool included, Func<TemplateXmlElement, T> bound)
     {
         var unbounded = OptElement.ToBoolean(interval.Required($"{side}_unbounded"));
         var value = interval.Optional(side);
@@ -136,7 +135,7 @@ internal static partial class PrimitiveReader
         item.Optional("range") is { } range ? ReadIsoInterval(range, IsoKind.Duration) : null,
         item.Optional("assumed_value") is { } assumed ? Iso(assumed, IsoKind.Duration) : null);
 
-    private static TimezoneValidity Validity(XElement element) => OptElement.Text(element).Trim() switch
+    private static TimezoneValidity Validity(TemplateXmlElement element) => OptElement.Text(element).Trim() switch
     {
         "mandatory" => TimezoneValidity.Mandatory,
         "optional" => TimezoneValidity.Optional,
@@ -144,7 +143,7 @@ internal static partial class PrimitiveReader
         var other => throw OptElement.Error(element, $"invalid timezone validity '{other}' in '{OptElement.Name(element)}'"),
     };
 
-    private static string Iso(XElement element, IsoKind kind)
+    private static string Iso(TemplateXmlElement element, IsoKind kind)
     {
         var text = OptElement.Text(element).Trim();
         var pattern = kind switch

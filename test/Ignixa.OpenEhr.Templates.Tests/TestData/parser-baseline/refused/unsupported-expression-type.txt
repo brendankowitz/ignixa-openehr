@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "unsupported expression type 'EXPR_TERNARY_OPERATOR'"
+  LineNumber: 10
+  LinePosition: 623
+  Message: "Invalid operational template at line 10, position 623: unsupported expression type 'EXPR_TERNARY_OPERATOR'"

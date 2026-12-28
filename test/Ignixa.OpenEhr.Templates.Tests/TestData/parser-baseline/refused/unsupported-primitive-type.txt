@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "unsupported primitive constraint type 'C_FOO'"
+  LineNumber: 10
+  LinePosition: 600
+  Message: "Invalid operational template at line 10, position 600: unsupported primitive constraint type 'C_FOO'"

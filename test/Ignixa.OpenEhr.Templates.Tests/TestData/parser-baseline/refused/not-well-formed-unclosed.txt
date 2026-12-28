@@ -1,0 +1,10 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "Unexpected end of file has occurred. The following elements are not closed: template. Line 15, position 1."
+  LineNumber: 15
+  LinePosition: 1
+  Message: "Invalid operational template at line 15, position 1: Unexpected end of file has occurred. The following elements are not closed: template. Line 15, position 1."
+  inner: System.Xml.XmlException
+    LineNumber: 15
+    LinePosition: 1
+    Message: "Unexpected end of file has occurred. The following elements are not closed: template. Line 15, position 1."

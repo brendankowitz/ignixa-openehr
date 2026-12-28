@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "unexpected element 'default_value' in 'children'"
+  LineNumber: 14
+  LinePosition: 83
+  Message: "Invalid operational template at line 14, position 83: unexpected element 'default_value' in 'children'"

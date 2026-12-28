@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "missing required element 'lower' in 'existence'"
+  LineNumber: 10
+  LinePosition: 88
+  Message: "Invalid operational template at line 10, position 88: missing required element 'lower' in 'existence'"

@@ -1,0 +1,8 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "invalid integer value 'x' in 'lower'"
+  LineNumber: 10
+  LinePosition: 544
+  Message: "Invalid operational template at line 10, position 544: invalid integer value 'x' in 'lower'"
+  inner: System.FormatException
+    Message: "The input string 'x' was not in a correct format."

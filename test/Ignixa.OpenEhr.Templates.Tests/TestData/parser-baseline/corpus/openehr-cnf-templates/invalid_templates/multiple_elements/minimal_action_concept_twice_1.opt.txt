@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "duplicate element 'concept' in 'template'"
+  LineNumber: 42
+  LinePosition: 4
+  Message: "Invalid operational template at line 42, position 4: duplicate element 'concept' in 'template'"

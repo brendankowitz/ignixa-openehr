@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "invalid ISO 8601 Time '9 o'clock' in 'assumed_value'"
+  LineNumber: 10
+  LinePosition: 621
+  Message: "Invalid operational template at line 10, position 621: invalid ISO 8601 Time '9 o'clock' in 'assumed_value'"

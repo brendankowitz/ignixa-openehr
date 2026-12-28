@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "non-finite real value 'NaN' in 'list'"
+  LineNumber: 10
+  LinePosition: 637
+  Message: "Invalid operational template at line 10, position 637: non-finite real value 'NaN' in 'list'"

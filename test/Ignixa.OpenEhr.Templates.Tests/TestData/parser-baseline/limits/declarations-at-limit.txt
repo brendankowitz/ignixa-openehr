@@ -1,0 +1,29 @@
+outcome: accepted
+issues: [0]
+default-values: [1]
+  [0]: TemplateDefaultValue
+    DifferentialPath: "/a"
+    RmAttributeName: "value"
+    RmTypeName: "DV_TEXT"
+    Xml: "<default_value xsi:type=\"DV_TEXT\" xmlns:m0=\"urn:test:m0\" xmlns:m1=\"urn:test:m1\" xmlns:m2=\"urn:test:m2\" xmlns:m3=\"urn:test:m3\" xmlns:m4=\"urn:test:m4\" xmlns:m5=\"urn:test:m5\" xmlns:m6=\"urn:test:m6\" xmlns:m7=\"urn:test:m7\" xmlns:m8=\"urn:test:m8\" xmlns:m9=\"urn:test:m9\" xmlns:m10=\"urn:test:m10\" xmlns:m11=\"urn:test:m11\" xmlns:m12=\"urn:test:m12\" xmlns:m13=\"urn:test:m13\" xmlns:m14=\"urn:test:m14\" xmlns:m15=\"urn:test:m15\" xmlns:m16=\"urn:test:m16\" xmlns:m17=\"urn:test:m17\" xmlns:m18=\"urn:test:m18\" xmlns:m19=\"urn:test:m19\" xmlns:m20=\"urn:test:m20\" xmlns:m21=\"urn:test:m21\" xmlns:m22=\"urn:test:m22\" xmlns:m23=\"urn:test:m23\" xmlns:m24=\"urn:test:m24\" xmlns:m25=\"urn:test:m25\" xmlns:m26=\"urn:test:m26\" xmlns:m27=\"urn:test:m27\" xmlns:m28=\"urn:test:m28\" xmlns:m29=\"urn:test:m29\" xmlns:m30=\"urn:test:m30\" xmlns:m31=\"urn:test:m31\" xmlns:m32=\"urn:test:m32\" xmlns:m33=\"urn:test:m33\" xmlns:m34=\"urn:test:m34\" xmlns:m35=\"urn:test:m35\" xmlns:m36=\"urn:test:m36\" xmlns:m37=\"urn:test:m37\" xmlns:m38=\"urn:test:m38\" xmlns:m39=\"urn:test:m39\" xmlns:m40=\"urn:test:m40\" xmlns:m41=\"urn:test:m41\" xmlns:m42=\"urn:test:m42\" xmlns:m43=\"urn:test:m43\" xmlns:m44=\"urn:test:m44\" xmlns:m45=\"urn:test:m45\" xmlns:m46=\"urn:test:m46\" xmlns:m47=\"urn:test:m47\" xmlns:m48=\"urn:test:m48\" xmlns:m49=\"urn:test:m49\" xmlns:m50=\"urn:test:m50\" xmlns:m51=\"urn:test:m51\" xmlns:m52=\"urn:test:m52\" xmlns:m53=\"urn:test:m53\" xmlns:m54=\"urn:test:m54\" xmlns:m55=\"urn:test:m55\" xmlns:m56=\"urn:test:m56\" xmlns:m57=\"urn:test:m57\" xmlns:m58=\"urn:test:m58\" xmlns:m59=\"urn:test:m59\" xmlns:m60=\"urn:test:m60\" xmlns:m61=\"urn:test:m61\" xmlns:m62=\"urn:test:m62\" xmlns:n0=\"urn:test:n0\" xmlns:n1=\"urn:test:n1\" xmlns:n2=\"urn:test:n2\" xmlns:n3=\"urn:test:n3\" xmlns:n4=\"urn:test:n4\" xmlns:n5=\"urn:test:n5\" xmlns:n6=\"urn:test:n6\" xmlns:n7=\"urn:test:n7\" xmlns:n8=\"urn:test:n8\" xmlns:n9=\"urn:test:n9\" xmlns:n10=\"urn:test:n10\" xmlns:n11=\"urn:test:n11\" xmlns:n12=\"urn:test:n12\" xmlns:n13=\"urn:test:n13\" xmlns:n14=\"urn:test:n14\" xmlns:n15=\"urn:test:n15\" xmlns:n16=\"urn:test:n16\" xmlns:n17=\"urn:test:n17\" xmlns:n18=\"urn:test:n18\" xmlns:n19=\"urn:test:n19\" xmlns:n20=\"urn:test:n20\" xmlns:n21=\"urn:test:n21\" xmlns:n22=\"urn:test:n22\" xmlns:n23=\"urn:test:n23\" xmlns:n24=\"urn:test:n24\" xmlns:n25=\"urn:test:n25\" xmlns:n26=\"urn:test:n26\" xmlns:n27=\"urn:test:n27\" xmlns:n28=\"urn:test:n28\" xmlns:n29=\"urn:test:n29\" xmlns:n30=\"urn:test:n30\" xmlns:n31=\"urn:test:n31\" xmlns:n32=\"urn:test:n32\" xmlns:n33=\"urn:test:n33\" xmlns:n34=\"urn:test:n34\" xmlns:n35=\"urn:test:n35\" xmlns:n36=\"urn:test:n36\" xmlns:n37=\"urn:test:n37\" xmlns:n38=\"urn:test:n38\" xmlns:n39=\"urn:test:n39\" xmlns:n40=\"urn:test:n40\" xmlns:n41=\"urn:test:n41\" xmlns:n42=\"urn:test:n42\" xmlns:n43=\"urn:test:n43\" xmlns:n44=\"urn:test:n44\" xmlns:n45=\"urn:test:n45\" xmlns:n46=\"urn:test:n46\" xmlns:n47=\"urn:test:n47\" xmlns:n48=\"urn:test:n48\" xmlns:n49=\"urn:test:n49\" xmlns:n50=\"urn:test:n50\" xmlns:n51=\"urn:test:n51\" xmlns:n52=\"urn:test:n52\" xmlns:n53=\"urn:test:n53\" xmlns:n54=\"urn:test:n54\" xmlns:n55=\"urn:test:n55\" xmlns:n56=\"urn:test:n56\" xmlns:n57=\"urn:test:n57\" xmlns:n58=\"urn:test:n58\" xmlns:n59=\"urn:test:n59\" xmlns:n60=\"urn:test:n60\" xmlns:n61=\"urn:test:n61\" xmlns:n62=\"urn:test:n62\" xmlns=\"http://schemas.openehr.org/v1\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><value>x</value></default_value>"
+model: OperationalTemplate
+  ComponentOntologies: [0]
+  Concept: "Synthetic"
+  Definition: CArchetypeRoot
+    ArchetypeId: "openEHR-EHR-COMPOSITION.synthetic.v1"
+    Children: [0]
+    NodeId: "at0000"
+    Occurrences: Interval<Int32>
+      Lower: 1
+      LowerIncluded: true
+      Upper: 1
+      UpperIncluded: true
+    RmTypeName: "COMPOSITION"
+    TemplateId: null
+    TermBindings: [0]
+    TermDefinitions: [0]
+  Language: CodePhrase
+    CodeString: "en"
+    TerminologyId: "ISO_639-1"
+  Ontology: null
+  TemplateId: "synthetic.en.v1"

@@ -1,0 +1,9 @@
+outcome: accepted
+issues: [0]
+default-values: [1]
+  [0]: TemplateDefaultValue
+    DifferentialPath: "[openEHR-EHR-COMPOSITION.encounter.v1]/content[openEHR-EHR-SECTION.vital_signs.v1]/items[openEHR-EHR-OBSERVATION.pulse_oximetry.v1]/data[at0001]/events[at0002]/data[at0003]/items[at0006]"
+    RmAttributeName: "value"
+    RmTypeName: "DV_PROPORTION"
+    Xml: "<default_value xsi:type=\"DV_PROPORTION\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns=\"http://schemas.openehr.org/v1\">\n                    <numerator>0.0</numerator>\n                    <denominator>0.0</denominator>\n                </default_value>"
+model: sha256 0a0083d9d874433a6534acd01d919072aebaca603c69f6a0cfaadada8e334a52 (5603 lines)

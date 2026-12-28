@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "non-finite real value 'INF' in 'magnitude'"
+  LineNumber: 10
+  LinePosition: 618
+  Message: "Invalid operational template at line 10, position 618: non-finite real value 'INF' in 'magnitude'"

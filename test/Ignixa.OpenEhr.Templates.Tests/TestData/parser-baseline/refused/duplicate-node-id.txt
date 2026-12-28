@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "duplicate element 'node_id' in 'definition'"
+  LineNumber: 10
+  LinePosition: 6
+  Message: "Invalid operational template at line 10, position 6: duplicate element 'node_id' in 'definition'"

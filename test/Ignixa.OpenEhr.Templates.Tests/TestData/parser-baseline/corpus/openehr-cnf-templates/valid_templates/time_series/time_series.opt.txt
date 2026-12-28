@@ -1,0 +1,314 @@
+outcome: accepted
+issues: [0]
+default-values: [0]
+model: OperationalTemplate
+  ComponentOntologies: [0]
+  Concept: "Time series"
+  Definition: CArchetypeRoot
+    ArchetypeId: "openEHR-EHR-COMPOSITION.event_series.v1"
+    Children: [2]
+      [0]: CAttribute
+        Cardinality: null
+        Children: [1]
+          [0]: CComplexObject
+            Children: [1]
+              [0]: CAttribute
+                Cardinality: null
+                Children: [1]
+                  [0]: CCodePhrase
+                    AssumedValue: null
+                    Children: [0]
+                    CodeList: [1]
+                      [0]: "433"
+                    NodeId: null
+                    Occurrences: Interval<Int32>
+                      Lower: 1
+                      LowerIncluded: true
+                      Upper: 1
+                      UpperIncluded: true
+                    Reference: null
+                    ReferenceSetUri: null
+                    RmTypeName: "CODE_PHRASE"
+                    TerminologyId: "openehr"
+                Existence: Interval<Int32>
+                  Lower: 1
+                  LowerIncluded: true
+                  Upper: 1
+                  UpperIncluded: true
+                IsMultiple: false
+                MatchNegated: null
+                RmAttributeName: "defining_code"
+            NodeId: null
+            Occurrences: Interval<Int32>
+              Lower: 1
+              LowerIncluded: true
+              Upper: 1
+              UpperIncluded: true
+            RmTypeName: "DV_CODED_TEXT"
+        Existence: Interval<Int32>
+          Lower: 1
+          LowerIncluded: true
+          Upper: 1
+          UpperIncluded: true
+        IsMultiple: false
+        MatchNegated: null
+        RmAttributeName: "category"
+      [1]: CAttribute
+        Cardinality: Cardinality
+          Interval: Interval<Int32>
+            Lower: 0
+            LowerIncluded: true
+            Upper: null
+            UpperIncluded: false
+          IsOrdered: false
+          IsUnique: false
+        Children: [1]
+          [0]: CArchetypeRoot
+            ArchetypeId: "openEHR-EHR-OBSERVATION.time_series.v1"
+            Children: [1]
+              [0]: CAttribute
+                Cardinality: null
+                Children: [1]
+                  [0]: CComplexObject
+                    Children: [1]
+                      [0]: CAttribute
+                        Cardinality: Cardinality
+                          Interval: Interval<Int32>
+                            Lower: 1
+                            LowerIncluded: true
+                            Upper: null
+                            UpperIncluded: false
+                          IsOrdered: false
+                          IsUnique: false
+                        Children: [1]
+                          [0]: CComplexObject
+                            Children: [1]
+                              [0]: CAttribute
+                                Cardinality: null
+                                Children: [1]
+                                  [0]: CComplexObject
+                                    Children: [1]
+                                      [0]: CAttribute
+                                        Cardinality: Cardinality
+                                          Interval: Interval<Int32>
+                                            Lower: 0
+                                            LowerIncluded: true
+                                            Upper: null
+                                            UpperIncluded: false
+                                          IsOrdered: false
+                                          IsUnique: false
+                                        Children: [1]
+                                          [0]: CComplexObject
+                                            Children: [1]
+                                              [0]: CAttribute
+                                                Cardinality: null
+                                                Children: [1]
+                                                  [0]: CDvQuantity
+                                                    AssumedValue: null
+                                                    Children: [0]
+                                                    List: [1]
+                                                      [0]: CQuantityItem
+                                                        Magnitude: Interval<Double>
+                                                          Lower: 0
+                                                          LowerIncluded: true
+                                                          Upper: null
+                                                          UpperIncluded: false
+                                                        Precision: null
+                                                        Units: "mm3"
+                                                        UnitsDisplayName: null
+                                                        UnitsSystem: null
+                                                    NodeId: null
+                                                    Occurrences: Interval<Int32>
+                                                      Lower: 1
+                                                      LowerIncluded: true
+                                                      Upper: 1
+                                                      UpperIncluded: true
+                                                    Property: CodePhrase
+                                                      CodeString: "129"
+                                                      TerminologyId: "openehr"
+                                                    RmTypeName: "DV_QUANTITY"
+                                                Existence: Interval<Int32>
+                                                  Lower: 0
+                                                  LowerIncluded: true
+                                                  Upper: 1
+                                                  UpperIncluded: true
+                                                IsMultiple: false
+                                                MatchNegated: null
+                                                RmAttributeName: "value"
+                                            NodeId: "at0004"
+                                            Occurrences: Interval<Int32>
+                                              Lower: 0
+                                              LowerIncluded: true
+                                              Upper: 1
+                                              UpperIncluded: true
+                                            RmTypeName: "ELEMENT"
+                                        Existence: Interval<Int32>
+                                          Lower: 0
+                                          LowerIncluded: true
+                                          Upper: 1
+                                          UpperIncluded: true
+                                        IsMultiple: true
+                                        MatchNegated: null
+                                        RmAttributeName: "items"
+                                    NodeId: "at0003"
+                                    Occurrences: Interval<Int32>
+                                      Lower: 1
+                                      LowerIncluded: true
+                                      Upper: 1
+                                      UpperIncluded: true
+                                    RmTypeName: "ITEM_TREE"
+                                Existence: Interval<Int32>
+                                  Lower: 1
+                                  LowerIncluded: true
+                                  Upper: 1
+                                  UpperIncluded: true
+                                IsMultiple: false
+                                MatchNegated: null
+                                RmAttributeName: "data"
+                            NodeId: "at0002"
+                            Occurrences: Interval<Int32>
+                              Lower: 0
+                              LowerIncluded: true
+                              Upper: null
+                              UpperIncluded: false
+                            RmTypeName: "EVENT"
+                        Existence: Interval<Int32>
+                          Lower: 0
+                          LowerIncluded: true
+                          Upper: 1
+                          UpperIncluded: true
+                        IsMultiple: true
+                        MatchNegated: null
+                        RmAttributeName: "events"
+                    NodeId: "at0001"
+                    Occurrences: Interval<Int32>
+                      Lower: 1
+                      LowerIncluded: true
+                      Upper: 1
+                      UpperIncluded: true
+                    RmTypeName: "HISTORY"
+                Existence: Interval<Int32>
+                  Lower: 1
+                  LowerIncluded: true
+                  Upper: 1
+                  UpperIncluded: true
+                IsMultiple: false
+                MatchNegated: null
+                RmAttributeName: "data"
+            NodeId: "at0000"
+            Occurrences: Interval<Int32>
+              Lower: 0
+              LowerIncluded: true
+              Upper: null
+              UpperIncluded: false
+            RmTypeName: "OBSERVATION"
+            TemplateId: null
+            TermBindings: [0]
+            TermDefinitions: [5]
+              [0]: KeyValuePair<String, ArchetypeTerm>
+                Key: "at0000"
+                Value: ArchetypeTerm
+                  Code: "at0000"
+                  Items: [2]
+                    [0]: KeyValuePair<String, String>
+                      Key: "description"
+                      Value: "unknown"
+                    [1]: KeyValuePair<String, String>
+                      Key: "text"
+                      Value: "Time series"
+                  Text: "Time series"
+              [1]: KeyValuePair<String, ArchetypeTerm>
+                Key: "at0001"
+                Value: ArchetypeTerm
+                  Code: "at0001"
+                  Items: [2]
+                    [0]: KeyValuePair<String, String>
+                      Key: "description"
+                      Value: "@ internal @"
+                    [1]: KeyValuePair<String, String>
+                      Key: "text"
+                      Value: "Event Series"
+                  Text: "Event Series"
+              [2]: KeyValuePair<String, ArchetypeTerm>
+                Key: "at0002"
+                Value: ArchetypeTerm
+                  Code: "at0002"
+                  Items: [2]
+                    [0]: KeyValuePair<String, String>
+                      Key: "description"
+                      Value: "*"
+                    [1]: KeyValuePair<String, String>
+                      Key: "text"
+                      Value: "Any event"
+                  Text: "Any event"
+              [3]: KeyValuePair<String, ArchetypeTerm>
+                Key: "at0003"
+                Value: ArchetypeTerm
+                  Code: "at0003"
+                  Items: [2]
+                    [0]: KeyValuePair<String, String>
+                      Key: "description"
+                      Value: "@ internal @"
+                    [1]: KeyValuePair<String, String>
+                      Key: "text"
+                      Value: "Tree"
+                  Text: "Tree"
+              [4]: KeyValuePair<String, ArchetypeTerm>
+                Key: "at0004"
+                Value: ArchetypeTerm
+                  Code: "at0004"
+                  Items: [2]
+                    [0]: KeyValuePair<String, String>
+                      Key: "description"
+                      Value: "*"
+                    [1]: KeyValuePair<String, String>
+                      Key: "text"
+                      Value: "Quantity"
+                  Text: "Quantity"
+        Existence: Interval<Int32>
+          Lower: 0
+          LowerIncluded: true
+          Upper: 1
+          UpperIncluded: true
+        IsMultiple: true
+        MatchNegated: null
+        RmAttributeName: "content"
+    NodeId: "at0000"
+    Occurrences: Interval<Int32>
+      Lower: 1
+      LowerIncluded: true
+      Upper: 1
+      UpperIncluded: true
+    RmTypeName: "COMPOSITION"
+    TemplateId: "time_series.en.v1"
+    TermBindings: [0]
+    TermDefinitions: [2]
+      [0]: KeyValuePair<String, ArchetypeTerm>
+        Key: "at0000"
+        Value: ArchetypeTerm
+          Code: "at0000"
+          Items: [2]
+            [0]: KeyValuePair<String, String>
+              Key: "description"
+              Value: "unknown"
+            [1]: KeyValuePair<String, String>
+              Key: "text"
+              Value: "Event series"
+          Text: "Event series"
+      [1]: KeyValuePair<String, ArchetypeTerm>
+        Key: "at0001"
+        Value: ArchetypeTerm
+          Code: "at0001"
+          Items: [2]
+            [0]: KeyValuePair<String, String>
+              Key: "description"
+              Value: "*"
+            [1]: KeyValuePair<String, String>
+              Key: "text"
+              Value: "Time series"
+          Text: "Time series"
+  Language: CodePhrase
+    CodeString: "en"
+    TerminologyId: "ISO_639-1"
+  Ontology: null
+  TemplateId: "time_series.en.v1"

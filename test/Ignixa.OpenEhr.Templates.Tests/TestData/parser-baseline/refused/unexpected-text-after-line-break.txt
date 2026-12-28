@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "unexpected text in element 'definition'"
+  LineNumber: 9
+  LinePosition: 30
+  Message: "Invalid operational template at line 9, position 30: unexpected text in element 'definition'"

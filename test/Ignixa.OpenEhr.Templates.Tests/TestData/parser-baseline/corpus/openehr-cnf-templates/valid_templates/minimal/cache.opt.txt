@@ -1,0 +1,269 @@
+outcome: accepted
+issues: [0]
+default-values: [0]
+model: OperationalTemplate
+  ComponentOntologies: [0]
+  Concept: "Minimal admin"
+  Definition: CArchetypeRoot
+    ArchetypeId: "openEHR-EHR-COMPOSITION.minimal.v1"
+    Children: [2]
+      [0]: CAttribute
+        Cardinality: null
+        Children: [1]
+          [0]: CComplexObject
+            Children: [1]
+              [0]: CAttribute
+                Cardinality: null
+                Children: [1]
+                  [0]: CCodePhrase
+                    AssumedValue: null
+                    Children: [0]
+                    CodeList: [1]
+                      [0]: "433"
+                    NodeId: null
+                    Occurrences: Interval<Int32>
+                      Lower: 1
+                      LowerIncluded: true
+                      Upper: 1
+                      UpperIncluded: true
+                    Reference: null
+                    ReferenceSetUri: null
+                    RmTypeName: "CODE_PHRASE"
+                    TerminologyId: "openehr"
+                Existence: Interval<Int32>
+                  Lower: 1
+                  LowerIncluded: true
+                  Upper: 1
+                  UpperIncluded: true
+                IsMultiple: false
+                MatchNegated: null
+                RmAttributeName: "defining_code"
+            NodeId: null
+            Occurrences: Interval<Int32>
+              Lower: 1
+              LowerIncluded: true
+              Upper: 1
+              UpperIncluded: true
+            RmTypeName: "DV_CODED_TEXT"
+        Existence: Interval<Int32>
+          Lower: 1
+          LowerIncluded: true
+          Upper: 1
+          UpperIncluded: true
+        IsMultiple: false
+        MatchNegated: null
+        RmAttributeName: "category"
+      [1]: CAttribute
+        Cardinality: Cardinality
+          Interval: Interval<Int32>
+            Lower: 0
+            LowerIncluded: true
+            Upper: null
+            UpperIncluded: false
+          IsOrdered: false
+          IsUnique: false
+        Children: [1]
+          [0]: CArchetypeRoot
+            ArchetypeId: "openEHR-EHR-ADMIN_ENTRY.minimal.v1"
+            Children: [1]
+              [0]: CAttribute
+                Cardinality: null
+                Children: [1]
+                  [0]: CComplexObject
+                    Children: [1]
+                      [0]: CAttribute
+                        Cardinality: Cardinality
+                          Interval: Interval<Int32>
+                            Lower: 0
+                            LowerIncluded: true
+                            Upper: null
+                            UpperIncluded: false
+                          IsOrdered: false
+                          IsUnique: false
+                        Children: [1]
+                          [0]: CComplexObject
+                            Children: [1]
+                              [0]: CAttribute
+                                Cardinality: null
+                                Children: [1]
+                                  [0]: CDvOrdinal
+                                    AssumedValue: null
+                                    Children: [0]
+                                    List: [3]
+                                      [0]: Ordinal
+                                        Symbol: CodePhrase
+                                          CodeString: "at0003"
+                                          TerminologyId: "local"
+                                        Value: 1
+                                      [1]: Ordinal
+                                        Symbol: CodePhrase
+                                          CodeString: "at0004"
+                                          TerminologyId: "local"
+                                        Value: 2
+                                      [2]: Ordinal
+                                        Symbol: CodePhrase
+                                          CodeString: "at0005"
+                                          TerminologyId: "local"
+                                        Value: 3
+                                    NodeId: null
+                                    Occurrences: Interval<Int32>
+                                      Lower: 1
+                                      LowerIncluded: true
+                                      Upper: 1
+                                      UpperIncluded: true
+                                    RmTypeName: "DV_ORDINAL"
+                                Existence: Interval<Int32>
+                                  Lower: 0
+                                  LowerIncluded: true
+                                  Upper: 1
+                                  UpperIncluded: true
+                                IsMultiple: false
+                                MatchNegated: null
+                                RmAttributeName: "value"
+                            NodeId: "at0002"
+                            Occurrences: Interval<Int32>
+                              Lower: 0
+                              LowerIncluded: true
+                              Upper: 1
+                              UpperIncluded: true
+                            RmTypeName: "ELEMENT"
+                        Existence: Interval<Int32>
+                          Lower: 0
+                          LowerIncluded: true
+                          Upper: 1
+                          UpperIncluded: true
+                        IsMultiple: true
+                        MatchNegated: null
+                        RmAttributeName: "items"
+                    NodeId: "at0001"
+                    Occurrences: Interval<Int32>
+                      Lower: 1
+                      LowerIncluded: true
+                      Upper: 1
+                      UpperIncluded: true
+                    RmTypeName: "ITEM_TREE"
+                Existence: Interval<Int32>
+                  Lower: 1
+                  LowerIncluded: true
+                  Upper: 1
+                  UpperIncluded: true
+                IsMultiple: false
+                MatchNegated: null
+                RmAttributeName: "data"
+            NodeId: "at0000"
+            Occurrences: Interval<Int32>
+              Lower: 0
+              LowerIncluded: true
+              Upper: null
+              UpperIncluded: false
+            RmTypeName: "ADMIN_ENTRY"
+            TemplateId: null
+            TermBindings: [0]
+            TermDefinitions: [6]
+              [0]: KeyValuePair<String, ArchetypeTerm>
+                Key: "at0000"
+                Value: ArchetypeTerm
+                  Code: "at0000"
+                  Items: [2]
+                    [0]: KeyValuePair<String, String>
+                      Key: "description"
+                      Value: "unknown"
+                    [1]: KeyValuePair<String, String>
+                      Key: "text"
+                      Value: "Minimal"
+                  Text: "Minimal"
+              [1]: KeyValuePair<String, ArchetypeTerm>
+                Key: "at0001"
+                Value: ArchetypeTerm
+                  Code: "at0001"
+                  Items: [2]
+                    [0]: KeyValuePair<String, String>
+                      Key: "description"
+                      Value: "@ internal @"
+                    [1]: KeyValuePair<String, String>
+                      Key: "text"
+                      Value: "Arbol"
+                  Text: "Arbol"
+              [2]: KeyValuePair<String, ArchetypeTerm>
+                Key: "at0002"
+                Value: ArchetypeTerm
+                  Code: "at0002"
+                  Items: [2]
+                    [0]: KeyValuePair<String, String>
+                      Key: "description"
+                      Value: "*"
+                    [1]: KeyValuePair<String, String>
+                      Key: "text"
+                      Value: "ordinal"
+                  Text: "ordinal"
+              [3]: KeyValuePair<String, ArchetypeTerm>
+                Key: "at0003"
+                Value: ArchetypeTerm
+                  Code: "at0003"
+                  Items: [2]
+                    [0]: KeyValuePair<String, String>
+                      Key: "description"
+                      Value: "*"
+                    [1]: KeyValuePair<String, String>
+                      Key: "text"
+                      Value: "option 1"
+                  Text: "option 1"
+              [4]: KeyValuePair<String, ArchetypeTerm>
+                Key: "at0004"
+                Value: ArchetypeTerm
+                  Code: "at0004"
+                  Items: [2]
+                    [0]: KeyValuePair<String, String>
+                      Key: "description"
+                      Value: "*"
+                    [1]: KeyValuePair<String, String>
+                      Key: "text"
+                      Value: "option 2"
+                  Text: "option 2"
+              [5]: KeyValuePair<String, ArchetypeTerm>
+                Key: "at0005"
+                Value: ArchetypeTerm
+                  Code: "at0005"
+                  Items: [2]
+                    [0]: KeyValuePair<String, String>
+                      Key: "description"
+                      Value: "*"
+                    [1]: KeyValuePair<String, String>
+                      Key: "text"
+                      Value: "option 3"
+                  Text: "option 3"
+        Existence: Interval<Int32>
+          Lower: 0
+          LowerIncluded: true
+          Upper: 1
+          UpperIncluded: true
+        IsMultiple: true
+        MatchNegated: null
+        RmAttributeName: "content"
+    NodeId: "at0000"
+    Occurrences: Interval<Int32>
+      Lower: 1
+      LowerIncluded: true
+      Upper: 1
+      UpperIncluded: true
+    RmTypeName: "COMPOSITION"
+    TemplateId: "cache_test.v1"
+    TermBindings: [0]
+    TermDefinitions: [1]
+      [0]: KeyValuePair<String, ArchetypeTerm>
+        Key: "at0000"
+        Value: ArchetypeTerm
+          Code: "at0000"
+          Items: [2]
+            [0]: KeyValuePair<String, String>
+              Key: "description"
+              Value: "unknown"
+            [1]: KeyValuePair<String, String>
+              Key: "text"
+              Value: "Minimal"
+          Text: "Minimal"
+  Language: CodePhrase
+    CodeString: "en"
+    TerminologyId: "ISO_639-1"
+  Ontology: null
+  TemplateId: "cache_test.v1"

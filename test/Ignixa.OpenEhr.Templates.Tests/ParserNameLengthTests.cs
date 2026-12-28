@@ -3,7 +3,6 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Xml.Linq;
 using static Ignixa.OpenEhr.Templates.Tests.SyntheticOpt;
 
 namespace Ignixa.OpenEhr.Templates.Tests;
@@ -134,14 +133,10 @@ public class ParserNameLengthTests
         field == "rm_type_name" ? Attribute("content", ComplexObject(name, "at0001")) : Attribute(name, ComplexObject("SECTION", "at0001"));
 
     /// <summary>The template's document, loaded and indexed as the parser does before it reads the constraints.</summary>
-    private static XElement Loaded(string xml)
-    {
-        var document = XDocument.Parse(xml, LoadOptions.SetLineInfo);
-        ParseScope.Build(document, new DiagnosticBudget());
-        return document.Root!.Element(XName.Get("definition", V1))!;
-    }
+    private static TemplateXmlElement Loaded(string xml) =>
+        TemplateXml.Indexed(xml).Elements().First(e => e.NamespaceUri == V1 && e.LocalName == "definition");
 
-    private static void Read(XElement definition)
+    private static void Read(TemplateXmlElement definition)
     {
         try
         {

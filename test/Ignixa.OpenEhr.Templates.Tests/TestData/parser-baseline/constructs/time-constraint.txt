@@ -1,0 +1,53 @@
+outcome: accepted
+issues: [0]
+default-values: [0]
+model: OperationalTemplate
+  ComponentOntologies: [0]
+  Concept: "Synthetic"
+  Definition: CArchetypeRoot
+    ArchetypeId: "openEHR-EHR-COMPOSITION.synthetic.v1"
+    Children: [1]
+      [0]: CAttribute
+        Cardinality: null
+        Children: [1]
+          [0]: CPrimitiveObject
+            Children: [0]
+            Item: CTime
+              AssumedValue: "09:00:00"
+              Pattern: "HH:MM:??"
+              Range: Iso8601Interval
+                Lower: "08:00:00"
+                LowerIncluded: true
+                Upper: "17:30:00"
+                UpperIncluded: false
+              TimezoneValidity: TimezoneValidity.Prohibited
+            NodeId: null
+            Occurrences: Interval<Int32>
+              Lower: 1
+              LowerIncluded: true
+              Upper: 1
+              UpperIncluded: true
+            RmTypeName: "TIME"
+        Existence: Interval<Int32>
+          Lower: 0
+          LowerIncluded: true
+          Upper: 1
+          UpperIncluded: true
+        IsMultiple: false
+        MatchNegated: null
+        RmAttributeName: "time"
+    NodeId: "at0000"
+    Occurrences: Interval<Int32>
+      Lower: 1
+      LowerIncluded: true
+      Upper: 1
+      UpperIncluded: true
+    RmTypeName: "COMPOSITION"
+    TemplateId: null
+    TermBindings: [0]
+    TermDefinitions: [0]
+  Language: CodePhrase
+    CodeString: "en"
+    TerminologyId: "ISO_639-1"
+  Ontology: null
+  TemplateId: "synthetic.en.v1"

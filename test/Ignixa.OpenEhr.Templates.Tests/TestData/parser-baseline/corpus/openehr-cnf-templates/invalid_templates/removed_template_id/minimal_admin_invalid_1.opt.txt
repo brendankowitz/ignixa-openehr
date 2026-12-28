@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "'template_id' value must not be empty"
+  LineNumber: 39
+  LinePosition: 6
+  Message: "Invalid operational template at line 39, position 6: 'template_id' value must not be empty"

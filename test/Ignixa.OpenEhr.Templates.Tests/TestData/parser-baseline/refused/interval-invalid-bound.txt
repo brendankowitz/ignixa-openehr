@@ -1,0 +1,8 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "invalid integer value 'zero' in 'lower'"
+  LineNumber: 10
+  LinePosition: 179
+  Message: "Invalid operational template at line 10, position 179: invalid integer value 'zero' in 'lower'"
+  inner: System.FormatException
+    Message: "The input string 'zero' was not in a correct format."

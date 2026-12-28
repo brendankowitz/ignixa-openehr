@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "'children' exceeds the maximum nesting depth of 64"
+  LineNumber: 10
+  LinePosition: 38542
+  Message: "Invalid operational template at line 10, position 38542: 'children' exceeds the maximum nesting depth of 64"

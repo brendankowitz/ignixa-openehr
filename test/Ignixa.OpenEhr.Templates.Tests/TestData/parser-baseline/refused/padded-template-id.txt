@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "'template_id' value must not have surrounding whitespace"
+  LineNumber: 4
+  LinePosition: 17
+  Message: "Invalid operational template at line 4, position 17: 'template_id' value must not have surrounding whitespace"

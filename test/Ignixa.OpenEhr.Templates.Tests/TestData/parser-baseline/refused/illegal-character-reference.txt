@@ -1,0 +1,10 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "'.', hexadecimal value 0x00, is an invalid character. Line 5, position 14."
+  LineNumber: 5
+  LinePosition: 14
+  Message: "Invalid operational template at line 5, position 14: '.', hexadecimal value 0x00, is an invalid character. Line 5, position 14."
+  inner: System.Xml.XmlException
+    LineNumber: 5
+    LinePosition: 14
+    Message: "'.', hexadecimal value 0x00, is an invalid character. Line 5, position 14."

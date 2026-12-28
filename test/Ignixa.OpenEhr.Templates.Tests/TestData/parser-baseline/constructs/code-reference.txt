@@ -1,0 +1,49 @@
+outcome: accepted
+issues: [0]
+default-values: [0]
+model: OperationalTemplate
+  ComponentOntologies: [0]
+  Concept: "Synthetic"
+  Definition: CArchetypeRoot
+    ArchetypeId: "openEHR-EHR-COMPOSITION.synthetic.v1"
+    Children: [1]
+      [0]: CAttribute
+        Cardinality: null
+        Children: [1]
+          [0]: CCodePhrase
+            AssumedValue: null
+            Children: [0]
+            CodeList: [0]
+            NodeId: null
+            Occurrences: Interval<Int32>
+              Lower: 1
+              LowerIncluded: true
+              Upper: 1
+              UpperIncluded: true
+            Reference: null
+            ReferenceSetUri: "terminology:SNOMED-CT?subset=123"
+            RmTypeName: "CODE_PHRASE"
+            TerminologyId: null
+        Existence: Interval<Int32>
+          Lower: 0
+          LowerIncluded: true
+          Upper: 1
+          UpperIncluded: true
+        IsMultiple: false
+        MatchNegated: null
+        RmAttributeName: "code"
+    NodeId: "at0000"
+    Occurrences: Interval<Int32>
+      Lower: 1
+      LowerIncluded: true
+      Upper: 1
+      UpperIncluded: true
+    RmTypeName: "COMPOSITION"
+    TemplateId: null
+    TermBindings: [0]
+    TermDefinitions: [0]
+  Language: CodePhrase
+    CodeString: "en"
+    TerminologyId: "ISO_639-1"
+  Ontology: null
+  TemplateId: "synthetic.en.v1"

@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "'code' exceeds the maximum length of 256 characters"
+  LineNumber: 12
+  LinePosition: 23
+  Message: "Invalid operational template at line 12, position 23: 'code' exceeds the maximum length of 256 characters"

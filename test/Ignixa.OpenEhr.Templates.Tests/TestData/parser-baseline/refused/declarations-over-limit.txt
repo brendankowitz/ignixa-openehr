@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "A template default value exceeds the in-scope namespace limit."
+  LineNumber: 14
+  LinePosition: 3219
+  Message: "Invalid operational template at line 14, position 3219: A template default value exceeds the in-scope namespace limit."

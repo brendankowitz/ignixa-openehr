@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "missing required element 'value' in 'template_id'"
+  LineNumber: 38
+  LinePosition: 4
+  Message: "Invalid operational template at line 38, position 4: missing required element 'value' in 'template_id'"

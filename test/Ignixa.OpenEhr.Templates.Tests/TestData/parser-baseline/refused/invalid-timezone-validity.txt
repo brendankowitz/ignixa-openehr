@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "invalid timezone validity 'sometimes' in 'timezone_validity'"
+  LineNumber: 10
+  LinePosition: 621
+  Message: "Invalid operational template at line 10, position 621: invalid timezone validity 'sometimes' in 'timezone_validity'"

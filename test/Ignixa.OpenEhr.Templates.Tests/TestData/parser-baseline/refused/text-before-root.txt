@@ -1,0 +1,10 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "Data at the root level is invalid. Line 1, position 1."
+  LineNumber: 1
+  LinePosition: 1
+  Message: "Invalid operational template at line 1, position 1: Data at the root level is invalid. Line 1, position 1."
+  inner: System.Xml.XmlException
+    LineNumber: 1
+    LinePosition: 1
+    Message: "Data at the root level is invalid. Line 1, position 1."

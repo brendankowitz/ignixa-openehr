@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "xsi:type 'zz:C_COMPLEX_OBJECT' on 'children' is not an openEHR type"
+  LineNumber: 10
+  LinePosition: 303
+  Message: "Invalid operational template at line 10, position 303: xsi:type 'zz:C_COMPLEX_OBJECT' on 'children' is not an openEHR type"

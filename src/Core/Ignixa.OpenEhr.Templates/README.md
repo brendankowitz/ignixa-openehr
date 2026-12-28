@@ -482,6 +482,14 @@ sets another positive cap; there is no unlimited setting. Input over the cap thr
 Semantic rules are left to template validation, for example a non-empty `concept` or occurrences within
 cardinality. Element order is not enforced.
 
+Names from template documents are not retained. The parser does not use LINQ to XML and keeps no name
+from a document (element, attribute or namespace prefix) in any state shared across parses: it reads the
+document with an `XmlReader` into an XML tree of its own, which is local to the call to `Parse` and is
+collectable with it, whether the template is accepted or refused. The returned `OperationalTemplate`
+holds only strings and model objects, no XML-layer object (reader, name table or XML tree); default values
+are kept as serialized XML strings. This holds whatever other parses run at the same time and whatever
+other components of the host keep.
+
 Non-fatal findings are listed in `OperationalTemplate.Issues`, a read-only list in document order that
 is empty for most templates. Each `OperationalTemplateIssue` has:
 

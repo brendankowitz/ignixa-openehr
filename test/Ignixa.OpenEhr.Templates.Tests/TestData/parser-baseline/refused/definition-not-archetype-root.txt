@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "'definition' must be a C_ARCHETYPE_ROOT"
+  LineNumber: 6
+  LinePosition: 4
+  Message: "Invalid operational template at line 6, position 4: 'definition' must be a C_ARCHETYPE_ROOT"

@@ -1,0 +1,31 @@
+outcome: accepted
+issues: [1]
+  [0]: OperationalTemplateIssue
+    Code: "unapplied-template-constraint"
+    LineNumber: 14
+    LinePosition: 73
+    Message: "template constraint DV_TEXT without node id (T_ATTRIBUTE 'value' at '/a') has no attributes or default value and is not applied"
+    NodeId: null
+    Severity: OperationalTemplateIssueSeverity.Warning
+default-values: [0]
+model: OperationalTemplate
+  ComponentOntologies: [0]
+  Concept: "Synthetic"
+  Definition: CArchetypeRoot
+    ArchetypeId: "openEHR-EHR-COMPOSITION.synthetic.v1"
+    Children: [0]
+    NodeId: "at0000"
+    Occurrences: Interval<Int32>
+      Lower: 1
+      LowerIncluded: true
+      Upper: 1
+      UpperIncluded: true
+    RmTypeName: "COMPOSITION"
+    TemplateId: null
+    TermBindings: [0]
+    TermDefinitions: [0]
+  Language: CodePhrase
+    CodeString: "en"
+    TerminologyId: "ISO_639-1"
+  Ontology: null
+  TemplateId: "synthetic.en.v1"
