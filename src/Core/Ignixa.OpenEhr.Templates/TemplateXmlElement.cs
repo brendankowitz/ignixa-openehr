@@ -1,0 +1,113 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text;
+
+namespace Ignixa.OpenEhr.Templates;
+
+/// <summary>
+/// An element of the parse tree <see cref="TemplateXmlBuilder"/> builds: its expanded name, its attributes and its child
+/// nodes in document order. There are no parent links, so an element answers for itself only.
+/// </summary>
+internal sealed class TemplateXmlElement : TemplateXmlNode
+{
+    private readonly TemplateXmlAttribute[] _attributes;
+    private readonly TemplateXmlNode[] _children;
+
+    public TemplateXmlElement(
+        string namespaceUri,
+        string localName,
+        TemplateXmlAttribute[] attributes,
+        TemplateXmlNode[] children,
+        bool isEmpty,
+        int line,
+        int position)
+        : base(line, position)
+    {
+        NamespaceUri = namespaceUri;
+        LocalName = localName;
+        _attributes = attributes;
+        _children = children;
+        IsEmpty = isEmpty;
+    }
+
+    /// <summary>The namespace the element's name is in; empty for none.</summary>
+    public string NamespaceUri { get; }
+
+    public string LocalName { get; }
+
+    /// <summary>The attributes in document order, the element's own namespace declarations included.</summary>
+    public IReadOnlyList<TemplateXmlAttribute> Attributes => _attributes;
+
+    /// <summary>The child nodes in document order.</summary>
+    public IReadOnlyList<TemplateXmlNode> Children => _children;
+
+    /// <summary>
+    /// Whether the element was written as an empty-element tag (<c>&lt;a/&gt;</c>), as opposed to a start and an end tag
+    /// with nothing between (<c>&lt;a&gt;&lt;/a&gt;</c>); the two are written back as they were read.
+    /// </summary>
+    public bool IsEmpty { get; }
+
+    /// <summary>
+    /// The text of the element as LINQ to XML's <c>XElement.Value</c> gives it: every text and CDATA node below it
+    /// concatenated in document order, comments and processing instructions left out.
+    /// </summary>
+    public string Value
+    {
+        get
+        {
+            if (_children is [TemplateXmlText only])
+            {
+                return only.Value;
+            }
+
+            var text = new StringBuilder();
+            AppendText(this, text);
+            return text.ToString();
+        }
+    }
+
+    /// <summary>The child elements in document order.</summary>
+    public IEnumerable<TemplateXmlElement> Elements()
+    {
+        foreach (var child in _children)
+        {
+            if (child is TemplateXmlElement element)
+            {
+                yield return element;
+            }
+        }
+    }
+
+    /// <summary>The first attribute with this namespace (empty for none) and local name, or <see langword="null"/>.</summary>
+    public TemplateXmlAttribute? FindAttribute(string namespaceUri, string localName)
+    {
+        foreach (var attribute in _attributes)
+        {
+            if (attribute.Is(namespaceUri, localName))
+            {
+                return attribute;
+            }
+        }
+
+        return null;
+    }
+
+    private static void AppendText(TemplateXmlElement element, StringBuilder text)
+    {
+        foreach (var child in element._children)
+        {
+            switch (child)
+            {
+                case TemplateXmlText node:
+                    text.Append(node.Value);
+                    break;
+                case TemplateXmlElement nested:
+                    AppendText(nested, text);
+                    break;
+            }
+        }
+    }
+}
