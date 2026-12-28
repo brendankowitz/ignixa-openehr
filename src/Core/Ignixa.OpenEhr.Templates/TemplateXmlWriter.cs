@@ -30,9 +30,13 @@ internal static class TemplateXmlWriter
     /// Writes <paramref name="element"/> and its subtree, with <paramref name="appended"/> written after the element's own
     /// attributes as if they were its own (the namespace declarations a self-contained copy inherits).
     /// </summary>
-    public static void WriteElement(XmlWriter writer, TemplateXmlElement element, IReadOnlyList<TemplateXmlAttribute> appended)
+    /// <param name="writer">The writer.</param>
+    /// <param name="element">The element to write.</param>
+    /// <param name="appended">Attributes written after the element's own.</param>
+    /// <param name="visit">Called once per namespace declaration added, removed or examined, to measure the work.</param>
+    public static void WriteElement(XmlWriter writer, TemplateXmlElement element, IReadOnlyList<TemplateXmlAttribute> appended, Action? visit = null)
     {
-        var scopes = new NamespaceScopes();
+        var scopes = new TemplateXmlNamespaceIndex(visit);
         WriteStartElement(writer, scopes, element, appended);
         if (!WriteContentStart(writer, scopes, element))
         {
@@ -80,7 +84,7 @@ internal static class TemplateXmlWriter
 
     // Ends an element that has no child nodes, as LINQ to XML ended an element with no content or with empty text, and
     // returns whether its children remain to be written.
-    private static bool WriteContentStart(XmlWriter writer, NamespaceScopes scopes, TemplateXmlElement element)
+    private static bool WriteContentStart(XmlWriter writer, TemplateXmlNamespaceIndex scopes, TemplateXmlElement element)
     {
         if (element.IsEmpty)
         {
@@ -100,7 +104,7 @@ internal static class TemplateXmlWriter
         return true;
     }
 
-    private static void WriteStartElement(XmlWriter writer, NamespaceScopes scopes, TemplateXmlElement element, IReadOnlyList<TemplateXmlAttribute> appended)
+    private static void WriteStartElement(XmlWriter writer, TemplateXmlNamespaceIndex scopes, TemplateXmlElement element, IReadOnlyList<TemplateXmlAttribute> appended)
     {
         scopes.Push();
         Declare(scopes, element.Attributes);
@@ -110,7 +114,7 @@ internal static class TemplateXmlWriter
         WriteAttributes(writer, scopes, appended);
     }
 
-    private static void Declare(NamespaceScopes scopes, IReadOnlyList<TemplateXmlAttribute> attributes)
+    private static void Declare(TemplateXmlNamespaceIndex scopes, IReadOnlyList<TemplateXmlAttribute> attributes)
     {
         foreach (var attribute in attributes)
         {
@@ -121,7 +125,7 @@ internal static class TemplateXmlWriter
         }
     }
 
-    private static void WriteAttributes(XmlWriter writer, NamespaceScopes scopes, IReadOnlyList<TemplateXmlAttribute> attributes)
+    private static void WriteAttributes(XmlWriter writer, TemplateXmlNamespaceIndex scopes, IReadOnlyList<TemplateXmlAttribute> attributes)
     {
         foreach (var attribute in attributes)
         {
@@ -129,67 +133,6 @@ internal static class TemplateXmlWriter
                 ? TemplateXmlAttribute.XmlnsNamespace
                 : attribute.NamespaceUri;
             writer.WriteAttributeString(scopes.PrefixOf(attribute.NamespaceUri, allowDefault: false), attribute.LocalName, namespaceUri, attribute.Value);
-        }
-    }
-
-    // The namespace declarations of the elements being written, oldest first, each with the nesting level of its element.
-    private sealed class NamespaceScopes
-    {
-        private readonly List<(string Prefix, string NamespaceUri, int Level)> _declarations = [];
-        private int _level;
-
-        public void Push() => _level++;
-
-        public void Pop()
-        {
-            var keep = _declarations.Count;
-            while (keep > 0 && _declarations[keep - 1].Level == _level)
-            {
-                keep--;
-            }
-
-            _declarations.RemoveRange(keep, _declarations.Count - keep);
-            _level--;
-        }
-
-        public void Add(string prefix, string namespaceUri) => _declarations.Add((prefix, namespaceUri, _level));
-
-        public string? PrefixOf(string namespaceUri, bool allowDefault)
-        {
-            if (namespaceUri.Length == 0)
-            {
-                return string.Empty;
-            }
-
-            for (var i = _declarations.Count - 1; i >= 0; i--)
-            {
-                var (prefix, declared, _) = _declarations[i];
-                if (declared == namespaceUri && !Rebound(prefix, i) && (allowDefault || prefix.Length > 0))
-                {
-                    return prefix;
-                }
-            }
-
-            return namespaceUri switch
-            {
-                TemplateXmlAttribute.XmlNamespace => "xml",
-                TemplateXmlAttribute.XmlnsNamespace => "xmlns",
-                _ => null,
-            };
-        }
-
-        // Whether a declaration after the one at index binds the same prefix.
-        private bool Rebound(string prefix, int index)
-        {
-            for (var later = index + 1; later < _declarations.Count; later++)
-            {
-                if (_declarations[later].Prefix == prefix)
-                {
-                    return true;
-                }
-            }
-
-            return false;
         }
     }
 }

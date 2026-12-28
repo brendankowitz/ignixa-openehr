@@ -58,6 +58,7 @@ public class TemplateXmlTreeTests
     [InlineData("<r xmlns='urn:x'><a xmlns:p='urn:x'><b xmlns='urn:y'><p:c/><c/></b></a></r>")]
     [InlineData("<r xmlns:p='urn:x'><a xmlns:p='urn:y' xmlns:q='urn:x'><p:b/><q:b p:c='1' q:c='2'/></a></r>")]
     [InlineData("<r xmlns:xml='http://www.w3.org/XML/1998/namespace' xml:lang='en'><a xml:space='preserve'> </a></r>")]
+    [InlineData("<r xmlns:a='urn:x' xmlns:b='urn:x' xmlns='urn:x'><s xmlns:a='urn:y'><t xmlns:b='urn:y' xmlns=''><b:c a:d='1'/><x:d xmlns:x='urn:x' b:e='2'/></t><b:e a:f='3'/><e2/></s><a:g b:h='4'/><i/></r>")]
     public void GivenRedeclaredPrefixes_WhenEachElementIsWrittenWithItsInheritedDeclarations_ThenTheXmlIsLinqToXmls(string xml)
     {
         var expected = XDocument.Parse(xml, LoadOptions.SetLineInfo).Root!;
