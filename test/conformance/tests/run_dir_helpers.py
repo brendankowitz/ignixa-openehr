@@ -9,6 +9,9 @@ from robot import run as robot_run
 from report_helpers import report_input
 from run_metadata import build_run_metadata
 
+CORE_CONFIG = json.loads((Path(__file__).resolve().parents[1] / "conformance.json").read_text(encoding="utf-8"))
+CORE_OVERLAYS = tuple(CORE_CONFIG["overlays"])
+
 CHECKS_PASS = [
     {"id": "tenant-zero-unreachable", "status": "PASS", "detail": "ok"},
     {"id": "tenant-isolation", "status": "PASS", "detail": "ok"},
@@ -30,10 +33,14 @@ def stage_dir(tmp_path: Path, name: str, statuses: dict[str, str], suite_text: s
         stdout=None, stderr=None,
     )
     shutil.rmtree(stage / "robot")
-    fields = dict(runner_checks=CHECKS_PASS, suites=[("I_EHR_SERVICE", "EHR", [])], server_commit="c0ffee")
+    fields = dict(
+        runner_checks=CHECKS_PASS, suites=[("I_EHR_SERVICE", "EHR", [])], server_commit="c0ffee",
+        compatibility=CORE_CONFIG["compatibility"],
+    )
     fields.update(overrides)
     inventory = {"I_EHR_SERVICE": [f"I_EHR_SERVICE/a.robot::{test}" for test in statuses]}
     (stage / "run.json").write_text(
-        json.dumps(build_run_metadata(report_input(**fields), 1, 1, "DEBUG", inventory)), encoding="utf-8"
+        json.dumps(build_run_metadata(report_input(**fields), 1, 1, "DEBUG", inventory, overlays=CORE_OVERLAYS)),
+        encoding="utf-8",
     )
     return stage

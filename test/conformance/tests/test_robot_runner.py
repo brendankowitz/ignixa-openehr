@@ -10,7 +10,8 @@ import pytest
 from robot import run as robot_run
 
 from errors import ConformanceError
-from robot_runner import check_result_inventory, robot_child_environment, run_suite, staged_test_ids
+from robot_results import load_execution_result
+from robot_runner import check_result_inventory, results_dir, robot_child_environment, run_suite, staged_test_ids
 
 CONFORMANCE_DIR = Path(__file__).resolve().parent.parent
 PROXY = "http://proxy.invalid:3128"
@@ -153,3 +154,25 @@ def test_given_robot_options_in_the_parent_environment_when_a_suite_runs_then_th
     inventory = run_suite(CONFORMANCE_DIR, stage, "S", "DEBUG", environment)
 
     assert inventory == ["S/a.robot::First", "S/a.robot::Second", "S/sub/b.robot::Only"]  # verified, sorted
+
+
+def test_given_runner_and_hostile_inherited_variables_when_run_suite_starts_robot_then_child_gets_only_safe_values(
+    staged, monkeypatch,
+):
+    stage, environment = staged
+    monkeypatch.setenv("HTTPS_PROXY", PROXY)
+    monkeypatch.setenv("no_proxy", "localhost")
+    monkeypatch.setenv("IGNIXA_CNF_SUITE", "wrong")
+    write(stage / "robot" / "S" / "a.robot", """\
+*** Test Cases ***
+Probe
+    Should Be Equal    %{IGNIXA_CNF_SUITE}    S
+    Should Be Equal    %{IGNIXA_CNF_SYSTEM_ID}    sys
+    Should Be Equal    %{NO_PROXY}    *
+    Should Be Equal    %{HTTPS_PROXY=missing}    missing
+""")
+
+    assert "S/a.robot::Probe" in run_suite(CONFORMANCE_DIR, stage, "S", "INFO", environment)
+
+    result = load_execution_result(results_dir(stage, "S") / "output.xml")
+    assert result.statistics.total.failed == 0

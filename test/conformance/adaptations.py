@@ -46,8 +46,10 @@ def build_adaptations(
                 "(consecutive ids in sorted staged path order, starting at firstTenantId: 1 for the in-memory store, "
                 "unique per run for SQL Server so no run sees an earlier run's data; defined in the file's own "
                 "variable table by the pre-run modifier ignixa_tenants.py before any import, so libraries imported "
-                "with ${BASE_URL} get it too), because the server answers 409 on template re-upload where EHRbase's "
-                "test SUT overwrote, and upstream expects a fresh SUT per top-level run. The runner verifies from "
+                "with ${BASE_URL} get it too), so the state left by one leaf cannot affect another. Upstream expects "
+                "a fresh SUT per top-level run. Tests within a leaf still share its tenant; the shipped "
+                "TemplateUpload:Reupload default (Reject) returns the 409 Conflict required by ITS-REST 1.1.0 "
+                "for an existing ADL 1.4 template_id (see NE-010 and NE-013). The runner verifies from "
                 "output.xml that no file sent a request to another tenant (check tenant-isolation)."
             ),
             "leafFiles": tenant_files,

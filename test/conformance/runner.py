@@ -7,6 +7,7 @@ import platform
 import shutil
 import subprocess
 from collections import Counter
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -31,6 +32,7 @@ from report import (
 )
 from robot_runner import check_log_level, compare_test_ids, results_dir, run_suite
 from run_metadata import build_run_metadata, load_run_metadata, report_input_from_metadata, suite_ids
+from query_suite import QUERY_SUITE, prepare_query_suite
 from runner_checks import check_tenant_zero_unreachable, check_tenants_empty
 from server import ServerProcess, build_web_project, locate_web_dll
 from staging import (
@@ -50,6 +52,45 @@ REPO_ROOT = CONFORMANCE_DIR.parent.parent
 RUN_METADATA = "run.json"
 EXIT_OK, EXIT_TEST_FAILURES = 0, 1
 _TOP_MESSAGES = 5
+_CANONICAL_CONFIG = {"CORE": "conformance.json", "STANDARD": "standard.json"}
+
+
+def _canonical_inputs(profile: str) -> dict:
+    filename = _CANONICAL_CONFIG.get(profile)
+    if filename is None:
+        raise ConformanceError(f"No committed canonical configuration for profile {profile!r}.")
+    return json.loads(_git("show", f"HEAD:test/conformance/{filename}"))
+
+
+def _matches_canonical(
+    canonical: dict, vendor_root: object, overlays: object, compatibility: object, named_exceptions: object,
+) -> bool:
+    """Official evidence needs the committed inputs and the committed exceptions registry (it classifies failures)."""
+    return (
+        vendor_root == canonical["vendorRoot"]
+        and overlays == canonical["overlays"]
+        and compatibility == canonical["compatibility"]
+        and named_exceptions == canonical["namedExceptions"]
+    )
+
+
+def _check_stage(config: RunnerConfig, metadata: dict) -> None:
+    profile = metadata["cnf"]["profile"]
+    if profile != config.profile:
+        raise ConformanceError(f"Stage profile {profile!r} does not match reporting profile {config.profile!r}.")
+    if config.supplementary:
+        return
+    if metadata["server"]["commit"].endswith("-dirty"):
+        raise ConformanceError("Official evidence cannot use a dirty server build; re-run from a clean checkout.")
+    if metadata.get("supplementary"):
+        raise ConformanceError("A supplementary stage requires a supplementary reporting configuration.")
+    if "overlays" not in metadata["cnf"]:
+        raise ConformanceError("Stage lacks overlay provenance; re-run the suite for official evidence.")
+    if not _matches_canonical(
+        _canonical_inputs(profile), metadata["cnf"].get("vendorPath"),
+        metadata["cnf"]["overlays"], metadata["server"].get("compatibility"), config.named_exceptions,
+    ):
+        raise ConformanceError("Stage inputs differ from the committed profile; use a supplementary reporting configuration.")
 
 
 def execute(args: argparse.Namespace) -> int:
@@ -65,9 +106,16 @@ def execute(args: argparse.Namespace) -> int:
     if args.write_evidence and (not args.report_only or args.variant):
         raise ConformanceError("--write-evidence is valid only together with --report-only <run directory>, without --variant.")
     config = _effective_config(args)
+    if config.supplementary and (args.variant or args.write_evidence):
+        raise ConformanceError("Supplementary runs cannot be used with --variant or --write-evidence.")
+    if config.supplementary and any(
+        not Path(path).name.startswith("conformance-supplementary-")
+        for path in (config.report_json, config.report_markdown)
+    ):
+        raise ConformanceError("Supplementary output filenames must start with conformance-supplementary-.")
     exceptions = load_named_exceptions(REPO_ROOT / config.named_exceptions)
     if args.write_evidence:
-        return _write_evidence(Path(args.report_only).resolve(), args.write_evidence, exceptions)
+        return _write_evidence(config, Path(args.report_only).resolve(), args.write_evidence, exceptions)
     if args.report_only:
         stage = Path(args.report_only).resolve()
     else:
@@ -95,11 +143,17 @@ def _failed(result: dict) -> bool:
 
 
 def _effective_config(args: argparse.Namespace) -> RunnerConfig:
-    return apply_overrides(
+    config = apply_overrides(
         load_config(Path(args.config)),
         port=args.port, storage=args.storage, compatibility=parse_compat_overrides(args.compat),
         aql_enabled=True if args.enable_aql else None,
     )
+    if not config.supplementary and not _matches_canonical(
+        _canonical_inputs(config.profile), config.vendor_root, list(config.overlays), config.compatibility,
+        config.named_exceptions,
+    ):
+        config = replace(config, supplementary=True)
+    return config
 
 
 def _select_suites(config: RunnerConfig, requested: list[str] | None) -> list[str]:
@@ -163,8 +217,11 @@ def _run(config: RunnerConfig, suites_in_run: set[str], args: argparse.Namespace
     )
     checks.append(check_tenant_isolation(expected, observation))
     inp = _run_input(config, shim_plan, checks, suites_in_run, len(tenants), first_id, _read_lines(stage / "prerun.log"))
+    metadata = build_run_metadata(inp, first_id, len(tenants), args.loglevel, inventories, overlays=config.overlays)
+    if config.supplementary:
+        metadata["supplementary"] = True
     (stage / RUN_METADATA).write_text(
-        json.dumps(build_run_metadata(inp, first_id, len(tenants), args.loglevel, inventories), indent=2) + "\n",
+        json.dumps(metadata, indent=2) + "\n",
         encoding="utf-8",
     )
     return stage
@@ -180,6 +237,15 @@ def _run_input(
     prerun_log: list[str],
 ) -> ReportInput:
     """Everything the report needs about this run, captured now (run.json), not at report time."""
+    adaptations = build_adaptations(
+        config.cnf_repository, config.cnf_commit, shim_plan, tenant_count, first_id, count_prerun_removals(prerun_log)
+    )
+    if QUERY_SUITE in suites_in_run:
+        adaptations.append({
+            "id": "RA-5",
+            "description": "AQL suite seeds its leaf tenants over HTTP using staged upstream data and blueprints; "
+            "EHRbase dump and restore are disabled and its dump-only cleanup case is explicitly skipped.",
+        })
     return ReportInput(
         generated_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         cnf_repository=config.cnf_repository,
@@ -195,9 +261,7 @@ def _run_input(
         compatibility=dict(config.compatibility),
         python=platform.python_version(),
         robot_framework=robot_version(),
-        adaptations=build_adaptations(
-            config.cnf_repository, config.cnf_commit, shim_plan, tenant_count, first_id, count_prerun_removals(prerun_log)
-        ),
+        adaptations=adaptations,
         runner_checks=checks,
         suites=[(suite.id, suite.title, []) for suite in config.suites if suite.id in suites_in_run],
     )
@@ -212,6 +276,8 @@ def _stage(config: RunnerConfig, stage: Path, shim_enabled: bool) -> tuple[Path,
     stage.mkdir()
     robot_root = stage_robot_tree(vendor_robot, stage)
     _announce(f"Overlaid {overlay_data(overlay_roots, robot_root / '_resources' / 'test_data_sets')} test data files")
+    if any(suite.id == QUERY_SUITE for suite in config.suites):
+        prepare_query_suite(robot_root)
     plan = None
     if shim_enabled:
         plan = plan_layout_shim(robot_root, [suite.id for suite in config.suites], config.layout_shim_allowed_suites)
@@ -242,12 +308,12 @@ def _sqlserver_connection(config: RunnerConfig, variable_name: str) -> str | Non
 
 
 def _build_report(config: RunnerConfig, metadata: dict, stage: Path, exceptions: list[NamedException]) -> dict:
-    """The report from run.json and the Robot results. Only named exceptions and the suite list come from now.
+    """Build the report from run.json and Robot results after validating eligibility against the committed profile.
 
-    Every recorded suite must have an output.xml whose test ids are exactly the inventory recorded in run.json at run
-    time (so it works after robot/ is deleted), and every named exception with evidence must match the run's NOT RUN
-    steps; anything else is not evidence (exit 2), checked before any report is written.
+    Each recorded test inventory must match output.xml exactly, even after robot/ is deleted. For each named exception
+    claimed by a result, any registered NOT RUN evidence must also match before the report can be written.
     """
+    _check_stage(config, metadata)
     suites = _collect_suites(metadata, stage)
     report = assemble_report(
         report_input_from_metadata(metadata, suites),
@@ -257,6 +323,8 @@ def _build_report(config: RunnerConfig, metadata: dict, stage: Path, exceptions:
     )
     tests = {test.id: test for _, _, suite_tests in suites for test in suite_tests}
     check_not_run_evidence(exceptions, tests, set(suite_ids(metadata)), REPO_ROOT)
+    if config.supplementary:
+        report["supplementary"] = True
     return report
 
 
@@ -273,14 +341,16 @@ def _collect_suites(metadata: dict, stage: Path) -> list[tuple[str, str, list[Co
     return suites
 
 
-def _write_evidence(stage: Path, exception_id: str, exceptions: list[NamedException]) -> int:
+def _write_evidence(config: RunnerConfig, stage: Path, exception_id: str, exceptions: list[NamedException]) -> int:
     """--write-evidence: regenerate one exception's NOT RUN evidence file from a validated run; no report."""
     exception = next((e for e in exceptions if e.id == exception_id), None)
     if exception is None:
         raise ConformanceError(f"--write-evidence: no named exception {exception_id}.")
     if exception.evidence is None:
         raise ConformanceError(f"--write-evidence: named exception {exception_id} has no 'evidence' path.")
-    suites = _collect_suites(load_run_metadata(stage / RUN_METADATA), stage)
+    metadata = load_run_metadata(stage / RUN_METADATA)
+    _check_stage(config, metadata)
+    suites = _collect_suites(metadata, stage)
     document = not_run_evidence(exception, {test.id: test for _, _, tests in suites for test in tests})
     write_not_run_evidence(REPO_ROOT / exception.evidence, document)
     _announce(f"Wrote {exception.evidence}: {len(document)} tests, {sum(len(s) for s in document.values())} steps not run")

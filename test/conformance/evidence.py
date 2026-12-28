@@ -2,7 +2,7 @@
 
 An exception with an `evidence` path names a JSON file `{test id: [steps not run]}`, generated mechanically from
 Robot's output.xml (`run_cnf.py --report-only <run> --write-evidence <id>`). Every run and every --report-only
-compares each listed test's NOT RUN steps (report.CollectedTest.not_run) with the recorded ones; any difference,
+compares each matching test's NOT RUN steps (report.CollectedTest.not_run) with the recorded ones; any difference,
 including a missing or extra test, is a runner error, so the reason can never silently outgrow what really happened.
 """
 
@@ -12,7 +12,7 @@ from pathlib import Path
 
 from errors import ConformanceError
 from named_exceptions import NamedException
-from report import CollectedTest
+from report import CollectedTest, matches_signature
 
 _SHOWN_STEPS = 3
 
@@ -40,6 +40,9 @@ def not_run_evidence(exception: NamedException, tests: Mapping[str, CollectedTes
     missing = [test_id for test_id in exception.tests if test_id not in tests]
     if missing:
         raise ConformanceError(f"Cannot write evidence for {exception.id}: test {missing[0]!r} is not in the run.")
+    for test_id in exception.tests:
+        if not matches_signature(tests[test_id], exception):
+            raise ConformanceError(f"Cannot write evidence for {exception.id}: {test_id!r} does not match its signature.")
     return {test_id: list(tests[test_id].not_run) for test_id in exception.tests}
 
 
@@ -64,7 +67,10 @@ def check_not_run_evidence(
         for test_id in exception.tests:
             if test_id.split("/", 1)[0] not in suites_in_run:
                 continue
-            actual = list(tests[test_id].not_run) if test_id in tests else None
+            test = tests.get(test_id)
+            if test is not None and not matches_signature(test, exception):
+                continue  # A different failure is unexplained, and a real pass is stale; neither claims this evidence.
+            actual = list(test.not_run) if test is not None else None
             if actual != recorded[test_id]:
                 raise ConformanceError(
                     f"Named exception {exception.id}: the steps that did not run in {test_id!r} differ from "

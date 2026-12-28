@@ -108,6 +108,16 @@ def test_given_no_variants_when_the_report_is_built_then_it_is_unchanged():
     assert "Variant runs" not in render_markdown(report)
 
 
+def test_given_corrected_inputs_when_report_is_rendered_then_results_are_labeled_supplementary():
+    report = {**report_of({"A": "PASS", "B": "FAIL", "C": "SKIP"}), "supplementary": True}
+
+    markdown = render_markdown(report)
+
+    assert markdown.startswith("# Supplementary CNF diagnostic report\n")
+    assert "not part of the official pass count" in markdown
+    assert "| `I_EHR_SERVICE` | 1 | 1 | 1 |" in markdown
+
+
 def test_given_variants_when_added_then_only_a_top_level_variants_array_is_appended():
     report = report_of({"A": "PASS"})
     entry = variant_entry(report, report_of({"A": "PASS"}, storage="SqlServer", aql_enabled=True))
@@ -170,6 +180,18 @@ def test_given_a_passing_variant_with_identical_outcomes_when_reported_then_exit
     assert (entry["label"], entry["identicalOutcomes"]) == ("SqlServer, AQL on", True)
 
 
+def test_given_a_supplementary_stage_when_added_to_official_results_then_nothing_is_written(cli, tmp_path, capsys):
+    primary = stage_dir(tmp_path, "p", {"A": "PASS"})
+    variant = stage_dir(tmp_path, "v", {"A": "PASS"})
+    path = variant / "run.json"
+    metadata = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**metadata, "supplementary": True}), encoding="utf-8")
+
+    assert cli("--report-only", primary, "--variant", variant) == 2
+    assert "supplementary stage" in capsys.readouterr().err
+    assert cli.written == []
+
+
 def test_given_two_variants_when_reported_then_both_are_listed_in_order(cli, tmp_path):
     primary = stage_dir(tmp_path, "p", {"A": "PASS"})
     first = stage_dir(tmp_path, "v1", {"A": "PASS"}, storage="SqlServer")
@@ -213,7 +235,7 @@ def test_given_a_dirty_server_build_when_reported_with_a_variant_then_exit_two_a
     variant = stage_dir(tmp_path, "v", {"A": "PASS"}, storage="SqlServer", server_commit=variant_commit)
 
     assert cli("--report-only", primary, "--variant", variant) == 2
-    assert "variant comparison requires clean server builds" in capsys.readouterr().err
+    assert "dirty server build" in capsys.readouterr().err
     assert cli.written == []
 
 
@@ -232,7 +254,9 @@ def test_given_a_variant_when_reported_then_its_entry_carries_the_cnf_from_its_r
 
     assert cli("--report-only", primary, "--variant", variant) == 0
     report = cli.written[0]
-    assert report["variants"][0]["cnf"] == json.loads((variant / "run.json").read_text(encoding="utf-8"))["cnf"]
+    metadata_cnf = json.loads((variant / "run.json").read_text(encoding="utf-8"))["cnf"]
+    assert "overlays" in metadata_cnf
+    assert report["variants"][0]["cnf"] == {key: value for key, value in metadata_cnf.items() if key != "overlays"}
     assert report["variants"][0]["cnf"] == report["cnf"]
 
 

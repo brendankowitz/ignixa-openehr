@@ -277,5 +277,25 @@
     "BuiltIn.Set Test Variable",
     "composition_keywords.get version of versioned composition of EHR by UID",
     "BuiltIn.Should Be Equal As Strings"
+  ],
+  "I_EHR_COMPOSITION/has_composition/I_EHR_COMPOSITION.has_composition.robot::Main flow has existing COMPOSITION and works without accept header": [
+    "composition_keywords.create EHR",
+    "composition_keywords.commit composition without accept header",
+    "composition_keywords.get composition by composition_uid",
+    "composition_keywords.check composition exists",
+    "BuiltIn.Run Keyword And Return If",
+    "db_keywords.Connect With DB",
+    "DatabaseLibrary.Delete All Rows From Table",
+    "DatabaseLibrary.Disconnect From Database"
+  ],
+  "I_EHR_CONTRIBUTION/commit_contribution/I_EHR_CONTRIBUTION.commit_contribution-valid_composition.robot::Main flow: successfully commit CONTRIBUTION with single valid VERSION<COMPOSITION> withtout accept header": [
+    "composition_keywords.create EHR",
+    "contribution_keywords.commit CONTRIBUTION without accept header",
+    "contribution_keywords.check response: is positive - returns version id",
+    "contribution_keywords.check content of committed CONTRIBUTION",
+    "BuiltIn.Run Keyword And Return If",
+    "db_keywords.Connect With DB",
+    "DatabaseLibrary.Delete All Rows From Table",
+    "DatabaseLibrary.Disconnect From Database"
   ]
 }

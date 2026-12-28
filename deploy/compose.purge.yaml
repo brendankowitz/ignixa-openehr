@@ -1,0 +1,118 @@
+# Optional overlay of deploy/compose.yaml: a second openEHR server that can physically delete (purge), and the mock OIDC
+# issuer that authenticates its callers. The E2E purge tests (PurgeE2ETests) need it; nothing else does.
+#
+#   docker compose -f deploy/compose.yaml -f deploy/compose.purge.yaml --env-file deploy/.env up -d --build
+#
+# *** DEVELOPMENT AND LOCAL USE ONLY. *** The issuer signs a token for anyone who asks, with the admin role of tenant 1.
+#
+# Why a second server: the stack's openehr service runs LocalDemo, whose identity has no `oid` or `sub`, so it cannot
+# attribute a purge (403, src/Application/Ignixa.OpenEhr.Api/README.md, "Physical delete"). This server runs JwtBearer
+# against the issuer below and has a purge key ring (OpenEhr:PurgeKeys, src/Application/Ignixa.OpenEhr.Web/README.md).
+# It has its own database: a SQL host holds its database's template authority alone (one active host per database,
+# src/DataLayer/Ignixa.OpenEhr.DataLayer.SqlServer/README.md), so a server sharing openehr's would never become ready.
+
+services:
+  # Mints tokens for issuer `e2e` (http://oidc:8080/e2e as the purge server discovers it). A client_credentials request
+  # gets the claims the purge routes need: a stable `sub` (the purge actor), the audience, tenant 1 and the admin role.
+  # The issuer is taken from the request's Host, so a caller on the host port sends `Host: oidc:8080` to get a token
+  # this server accepts. Pinned by digest (tag 2.1.10). The image has no shell, so compose cannot probe it; the purge
+  # server reads its metadata on the first authenticated request, not at startup.
+  oidc:
+    image: ghcr.io/navikt/mock-oauth2-server@sha256:65d4ed47ce094cc3849e41e03499bfb32372d69c726ec22b3d5a19eba9bc787e
+    environment:
+      SERVER_PORT: "8080"
+      JSON_CONFIG: >-
+        {"interactiveLogin": false, "tokenCallbacks": [{"issuerId": "e2e", "tokenExpiry": 300, "requestMappings":
+        [{"requestParam": "grant_type", "match": "client_credentials", "claims": {"sub": "e2e-purge-admin",
+        "aud": ["ignixa-openehr"], "tenant_id": "1", "roles": ["openehr.admin"]}}]}]}
+    ports:
+      # Loopback only.
+      - "127.0.0.1:${OIDC_HTTP_PORT:-18082}:8080"
+    restart: unless-stopped
+
+  # Creates the purge server's database, which is fixed (IgnixaOpenEhrPurge) and must differ from the stack's two. Same
+  # bounded sqlcmd calls and credential handoff as db-init in deploy/compose.yaml.
+  purge-db-init:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    environment:
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?set it in deploy/.env (copy deploy/.env.example)}
+      OPENEHR_SQL_DATABASE: ${OPENEHR_SQL_DATABASE:-IgnixaOpenEhr}
+      IGNIXA_FHIR_SQL_DATABASE: ${IGNIXA_FHIR_SQL_DATABASE:-IgnixaFhir}
+    command:
+      - /bin/bash
+      - -c
+      - |
+        set -eu
+        db=IgnixaOpenEhrPurge
+        # Names compare ignoring case under SQL Server's default collation (the stack's names are ASCII: config-check).
+        for other in "$$OPENEHR_SQL_DATABASE" "$$IGNIXA_FHIR_SQL_DATABASE"; do
+          if [ "$${other,,}" = "$${db,,}" ]; then
+            echo "OPENEHR_SQL_DATABASE and IGNIXA_FHIR_SQL_DATABASE must not name IgnixaOpenEhrPurge, the purge server's database." >&2
+            exit 1
+          fi
+        done
+        export SQLCMDPASSWORD="$$MSSQL_SA_PASSWORD"
+        sql() { /opt/mssql-tools18/bin/sqlcmd -C -b -S sqlserver -U sa -l 5 "$$@"; }
+        sql -t 30 -Q "IF DB_ID(N'$$db') IS NULL CREATE DATABASE [$$db]"
+        for _ in $$(seq 1 60); do
+          if sql -t 5 -d "$$db" -Q "SELECT 1" >/dev/null 2>&1; then exit 0; fi
+          sleep 2
+        done
+        echo "Database $$db did not come online." >&2
+        exit 1
+    restart: "no"
+
+  openehr-purge:
+    image: ignixa-openehr:local
+    # The same build as openehr (same tag): compose builds the image once per `--build`, the second from cache.
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        NUGET_SOURCE: ${NUGET_SOURCE:-https://api.nuget.org/v3/index.json}
+    depends_on:
+      purge-db-init:
+        condition: service_completed_successfully
+      oidc:
+        condition: service_started
+    ports:
+      # Loopback only.
+      - "127.0.0.1:${OPENEHR_PURGE_HTTP_PORT:-18083}:8080"
+    environment:
+      # Development: the issuer's metadata is plain http (RequireHttpsMetadata=false is refused outside Development),
+      # and the sa login's password connection string.
+      ASPNETCORE_ENVIRONMENT: Development
+      Logging__LogLevel__Default: Information
+      OpenEhr__Authentication__Mode: JwtBearer
+      OpenEhr__Authentication__Authority: http://oidc:8080/e2e
+      OpenEhr__Authentication__Audience: ignixa-openehr
+      OpenEhr__Authentication__RequireHttpsMetadata: "false"
+      # tenant_id, roles and openehr.admin are the defaults of TenantClaim, AdminRoleClaim and AdminRole; set here
+      # because the issuer's claims above must match them.
+      OpenEhr__Authentication__TenantClaim: tenant_id
+      OpenEhr__Authentication__AdminRoleClaim: roles
+      OpenEhr__Authentication__AdminRole: openehr.admin
+
+      OpenEhr__Tenancy__Mode: MultiTenant
+      OpenEhr__Tenancy__Tenants__0__TenantId: "1"
+
+      OpenEhr__Storage__Provider: SqlServer
+      # DEVELOPMENT ONLY, as for openehr: the password from deploy/.env as an environment value, never an argument.
+      OpenEhr__Storage__SqlServer__ConnectionString: "Server=sqlserver,1433;Database=IgnixaOpenEhrPurge;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=true;Encrypt=true"
+      OpenEhr__Storage__SqlServer__ApplySchemaOnStartup: "true"
+
+      # The purge key ring: one key, current. The material is required and comes only from deploy/.env (see
+      # deploy/.env.example for how to generate it); a malformed ring stops startup.
+      OpenEhr__PurgeKeys__CurrentKeyId: "deployment:local"
+      OpenEhr__PurgeKeys__Keys__0__Id: "deployment:local"
+      OpenEhr__PurgeKeys__Keys__0__Material: ${OPENEHR_PURGE_KEY_MATERIAL:?set it in deploy/.env to use compose.purge.yaml (see deploy/.env.example)}
+    # The probe is the HEALTHCHECK in deploy/Dockerfile (/health/live on 8080); timing as for openehr.
+    healthcheck:
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    restart: unless-stopped

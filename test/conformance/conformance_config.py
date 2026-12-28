@@ -46,6 +46,7 @@ class RunnerConfig:
     report_json: str
     report_markdown: str
     aql_enabled: bool = False
+    supplementary: bool = False
 
 
 def load_config(path: Path) -> RunnerConfig:
@@ -85,6 +86,7 @@ def load_config(path: Path) -> RunnerConfig:
         report_json=_text(report, "json", "report.json"),
         report_markdown=_text(report, "markdown", "report.markdown"),
         aql_enabled=_optional_boolean(document, "aqlEnabled", default=False),
+        supplementary=_optional_boolean(document, "supplementary", default=False),
     )
     _validate(config)
     return config

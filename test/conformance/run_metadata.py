@@ -1,7 +1,7 @@
 """run.json: everything the report needs about a run, persisted when the run happens.
 
-`--report-only` rebuilds the report from this file and the Robot results, never from the current configuration, so a
-report regenerated later (for example after editing named-exceptions.json) still describes the run that produced it.
+`--report-only` checks eligibility against the committed profile, but uses the metadata and Robot results to describe
+the run that actually happened.
 """
 
 import json
@@ -23,11 +23,13 @@ _CHECK_STATUSES = ("PASS", "FAIL")
 
 
 def build_run_metadata(
-    inp: ReportInput, first_tenant_id: int, tenant_count: int, robot_log_level: str, inventories: dict[str, list[str]]
+    inp: ReportInput, first_tenant_id: int, tenant_count: int, robot_log_level: str, inventories: dict[str, list[str]],
+    *, overlays: tuple[str, ...],
 ) -> dict:
-    """The persisted form of a run's ReportInput (test results are not included: they live in output.xml), plus the
-    Robot log level the results were recorded at and each suite's verified test inventory (sorted test ids), which
-    --report-only compares output.xml with. Both are run metadata only; the public report is unchanged."""
+    """Persist ReportInput without test results, plus overlay roots, Robot log level, and verified inventories.
+
+    Replay uses these fields to check eligibility and output.xml coverage; they are not added to the public report.
+    """
     return {
         "schemaVersion": SCHEMA_VERSION,
         "generatedAt": inp.generated_at,
@@ -37,6 +39,7 @@ def build_run_metadata(
             "commit": inp.cnf_commit,
             "vendorPath": inp.vendor_path,
             "profile": inp.profile,
+            "overlays": list(overlays),
         },
         "server": {
             "commit": inp.server_commit,

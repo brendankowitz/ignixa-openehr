@@ -31,22 +31,36 @@ internal static class E2EEnvironment
     /// <summary>The same FHIR base as the openEHR server sees it: its configured <c>SourceBaseUrl</c> for tenant 1.</summary>
     public const string FhirSourceBaseVariable = "IGNIXA_OPENEHR_E2E_FHIR_SOURCEBASE";
 
+    /// <summary>The purge overlay's openEHR server root (deploy/compose.purge.yaml), which authenticates with JwtBearer and has purge keys.</summary>
+    public const string PurgeBaseUrlVariable = "IGNIXA_OPENEHR_E2E_PURGE_BASEURL";
+
+    /// <summary>The purge overlay's mock OIDC issuer root as this process reaches it (the host-facing port).</summary>
+    public const string OidcBaseUrlVariable = "IGNIXA_OPENEHR_E2E_OIDC_BASEURL";
+
     private const string DefaultFhirSourceBase = "http://localhost:8081/tenant/1";
     private const string StartCommand = "docker compose -f deploy/compose.yaml --env-file deploy/.env up -d";
+    private const string PurgeStartCommand = "docker compose -f deploy/compose.yaml -f deploy/compose.purge.yaml --env-file deploy/.env up -d";
 
-    private static readonly E2EEndpoint OpenEhr = new("openEHR stack", BaseUrlVariable, "http://localhost:18080", "/health/live");
-    private static readonly E2EEndpoint Fhir = new("FHIR server", FhirBaseUrlVariable, "http://localhost:18081/tenant/1", "/metadata");
+    private static readonly E2EEndpoint OpenEhr = new("openEHR stack", BaseUrlVariable, "http://localhost:18080", "/health/live", StartCommand);
+    private static readonly E2EEndpoint Fhir = new("FHIR server", FhirBaseUrlVariable, "http://localhost:18081/tenant/1", "/metadata", StartCommand);
+    private static readonly E2EEndpoint Purge = new("openEHR purge server", PurgeBaseUrlVariable, "http://localhost:18083", "/health/live", PurgeStartCommand);
+    private static readonly E2EEndpoint Oidc = new("mock OIDC issuer", OidcBaseUrlVariable, "http://localhost:18082", "/isalive", PurgeStartCommand);
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(2);
     private static readonly Lazy<StackTarget> Resolved = new(() => Resolve(Environment.GetEnvironmentVariable(BaseUrlVariable)));
     private static readonly Lazy<StackTarget> ResolvedFhir = new(() => ResolveFhir(Environment.GetEnvironmentVariable(FhirBaseUrlVariable)));
     private static readonly Lazy<StackTarget> ResolvedFhirScenario = new(() => ResolveFhirScenario(Resolved.Value, ResolvedFhir.Value, Environment.GetEnvironmentVariable(FhirSourceBaseVariable)));
     private static readonly Lazy<string> ResolvedFhirSourceBase = new(() => ResolveFhirSourceBase(Environment.GetEnvironmentVariable(FhirSourceBaseVariable)));
+    private static readonly Lazy<StackTarget> ResolvedOidc = new(() => ResolveOidc(Environment.GetEnvironmentVariable(OidcBaseUrlVariable)));
+    private static readonly Lazy<StackTarget> ResolvedPurgeScenario = new(() => ResolvePurgeScenario(ResolvePurge(Environment.GetEnvironmentVariable(PurgeBaseUrlVariable)), ResolvedOidc.Value));
 
     /// <summary>Why the tests are skipped, or null when they should run (and pass or fail).</summary>
     public static string? SkipReason => Resolved.Value.SkipReason;
 
     /// <summary>Why the FHIR scenarios are skipped (<see cref="ResolveFhirScenario"/>), or null when they should run.</summary>
     public static string? FhirSkipReason => ResolvedFhirScenario.Value.SkipReason;
+
+    /// <summary>Why the purge scenarios are skipped (<see cref="ResolvePurgeScenario"/>), or null when they should run.</summary>
+    public static string? PurgeSkipReason => ResolvedPurgeScenario.Value.SkipReason;
 
     /// <summary>
     /// The server root (scheme, host, port and any path prefix) of a stack that answered its liveness probe successfully.
@@ -70,6 +84,21 @@ internal static class E2EEnvironment
     /// </summary>
     /// <exception cref="InvalidOperationException">The configured value is unusable.</exception>
     public static string RequireFhirSourceBase() => ResolvedFhirSourceBase.Value;
+
+    /// <summary>
+    /// The purge server's root, once the purge scenarios' gate passed (<see cref="ResolvePurgeScenario"/>): every purge
+    /// scenario reaches the purge server through this first, so a failing part of the gate fails each of them.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A part of the gate failed: a configured address is unusable, or a probe failed.</exception>
+    public static Uri RequireHealthyPurgeBaseUri() => RequireHealthy(ResolvedPurgeScenario.Value);
+
+    /// <summary>The mock OIDC issuer's root; healthy whenever <see cref="RequireHealthyPurgeBaseUri"/> returned.</summary>
+    /// <exception cref="InvalidOperationException">The probe failed or the configured address is unusable.</exception>
+    public static Uri RequireHealthyOidcBaseUri()
+    {
+        RequireHealthyPurgeBaseUri();
+        return RequireHealthy(ResolvedOidc.Value);
+    }
 
     internal static Uri RequireHealthy(StackTarget target)
     {
@@ -95,6 +124,14 @@ internal static class E2EEnvironment
     internal static StackTarget ResolveFhir(string? configured, Action<SocketsHttpHandler>? configureHandler = null)
         => Resolve(Fhir, configured, configureHandler);
 
+    /// <summary>Resolves the purge server's <paramref name="configured"/> root and probes it, with the rules of <see cref="Resolve(string?, Action{SocketsHttpHandler}?)"/>.</summary>
+    internal static StackTarget ResolvePurge(string? configured, Action<SocketsHttpHandler>? configureHandler = null)
+        => Resolve(Purge, configured, configureHandler);
+
+    /// <summary>Resolves the mock OIDC issuer's <paramref name="configured"/> root and probes it, with the rules of <see cref="Resolve(string?, Action{SocketsHttpHandler}?)"/>.</summary>
+    internal static StackTarget ResolveOidc(string? configured, Action<SocketsHttpHandler>? configureHandler = null)
+        => Resolve(Oidc, configured, configureHandler);
+
     /// <summary>
     /// Resolves the FHIR source base openEHR sees: null (the variable is absent) means the compose default, and anything
     /// else must be an absolute http or https URL without user info, query or fragment.
@@ -116,18 +153,41 @@ internal static class E2EEnvironment
     internal static StackTarget ResolveFhirScenario(StackTarget openEhr, StackTarget fhir, string? configuredSourceBase)
     {
         string? sourceBaseError = ParseBase(configuredSourceBase ?? DefaultFhirSourceBase) is null ? InvalidSetting(FhirSourceBaseVariable) : null;
+        return Combine(fhir.BaseUri, sourceBaseError, openEhr, fhir);
+    }
+
+    /// <summary>
+    /// The gate of the purge scenarios, which need the purge server and the mock OIDC issuer of the purge overlay, with the
+    /// rules of <see cref="ResolveFhirScenario"/>: every configuration error, then every failed probe (purge server, then
+    /// issuer), fail. Unlike the FHIR gate, an unreachable endpoint fails when the other endpoint is healthy;
+    /// skipping requires both endpoints to be unreachable.
+    /// </summary>
+    /// <param name="purge">The resolved and probed purge server; its root is the gate's.</param>
+    /// <param name="oidc">The resolved and probed mock OIDC issuer.</param>
+    internal static StackTarget ResolvePurgeScenario(StackTarget purge, StackTarget oidc)
+    {
+        StackTarget gate = Combine(purge.BaseUri, settingError: null, purge, oidc);
+        return gate.SkipReason is { } unavailable && (purge.SkipReason is null || oidc.SkipReason is null)
+            ? new StackTarget(gate.BaseUri, SkipReason: null, FailureReason: unavailable)
+            : gate;
+    }
+
+    // A gate over several servers: their configuration errors and one more setting's, then their failed probes; or, when
+    // nothing fails, the skip reasons of those that cannot be reached.
+    private static StackTarget Combine(Uri? baseUri, string? settingError, params StackTarget[] parts)
+    {
         string[] failures =
         [
-            .. new[] { ConfigurationError(openEhr), ConfigurationError(fhir), sourceBaseError }.OfType<string>(),
-            .. new[] { ProbeFailure(openEhr), ProbeFailure(fhir) }.OfType<string>(),
+            .. parts.Select(ConfigurationError).Append(settingError).OfType<string>(),
+            .. parts.Select(ProbeFailure).OfType<string>(),
         ];
         if (failures.Length > 0)
         {
-            return new StackTarget(fhir.BaseUri, null, string.Join(" ", failures));
+            return new StackTarget(baseUri, null, string.Join(" ", failures));
         }
 
-        string[] skips = [.. new[] { openEhr.SkipReason, fhir.SkipReason }.OfType<string>()];
-        return new StackTarget(fhir.BaseUri, skips.Length > 0 ? string.Join(" ", skips) : null, null);
+        string[] skips = [.. parts.Select(part => part.SkipReason).OfType<string>()];
+        return new StackTarget(baseUri, skips.Length > 0 ? string.Join(" ", skips) : null, null);
     }
 
     // A target without a base had an unusable configured address; one with a base and a failure failed its probe.
@@ -252,7 +312,7 @@ internal static class E2EEnvironment
     private static StackTarget Unreachable(E2EEndpoint endpoint, Uri root, string cause)
         => new(
             root,
-            $"The {endpoint.Name} at {root} is not reachable ({cause}). Start the stack with `{StartCommand}` or set {endpoint.Variable} to a running {endpoint.Name}.",
+            $"The {endpoint.Name} at {root} is not reachable ({cause}). Start it with `{endpoint.StartCommand}` or set {endpoint.Variable} to a running {endpoint.Name}.",
             null);
 
     private static StackTarget Failed(E2EEndpoint endpoint, Uri root, string what)

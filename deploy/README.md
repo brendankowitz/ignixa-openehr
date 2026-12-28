@@ -56,7 +56,7 @@ curl http://localhost:18081/tenant/1/metadata                                   
 ```
 
 On first start the server applies its schema (`ApplySchemaOnStartup=true`); the log says
-`The SQL Server schema is at version 4.` (the number grows as migrations are added). A restart finds nothing pending and
+`The SQL Server schema is at version 8.` (the number grows as migrations are added). A restart finds nothing pending and
 changes nothing. The FHIR server deploys its own schema into its database on first use (Development only).
 
 ## Use the API
@@ -214,12 +214,19 @@ Everything is in [`.env.example`](.env.example):
 | `FHIR_HTTP_PORT` | `18081` | Host port for the FHIR server (127.0.0.1), published by the `net` service. |
 | `OPENEHR_SQL_PORT` | `14333` | Host port for SQL Server (127.0.0.1). |
 | `NUGET_SOURCE` | `https://api.nuget.org/v3/index.json` | NuGet feed for the image build. |
+| `OPENEHR_PURGE_HTTP_PORT` | `18083` | [Purge overlay](#purge-overlay) only: host port for `openehr-purge` (127.0.0.1). |
+| `OIDC_HTTP_PORT` | `18082` | Purge overlay only: host port for the mock issuer `oidc` (127.0.0.1). |
+| `OPENEHR_PURGE_KEY_MATERIAL` | none, required by the overlay; empty in `.env.example` | Purge overlay only: Base64 of at least 32 random bytes, the material of `openehr-purge`'s one purge key. Keep it while that server's database exists. |
 
-The server settings (tenancy, storage, AQL, FHIR integration, FHIR sync) are environment variables in
-[`compose.yaml`](compose.yaml); their meaning is in
+The server settings (tenancy, storage, AQL, simplified-format terminology rows, FHIR integration, FHIR sync) are
+environment variables in [`compose.yaml`](compose.yaml); their meaning is in
 [`src/Application/Ignixa.OpenEhr.Api/README.md`](../src/Application/Ignixa.OpenEhr.Api/README.md). AQL is enabled so
 the stack exercises `/query`: read its "SQL workload isolation" section before enabling AQL for tenants that do not
-trust each other.
+trust each other. The server bundles no terminology, so `compose.yaml` configures the English openEHR
+`composition category` rows (`OpenEhr:Application:Sdt:TerminologyRows`, see
+[`src/Application/Ignixa.OpenEhr.Application/README.md`](../src/Application/Ignixa.OpenEhr.Application/README.md)) that
+a generated template example (`GET .../definition/template/adl1.4/{template_id}/example`) needs; without them it is
+400 `unresolved-term`.
 
 ## Credentials
 
@@ -264,7 +271,8 @@ docker compose -f deploy/compose.yaml --env-file deploy/.env down        # stop 
 docker compose -f deploy/compose.yaml --env-file deploy/.env down -v     # also DELETE the database volume
 ```
 
-Use `-p <name>` on every command to run the stack under another project name.
+Use `-p <name>` on every command to run the stack under another project name. With the [purge overlay](#purge-overlay),
+name both files (`-f deploy/compose.yaml -f deploy/compose.purge.yaml`) so `down` removes its services too.
 
 ## End-to-end tests
 
@@ -281,6 +289,40 @@ The FHIR scenarios also read `IGNIXA_OPENEHR_E2E_FHIR_BASEURL` (default `http://
 `IGNIXA_OPENEHR_E2E_FHIR_SOURCEBASE` (default `http://localhost:8081/tenant/1`), and they also write to FHIR tenant 1.
 If you change `FHIR_HTTP_PORT`, change the first to match. See
 [FHIR integration](../docs/guides/getting-started.md#12-fhir-integration) in the getting-started guide.
+
+The purge API checks (`PurgeE2ETests`) use the [purge overlay](#purge-overlay). They read
+`IGNIXA_OPENEHR_E2E_PURGE_BASEURL` (default `http://localhost:18083`) and `IGNIXA_OPENEHR_E2E_OIDC_BASEURL` (default
+`http://localhost:18082`); change them with `OPENEHR_PURGE_HTTP_PORT` and `OIDC_HTTP_PORT`. Overlay checks skip only
+when both endpoints are unreachable. A partial overlay, a failed probe, or an invalid URL fails the checks.
+When sending a bearer token, the purge client requires HTTPS or a loopback HTTP URL. It does not follow redirects.
+The E2E tests check HTTP statuses and subsequent reads, not physical row removal or audit rows. The SQL-backed Web tests
+in [`SqlServerPurgeHostTests`](../test/Ignixa.OpenEhr.Web.Tests/ClientRoundTrip/SqlServerPurgeHostTests.cs), added in
+[#125](https://github.com/brendankowitz/ignixa-openehr/pull/125), verify row removal and the purge audit tombstone.
+
+## Purge overlay
+
+The base stack answers 403 to a purge request (`DELETE /tenant/{tenantId}/admin/ehr/{ehr_id}`) under `LocalDemo`.
+[`compose.purge.yaml`](compose.purge.yaml) adds a separate server and issuer for exercising the authorized API,
+for development only:
+
+| Service | What it is |
+| --- | --- |
+| `oidc` | A mock OIDC issuer (`ghcr.io/navikt/mock-oauth2-server`, pinned by digest) on `127.0.0.1:18082` (`OIDC_HTTP_PORT`). Issuer `e2e`: a `client_credentials` token request gets `sub` `e2e-purge-admin`, audience `ignixa-openehr`, `tenant_id` `1` and role `openehr.admin`. It signs a token for anyone who asks. |
+| `purge-db-init` | One-shot: creates the database `IgnixaOpenEhrPurge` and waits until it accepts logins. |
+| `openehr-purge` | A second `ignixa-openehr:local` server on `127.0.0.1:18083` (`OPENEHR_PURGE_HTTP_PORT`): `JwtBearer` against `oidc`, tenant 1 only, its own database, schema applied on startup, and a one-key purge ring whose material is `OPENEHR_PURGE_KEY_MATERIAL`. |
+
+The server needs its own database: a SQL host holds its database's template authority alone, so a second server on
+`openehr`'s database would stay not ready (the SQL Server data layer README, "one active SQL host per database"). Set
+`OPENEHR_PURGE_KEY_MATERIAL` in `deploy/.env` first (the overlay refuses to start without it; `.env.example` says how
+to generate it), then name both files on every command:
+
+```powershell
+docker compose -f deploy/compose.yaml -f deploy/compose.purge.yaml --env-file deploy/.env up -d --build --wait
+```
+
+The issuer puts the request's `Host` in a token's `iss`, and `openehr-purge` discovers it as `http://oidc:8080/e2e`.
+So a caller on the host asks `http://localhost:18082/e2e/token` with the header `Host: oidc:8080`
+(`grant_type=client_credentials`, any `client_id` and `client_secret`) and sends the token as `Authorization: Bearer`.
 
 ## Troubleshooting
 

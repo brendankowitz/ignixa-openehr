@@ -1,0 +1,381 @@
+{
+  "schemaVersion": "1.0",
+  "exceptions": [
+    {
+      "id": "NS-001",
+      "title": "Upstream stored-query placeholders",
+      "category": "upstream-not-ready",
+      "reason": "All seven test bodies call `THIS IS JUST A PLACEHOLDER!`, which explicitly fails without making an HTTP request. They do not measure stored-query behavior.",
+      "reference": "vendor/openehr-cnf-robot/SOURCE.md#standard-suites",
+      "approval": "approved",
+      "tests": [
+        "I_DEFINITION_QUERY/list_queries/I_DEFINITION_QUERY.list_queries-empty.robot::TODO: implement me!",
+        "I_DEFINITION_QUERY/list_queries/I_DEFINITION_QUERY.list_queries-non_empty.robot::TODO: implement me!",
+        "I_DEFINITION_QUERY/list_queries/I_DEFINITION_QUERY.list_queries-select_items.robot::TODO: implement me!",
+        "I_DEFINITION_QUERY/store_query/I_DEFINITION_QUERY.valid_query-bad_formalism.robot::TODO: implement me!",
+        "I_DEFINITION_QUERY/store_query/I_DEFINITION_QUERY.valid_query-invalid.robot::TODO: implement me!",
+        "I_DEFINITION_QUERY/store_query/I_DEFINITION_QUERY.valid_query-valid.robot::TODO: implement me!",
+        "I_QUERY_SERVICE/execute_stored_query/I_QUERY_SERVICE.execute_stored_query-loaded_db.robot::TODO: implement me!"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Fail",
+          "status": "FAIL",
+          "message": "Placeholder - no impact on CI!",
+          "context": "THIS IS JUST A PLACEHOLDER!"
+        }
+      ]
+    },
+    {
+      "id": "NS-002",
+      "title": "EHRbase-specific invalid AQL error text",
+      "category": "upstream-defect",
+      "reason": "Both inputs are correctly rejected with HTTP 400. The assertion requires the literal EHRbase diagnostic `WHERE variable should be a path`; ITS-REST defines the status but not that message.",
+      "reference": "https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/query.html",
+      "approval": "approved",
+      "tests": [
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::A-202 Execute invalid Ad-Hoc Query - Get EHR(s)"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Contain",
+          "status": "FAIL",
+          "message": "'\\{\"message\":\"The request is not valid\\.\",\"code\":400,\"errors\":\\[\\{\"_type\":\"DV_CODED_TEXT\",\"value\":\"The AQL query is not valid \\(line 1, column 47\\)\\.\",\"defining_code\":\\{\"terminology_id\":\\{\"value\":\"local\"\\},\"code_string\":\"400\"\\}\\}\\]\\}' does not contain 'where variable should be a path'",
+          "context": "check response: contains error message",
+          "count": 2
+        }
+      ]
+    },
+    {
+      "id": "NS-003",
+      "title": "Upstream Docker dump is not a conformance assertion",
+      "category": "upstream-not-ready",
+      "reason": "The case only dumps the shared EHRbase PostgreSQL database. RA-5 explicitly skips it instead of accessing Docker from Robot or counting it as a test of the REST API.",
+      "reference": "test/conformance/README.md#runner-adaptations",
+      "approval": "approved",
+      "tests": [
+        "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::CLEAN UP SUT"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "",
+          "status": "SKIP",
+          "message": "EHRbase database dump is not a conformance assertion",
+          "count": 0
+        }
+      ]
+    },
+    {
+      "id": "NS-004",
+      "title": "LIMIT before ORDER BY in upstream AQL",
+      "category": "upstream-defect",
+      "reason": "Both query fixtures put LIMIT before ORDER BY. The AQL 1.1 grammar puts orderByClause before limitClause; both inputs get a syntax 400 before execution.",
+      "reference": "https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html",
+      "approval": "approved",
+      "tests": [
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::A-107 Execute Ad-Hoc Query - Get EHR(s)",
+        "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::D-312 Execute Ad-HOc Query - Get Data"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "REST.Integer",
+          "status": "FAIL",
+          "message": "400 is not one of \\[200\\]",
+          "context": "POST /query/aql (REST)"
+        }
+      ]
+    },
+    {
+      "id": "NS-006",
+      "title": "Update or delete when no directory exists",
+      "category": "upstream-defect",
+      "reason": "Unspecified by ITS-REST: CNF asserts 412, but the directory operations describe 412 for a nonmatching latest-version ETag, not when no directory or version exists. Ignixa returns 404. RFC 9110 section 13.2.1 says to ignore preconditions if the response without them would be neither 2xx nor 412.",
+      "reference": "https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/ehr.html#tag/DIRECTORY; https://www.rfc-editor.org/rfc/rfc9110.html#section-13.2.1",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_DIRECTORY/delete_directory/I_EHR_DIRECTORY.delete_directory-empty_ehr.robot::Main flow: delete directory on empty EHR",
+        "I_EHR_DIRECTORY/update_directory/I_EHR_DIRECTORY.update_directory-empty_ehr.robot::Alternative flow 1: update directory on empty EHR"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "404 != 412",
+          "context": "validate DELETE response - 412 precondition failed"
+        },
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "404 != 412",
+          "context": "validate PUT response - 412 precondition failed",
+          "tests": [
+            "I_EHR_DIRECTORY/update_directory/I_EHR_DIRECTORY.update_directory-empty_ehr.robot::Alternative flow 1: update directory on empty EHR"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "NS-007",
+      "title": "Empty DIRECTORY version_at_time is not an ISO 8601 value",
+      "category": "upstream-defect",
+      "reason": "CNF supplies version_at_time= and expects the same behavior as omitting it. ITS-REST specifies an ISO 8601 value when supplied; the supplied empty string is not one, and Ignixa rejects it with 400.",
+      "reference": "https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/ehr.html#tag/DIRECTORY/operation/directory_get",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-ehr_with_directory_empty_time.robot::Alternative flow 3: get directory at time on EHR with directory with empty time",
+        "I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-ehr_with_directory_versions_empty_time.robot::Alternative flow 5: get directory at time on EHR with directory with multiple versions with empty time",
+        "I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-empty_ehr_empty_time.robot::Alternative flow 1: get directory at time on empty EHR with empty time"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "400 != 200",
+          "context": "validate GET-version@time response - 200 retrieved"
+        },
+        {
+          "keyword": "BuiltIn.Should Be Equal As Strings",
+          "status": "FAIL",
+          "message": "400 != 404",
+          "context": "validate GET-version@time response - 404 unknown folder-version@time",
+          "tests": [
+            "I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-empty_ehr_empty_time.robot::Alternative flow 1: get directory at time on empty EHR with empty time"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "NS-008",
+      "title": "DIRECTORY assertions expect strong resource ETags",
+      "category": "upstream-defect",
+      "reason": "CNF expects the resource UID as a strong ETag. ITS-REST 1.1.0 requires a weakness indicator W/ for a resource-identifier ETag; Ignixa returns W/.",
+      "reference": "https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/overview.html",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_DIRECTORY/create_directory/I_EHR_DIRECTORY.create_directory-ehr_with_directory.robot::Alternative flow 1: create directory on EHR with directory",
+        "I_EHR_DIRECTORY/create_directory/I_EHR_DIRECTORY.create_directory-empty_ehr.robot::Main flow: create directory on empty EHR",
+        "I_EHR_DIRECTORY/get_directory_at_version/I_EHR_DIRECTORY.get_directory_at_version-directory_with_two_versions.robot::Alternative flow 1: get directory at version from existent EHR that has two versions of directory"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "Collections.Dictionary Should Contain Item",
+          "status": "FAIL",
+          "message": "Value of dictionary key \\'ETag\\' does not match: W/\"(?P<uid>[0-9a-fA-F-]{36}::[^\\s:]+::\\d+)\" != \"(?P=uid)\"",
+          "context": "validate POST response - 201 created directory"
+        }
+      ]
+    },
+    {
+      "id": "NS-009",
+      "title": "DIRECTORY path fixture omits the optional folder UID",
+      "category": "upstream-defect",
+      "reason": "None of the nine submitted FOLDER objects contains a uid. The eight successful GETs by path fail CNF's uid assertion, but RM LOCATABLE.uid has cardinality 0..1 and no specification requires the server to generate a UID for these sub-folders.",
+      "reference": "https://specifications.openehr.org/releases/RM/Release-1.1.0/common.html#_locatable_class",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-02 - has path on EHR with given folder structure",
+        "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-03 - has path on EHR with given folder structure",
+        "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-04 - has path on EHR with given folder structure",
+        "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-05 - has path on EHR with given folder structure",
+        "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-06 - has path on EHR with given folder structure",
+        "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-07 - has path on EHR with given folder structure",
+        "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-08 - has path on EHR with given folder structure",
+        "I_EHR_DIRECTORY/has_path/I_EHR_DIRECTORY.has_path-folder_structure.robot::DS-10 - has path with special characters"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "Collections.Dictionary Should Contain Key",
+          "status": "FAIL",
+          "message": "Dictionary does not contain key 'uid'\\.",
+          "context": "validate GET-@version response - 200 retrieved"
+        }
+      ]
+    },
+    {
+      "id": "NS-010",
+      "title": "Observation projections are compared with the composition name",
+      "category": "upstream-defect",
+      "reason": "D-500 selects o/name/value and D-501 selects o/name, where o is the OBSERVATION named Minimal. The upstream keyword instead builds both expectations from the COMPOSITION name G_Minimal (response.body.name at lines 676-677, used by D/500 and D/501 at lines 1685-1709).",
+      "reference": "https://github.com/openEHR/specifications-CNF/blob/239dfb4ed2c634ca713aee95df074604a6f5ab56/tests/platform/robot/_resources/keywords/aql_query_keywords.robot#L676-L677; https://github.com/openEHR/specifications-CNF/blob/239dfb4ed2c634ca713aee95df074604a6f5ab56/tests/platform/robot/_resources/keywords/aql_query_keywords.robot#L1685-L1709",
+      "approval": "approved",
+      "tests": [
+        "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::D-500 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::D-501 Execute Ad-HOc Query - Get Data"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Empty",
+          "status": "FAIL",
+          "message": "DIFF DETECTED!",
+          "context": "check response (LOADED DB): returns correct content"
+        }
+      ]
+    },
+    {
+      "id": "NS-011",
+      "title": "AQL smoke test expects DISTINCT without requesting it",
+      "category": "upstream-defect",
+      "reason": "For the A/300 query, SELECT e/ehr_id/value FROM EHR e CONTAINS COMPOSITION c, CNF appends one expected row for the EHR although five compositions match. AQL 1.1 section 3.13.4.2 preserves duplicate rows unless DISTINCT is requested, so five matching rows are expected. Robot stops at that comparison; this case does not prove its later A/400 check.",
+      "reference": "https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html#_distinct",
+      "approval": "approved",
+      "tests": [
+        "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::AQL LOADED DB SMOKE TEST - Queries"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Empty",
+          "status": "FAIL",
+          "message": "DIFF DETECTED!",
+          "context": "check response (LOADED DB): returns correct content"
+        }
+      ]
+    },
+    {
+      "id": "NS-012",
+      "title": "Empty-DB B-100 template lists a query file upstream does not contain",
+      "category": "upstream-defect",
+      "reason": "The empty-DB B-100 template lists B/101_get_compositions_top_5.json (I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot line 135), but _resources/test_data_sets/query/aql_queries_valid/B/ goes from 100 to 102 and has no such file, so JSONLibrary.Load JSON From File raises OSError before any request is made. The other two iterations, SELECT c FROM COMPOSITION c and SELECT c FROM COMPOSITION c ORDER BY c/name/value ASC, were sent, answered 200 and returned rows [] as expected. The report waives only that load failure, and only when those two requests were sent and passed.",
+      "reference": "https://github.com/openEHR/specifications-CNF/blob/239dfb4ed2c634ca713aee95df074604a6f5ab56/tests/platform/robot/I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot#L135",
+      "approval": "approved",
+      "tests": [
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::B-100 Execute Ad-Hoc Query - Get Composition(s)"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "JSONLibrary.Load JSON From File",
+          "status": "FAIL",
+          "message": "OSError",
+          "context": "load valid query test-data-set"
+        }
+      ]
+    },
+    {
+      "id": "NS-013",
+      "title": "Empty-DB D-311 expects a quoted AQL parameter",
+      "category": "upstream-defect",
+      "reason": "The request file aql_queries_valid/D/311_select_data_values_from_all_ehrs_contains_composition_with_archetype.json sends WHERE c/archetype_node_id=$archetype_id with query_parameters archetype_id openEHR-EHR-COMPOSITION.minimal.v1, and the server echoes that q. Only expected_results/empty_db/D/311_... expects the quoted echo c/archetype_node_id='$archetype_id'; expected_results/loaded_db/D/311_... and the empty_db D/309 and D/310 files use the unquoted form. AQL 1.1 Parameters (https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html#_parameters) define $name as a parameter reference substituted by its value, not a quoted string. The columns and rows are identical on both sides (three columns, rows []), so q is the only difference; the report waives it only for exactly these two q texts.",
+      "reference": "https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html#_parameters; https://github.com/openEHR/specifications-CNF/blob/239dfb4ed2c634ca713aee95df074604a6f5ab56/tests/platform/robot/_resources/test_data_sets/query/expected_results/empty_db/D/311_select_data_values_from_all_ehrs_contains_composition_with_archetype.json#L7",
+      "approval": "approved",
+      "tests": [
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-empty_db.robot::D-311 Execute Ad-Hoc Query - Get Data"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Empty",
+          "status": "FAIL",
+          "message": "DIFF DETECTED!",
+          "context": "check response (EMPTY DB): returns correct content for"
+        }
+      ]
+    },
+    {
+      "id": "NS-014",
+      "title": "Smoke B-102 keeps an empty expected result for a seed it loads",
+      "category": "upstream-defect",
+      "reason": "Keyword B/102 (aql_query_keywords.robot lines 1136-1171) fills B/102.tmp.json only when ehr_index == 2 and compo_index == 18, and documents that these must be adjusted when the precondition changes. The smoke preconditions load one EHR, so B/102.tmp.json keeps the template's empty blueprint (rows []), while SELECT c FROM COMPOSITION c ORDER BY c/name/value ASC returns the tenant's five whole compositions A_Minimal, C_Minimal, E_Minimal, G_Minimal and I_Minimal, in that order; the smoke tenant holds exactly those five: the expected operand of the smoke B-100 test, which passes immediately before B-102 in the same suite, compares them in full, and the report requires the five B-102 rows to be equal in every nested field to that B-100 expected operand (row order aside, as B-100 ignores it for its independent source). The comparator ignores meta and columns[*].path, so the recorded column spelling (name:#0 against name:#0,path:/) is invisible to it. The report waives only that rows difference, for exactly those five compositions.",
+      "reference": "https://github.com/openEHR/specifications-CNF/blob/239dfb4ed2c634ca713aee95df074604a6f5ab56/tests/platform/robot/_resources/keywords/aql_query_keywords.robot#L1136-L1171",
+      "approval": "approved",
+      "tests": [
+        "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::B-102 Execute Ad-Hoc Query - Get Compositions (ordered by: name)"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "BuiltIn.Should Be Empty",
+          "status": "FAIL",
+          "message": "DIFF DETECTED!",
+          "context": "check response (LOADED DB): returns correct content"
+        }
+      ]
+    },
+    {
+      "id": "NS-005",
+      "title": "Loaded DB and smoke seeds violate their OPT date precision",
+      "category": "upstream-defect",
+      "reason": "Loaded-DB setup POSTs all_types_v2.composition.json and smoke preconditions POST all_types.composition.json. The instruction at /content/2/items/0/items/0/items/0/activities/0/description/items/0/value/value contains 2021-10-20 and 2021-10-18 respectively, but both OPTs constrain it to yyyy-??-XX (optional month, no day). Ignixa and the pinned EHRbase oracle both return 422. Replacing only those fixture values with 2021-10 is a supplementary diagnostic, not a conformance assertion.",
+      "reference": "https://specifications.openehr.org/releases/AM/latest/ADL1.4.html#date_time_constraint_patterns",
+      "approval": "approved",
+      "tests": [
+        "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::AQL LOADED DB SMOKE TEST - Preconditions",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-100 Execute Ad-Hoc Query - Get EHRs",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-101 Execute Ad-Hoc Query - Get EHRs",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-102 Execute Ad-Hoc Query - Get EHRs",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-103 Execute Ad-Hoc Query - Get EHRs",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-105 Execute Ad-Hoc Query - Get EHRs",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-107 Execute Ad-Hoc Query - Get EHRs (filtered: top 5)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-108 Execute Ad-Hoc Query - Get EHRs (ordered by: time-created)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-200 Execute Ad-Hoc Query - Get EHR By ID",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-202 Execute Ad-Hoc Query - Get EHR By ID",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-300 Execute Ad-Hoc Query - Get EHRs Which Have Compositions",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-400 Execute Ad-Hoc Query - Get EHRs Which Have Compositions",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-500 Execute Ad-Hoc Query - Get EHRs Which Have Compositions",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::A-600 Execute Ad-Hoc Query - Get EHRs Which Have Compositions",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-100 Execute Ad-Hoc Query - Get Compositions From All EHRs",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-101 Execute Ad-Hoc Query - Get Compositions (filtered: top 5)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-102 Execute Ad-Hoc Query - Get Compositions (ordered by: name)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-104 Get Compositions (filtered: top 5, ordered by: start_time ASC)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-105 Get Compositions (filtered: top 5, ordered by: start_time DESC)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-200 Execute Ad-Hoc Query - Get Compositions From All EHRs",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-300 Execute Ad-Hoc Query - Get Compositions From All EHRs",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-400 Execute Ad-Hoc Query - Get Composition(s)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-500 Execute Ad-Hoc Query - Get Composition(s)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-502 Execute Ad-Hoc Query - Get Composition(s)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-503 Execute Ad-Hoc Query - Get Composition(s)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-600 Execute Ad-Hoc Query - Get Composition(s)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-700 Execute Ad-Hoc Query - Get Composition(s)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-800 Execute Ad-Hoc Query - Get Compositions By UID",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::B-802 Execute Ad-Hoc Query - Get Compositions By UID",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::C-100 Execute Ad-Hoc Query - Get Entries from EHR",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::C-101 Execute Ad-Hoc Query - Get Entries (filtered: top 5)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::C-102 Execute Ad-Hoc Query - Get Entries (ordered by: name)",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::C-200 Execute Ad-Hoc Query - Get Entries from EHR",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::C-300 Execute Ad-Hoc Query - Get Entries from EHR",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::C-400 Execute Ad-Hoc Query - Get Entries from EHR",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::C-500 Execute Ad-Hoc Query - Get Entries from EHR",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-200 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-201 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-300 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-301 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-302 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-303 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-304 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-306 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-307 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-308 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-309 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-310 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-311 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-312 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-400 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-401 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-402 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-403 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-404 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-405 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-500 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-501 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-502 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-503 Execute Ad-HOc Query - Get Data",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::D-504 Execute Ad-HOc Query - Get archetype_details",
+        "I_QUERY_SERVICE/execute_ad_hoc_query/I_QUERY_SERVICE.execute_ad_hoc_query-loaded_db.robot::Query For Not-Existing Composition Should Return Empty Result"
+      ],
+      "failureSignatures": [
+        {
+          "keyword": "REST.Integer",
+          "status": "FAIL",
+          "message": "422 is not one of \\[201\\]",
+          "context": "Commit Compo",
+          "tests": [
+            "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::AQL LOADED DB SMOKE TEST - Preconditions"
+          ]
+        },
+        {
+          "keyword": "REST.Integer",
+          "status": "FAIL",
+          "message": "422 is not one of \\[201\\]",
+          "context": "Commit Compo",
+          "suiteSetup": true
+        }
+      ]
+    }
+  ]
+}

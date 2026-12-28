@@ -23,7 +23,7 @@ public sealed class FhirConnectE2ETests
     public async Task GivenConfiguredTenant_WhenReload_ThenEngineIsRegisteredWithTheProvisionedTemplateAndNoStore()
     {
         using CancellationTokenSource timeout = E2EStack.StartScenarioTimeout();
-        using HttpResponseMessage response = await E2EStack.PostRawAsync("tenant/1/admin/fhir-connect/$reload", null, timeout.Token);
+        using HttpResponseMessage response = await ReloadUntilNotBusyAsync("tenant/1/admin/fhir-connect/$reload", timeout.Token);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         response.Headers.CacheControl.ShouldNotBeNull().NoStore.ShouldBeTrue();
@@ -146,5 +146,27 @@ public sealed class FhirConnectE2ETests
         response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync(cancellationToken));
         JsonNode parameters = await E2EFhir.ReadJsonAsync(response, cancellationToken);
         return (E2EFhir.ParameterValue(parameters, "ehr_id"), E2EFhir.ParameterValue(parameters, "composition_uid"));
+    }
+
+    /// <summary>
+    /// Posts a reload, retrying the documented 503 (<c>Retry-After</c>) the server answers while a tenant writer (here the
+    /// stack's 5-second FHIR sync job) holds the tenant write lock, which a reload takes without waiting. The caller's
+    /// timeout bounds the retries.
+    /// </summary>
+    private static async Task<HttpResponseMessage> ReloadUntilNotBusyAsync(string pathAfterRoot, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            HttpResponseMessage response = await E2EStack.PostRawAsync(pathAfterRoot, null, cancellationToken);
+            if (response.StatusCode != HttpStatusCode.ServiceUnavailable)
+            {
+                return response;
+            }
+
+            TimeSpan retryAfter = response.Headers.RetryAfter.ShouldNotBeNull("a busy reload names no Retry-After").Delta
+                .ShouldNotBeNull("a busy reload's Retry-After is not a delay");
+            response.Dispose();
+            await Task.Delay(retryAfter, cancellationToken);
+        }
     }
 }

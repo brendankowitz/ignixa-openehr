@@ -72,5 +72,6 @@ internal static class E2EStack
         return created.ETag.ShouldNotBeNull();
     }
 
-    private static Uri RawUri(string pathAfterRoot) => new(E2EEnvironment.RequireHealthyBaseUri().AbsoluteUri.TrimEnd('/') + "/" + pathAfterRoot);
+    /// <summary>The absolute address of <paramref name="pathAfterRoot"/> (no leading slash) on the openEHR stack, for raw requests that need their own headers.</summary>
+    public static Uri RawUri(string pathAfterRoot) => new(E2EEnvironment.RequireHealthyBaseUri().AbsoluteUri.TrimEnd('/') + "/" + pathAfterRoot);
 }
