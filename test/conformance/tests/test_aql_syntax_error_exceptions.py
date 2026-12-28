@@ -8,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from robot.utils import format_assign_message
 
 from named_exceptions import load_named_exceptions
 from test_aql_difference_evidence import _keyword
@@ -62,7 +63,23 @@ def _resp(status, diagnostic):
     )
 
 
-def _syntax_error(tmp_path, exception_id="NSV-005", mutation=None):
+def _reply(seconds):
+    """The 400 reply RESTinstance assigns to `${resp}`, headers included."""
+    return {
+        "seconds": seconds,
+        "status": 400,
+        "body": {"message": "The request is not valid.", "code": 400, "errors": [{
+            "_type": "DV_CODED_TEXT", "value": _DIAGNOSTIC,
+            "defining_code": {"terminology_id": {"value": "local"}, "code_string": "400"},
+        }]},
+        "headers": {
+            "Content-Type": "application/json; charset=utf-8", "Date": "Mon, 28 Dec 2026 17:55:40 GMT",
+            "Cache-Control": "no-store", "Transfer-Encoding": "chunked",
+        },
+    }
+
+
+def _syntax_error(tmp_path, exception_id="NSV-005", mutation=None, resp_log=None):
     name, args, query = _CASES[exception_id]
     file_query, sent_query = query, query
     status, status_line, diagnostic = 400, "400 Bad Request", _DIAGNOSTIC
@@ -124,7 +141,7 @@ def _syntax_error(tmp_path, exception_id="NSV-005", mutation=None):
         if mutation != "no-http-log":
             _message(sent, "INFO", _http_log(sent_query, status_line, f"X-Note: {_PRIVATE}\\r\\n"))
         if mutation != "no-resp-log":
-            _message(sent, "INFO", _resp(status, diagnostic))
+            _message(sent, "INFO", resp_log or _resp(status, diagnostic))
         if mutation == "second-resp-log":
             _message(sent, "INFO", _resp(400, _DIAGNOSTIC))
         assertion = _keyword(post, "REST", "Integer", _integer_args(mutation), "FAIL")
@@ -182,6 +199,18 @@ def test_given_limit_before_order_by_when_the_syntax_400_is_exactly_recorded_the
     assert result["outcome"] == ("named-exception" if mutation is None else "fail")
     assert result["exceptionId"] == (exception_id if mutation is None else None)
     _assert_private_not_published(report)
+
+
+@pytest.mark.parametrize(("seconds", "outcome"), [(0.003044, "named-exception"), (0.0033039999999999996, "fail")])
+def test_given_a_reply_cut_at_robots_default_length_when_judged_then_it_is_waived_only_if_the_position_survived(
+    tmp_path, seconds, outcome,
+):
+    log = format_assign_message("${resp}", _reply(seconds))
+    assert log.endswith("...")
+
+    report = _report(_syntax_error(tmp_path, resp_log=log), _variant("NSV-005"))
+
+    assert _only(report)["outcome"] == outcome
 
 
 def test_given_a_test_renamed_when_its_evidence_is_complete_then_it_is_not_waived(tmp_path):

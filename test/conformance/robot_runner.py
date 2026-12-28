@@ -20,6 +20,10 @@ from tenant_evidence import modifier_errors
 _FIRST_RUNNER_ERROR_RC = 252
 _PRERUN_MODIFIERS = ("ignixa_prerun.StripSutControl", "ignixa_tenants.AssignTenants")
 _CONSOLE_WIDTH = "120"
+# Robot logs only the first 200 characters of an assigned value by default. aql_syntax_error.py reads a diagnostic
+# position from the logged `${resp}`, which that cut can drop when REST's sub-second `seconds` prints long (up to 22
+# characters). 512 keeps that whole 400 reply, headers included: 458 characters with the longest timing.
+_MAX_ASSIGN_LENGTH = "512"
 # OS and locale settings only; Python is launched by absolute path. Do not inherit database credentials,
 # proxy settings, Python import overrides or Robot options.
 _INHERITED_VARIABLES = frozenset(
@@ -58,6 +62,7 @@ def robot_command(conformance_dir: Path, stage: Path, suite_id: str, loglevel: s
         "--outputdir", str(results_dir(stage, suite_id)),
         "--loglevel", loglevel,
         "--consolewidth", _CONSOLE_WIDTH,
+        "--maxassignlength", _MAX_ASSIGN_LENGTH,
         "--pythonpath", str(conformance_dir),
         "--variablefile", str(conformance_dir / "ignixa_variables.py"),
         *[argument for modifier in _PRERUN_MODIFIERS for argument in ("--prerunmodifier", modifier)],

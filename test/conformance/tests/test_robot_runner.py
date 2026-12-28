@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,11 @@ from robot import run as robot_run
 
 from errors import ConformanceError
 from robot_results import load_execution_result
-from robot_runner import check_result_inventory, results_dir, robot_child_environment, run_suite, staged_test_ids
+from robot_runner import (
+    check_result_inventory, results_dir, robot_child_environment, robot_command, run_suite, staged_test_ids,
+)
+from test_aql_empty_result_exceptions import _only, _report
+from test_aql_syntax_error_exceptions import _reply, _syntax_error, _variant
 
 CONFORMANCE_DIR = Path(__file__).resolve().parent.parent
 PROXY = "http://proxy.invalid:3128"
@@ -183,3 +188,30 @@ Probe
 
     result = load_execution_result(results_dir(stage, "S") / "output.xml")
     assert result.statistics.total.failed == 0
+
+
+# --- assignment logs --------------------------------------------------------------------------------------------
+
+
+def test_given_a_suite_when_the_robot_command_is_built_then_assigned_values_are_logged_up_to_512_characters(tmp_path):
+    command = robot_command(CONFORMANCE_DIR, tmp_path, "S", "INFO")
+
+    assert command[command.index("--maxassignlength") + 1] == "512"
+
+
+# The observed timing that broke B-104, and the longest repr that REST's `microseconds / 1e6` can take.
+@pytest.mark.parametrize("seconds", [0.0033039999999999996, 5.9999999999999995e-05])
+def test_given_a_long_rest_timing_when_the_runners_robot_logs_the_syntax_400_then_it_is_whole_and_proven(
+    staged, tmp_path, seconds,
+):
+    stage, environment = staged
+    reply = _reply(seconds)
+    write(stage / "robot" / "S" / "a.robot", f"*** Test Cases ***\nReply\n    ${{resp}}=    Evaluate    {reply!r}\n")
+
+    run_suite(CONFORMANCE_DIR, stage, "S", "INFO", environment)
+
+    messages = [m.text for m in ET.parse(results_dir(stage, "S") / "output.xml").iter("msg")]
+    [log] = [m for m in messages if m.startswith("${resp} = ")]
+    assert log == f"${{resp}} = {reply}"
+    report = _report(_syntax_error(tmp_path, resp_log=log), _variant("NSV-005"))
+    assert _only(report)["outcome"] == "named-exception"
