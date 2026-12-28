@@ -32,7 +32,8 @@ _CASES = {
 SYNTAX_ERROR_EXCEPTIONS = frozenset(exception for _, _, exception in _CASES.values())
 _REQUEST_LINE = re.compile(r"send: b'POST /tenant/[^/\s]+/openehr/v1/query/aql HTTP/1\.1\\r\\n")
 _REPLY_LINE = "reply: 'HTTP/1.1 400 Bad Request\\r\\n'"
-# REST logs `${resp}` truncated, but through the diagnostic's position, which is all that is read from it.
+# Only the logged `${resp}` through the diagnostic's position is read, so stages recorded at Robot's default assigned-
+# value length, which cut the reply shortly after it, are proven too. A reply cut before the position proves nothing.
 _RESPONSE = re.compile(
     r"\$\{resp\} = \{'seconds': [0-9.e-]+, 'status': 400, 'body': \{'message': 'The request is not valid\.', "
     r"'code': 400, 'errors': \[\{'_type': 'DV_CODED_TEXT', "
