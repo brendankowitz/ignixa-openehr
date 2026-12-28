@@ -11,6 +11,8 @@ The official [CORE](conformance-report.md) and [STANDARD](conformance-report.sta
 
 See [Supplementary corrected-input runs](../test/conformance/README.md#supplementary-corrected-input-runs) for the input corrections, configs, exception registries, and replay commands. Corrected CORE passed `C.6__A`, test 6 (malformed versioned composition identifier). Corrected STANDARD ran the loaded and smoke query suites after replacing the invalid date seed values. The named exceptions still cover upstream failure assertions; for example, B-104 and B-105 put `LIMIT` before `ORDER BY` and correctly receive HTTP 400. B-106 is not executed by the pinned suite.
 
+Corrected CORE used `TemplateUpload:Reupload=ReplaceUnreferenced` instead of the shipped `Reject` default so the duplicate-template preconditions behind NE-013 could complete and the composition assertions could run.
+
 An earlier diagnostic on the corrected STANDARD seed substituted two actual EHR IDs into C-100, C-102, and C-200. For each EHR the resulting 15, 15, and 10 `ENTRY` rows, respectively, exactly matched the canonical composition subtrees at any depth. C-102 was also in name order. The published CNF fixtures retain the unresolved ID placeholder; the diagnostic is not counted as a CNF pass.
 
 The live Compose E2E suite passed all 60 tests with no skips. Both openEHR services used the Linux image built from the same clean revision (`sha256:3055bdafecca950e64a9580a5cdb6c5043693a04b13e1d19c74ca535aaabc57f`). No template authority loss was logged in the four Robot stages or either Compose service. `down -v` left no containers, network, or volume for the E2E Compose project.

@@ -300,8 +300,9 @@ it replaces only the observation's `archetype_details/archetype_id/value` with
 `openEHR-EHR-OBSERVATION.minimal.v1`. The root and the `.v2.xml` fixture stay unchanged. This matches the
 observation's `archetype_node_id` and OPT, as required by [RM 1.1.0 LOCATABLE][rm-locatable]. The CORE config
 uses `ReplaceUnreferenced` to get past the duplicate-template preconditions, so NE-013 is not carried over;
-NE-024 covers only the two unchanged SECTION cases. The malformed UUID cases formerly under NCV-003 are
-unexplained until m1-35.
+NE-024 covers only the two unchanged SECTION cases. The malformed UUID cases formerly under NCV-003 now pass
+after [#141](https://github.com/brendankowitz/ignixa-openehr/pull/141) and [#150](https://github.com/brendankowitz/ignixa-openehr/pull/150)
+made versioned composition reads return 404 for malformed EHR and versioned object identifiers.
 
 STANDARD copies the entire composition overlay to `.work/standard-fixed-seed-both-complete`. In
 `query/data_load/compositions/all_types.composition.json` and `all_types_v2.composition.json`, only the
