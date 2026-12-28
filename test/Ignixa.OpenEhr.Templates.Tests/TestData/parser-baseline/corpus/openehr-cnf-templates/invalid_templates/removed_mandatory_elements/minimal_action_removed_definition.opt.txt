@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "missing required element 'definition' in 'template'"
+  LineNumber: 3
+  LinePosition: 2
+  Message: "Invalid operational template at line 3, position 2: missing required element 'definition' in 'template'"

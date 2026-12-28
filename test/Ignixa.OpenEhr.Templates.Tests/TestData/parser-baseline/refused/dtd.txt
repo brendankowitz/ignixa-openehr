@@ -1,0 +1,10 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "For security reasons DTD is prohibited in this XML document. To enable DTD processing set the DtdProcessing property on XmlRe..."
+  LineNumber: 0
+  LinePosition: 0
+  Message: "Invalid operational template at line 0, position 0: For security reasons DTD is prohibited in this XML document. To enable DTD processing set the DtdProcessing property on XmlRe..."
+  inner: System.Xml.XmlException
+    LineNumber: 0
+    LinePosition: 0
+    Message: "Malformed XML."

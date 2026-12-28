@@ -1,0 +1,10 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "Invalid namespace declaration. Line 5, position 20."
+  LineNumber: 5
+  LinePosition: 20
+  Message: "Invalid operational template at line 5, position 20: Invalid namespace declaration. Line 5, position 20."
+  inner: System.Xml.XmlException
+    LineNumber: 5
+    LinePosition: 20
+    Message: "Invalid namespace declaration. Line 5, position 20."

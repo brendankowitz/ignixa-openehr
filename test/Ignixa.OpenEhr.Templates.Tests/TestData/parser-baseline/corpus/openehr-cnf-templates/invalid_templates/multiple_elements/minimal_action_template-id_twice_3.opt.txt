@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "duplicate element 'template_id' in 'template'"
+  LineNumber: 515
+  LinePosition: 4
+  Message: "Invalid operational template at line 515, position 4: duplicate element 'template_id' in 'template'"

@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "The diagnostic text limit was exceeded."
+  LineNumber: 10
+  LinePosition: 6
+  Message: "Invalid operational template at line 10, position 6: The diagnostic text limit was exceeded."

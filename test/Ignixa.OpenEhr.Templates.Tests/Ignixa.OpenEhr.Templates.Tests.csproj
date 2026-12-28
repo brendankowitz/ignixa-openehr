@@ -38,6 +38,9 @@
     <None Include="../../vendor/ehrbase-oracle/captures/variants/compositions/minimal_action*/canonical.json" LinkBase="oracle-proportion" CopyToOutputDirectory="PreserveNewest" />
     <!-- Original test content authored in this repository (MIT), copied under TestData/. -->
     <None Update="TestData/**/*.opt" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The parser baseline covers every vendored OPT: those not linked above are copied under vendor-opt/, by their path under vendor/. -->
+    <None Include="../../vendor/**/*.opt" Exclude="../../vendor/openehr-cnf-templates/**;../../vendor/openfhir-fixtures/kds/laborbericht/KDS_Laborbericht.opt" LinkBase="vendor-opt" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="TestData/parser-baseline/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "unexpected element 'concept' in 'template'"
+  LineNumber: 5
+  LinePosition: 4
+  Message: "Invalid operational template at line 5, position 4: unexpected element 'concept' in 'template'"

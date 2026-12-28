@@ -1,0 +1,10 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "Root element is missing."
+  LineNumber: 0
+  LinePosition: 0
+  Message: "Invalid operational template at line 0, position 0: Root element is missing."
+  inner: System.Xml.XmlException
+    LineNumber: 0
+    LinePosition: 0
+    Message: "Root element is missing."

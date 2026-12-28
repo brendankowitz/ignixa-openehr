@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "malformed xsi:type 'a:b:c' on 'children'"
+  LineNumber: 11
+  LinePosition: 2
+  Message: "Invalid operational template at line 11, position 2: malformed xsi:type 'a:b:c' on 'children'"

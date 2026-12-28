@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "root element must be 'template' in an openEHR namespace, not '{http://schemas.openehr.org/v1}templates'"
+  LineNumber: 1
+  LinePosition: 2
+  Message: "Invalid operational template at line 1, position 2: root element must be 'template' in an openEHR namespace, not '{http://schemas.openehr.org/v1}templates'"

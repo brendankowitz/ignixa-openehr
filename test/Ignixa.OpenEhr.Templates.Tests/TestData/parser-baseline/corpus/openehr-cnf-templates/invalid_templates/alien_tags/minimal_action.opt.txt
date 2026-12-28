@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "unexpected element 'bullfrog' in 'template'"
+  LineNumber: 4
+  LinePosition: 4
+  Message: "Invalid operational template at line 4, position 4: unexpected element 'bullfrog' in 'template'"

@@ -1,0 +1,43 @@
+outcome: accepted
+issues: [2]
+  [0]: OperationalTemplateIssue
+    Code: "unapplied-template-constraint"
+    LineNumber: 14
+    LinePosition: 363
+    Message: "template constraint on 'defining_code' of DV_CODED_TEXT at0004 (T_ATTRIBUTE 'value' at '/a') is not applied to the definition"
+    NodeId: "at0004"
+    Severity: OperationalTemplateIssueSeverity.Warning
+  [1]: OperationalTemplateIssue
+    Code: "unapplied-template-constraint"
+    LineNumber: 14
+    LinePosition: 1641
+    Message: "template constraint on 'mappings' of DV_CODED_TEXT at0004 (T_ATTRIBUTE 'value' at '/a') is not applied to the definition"
+    NodeId: "at0004"
+    Severity: OperationalTemplateIssueSeverity.Warning
+default-values: [1]
+  [0]: TemplateDefaultValue
+    DifferentialPath: "/a"
+    RmAttributeName: "value"
+    RmTypeName: "DV_TEXT"
+    Xml: "<default_value xsi:type=\"DV_TEXT\" xmlns=\"http://schemas.openehr.org/v1\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><value>none</value></default_value>"
+model: OperationalTemplate
+  ComponentOntologies: [0]
+  Concept: "Synthetic"
+  Definition: CArchetypeRoot
+    ArchetypeId: "openEHR-EHR-COMPOSITION.synthetic.v1"
+    Children: [0]
+    NodeId: "at0000"
+    Occurrences: Interval<Int32>
+      Lower: 1
+      LowerIncluded: true
+      Upper: 1
+      UpperIncluded: true
+    RmTypeName: "COMPOSITION"
+    TemplateId: null
+    TermBindings: [0]
+    TermDefinitions: [0]
+  Language: CodePhrase
+    CodeString: "en"
+    TerminologyId: "ISO_639-1"
+  Ontology: null
+  TemplateId: "synthetic.en.v1"

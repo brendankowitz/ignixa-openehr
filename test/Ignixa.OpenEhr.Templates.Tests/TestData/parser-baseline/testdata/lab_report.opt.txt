@@ -1,0 +1,4 @@
+outcome: accepted
+issues: [0]
+default-values: [0]
+model: sha256 89a4eeefa19fa85b276926789eff17186d6522d3083b527e652a489bba52cd62 (567 lines)

@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "'node_id' exceeds the maximum length of 256 characters"
+  LineNumber: 10
+  LinePosition: 590
+  Message: "Invalid operational template at line 10, position 590: 'node_id' exceeds the maximum length of 256 characters"

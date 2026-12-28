@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "'operand' exceeds the maximum nesting depth of 64"
+  LineNumber: 74
+  LinePosition: 2
+  Message: "Invalid operational template at line 74, position 2: 'operand' exceeds the maximum nesting depth of 64"

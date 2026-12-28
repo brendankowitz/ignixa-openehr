@@ -1,0 +1,29 @@
+outcome: accepted
+issues: [0]
+default-values: [1]
+  [0]: TemplateDefaultValue
+    DifferentialPath: "/a"
+    RmAttributeName: "value"
+    RmTypeName: "DV_TEXT"
+    Xml: "<default_value xsi:type=\"oe:DV_TEXT\" xmlns=\"http://schemas.openehr.org/v1\" xmlns:oe=\"http://schemas.openehr.org/v2\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><value>x</value></default_value>"
+model: OperationalTemplate
+  ComponentOntologies: [0]
+  Concept: "Synthetic"
+  Definition: CArchetypeRoot
+    ArchetypeId: "openEHR-EHR-COMPOSITION.synthetic.v1"
+    Children: [0]
+    NodeId: "at0000"
+    Occurrences: Interval<Int32>
+      Lower: 1
+      LowerIncluded: true
+      Upper: 1
+      UpperIncluded: true
+    RmTypeName: "COMPOSITION"
+    TemplateId: null
+    TermBindings: [0]
+    TermDefinitions: [0]
+  Language: CodePhrase
+    CodeString: "en"
+    TerminologyId: "ISO_639-1"
+  Ontology: null
+  TemplateId: "synthetic.en.v1"

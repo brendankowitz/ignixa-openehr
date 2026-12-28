@@ -1,0 +1,10 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "'q:a' is a duplicate attribute name. Line 5, position 52."
+  LineNumber: 5
+  LinePosition: 52
+  Message: "Invalid operational template at line 5, position 52: 'q:a' is a duplicate attribute name. Line 5, position 52."
+  inner: System.Xml.XmlException
+    LineNumber: 5
+    LinePosition: 52
+    Message: "'q:a' is a duplicate attribute name. Line 5, position 52."

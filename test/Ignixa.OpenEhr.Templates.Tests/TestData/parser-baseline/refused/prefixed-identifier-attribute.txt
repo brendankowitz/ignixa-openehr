@@ -1,0 +1,6 @@
+outcome: refused
+exception: Ignixa.OpenEhr.Templates.OperationalTemplateParseException
+  Reason: "missing required attribute 'code' in 'term_definitions'"
+  LineNumber: 12
+  LinePosition: 6
+  Message: "Invalid operational template at line 12, position 6: missing required attribute 'code' in 'term_definitions'"
