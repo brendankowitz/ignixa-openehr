@@ -20,10 +20,11 @@ from tenant_evidence import modifier_errors
 _FIRST_RUNNER_ERROR_RC = 252
 _PRERUN_MODIFIERS = ("ignixa_prerun.StripSutControl", "ignixa_tenants.AssignTenants")
 _CONSOLE_WIDTH = "120"
-# Inherited variables that must not reach the child Robot (compared in upper case, as Windows does): proxies, which
-# could route the suites' requests elsewhere, and Robot's own option variables, which could change what runs.
-_STRIPPED_VARIABLES = frozenset(
-    {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "FTP_PROXY", "NO_PROXY", "ROBOT_OPTIONS", "ROBOT_SYSLOG_FILE", "ROBOT_SYSLOG_LEVEL"}
+# OS and locale settings only; Python is launched by absolute path. Do not inherit database credentials,
+# proxy settings, Python import overrides or Robot options.
+_INHERITED_VARIABLES = frozenset(
+    {"PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR",
+     "LANG", "LC_ALL", "LC_CTYPE"}
 )
 # NO_PROXY=* makes requests (and urllib) bypass every proxy, and because the environment then names a proxy setting,
 # urllib does not fall back to the Windows registry proxy either. Both spellings, for platforms where case matters.
@@ -65,10 +66,9 @@ def robot_command(conformance_dir: Path, stage: Path, suite_id: str, loglevel: s
 
 
 def robot_child_environment(environment: Mapping[str, str], inherited: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The child Robot's environment: the parent's without proxies and Robot option variables, plus the runner's
-    settings and NO_PROXY=*."""
+    """Allowlisted OS settings, runner-supplied variables, and an explicit proxy bypass."""
     source = os.environ if inherited is None else inherited
-    kept = {key: value for key, value in source.items() if key.upper() not in _STRIPPED_VARIABLES}
+    kept = {key: value for key, value in source.items() if key.upper() in _INHERITED_VARIABLES}
     return {**kept, **environment, **_NO_PROXY}
 
 
