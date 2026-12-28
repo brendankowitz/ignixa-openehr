@@ -47,9 +47,30 @@ public class TemplateXmlTreeTests
             return;
         }
 
+        WrittenMismatches(expected, actual!).ShouldBeEmpty();
+    }
+
+    // Prefix choices no baseline document exercises: the most recent declaration of a namespace is passed over when a later
+    // declaration rebinds its prefix (the default one included), and an explicit declaration of the xml prefix.
+    [Theory]
+    [InlineData("<r xmlns:q='urn:x'><a xmlns:p='urn:x'><b xmlns:p='urn:y' q:attr='1'><q:c p:d='2'/></b></a></r>")]
+    [InlineData("<r xmlns:q='urn:x' xmlns='urn:x'><a xmlns=''><q:b q:c='1'/><d/></a><e/></r>")]
+    [InlineData("<r xmlns='urn:x'><a xmlns:p='urn:x'><b xmlns='urn:y'><p:c/><c/></b></a></r>")]
+    [InlineData("<r xmlns:p='urn:x'><a xmlns:p='urn:y' xmlns:q='urn:x'><p:b/><q:b p:c='1' q:c='2'/></a></r>")]
+    [InlineData("<r xmlns:xml='http://www.w3.org/XML/1998/namespace' xml:lang='en'><a xml:space='preserve'> </a></r>")]
+    public void GivenRedeclaredPrefixes_WhenEachElementIsWrittenWithItsInheritedDeclarations_ThenTheXmlIsLinqToXmls(string xml)
+    {
+        var expected = XDocument.Parse(xml, LoadOptions.SetLineInfo).Root!;
+        var actual = TemplateXml.Parse(xml);
+
+        WrittenMismatches(expected, actual).ShouldBeEmpty();
+    }
+
+    private static List<string> WrittenMismatches(XElement expected, TemplateXmlElement actual)
+    {
         var mismatches = new List<string>();
         var pending = new Stack<(XElement Expected, TemplateXmlElement Actual, TemplateXmlElement[] Ancestors)>();
-        pending.Push((expected, actual!, []));
+        pending.Push((expected, actual, []));
         while (pending.TryPop(out var next))
         {
             var written = Written(next.Actual, next.Ancestors);
@@ -66,7 +87,7 @@ public class TemplateXmlTreeTests
             }
         }
 
-        mismatches.ShouldBeEmpty();
+        return mismatches;
     }
 
     // Both trees, or neither when the reader refuses the document, in which case both refusals must be the same.
