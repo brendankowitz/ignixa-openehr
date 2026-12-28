@@ -54,31 +54,46 @@ internal sealed class ParseScope
 
     /// <summary>
     /// Attaches a scope to every element below and including <paramref name="root"/> in document order with an iterative
-    /// pass, so the work is one visit per element plus one per namespace declaration, whatever the depth.
+    /// pass, so the work is one visit per element plus one per namespace declaration, whatever the depth. The pass keeps one
+    /// frame per open ancestor, so its own storage grows with the depth, not with the number of siblings.
     /// </summary>
     /// <param name="root">The root element of the document to index.</param>
     /// <param name="budget">The diagnostic budget that parse errors in the document are charged to.</param>
     /// <param name="visit">Called once per element and once per namespace declaration visited, to measure the work.</param>
-    public static void Build(TemplateXmlElement root, DiagnosticBudget budget, Action? visit = null)
+    /// <param name="frames">Called with the number of open frames each time one is opened, to measure the storage.</param>
+    public static void Build(TemplateXmlElement root, DiagnosticBudget budget, Action? visit = null, Action<int>? frames = null)
     {
         var start = new ParseScope(budget, new Dictionary<string, string>(StringComparer.Ordinal), null, null);
 
-        // Elements still to visit with the scope of their parent; children are pushed in reverse so they pop in document order.
-        var pending = new Stack<(TemplateXmlElement Element, ParseScope Inherited)>();
-        pending.Push((root, start));
-        while (pending.TryPop(out var next))
+        // The elements whose children are being visited, innermost last, each with its scope and the index of its next child.
+        var open = new List<(TemplateXmlElement Element, ParseScope Scope, int Next)>();
+        Open(root, start);
+        while (open.Count > 0)
+        {
+            var (element, scope, next) = open[^1];
+            var children = element.Children;
+            while (next < children.Length && children[next] is not TemplateXmlElement)
+            {
+                next++;
+            }
+
+            if (next == children.Length)
+            {
+                open.RemoveAt(open.Count - 1);
+                continue;
+            }
+
+            open[^1] = (element, scope, next + 1);
+            Open((TemplateXmlElement)children[next], scope);
+        }
+
+        void Open(TemplateXmlElement element, ParseScope inherited)
         {
             visit?.Invoke();
-            var scope = next.Inherited.Declare(next.Element, visit);
-            next.Element.Scope = scope;
-            var children = next.Element.Children;
-            for (var i = children.Length - 1; i >= 0; i--)
-            {
-                if (children[i] is TemplateXmlElement child)
-                {
-                    pending.Push((child, scope));
-                }
-            }
+            var scope = inherited.Declare(element, visit);
+            element.Scope = scope;
+            open.Add((element, scope, 0));
+            frames?.Invoke(open.Count);
         }
     }
 

@@ -240,6 +240,20 @@ public class ParseScopeTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void GivenAWideFlatSubtree_WhenIndexed_ThenTheWalkHoldsOneFramePerOpenAncestor()
+    {
+        // A skipped metadata element with many children: the walk keeps one frame per open ancestor, not one per sibling.
+        const int siblings = 100_000;
+        var root = TemplateXml.Parse("<a><description>" + string.Concat(Enumerable.Repeat("<b/>", siblings)) + "</description></a>");
+        var (visits, most) = (0, 0);
+
+        ParseScope.Build(root, new DiagnosticBudget(), () => visits++, frames => most = Math.Max(most, frames));
+
+        most.ShouldBeLessThanOrEqualTo(3);
+        visits.ShouldBe(siblings + 2);
+    }
+
+    [Fact]
     public void GivenAnElementThatWasNotIndexed_WhenReadingItsScope_ThenItFails()
     {
         var root = TemplateXml.Parse("<a/>");
