@@ -15,6 +15,8 @@ namespace Ignixa.OpenEhr.Templates.Tests;
 /// </summary>
 public class ParseScopeTests(ITestOutputHelper output)
 {
+    private const string Xmlns = "http://www.w3.org/2000/xmlns/";
+
     [Fact]
     public void GivenTheCnfCorpus_WhenIndexed_ThenEveryElementResolvesEveryPrefixAsLinqToXmlDoes()
     {
@@ -32,7 +34,7 @@ public class ParseScopeTests(ITestOutputHelper output)
                 continue;
             }
 
-            Mismatches(document).ShouldBeEmpty(name);
+            Mismatches(document, TemplateXml.Load(Fixtures.FullPath(name))).ShouldBeEmpty(name);
             compared += document.Descendants().Count();
             maxDepth = Math.Max(maxDepth, document.Descendants().Max(e => e.Ancestors().Count() + 1));
         }
@@ -45,20 +47,20 @@ public class ParseScopeTests(ITestOutputHelper output)
     [Fact]
     public void GivenShadowingUndeclarationAndSiblings_WhenIndexed_ThenEachElementSeesItsNearestDeclarations()
     {
-        var document = XDocument.Parse(
+        const string xml =
             "<a xmlns='urn:d1' xmlns:p='urn:p1' xmlns:q='urn:q1'>" +
             "<b xmlns='' xmlns:p='urn:p2'><c><d xmlns='urn:d3'/></c></b>" +
             "<e/>" +
-            "</a>");
-        var a = document.Root!;
+            "</a>";
+        var a = TemplateXml.Parse(xml);
         var b = a.Elements().First();
         var c = b.Elements().Single();
         var d = c.Elements().Single();
         var e = a.Elements().Last();
 
-        Mismatches(document).ShouldBeEmpty();
+        Mismatches(XDocument.Parse(xml), a).ShouldBeEmpty();
 
-        string?[] Seen(XElement element) =>
+        string?[] Seen(TemplateXmlElement element) =>
         [
             Resolve(element, null), Resolve(element, "p"), Resolve(element, "q"), Resolve(element, "r"),
         ];
@@ -73,44 +75,38 @@ public class ParseScopeTests(ITestOutputHelper output)
     [Fact]
     public void GivenTheXmlAndXmlnsPrefixes_WhenIndexed_ThenTheyAreAlwaysBound()
     {
-        var document = XDocument.Parse("<a/>");
+        var root = TemplateXml.Parse("<a/>");
 
-        Mismatches(document).ShouldBeEmpty();
+        Mismatches(XDocument.Parse("<a/>"), root).ShouldBeEmpty();
 
-        var root = Indexed(document);
         Resolve(root, "xml").ShouldBe("http://www.w3.org/XML/1998/namespace");
         Resolve(root, "xmlns").ShouldBe("http://www.w3.org/2000/xmlns/");
     }
 
     [Fact]
-    public void GivenAnIndexedElementRemovedFromItsAncestors_WhenResolvingXsiType_ThenTheIndexAnswersWithoutWalkingAncestors()
+    public void GivenAnIndexedElement_WhenResolvingXsiType_ThenTheIndexAnswersWithoutWalkingAncestors()
     {
-        var document = XDocument.Parse(
+        var root = TemplateXml.Indexed(
             "<a xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance' xmlns:oe='http://schemas.openehr.org/v1'>" +
             "<b><c xsi:type='oe:T'/></b></a>");
-        var c = Indexed(document).Descendants().Single(e => e.Name.LocalName == "c");
-        XsiType.TryResolveLeafItem(c).ShouldBe("T");
+        var c = root.DescendantsAndSelf().Single(e => e.LocalName == "c");
 
-        c.Remove();
-
-        c.Parent.ShouldBeNull();
+        // The tree has no parent links, so the declarations on c's ancestors are reachable only through its index.
+        typeof(TemplateXmlElement).GetProperty("Parent").ShouldBeNull();
         XsiType.TryResolveLeafItem(c).ShouldBe("T");
     }
 
     [Fact]
-    public void GivenADefaultElementWithAncestorOnlyDeclarations_WhenDetachedAndMadeSelfContained_ThenInheritedNamesStillResolve()
+    public void GivenADefaultElementWithAncestorOnlyDeclarations_WhenMadeSelfContained_ThenInheritedNamesStillResolve()
     {
-        var document = XDocument.Parse(
+        var root = TemplateXml.Indexed(
             "<a xmlns='urn:default' xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance' xmlns:oe='http://schemas.openehr.org/v1'>" +
             "<b xmlns:oe='urn:shadowed'><c xsi:type='oe:T'><value>x</value></c></b>" +
             "<d xsi:type='oe:U'/>" +
             "</a>");
-        var root = Indexed(document);
-        var c = root.Descendants().Single(e => e.Name.LocalName == "c");
+        var c = root.DescendantsAndSelf().Single(e => e.LocalName == "c");
         var d = root.Elements().Last();
-        c.Attributes().Any(a => a.IsNamespaceDeclaration).ShouldBeFalse();
-        c.Remove();
-        c.Parent.ShouldBeNull();
+        c.Attributes.Any(a => a.IsNamespaceDeclaration).ShouldBeFalse();
 
         var reparsed = XElement.Parse(OperationalTemplateParser.SelfContainedXml(c, int.MaxValue));
 
@@ -120,7 +116,7 @@ public class ParseScopeTests(ITestOutputHelper output)
         reparsed.GetDefaultNamespace().NamespaceName.ShouldBe("urn:default");
         reparsed.Elements().Single().Name.ShouldBe((XNamespace)"urn:default" + "value");
 
-        // The sibling that stayed in the document is unaffected and resolves the outer binding of the same prefix.
+        // The sibling resolves the outer binding of the same prefix.
         var sibling = XElement.Parse(OperationalTemplateParser.SelfContainedXml(d, int.MaxValue));
         sibling.GetNamespaceOfPrefix("oe")!.NamespaceName.ShouldBe("http://schemas.openehr.org/v1");
         sibling.GetDefaultNamespace().NamespaceName.ShouldBe("urn:default");
@@ -131,10 +127,11 @@ public class ParseScopeTests(ITestOutputHelper output)
     [InlineData(500)]
     public void GivenNestedElementsEachDeclaringNamespaces_WhenIndexed_ThenWorkIsOneVisitPerElementAndDeclaration(int depth)
     {
-        var deepest = Nested(depth, declarationsPerElement: 2);
+        var root = TemplateXml.Parse(Nested(depth, declarationsPerElement: 2));
+        var deepest = Deepest(root);
 
         var visits = 0;
-        ParseScope.Build(new XDocument(deepest.Ancestors().LastOrDefault() ?? deepest), new DiagnosticBudget(), () => visits++);
+        ParseScope.Build(root, new DiagnosticBudget(), () => visits++);
 
         visits.ShouldBe(depth * (1 + 2));
         Resolve(deepest, "p0_0").ShouldBe("urn:p0_0");
@@ -146,8 +143,7 @@ public class ParseScopeTests(ITestOutputHelper output)
     {
         const int depth = 500;
         const int declarationsPerElement = 8;
-        var deepest = Nested(depth, declarationsPerElement);
-        ParseScope.Build(new XDocument(deepest.Ancestors().Last()), new DiagnosticBudget());
+        var deepest = Deepest(TemplateXml.Indexed(Nested(depth, declarationsPerElement)));
         var scope = ParseScope.Of(deepest);
 
         Probes(scope, "p499_0").ShouldBe(1);
@@ -158,16 +154,9 @@ public class ParseScopeTests(ITestOutputHelper output)
 
         // The visit count is per scope, so a scope's own declarations are never scanned: an inherited scope
         // holding many declarations is still one probe.
-        var wide = new XElement("a", Enumerable.Range(0, 100).Select(i => new XAttribute(XNamespace.Xmlns + $"w{i}", $"urn:w{i}")));
-        var leaf = wide;
-        for (var i = 0; i < 300; i++)
-        {
-            var child = new XElement("b");
-            leaf.Add(child);
-            leaf = child;
-        }
-
-        ParseScope.Build(new XDocument(wide), new DiagnosticBudget());
+        var wide = "<a" + Declare("w", 100) + ">" + string.Concat(Enumerable.Repeat("<b>", 300)) +
+            string.Concat(Enumerable.Repeat("</b>", 300)) + "</a>";
+        var leaf = Deepest(TemplateXml.Indexed(wide));
         Probes(ParseScope.Of(leaf), "w0").ShouldBe(1);
         Probes(ParseScope.Of(leaf), "undeclared").ShouldBe(1);
 
@@ -188,14 +177,12 @@ public class ParseScopeTests(ITestOutputHelper output)
         // dictionary entry plus a fixed share of the scope.
         const int depth = 300;
         const int declarationsPerElement = 8;
-        var warm = Nested(depth, declarationsPerElement).Ancestors().Last();
-        ParseScope.Build(new XDocument(warm), new DiagnosticBudget());
-        var root = Nested(depth, declarationsPerElement).Ancestors().Last();
-        var document = new XDocument(root);
+        ParseScope.Build(TemplateXml.Parse(Nested(depth, declarationsPerElement)), new DiagnosticBudget());
+        var root = TemplateXml.Parse(Nested(depth, declarationsPerElement));
         var budget = new DiagnosticBudget();
 
         var before = GC.GetAllocatedBytesForCurrentThread();
-        ParseScope.Build(document, budget);
+        ParseScope.Build(root, budget);
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
         const int declarations = depth * declarationsPerElement;
@@ -206,13 +193,12 @@ public class ParseScopeTests(ITestOutputHelper output)
     [Fact]
     public void GivenDefaultAndPrefixedDeclarations_WhenListed_ThenEachKeepsItsDeclarationName()
     {
-        var document = XDocument.Parse("<a xmlns='urn:d' xmlns:p='urn:p'><b xmlns:p='urn:p2'/></a>");
-        var b = Indexed(document).Elements().Single();
+        var b = TemplateXml.Indexed("<a xmlns='urn:d' xmlns:p='urn:p'><b xmlns:p='urn:p2'/></a>").Elements().Single();
 
-        ParseScope.Of(b).DeclarationsNearestFirst().ShouldNotBeNull().ShouldBe(
+        ParseScope.Of(b).DeclarationsNearestFirst().ShouldNotBeNull().Select(a => (a.NamespaceUri, a.LocalName, a.Value)).ShouldBe(
         [
-            (XNamespace.Xmlns + "p", "urn:p2"),
-            ((XName)"xmlns", "urn:d"),
+            (Xmlns, "p", "urn:p2"),
+            (string.Empty, "xmlns", "urn:d"),
         ]);
     }
 
@@ -220,25 +206,19 @@ public class ParseScopeTests(ITestOutputHelper output)
     public void GivenMoreThanTheLimitOfDistinctDeclarations_WhenListed_ThenItStopsAndReportsOverTheLimit()
     {
         var limit = ParseScope.MaxDeclarations;
-        var atLimit = new XElement("a", Declare("p", limit));
-        var overLimit = new XElement("a", Declare("p", limit + 1));
-        var shadowed = new XElement("a", Declare("p", limit), new XElement("b", Declare("p", limit)));
-        Indexed(new XDocument(atLimit));
-        Indexed(new XDocument(overLimit));
-        Indexed(new XDocument(shadowed));
+        var atLimit = TemplateXml.Indexed($"<a{Declare("p", limit)}/>");
+        var overLimit = TemplateXml.Indexed($"<a{Declare("p", limit + 1)}/>");
+        var shadowed = TemplateXml.Indexed($"<a{Declare("p", limit)}><b{Declare("p", limit)}/></a>");
 
         ParseScope.Of(atLimit).DeclarationsNearestFirst().ShouldNotBeNull().Count.ShouldBe(limit);
         ParseScope.Of(overLimit).DeclarationsNearestFirst().ShouldBeNull();
         ParseScope.Of(shadowed.Elements().Single()).DeclarationsNearestFirst().ShouldNotBeNull().Count.ShouldBe(limit);
-
-        static XAttribute[] Declare(string prefix, int count) =>
-            [.. Enumerable.Range(0, count).Select(i => new XAttribute(XNamespace.Xmlns + $"{prefix}{i}", $"urn:{prefix}{i}"))];
     }
 
     [Fact]
     public void GivenADefaultNamespace_WhenResolvingAnEmptyOrBuiltInPrefix_ThenTheDefaultKeyIsNotConsulted()
     {
-        var a = Indexed(XDocument.Parse("<a xmlns='urn:d'/>"));
+        var a = TemplateXml.Indexed("<a xmlns='urn:d'/>");
 
         Resolve(a, null).ShouldBe("urn:d");
         Resolve(a, string.Empty).ShouldBeNull();
@@ -246,85 +226,103 @@ public class ParseScopeTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void GivenAnElementDetachedFromItsDocument_WhenReportingAnError_ThenTheScopesBudgetIsChargedWithoutTheDocument()
+    public void GivenAnElementOfAnIndexedDocument_WhenReportingAnError_ThenItsScopesBudgetIsChargedWithoutTheDocument()
     {
-        var document = XDocument.Parse("<a><b x='1'>text</b></a>", LoadOptions.SetLineInfo);
-        var budget = new DiagnosticBudget(DiagnosticBudget.Reserve);
-        ParseScope.Build(document, budget);
-        var b = document.Root!.Elements().Single();
-        b.Remove();
-        b.Document.ShouldBeNull();
+        var b = TemplateXml.Indexed("<a><b x='1'>text</b></a>", new DiagnosticBudget(DiagnosticBudget.Reserve)).Elements().Single();
+        var x = b.FindAttribute(string.Empty, "x")!;
 
         ParserDiagnostics.Error(b, "a reason that cannot fit").Message.ShouldContain(DiagnosticBudget.Truncated);
-        ParserDiagnostics.Error(b.Attribute("x")!, "a reason that cannot fit").Message.ShouldContain(DiagnosticBudget.Truncated);
+        ParserDiagnostics.Error(b, x.Line, x.Position, "a reason that cannot fit").Message.ShouldContain(DiagnosticBudget.Truncated);
 
-        var roomy = new DiagnosticBudget();
-        var other = XDocument.Parse("<a><b/></a>", LoadOptions.SetLineInfo);
-        ParseScope.Build(other, roomy);
-        var detached = other.Root!.Elements().Single();
-        detached.Remove();
+        var other = TemplateXml.Indexed("<a><b/></a>", new DiagnosticBudget()).Elements().Single();
 
-        ParserDiagnostics.Error(detached, "a reason that fits").Message.ShouldContain("a reason that fits");
+        ParserDiagnostics.Error(other, "a reason that fits").Message.ShouldContain("a reason that fits");
     }
 
-    // A chain of depth elements, element i declaring prefixes p{i}_0.. p{i}_{n-1}; returns the deepest.
-    private static XElement Nested(int depth, int declarationsPerElement)
+    [Fact]
+    public void GivenAnElementThatWasNotIndexed_WhenReadingItsScope_ThenItFails()
     {
-        XElement? deepest = null;
+        var root = TemplateXml.Parse("<a/>");
+
+        Should.Throw<InvalidOperationException>(() => ParseScope.Of(root));
+        ParseScope.Build(root, new DiagnosticBudget());
+        Should.Throw<InvalidOperationException>(() => ParseScope.Build(root, new DiagnosticBudget()));
+    }
+
+    private static string Declare(string prefix, int count) =>
+        string.Concat(Enumerable.Range(0, count).Select(i => $" xmlns:{prefix}{i}='urn:{prefix}{i}'"));
+
+    // A chain of depth elements, element i declaring prefixes p{i}_0.. p{i}_{n-1}.
+    private static string Nested(int depth, int declarationsPerElement)
+    {
+        var xml = new System.Text.StringBuilder();
         for (var i = 0; i < depth; i++)
         {
-            var child = new XElement(
-                $"e{i}",
-                Enumerable.Range(0, declarationsPerElement).Select(j => new XAttribute(XNamespace.Xmlns + $"p{i}_{j}", $"urn:p{i}_{j}")));
-            deepest?.Add(child);
-            deepest = child;
+            xml.Append($"<e{i}");
+            for (var j = 0; j < declarationsPerElement; j++)
+            {
+                xml.Append($" xmlns:p{i}_{j}='urn:p{i}_{j}'");
+            }
+
+            xml.Append('>');
         }
 
-        return deepest!;
+        for (var i = depth - 1; i >= 0; i--)
+        {
+            xml.Append($"</e{i}>");
+        }
+
+        return xml.ToString();
     }
 
-    private static XElement Indexed(XDocument document)
+    private static TemplateXmlElement Deepest(TemplateXmlElement root)
     {
-        ParseScope.Build(document, new DiagnosticBudget());
-        return document.Root!;
+        var element = root;
+        while (element.Elements().SingleOrDefault() is { } child)
+        {
+            element = child;
+        }
+
+        return element;
     }
 
-    private static string? Resolve(XElement element, string? prefix) => ParseScope.Of(element).NamespaceName(prefix);
+    private static string? Resolve(TemplateXmlElement element, string? prefix) => ParseScope.Of(element).NamespaceName(prefix);
 
     // Where the index disagrees with LINQ to XML's ancestor walk, for every element and every declared prefix.
-    private static List<string> Mismatches(XDocument document)
+    private static List<string> Mismatches(XDocument document, TemplateXmlElement root)
     {
         var visits = 0;
-        ParseScope.Build(document, new DiagnosticBudget(), () => visits++);
-        var root = document.Root!;
-        visits.ShouldBe(root.DescendantsAndSelf().Sum(element =>
+        ParseScope.Build(root, new DiagnosticBudget(), () => visits++);
+        var expectedRoot = document.Root!;
+        visits.ShouldBe(expectedRoot.DescendantsAndSelf().Sum(element =>
             1 + element.Attributes().Count(attribute => attribute.IsNamespaceDeclaration)));
         string[] prefixes =
         [
-            .. root.DescendantsAndSelf().Attributes()
+            .. expectedRoot.DescendantsAndSelf().Attributes()
                 .Where(a => a.IsNamespaceDeclaration && a.Name.Namespace == XNamespace.Xmlns)
                 .Select(a => a.Name.LocalName)
                 .Distinct(),
             "undeclared", "xml", "xmlns",
         ];
         var mismatches = new List<string>();
-        foreach (var element in root.DescendantsAndSelf())
+        foreach (var (expected, element) in expectedRoot.DescendantsAndSelf().Zip(root.DescendantsAndSelf(), (x, t) => (x, t)))
         {
-            Compare(element, null, element.GetDefaultNamespace().NamespaceName);
+            expected.Name.LocalName.ShouldBe(element.LocalName);
+            Compare(element, null, expected.GetDefaultNamespace().NamespaceName);
             foreach (var prefix in prefixes)
             {
-                Compare(element, prefix, element.GetNamespaceOfPrefix(prefix)?.NamespaceName);
+                Compare(element, prefix, expected.GetNamespaceOfPrefix(prefix)?.NamespaceName);
             }
         }
 
         return mismatches;
 
-        void Compare(XElement element, string? prefix, string? expected)
+        void Compare(TemplateXmlElement element, string? prefix, string? expected)
         {
             var actual = Resolve(element, prefix);
             if (actual != expected)
             {
-                mismatches.Add($"{element.Name} line {((IXmlLineInfo)element).LineNumber} prefix '{prefix}': {actual} != {expected}");
+                mismatches.Add($"{element.LocalName} line {element.Line} prefix '{prefix}': {actual} != {expected}");
             }
         }
     }

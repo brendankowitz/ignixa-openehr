@@ -4,7 +4,6 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Xml;
-using System.Xml.Linq;
 
 namespace Ignixa.OpenEhr.Templates;
 
@@ -15,9 +14,9 @@ namespace Ignixa.OpenEhr.Templates;
 /// </summary>
 internal static class XsiType
 {
-    private static readonly XNamespace Xsi = "http://www.w3.org/2001/XMLSchema-instance";
+    private const string Xsi = "http://www.w3.org/2001/XMLSchema-instance";
 
-    private static readonly XNamespace MalformedXsi = "http //www.w3.org/2001/XMLSchema-instance";
+    private const string MalformedXsi = "http //www.w3.org/2001/XMLSchema-instance";
 
     private static readonly HashSet<string> OpenEhrNamespaces = new(StringComparer.Ordinal)
     {
@@ -27,14 +26,14 @@ internal static class XsiType
     };
 
     /// <summary>Returns the raw <c>xsi:type</c> value, or <see langword="null"/> when absent.</summary>
-    public static string? Find(XElement element) => FindAttribute(element)?.Value;
+    public static string? Find(TemplateXmlElement element) => FindAttribute(element)?.Value;
 
     /// <summary>Returns the <c>xsi:type</c> attribute, or <see langword="null"/> when absent.</summary>
-    public static XAttribute? FindAttribute(XElement element) =>
-        element.Attribute(Xsi + "type") ?? element.Attribute(MalformedXsi + "type");
+    public static TemplateXmlAttribute? FindAttribute(TemplateXmlElement element) =>
+        element.FindAttribute(Xsi, "type") ?? element.FindAttribute(MalformedXsi, "type");
 
     /// <summary>Returns the openEHR type name, failing when it is absent, malformed or not an openEHR type.</summary>
-    public static string Resolve(XElement element) =>
+    public static string Resolve(TemplateXmlElement element) =>
         Find(element) is not { } raw
             ? throw OptElement.Error(element, $"missing xsi:type on '{OptElement.Name(element)}'")
             : Resolve(element, raw, spaceSeparatesPrefix: false)
@@ -47,10 +46,10 @@ internal static class XsiType
     /// colon: CNF valid templates write it, with the same corruption as the malformed xsi namespace URI.
     /// </summary>
     /// <exception cref="OperationalTemplateParseException">The value is not a QName, such as <c>:T</c> or <c>a:b:c</c>.</exception>
-    public static string? TryResolveLeafItem(XElement element) =>
+    public static string? TryResolveLeafItem(TemplateXmlElement element) =>
         Find(element) is { } raw ? Resolve(element, raw, spaceSeparatesPrefix: true) : null;
 
-    private static string? Resolve(XElement element, string raw, bool spaceSeparatesPrefix)
+    private static string? Resolve(TemplateXmlElement element, string raw, bool spaceSeparatesPrefix)
     {
         var value = raw.Trim();
         var separator = value.IndexOf(':', StringComparison.Ordinal);

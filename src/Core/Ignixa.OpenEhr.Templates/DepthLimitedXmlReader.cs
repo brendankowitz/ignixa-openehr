@@ -7,7 +7,7 @@ using System.Xml;
 
 namespace Ignixa.OpenEhr.Templates;
 
-/// <summary>Rejects an out-of-range start element before LINQ to XML adds it to the tree.</summary>
+/// <summary>Rejects an out-of-range start element before <see cref="TemplateXmlBuilder"/> adds it to the tree.</summary>
 internal sealed class DepthLimitedXmlReader(XmlReader reader, DiagnosticBudget budget) : XmlReader, IXmlLineInfo
 {
     private readonly IXmlLineInfo _lineInfo = (IXmlLineInfo)reader;

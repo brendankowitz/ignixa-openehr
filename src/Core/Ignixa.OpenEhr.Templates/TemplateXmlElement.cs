@@ -15,6 +15,7 @@ internal sealed class TemplateXmlElement : TemplateXmlNode
 {
     private readonly TemplateXmlAttribute[] _attributes;
     private readonly TemplateXmlNode[] _children;
+    private ParseScope? _scope;
 
     public TemplateXmlElement(
         string namespaceUri,
@@ -49,6 +50,17 @@ internal sealed class TemplateXmlElement : TemplateXmlNode
     /// with nothing between (<c>&lt;a&gt;&lt;/a&gt;</c>); the two are written back as they were read.
     /// </summary>
     public bool IsEmpty { get; }
+
+    /// <summary>
+    /// The parse state <see cref="ParseScope.Build"/> attached to the element, set once for the parse. It takes the place of
+    /// parent links: the namespace declarations in scope and the parse's diagnostic budget are read from it.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">Read before, or set after, the element was indexed.</exception>
+    public ParseScope Scope
+    {
+        get => _scope ?? throw new InvalidOperationException("The element has not been indexed.");
+        set => _scope = _scope is null ? value : throw new InvalidOperationException("The element is already indexed.");
+    }
 
     /// <summary>
     /// The text of the element as LINQ to XML's <c>XElement.Value</c> gives it: every text and CDATA node below it

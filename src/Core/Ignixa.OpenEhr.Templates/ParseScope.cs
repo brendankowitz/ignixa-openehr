@@ -3,8 +3,6 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Xml.Linq;
-
 namespace Ignixa.OpenEhr.Templates;
 
 /// <summary>
@@ -14,10 +12,9 @@ namespace Ignixa.OpenEhr.Templates;
 /// or none) and a pointer to the scope of the nearest ancestor that declares any; an element that declares
 /// nothing shares that scope's instance. Retained memory is therefore proportional to the elements plus the
 /// declarations, never to the declarations inherited, and nothing is copied. Reaching an element's scope, and
-/// so the document state, is an O(1) annotation read on the element itself; resolving a prefix probes one
+/// so the document state, is an O(1) read on the element itself; resolving a prefix probes one
 /// dictionary per declaring ancestor, so it is O(declaring depth), not constant. The dictionaries are keyed by
-/// the prefix string (ordinal), so a prefix taken from untrusted content such as <c>xsi:type</c> is never
-/// interned into LINQ to XML's global name table.
+/// the prefix string (ordinal).
 /// </summary>
 internal sealed class ParseScope
 {
@@ -53,44 +50,35 @@ internal sealed class ParseScope
     public Dictionary<string, string> Names { get; }
 
     /// <summary>The scope <see cref="Build"/> attached to <paramref name="element"/>.</summary>
-    public static ParseScope Of(XElement element) => element.Annotation<ParseScope>()!;
+    public static ParseScope Of(TemplateXmlElement element) => element.Scope;
 
     /// <summary>
-    /// Attaches a scope to every element of <paramref name="document"/> in document order with an iterative
+    /// Attaches a scope to every element below and including <paramref name="root"/> in document order with an iterative
     /// pass, so the work is one visit per element plus one per namespace declaration, whatever the depth.
     /// </summary>
-    /// <param name="document">The document to index; it must not change afterwards.</param>
+    /// <param name="root">The root element of the document to index.</param>
     /// <param name="budget">The diagnostic budget that parse errors in the document are charged to.</param>
     /// <param name="visit">Called once per element and once per namespace declaration visited, to measure the work.</param>
-    public static void Build(XDocument document, DiagnosticBudget budget, Action? visit = null)
+    public static void Build(TemplateXmlElement root, DiagnosticBudget budget, Action? visit = null)
     {
         var start = new ParseScope(budget, new Dictionary<string, string>(StringComparer.Ordinal), null, null);
-        var element = document.Root!;
-        while (true)
+
+        // Elements still to visit with the scope of their parent; children are pushed in reverse so they pop in document order.
+        var pending = new Stack<(TemplateXmlElement Element, ParseScope Inherited)>();
+        pending.Push((root, start));
+        while (pending.TryPop(out var next))
         {
             visit?.Invoke();
-            var inherited = element.Parent is { } parent ? Of(parent) : start;
-            element.AddAnnotation(inherited.Declare(element, visit));
-
-            if (NextElement(element.FirstNode) is { } child)
+            var scope = next.Inherited.Declare(next.Element, visit);
+            next.Element.Scope = scope;
+            var children = next.Element.Children;
+            for (var i = children.Count - 1; i >= 0; i--)
             {
-                element = child;
-                continue;
-            }
-
-            // Climb until an element has a following sibling; the root has none and ends the pass.
-            XElement? next;
-            while ((next = NextElement(element.NextNode)) is null)
-            {
-                if (element.Parent is not { } up)
+                if (children[i] is TemplateXmlElement child)
                 {
-                    return;
+                    pending.Push((child, scope));
                 }
-
-                element = up;
             }
-
-            element = next;
         }
     }
 
@@ -108,9 +96,9 @@ internal sealed class ParseScope
         switch (prefix)
         {
             case "xml":
-                return XNamespace.Xml.NamespaceName;
+                return TemplateXmlAttribute.XmlNamespace;
             case "xmlns":
-                return XNamespace.Xmlns.NamespaceName;
+                return TemplateXmlAttribute.XmlnsNamespace;
             case "":
                 return null;
         }
@@ -126,7 +114,7 @@ internal sealed class ParseScope
             visit?.Invoke();
             if (scope._own.TryGetValue(key, out var declared))
             {
-                return declared.Value;
+                return declared.Attribute.Value;
             }
         }
 
@@ -134,15 +122,15 @@ internal sealed class ParseScope
     }
 
     /// <summary>
-    /// The declarations in scope as <c>xmlns</c> attribute names and values, nearest declaring element first and,
+    /// The declarations in scope as the <c>xmlns</c> attributes that make them, nearest declaring element first and,
     /// within one element, in attribute order, with a shadowed declaration left out. Reads the scope chain only
     /// and stops as soon as more than <see cref="MaxDeclarations"/> distinct declarations are in scope.
     /// </summary>
     /// <returns>The declarations, or <see langword="null"/> when more than <see cref="MaxDeclarations"/> distinct ones are in scope.</returns>
-    public List<(XName Name, string Value)>? DeclarationsNearestFirst()
+    public List<TemplateXmlAttribute>? DeclarationsNearestFirst()
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var result = new List<(XName Name, string Value)>();
+        var result = new List<TemplateXmlAttribute>();
         for (var scope = this; scope is not null; scope = scope._parent)
         {
             if (scope._own is null)
@@ -174,30 +162,17 @@ internal sealed class ParseScope
                     return null;
                 }
 
-                result.Add((declaration.Name, declaration.Value));
+                result.Add(declaration.Attribute);
             }
         }
 
         return result;
     }
 
-    private static XElement? NextElement(XNode? node)
-    {
-        for (; node is not null; node = node.NextNode)
-        {
-            if (node is XElement element)
-            {
-                return element;
-            }
-        }
-
-        return null;
-    }
-
-    private ParseScope Declare(XElement element, Action? visit)
+    private ParseScope Declare(TemplateXmlElement element, Action? visit)
     {
         Dictionary<string, Declaration>? own = null;
-        foreach (var attribute in element.Attributes())
+        foreach (var attribute in element.Attributes)
         {
             if (!attribute.IsNamespaceDeclaration)
             {
@@ -205,16 +180,15 @@ internal sealed class ParseScope
             }
 
             visit?.Invoke();
-            var name = attribute.Name;
-            var key = name.Namespace == XNamespace.Xmlns ? name.LocalName : DefaultKey;
+            var key = attribute.NamespaceUri.Length == 0 ? DefaultKey : attribute.LocalName;
             own ??= new Dictionary<string, Declaration>(StringComparer.Ordinal);
-            own.Add(key, new Declaration(key, name, attribute.Value, own.Count));
+            own.Add(key, new Declaration(key, attribute, own.Count));
         }
 
         return own is null ? this : new ParseScope(Budget, Names, own, this);
     }
 
-    // Name is the declaration attribute as parsed (xmlns or xmlns:prefix), kept so that reporting it
-    // needs no new XName. Index is its position among its element's declarations.
-    private readonly record struct Declaration(string Key, XName Name, string Value, int Index);
+    // Attribute is the declaration as parsed (xmlns or xmlns:prefix), kept so that a retained default value can carry it.
+    // Index is its position among its element's declarations.
+    private readonly record struct Declaration(string Key, TemplateXmlAttribute Attribute, int Index);
 }

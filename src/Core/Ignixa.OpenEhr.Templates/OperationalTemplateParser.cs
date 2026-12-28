@@ -5,7 +5,6 @@
 
 using System.Globalization;
 using System.Xml;
-using System.Xml.Linq;
 
 namespace Ignixa.OpenEhr.Templates;
 
@@ -101,12 +100,11 @@ public static class OperationalTemplateParser
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCharactersInDocument);
-        var document = Load(stream, maxCharactersInDocument, budget);
-        ParseScope.Build(document, budget);
-        var root = document.Root!;
-        if (!OpenEhrNamespaces.Contains(root.Name.NamespaceName) || root.Name.LocalName != "template")
+        var root = Load(stream, maxCharactersInDocument, budget);
+        ParseScope.Build(root, budget);
+        if (!OpenEhrNamespaces.Contains(root.NamespaceUri) || root.LocalName != "template")
         {
-            throw OptElement.Error(root, $"root element must be 'template' in an openEHR namespace, not '{{{root.Name.NamespaceName}}}{root.Name.LocalName}'");
+            throw OptElement.Error(root, $"root element must be 'template' in an openEHR namespace, not '{{{root.NamespaceUri}}}{root.LocalName}'");
         }
 
         var template = new OptElement(root, TemplateShape);
@@ -125,7 +123,7 @@ public static class OperationalTemplateParser
     }
 
     private static IReadOnlyList<TemplateDefaultValue> ReadDefaultValues(
-        XElement element, List<OperationalTemplateIssue> issues, int remainingCharacters)
+        TemplateXmlElement element, List<OperationalTemplateIssue> issues, int remainingCharacters)
     {
         var values = new List<TemplateDefaultValue>();
         foreach (var attribute in new OptElement(element, ConstraintsShape).Many("attributes").Select(a => new OptElement(a, ConstraintAttributeShape)))
@@ -147,37 +145,30 @@ public static class OperationalTemplateParser
         return values.ToReadOnlyList();
     }
 
-    // Namespace declarations in scope from ancestors are copied onto the element so QName values such as a
-    // prefixed xsi:type still resolve when the XML is read on its own. The nearest declaration of a prefix wins.
-    // Line breaks are entitized so that a carriage return the source wrote as a character reference survives
+    // Namespace declarations in scope from ancestors are written after the element's own attributes so QName values
+    // such as a prefixed xsi:type still resolve when the XML is read on its own. The nearest declaration of a prefix
+    // wins. Line breaks are entitized so that a carriage return the source wrote as a character reference survives
     // a reparse instead of being normalized to a line feed.
-    internal static string SelfContainedXml(XElement element, int remainingCharacters)
+    internal static string SelfContainedXml(TemplateXmlElement element, int remainingCharacters)
     {
         var scope = ParseScope.Of(element);
         var inherited = scope.DeclarationsNearestFirst()
             ?? throw OptElement.Error(element, "A template default value exceeds the in-scope namespace limit.");
 
-        var copy = new XElement(element);
-        var declared = copy.Attributes().Where(a => a.IsNamespaceDeclaration).Select(a => a.Name).ToHashSet();
-        foreach (var (name, value) in inherited)
-        {
-            if (declared.Add(name))
-            {
-                copy.Add(new XAttribute(name, value));
-            }
-        }
+        var declared = element.Attributes.Where(a => a.IsNamespaceDeclaration).Select(a => (a.NamespaceUri, a.LocalName)).ToHashSet();
+        var appended = inherited.Where(declaration => declared.Add((declaration.NamespaceUri, declaration.LocalName))).ToList();
 
         var settings = new XmlWriterSettings { OmitXmlDeclaration = true, NewLineHandling = NewLineHandling.Entitize };
         using var text = new DefaultXmlWriter(element, remainingCharacters);
         using (var writer = XmlWriter.Create(text, settings))
         {
-            copy.WriteTo(writer);
+            TemplateXmlWriter.WriteElement(writer, element, appended);
         }
 
         return text.ToString();
     }
 
-    private sealed class DefaultXmlWriter(XElement element, int limit) : StringWriter(CultureInfo.InvariantCulture)
+    private sealed class DefaultXmlWriter(TemplateXmlElement element, int limit) : StringWriter(CultureInfo.InvariantCulture)
     {
         public override void Write(char value)
         {
@@ -212,7 +203,7 @@ public static class OperationalTemplateParser
         }
     }
 
-    private static XDocument Load(Stream stream, long maxCharactersInDocument, DiagnosticBudget budget)
+    private static TemplateXmlElement Load(Stream stream, long maxCharactersInDocument, DiagnosticBudget budget)
     {
         var settings = new XmlReaderSettings
         {
@@ -225,7 +216,7 @@ public static class OperationalTemplateParser
         {
             using var reader = XmlReader.Create(stream, settings);
             using var limited = new DepthLimitedXmlReader(reader, budget);
-            return XDocument.Load(limited, LoadOptions.SetLineInfo);
+            return TemplateXmlBuilder.Load(limited);
         }
         catch (XmlException e)
         {
@@ -235,7 +226,7 @@ public static class OperationalTemplateParser
         }
     }
 
-    private static ArchetypeOntology ReadOntology(XElement element)
+    private static ArchetypeOntology ReadOntology(TemplateXmlElement element)
     {
         var ontology = new OptElement(element, OntologyShape);
         var languages = new Dictionary<string, IReadOnlyDictionary<string, ArchetypeTerm>>(StringComparer.Ordinal);
