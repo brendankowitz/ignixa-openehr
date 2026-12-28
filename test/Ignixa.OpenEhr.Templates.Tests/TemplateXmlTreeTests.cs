@@ -93,6 +93,20 @@ public class TemplateXmlTreeTests
     }
 
     [Fact]
+    public void GivenRepeatedNamespaceNames_WhenBuilt_ThenEachIsOneInstance()
+    {
+        var root = TemplateXml.Parse("<r xmlns:p='urn:a'><c xmlns:q='urn:a' xmlns='urn:a'><q:e q:f='1'/><g/></c></r>");
+        var c = root.Elements().Single();
+        var e = c.Elements().First();
+        var atom = root.Attributes.Single().Value;
+
+        c.Attributes.ShouldAllBe(declaration => ReferenceEquals(declaration.Value, atom));
+        ReferenceEquals(e.NamespaceUri, atom).ShouldBeTrue();
+        ReferenceEquals(e.Attributes.Single().NamespaceUri, atom).ShouldBeTrue();
+        ReferenceEquals(c.Elements().Last().NamespaceUri, atom).ShouldBeTrue();
+    }
+
+    [Fact]
     public void GivenAReaderWithoutLineInformation_WhenBuilding_ThenItIsRefusedBeforeReading()
     {
         // LINQ to XML merged adjacent text nodes when it had no line information; the tree never needs to.

@@ -34,10 +34,10 @@ internal static class TemplateXmlWriter
     /// <param name="writer">The writer.</param>
     /// <param name="element">The element to write.</param>
     /// <param name="appended">Attributes written after the element's own.</param>
-    /// <param name="visit">Called once per namespace declaration added, removed or examined, to measure the work.</param>
-    public static void WriteElement(XmlWriter writer, TemplateXmlElement element, ImmutableArray<TemplateXmlAttribute> appended, Action? visit = null)
+    /// <param name="work">Called with the work of choosing prefixes (<see cref="TemplateXmlNamespaceIndex"/>), to measure it.</param>
+    public static void WriteElement(XmlWriter writer, TemplateXmlElement element, ImmutableArray<TemplateXmlAttribute> appended, Action<int>? work = null)
     {
-        var scopes = new TemplateXmlNamespaceIndex(visit);
+        var scopes = new TemplateXmlNamespaceIndex(work);
         WriteStartElement(writer, scopes, element, appended);
         if (!WriteContentStart(writer, scopes, element))
         {

@@ -18,13 +18,6 @@ internal static class XsiType
 
     private const string MalformedXsi = "http //www.w3.org/2001/XMLSchema-instance";
 
-    private static readonly HashSet<string> OpenEhrNamespaces = new(StringComparer.Ordinal)
-    {
-        string.Empty,
-        "http://schemas.openehr.org/v1",
-        "http://schemas.openehr.org/v2",
-    };
-
     /// <summary>Returns the raw <c>xsi:type</c> value, or <see langword="null"/> when absent.</summary>
     public static string? Find(TemplateXmlElement element) => FindAttribute(element)?.Value;
 
@@ -66,7 +59,7 @@ internal static class XsiType
         }
 
         var ns = ParseScope.Of(element).NamespaceName(prefix);
-        return ns is not null && OpenEhrNamespaces.Contains(ns) ? localName : null;
+        return ns is not null && IsOpenEhrNamespace(ns) ? localName : null;
     }
 
     private static bool IsNcName(string name)
@@ -80,4 +73,9 @@ internal static class XsiType
             return false;
         }
     }
+
+    // Compared with string equality, which checks lengths first, rather than hashed: a resolved namespace name can be as
+    // long as the document allows, and it is resolved once per xsi:type, not once per document.
+    private static bool IsOpenEhrNamespace(string namespaceUri) =>
+        namespaceUri is "" or "http://schemas.openehr.org/v1" or "http://schemas.openehr.org/v2";
 }

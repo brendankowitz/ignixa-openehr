@@ -12,21 +12,32 @@ namespace Ignixa.OpenEhr.Templates;
 /// non-empty prefix.
 /// </summary>
 /// <remarks>
-/// Every lookup, declaration and scope exit is constant work, whatever the number of declarations in scope or hidden. Each
-/// namespace keeps a list of its visible declarations, newest first, and each prefix its visible declaration. A
-/// declaration that hides an older one of its prefix takes that one out of its namespace's list; when it goes out of scope
-/// the older one is put back where it was. Declarations go out of scope in the reverse of the order they came in, so every
-/// list is then exactly as it was when the older one was taken out, and the neighbours it kept are still its neighbours.
-/// At most one visible declaration binds the default prefix, so the newest visible declaration with a non-empty prefix is
-/// the newest or the one after it.
+/// <para>
+/// Every lookup, declaration and scope exit is constant work, whatever the number of declarations in scope or hidden and
+/// whatever the length of the namespace names and prefixes. Each namespace keeps a list of its visible declarations,
+/// newest first, and each prefix its visible declaration. A declaration that hides an older one of its prefix takes that
+/// one out of its namespace's list; when it goes out of scope the older one is put back where it was. Declarations go out
+/// of scope in the reverse of the order they came in, so every list is then exactly as it was when the older one was
+/// taken out, and the neighbours it kept are still its neighbours. At most one visible declaration binds the default
+/// prefix, so the newest visible declaration with a non-empty prefix is the newest or the one after it.
+/// </para>
+/// <para>
+/// Namespace names and prefixes are compared by reference, so a lookup never reads a name: it requires every equal name
+/// of the tree to be one instance. <see cref="TemplateXmlBuilder"/> guarantees it, with the names and namespace names the
+/// reader atomizes in its own name table and the namespace declaration values it adds there; that table is the parse's
+/// own, never shared. The empty prefix and namespace are <see cref="string.Empty"/>.
+/// </para>
 /// </remarks>
-/// <param name="visit">Called once per declaration added, removed or examined, to measure the work.</param>
-internal sealed class TemplateXmlNamespaceIndex(Action? visit = null)
+/// <param name="work">Called with the work of each declaration added, removed or examined (one) and of each name used as a
+/// key (one, as names are compared by reference), to measure it.</param>
+internal sealed class TemplateXmlNamespaceIndex(Action<int>? work = null)
 {
+    private static readonly IEqualityComparer<string> Keys = ReferenceEqualityComparer.Instance;
+
     // In scope, oldest first; the last ones are those of the innermost element.
     private readonly List<TemplateXmlNamespaceDeclaration> _declarations = [];
-    private readonly Dictionary<string, TemplateXmlNamespaceDeclaration> _visibleByPrefix = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, TemplateXmlNamespaceDeclaration> _newestByNamespace = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TemplateXmlNamespaceDeclaration> _visibleByPrefix = new(Keys);
+    private readonly Dictionary<string, TemplateXmlNamespaceDeclaration> _newestByNamespace = new(Keys);
     private int _level;
 
     /// <summary>Starts the scope of an element.</summary>
@@ -35,8 +46,8 @@ internal sealed class TemplateXmlNamespaceIndex(Action? visit = null)
     /// <summary>Declares <paramref name="prefix"/> (empty for the default namespace) in the current element's scope.</summary>
     public void Add(string prefix, string namespaceUri)
     {
-        visit?.Invoke();
-        var shadowed = _visibleByPrefix.GetValueOrDefault(prefix);
+        work?.Invoke(1);
+        var shadowed = _visibleByPrefix.GetValueOrDefault(Key(prefix));
         if (shadowed is not null)
         {
             Unlink(shadowed);
@@ -44,7 +55,7 @@ internal sealed class TemplateXmlNamespaceIndex(Action? visit = null)
 
         var declaration = new TemplateXmlNamespaceDeclaration(prefix, namespaceUri, _level, shadowed);
         LinkAsNewest(declaration);
-        _visibleByPrefix[prefix] = declaration;
+        _visibleByPrefix[Key(prefix)] = declaration;
         _declarations.Add(declaration);
     }
 
@@ -53,18 +64,18 @@ internal sealed class TemplateXmlNamespaceIndex(Action? visit = null)
     {
         while (_declarations.Count > 0 && _declarations[^1].Level == _level)
         {
-            visit?.Invoke();
+            work?.Invoke(1);
             var declaration = _declarations[^1];
             _declarations.RemoveAt(_declarations.Count - 1);
             Unlink(declaration);
             if (declaration.Shadowed is { } shadowed)
             {
                 Relink(shadowed);
-                _visibleByPrefix[declaration.Prefix] = shadowed;
+                _visibleByPrefix[Key(declaration.Prefix)] = shadowed;
             }
             else
             {
-                _visibleByPrefix.Remove(declaration.Prefix);
+                _visibleByPrefix.Remove(Key(declaration.Prefix));
             }
         }
 
@@ -83,9 +94,9 @@ internal sealed class TemplateXmlNamespaceIndex(Action? visit = null)
             return string.Empty;
         }
 
-        if (_newestByNamespace.TryGetValue(namespaceUri, out var newest))
+        if (_newestByNamespace.TryGetValue(Key(namespaceUri), out var newest))
         {
-            visit?.Invoke();
+            work?.Invoke(1);
             if (allowDefault || newest.Prefix.Length > 0)
             {
                 return newest.Prefix;
@@ -93,11 +104,12 @@ internal sealed class TemplateXmlNamespaceIndex(Action? visit = null)
 
             if (newest.Older is { } older)
             {
-                visit?.Invoke();
+                work?.Invoke(1);
                 return older.Prefix;
             }
         }
 
+        // String equality compares lengths first, so these read at most the reserved names' own lengths.
         return namespaceUri switch
         {
             TemplateXmlAttribute.XmlNamespace => "xml",
@@ -106,9 +118,17 @@ internal sealed class TemplateXmlNamespaceIndex(Action? visit = null)
         };
     }
 
+    // Reports the work of using a name as a key: one when names are compared by reference, its length if a content
+    // comparer read it.
+    private string Key(string name)
+    {
+        work?.Invoke(Keys is ReferenceEqualityComparer ? 1 : name.Length + 1);
+        return name;
+    }
+
     private void LinkAsNewest(TemplateXmlNamespaceDeclaration declaration)
     {
-        var newest = _newestByNamespace.GetValueOrDefault(declaration.NamespaceUri);
+        var newest = _newestByNamespace.GetValueOrDefault(Key(declaration.NamespaceUri));
         declaration.Newer = null;
         declaration.Older = newest;
         if (newest is not null)
@@ -116,7 +136,7 @@ internal sealed class TemplateXmlNamespaceIndex(Action? visit = null)
             newest.Newer = declaration;
         }
 
-        _newestByNamespace[declaration.NamespaceUri] = declaration;
+        _newestByNamespace[Key(declaration.NamespaceUri)] = declaration;
     }
 
     // Takes the declaration out of its namespace's list; it keeps its own neighbours for Relink.
@@ -128,11 +148,11 @@ internal sealed class TemplateXmlNamespaceIndex(Action? visit = null)
         }
         else if (declaration.Older is { } next)
         {
-            _newestByNamespace[declaration.NamespaceUri] = next;
+            _newestByNamespace[Key(declaration.NamespaceUri)] = next;
         }
         else
         {
-            _newestByNamespace.Remove(declaration.NamespaceUri);
+            _newestByNamespace.Remove(Key(declaration.NamespaceUri));
         }
 
         if (declaration.Older is { } older)
@@ -150,7 +170,7 @@ internal sealed class TemplateXmlNamespaceIndex(Action? visit = null)
         }
         else
         {
-            _newestByNamespace[declaration.NamespaceUri] = declaration;
+            _newestByNamespace[Key(declaration.NamespaceUri)] = declaration;
         }
 
         if (declaration.Older is { } older)

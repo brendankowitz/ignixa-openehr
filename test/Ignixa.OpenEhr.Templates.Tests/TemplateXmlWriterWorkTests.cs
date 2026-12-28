@@ -11,8 +11,10 @@ namespace Ignixa.OpenEhr.Templates.Tests;
 
 /// <summary>
 /// The work of choosing prefixes while a retained default value is written is linear in its namespace declarations and
-/// names, however many declarations are in scope or hidden: an element declaring <c>D</c> namespaces with <c>N</c>
-/// children costs <c>O(D + N)</c> declaration visits, never <c>O(D * N)</c>.
+/// names, however many declarations are in scope or hidden and however long the namespace names are: an element declaring
+/// <c>D</c> namespaces with <c>N</c> named children costs <c>O(D + N)</c>, never <c>O(D * N)</c> or <c>O(length * N)</c>.
+/// The work is what <see cref="TemplateXmlNamespaceIndex"/> reports: one per declaration added, removed or examined and
+/// one per name used as a key, or the name's length were it hashed by content.
 /// </summary>
 public class TemplateXmlWriterWorkTests
 {
@@ -24,16 +26,43 @@ public class TemplateXmlWriterWorkTests
     [InlineData("rebound prefixes of one namespace", 300, 900)]
     public void GivenManyDeclarationsInScope_WhenWritingAnElement_ThenPrefixWorkIsLinear(string shape, int declarations, int children)
     {
-        var element = TemplateXml.Parse(Document(shape, declarations, children));
-        var visits = 0L;
+        var work = Work(Document(shape, declarations, children));
 
+        work.ShouldBeLessThanOrEqualTo(Linear(declarations, children), $"{work} units of prefix work");
+    }
+
+    // Hashing the namespace name of each element and attribute by content would cost about length * 2 * children
+    // (120 million here), though each name is written once, in its declaration.
+    [Fact]
+    public void GivenLongNamespaceNames_WhenWritingManyNamesInThem_ThenPrefixWorkDoesNotGrowWithTheirLength()
+    {
+        const int length = 10_000;
+        const int children = 6000;
+        var xml = new StringBuilder($"<w xmlns:f0='urn:{new string('u', length)}' xmlns:f1='urn:{new string('v', length)}'>");
+        for (var i = 0; i < children; i++)
+        {
+            xml.Append(CultureInfo.InvariantCulture, $"<f{i % 2}:b f{(i + 1) % 2}:c='1'/>");
+        }
+
+        var work = Work(xml.Append("</w>").ToString());
+
+        work.ShouldBeLessThanOrEqualTo(Linear(2, children), $"{work} units of prefix work");
+    }
+
+    // Up to a dozen units per declaration (added, then removed) and per name (an element and an attribute per child).
+    private static long Linear(int declarations, int children) => 12L * (declarations + (2L * children)) + 64;
+
+    private static long Work(string xml)
+    {
+        var element = TemplateXml.Parse(xml);
+        var work = 0L;
         using var text = new StringWriter(CultureInfo.InvariantCulture);
         using (var writer = XmlWriter.Create(text, new XmlWriterSettings { OmitXmlDeclaration = true }))
         {
-            TemplateXmlWriter.WriteElement(writer, element, [], () => visits++);
+            TemplateXmlWriter.WriteElement(writer, element, [], units => work += units);
         }
 
-        visits.ShouldBeLessThanOrEqualTo(4L * (declarations + children) + 16, $"{visits} declaration visits");
+        return work;
     }
 
     // An element declaring two prefixes and then declarations more namespaces, holding children elements in the first two

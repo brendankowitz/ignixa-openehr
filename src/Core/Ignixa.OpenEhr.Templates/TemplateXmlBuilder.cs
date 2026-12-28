@@ -24,6 +24,8 @@ namespace Ignixa.OpenEhr.Templates;
 /// named as LINQ to XML named them, and the line information the reader reported for each element, attribute and node.
 /// Nodes outside the root element are not kept. The reader is read to its end, so its own checks (well-formedness, depth,
 /// document size) fire at the same reads as they did for <c>XDocument.Load</c>, and their exceptions propagate unchanged.
+/// Equal names, namespace names and namespace declaration values are one string instance, from the reader's name table,
+/// which belongs to the parse alone, so the default-value writer compares them by reference.
 /// </remarks>
 internal static class TemplateXmlBuilder
 {
@@ -126,6 +128,13 @@ internal static class TemplateXmlBuilder
             // LINQ to XML put an unprefixed attribute, the default namespace declaration included, in no namespace.
             var namespaceUri = reader.Prefix.Length == 0 ? string.Empty : reader.NamespaceURI;
             var (localName, value) = (reader.LocalName, reader.Value);
+            if (namespaceUri.Length == 0 ? localName == "xmlns" : namespaceUri == TemplateXmlAttribute.XmlnsNamespace)
+            {
+                // A declaration's value is a namespace name, which the reader atomizes in its name table for elements and
+                // attributes but may return as another instance here; the table's instance lets names be compared by reference.
+                value = reader.NameTable.Add(value);
+            }
+
             attributes[index++] = new TemplateXmlAttribute(namespaceUri, localName, value, lineInfo.LineNumber, lineInfo.LinePosition);
         }
         while (reader.MoveToNextAttribute());
