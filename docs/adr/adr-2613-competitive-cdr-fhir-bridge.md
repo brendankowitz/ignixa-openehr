@@ -621,8 +621,8 @@ the feature with an explicit unsupported outcome. Enabling it with an unsupporte
 - **C-DOMAIN@4 (additive to @3):** `IEnforcesBridgeOutbox` covers `IOpenEhrUnitOfWork.CommitAsync`
   for every version kind and `IPhysicalDelete.PurgeAsync`. Other writes, including `IItemTagStore`,
   do not enqueue bridge work.
-- Every inbound commit, including versionless ingestion without a receipt, records a trusted source
-  identity in the commit transaction. Refuse admission without that identity.
+- Every inbound commit records that it is FHIR-derived in the commit transaction, together with the
+  trusted source identity when available. Missing identity does not invalidate an inbound request.
 - The store derives events from trusted policy and origin inputs in the commit or purge transaction.
   It assigns a tenant/EHR sequence in contribution order. Work points to the exact committed version,
   without copying clinical payload or pinning a mapping at admission.
@@ -643,9 +643,12 @@ the feature with an explicit unsupported outcome. Enabling it with an unsupporte
   dispatch across the barrier; reconcile in-flight work and supersede stale work before resuming.
   A local lease cannot cancel an HTTP write already sent. No linked Patient means a visible skip.
 - Record immutable origin and enforce the audited override at the write boundary. Never republish
-  FHIR-originated compositions. Identify publisher in `meta.source` as
+  FHIR-derived compositions, even when their source identity is unknown. Identify publisher in `meta.source` as
   `<configured-publication-base>/tenant/<positive-decimal-tenant-id>`; inbound uses the same format.
   Confirm echoes against the ledger, not the marker alone. Unexpected edits are conflicts.
+- Start outbound sync with commits made after it is enabled. To publish older data, an operator
+  must explicitly opt in and see a warning: pre-M2 ID-less inbound data can be indistinguishable
+  from native data and could be published back to FHIR.
 - Bind the active mapping at first attempt and record its hash in the manifest. Before sending,
   persist the intended identity, expected target version and a random attempt ID. Carry the attempt
   ID in `meta.tag` or another field proven at binding to survive unchanged. Hashes describe the mapping
@@ -699,6 +702,8 @@ Candidate invariants:
 | A target applied a write before its response was lost | Redelivery reconciles the same identity and exposes foreign changes and unguarded create/delete races | Ignixa/HAPI fault-injection E2E |
 | A mapping reload removes a key | Reconcile uncertain prior writes first; only a complete conversion can retire the old owned output | Mapping reload, partial and ambiguous delivery tests |
 | A commit was inbound-derived or a target edit copied the outbound marker | No echo is enqueued for the former; the latter records a conflict without ingestion | Loop tests for shared and separate endpoints |
+| An otherwise valid inbound commit has no logical ID | It succeeds, records FHIR-derived origin, and never enters outbound delivery | ID-less `$commit` and outbox integration case |
+| Outbound sync is enabled over existing data | No earlier commit publishes unless an operator explicitly opts in after seeing the legacy echo warning | Enablement and backfill admission cases |
 | Purge overlaps pending or ambiguous writes | Only owned delete addresses survive as work; remote verification reports what was observed and when | SQL race, delayed response and foreign-target tests |
 
 `link` remains in M2: the pinned prose defines it despite the schema omission. It can produce several
@@ -738,11 +743,12 @@ operator-configured allowlist, not external code; refuse unregistered identifier
   deduplicate `$summary` by that URL. For older data, look up `SourceAssociation`, then the
   endpoint/type/id in migration 0008's
   [`ContributionSource`](https://github.com/brendankowitz/ignixa-openehr/blob/2158c0be74a5712af95dd7a1842f43b8224ae3d70a1c6330293937d7cf84df68/src/DataLayer/Ignixa.OpenEhr.DataLayer.SqlServer/Migrations/0008_PhysicalDelete.sql#L71-L89).
-- If neither source resolves, a FHIR indication in FEEDER_AUDIT means “inbound, origin unknown”:
-  refuse facade projection visibly and never publish it. Client-supplied audit can tighten this
-  rule but never supplies a trusted URL. Without FHIR evidence, treat the object as native.
-  The legacy `$commit` path accepted ID-less roots without writing any of these source records;
-  that inbound data cannot be distinguished, including data committed before migration 0008.
+- A recorded FHIR-derived origin without a resolvable identity is “inbound, origin unknown”:
+  refuse facade projection visibly and never publish it. A FHIR indication in FEEDER_AUDIT alone
+  has the same outcome. Client-supplied audit can tighten the rule but never supplies a trusted URL.
+- Without FHIR evidence, treat the object as native. Before M2, ID-less `$commit` produced a
+  composition without a source record or server-generated FEEDER_AUDIT, leaving the legacy
+  backfill risk above.
 
 Candidate invariants:
 
@@ -753,6 +759,7 @@ Candidate invariants:
 | Many rows tie in order or one composition emits more than one page | An unchanged dataset resumes without omissions or repeats | Cursor integration tests across ties and within one composition |
 | A mapping reload occurs between pages | The old cursor is refused explicitly | Reload while paging integration test |
 | A trusted source identifies a derived resource | The facade preserves origin and the IPS summary does not repeat it | Versionless, legacy and duplicate-source cases |
+| FHIR-derived origin is known but its identity is not | The facade refuses with a visible unknown-origin reason | ID-less and FEEDER_AUDIT-only cases |
 | A work cap is reached or mapping emits a failed required result | The response has a valid resumable boundary or a typed refusal, never false completion | Sparse, wide, timeout and invalid IPS fixture tests |
 
 ### C-TERM@1: terminology as explicit mapping input
