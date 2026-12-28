@@ -610,6 +610,127 @@ The EHR attributes `e/ehr_id`, `e/system_id` and `e/ehr_status` follow the whole
 
 M3 retains implicit grouping, class predicates, AVG coercion, date-only comparison and DV_DURATION ordering.
 
+## M2 contracts (coordinator-approved draft)
+
+These contracts do not change the accepted milestone gates. M2 implementation waits for M1 acceptance.
+The first durable transport is SQL plus in-process dispatch. A missing capability marker disables
+the feature with an explicit unsupported outcome. Enabling it with an unsupported store fails readiness.
+
+### C-BRIDGE@1: durable delivery and record ownership
+
+- **C-DOMAIN@4 (additive to @3):** Extend `IOpenEhrUnitOfWork` with atomic outbound admission.
+  `IEnforcesBridgeOutbox` declares coverage of every eligible path, including contributions and purge.
+- The store derives events from trusted policy and origin inputs in the commit or purge transaction.
+  It assigns a tenant/EHR sequence in contribution order. Work points to the exact committed version,
+  without copying clinical payload or pinning a mapping at admission.
+- `IBridgeQueue` claims, retries and settles work. `IBridgeDeliveryStore` stores ownership, emission
+  keys, target identities and versions, and per-resource outcomes. `IFhirTargetWriter` performs
+  guarded writes and reconciliation. Delivery is at-least-once with idempotent writes, not exactly-once.
+- Work moves from `Pending` to `Leased`, then to `Applied`, `Skipped`, `Conflict`, `RetryWait` or
+  `DeadLetter`. Reclaim expired leases; fence local settlement. Bound retries with backoff and jitter.
+  Report per-item outcomes and fidelity; partial delivery is not `Applied`.
+- Allow one in-flight delivery per EHR. Take the earliest **eligible** event. A dead letter or refusal
+  holds only later events for the same object. A later version may supersede a failure proven never
+  sent; reconcile ambiguous sends first and require explicit disposition for unresolved conflicts.
+- Physical purge, Patient relink and target rebinding are EHR-wide barriers. Stop admission to
+  dispatch across the barrier; reconcile in-flight work and supersede stale work before resuming.
+  A local lease cannot cancel an HTTP write already sent. No linked Patient means a visible skip.
+- Record immutable origin at first commit. Enforce the audited override at the write boundary.
+  Use the ledger with trusted FEEDER_AUDIT and outbound `meta.source`. Confirm echoes by delivered
+  version; unexpected edits of an owned resource are conflicts. Quarantine ambiguous ownership
+  or echoes. Never publish FHIR-originated compositions back out.
+- Bind the active mapping at first delivery attempt. Before sending, persist its content hash,
+  emission identities, write intent/content hash and expected target versions. Do not retain all old
+  mappings. After a reload, reconcile ambiguous sends from those records before mapping with the
+  active revision; if they cannot prove the remote disposition, keep the object quarantined.
+- Use the shared facade/outbound ID for composition-derived resources. Require stable semantic
+  emission keys, not positions. Refuse collisions, ambiguous identity and targets that cannot safely
+  create at that ID or guard mutations; do not fall back to a server-assigned logical ID.
+- After a complete successful conversion, remove a disappeared key's previously published resource
+  with an ownership- and version-guarded delete. A partial conversion never implies deletion.
+  Never overwrite or delete a target whose ownership or expected version is in conflict.
+- Purge erases local clinical work and stages minimal remote delete instructions for confirmed or
+  possibly written openEHR-owned targets, separate from the tombstone. **Coordinator default:** local
+  purge completes independently; remote deletion has its own visible status. Never claim remote
+  erasure, or settle a remote delete while an earlier write could still land.
+- Scope storage and credentials by tenant, endpoint and direction as applicable. Authenticate
+  notifications and durably admit work before acknowledging them. Use inbound receipts and checkpoint
+  CAS; reconcile notification gaps with bounded `_history`. Restrict inspection, replay and
+  disposition to authorized operators. See [R4 REST](https://hl7.org/fhir/R4/http.html) and
+  [Subscriptions Backport error handling](https://hl7.org/fhir/uv/subscriptions-backport/STU1.1/errors.html).
+
+Candidate invariants:
+
+| If | Then | Verify |
+|---|---|---|
+| An eligible commit rolls back or succeeds | It produces respectively no work or one durable ordered admission per affected object mutation | SQL rollback, retry and multi-object contribution cases |
+| An object is blocked or a lease is superseded | Unrelated objects can progress outside EHR-wide barriers; the affected object cannot overtake an ambiguous send, and a stale worker cannot settle local state | Same-EHR multi-object, relink, and two-worker lease tests |
+| A target applied a write before its response was lost | Redelivery reconciles to the same owned identity without duplicates or overwriting an outside edit | Ignixa/HAPI fault-injection E2E |
+| A mapping reload removes a key | Reconcile uncertain prior writes first; only a complete conversion can retire the old owned output | Mapping reload, partial and ambiguous delivery tests |
+| A commit was inbound-derived or a target edit copied the outbound marker | No echo is enqueued for the former; the latter records a conflict without ingestion | Loop tests for shared and separate endpoints |
+| Purge overlaps pending or ambiguous writes | Clinical work is superseded and only owned delete addresses survive as work; no remote success is asserted while a send is unresolved | SQL race, delayed response and foreign-target tests |
+
+### C-FACADE@1: read and search over bounded AQL
+
+- `IFhirFacadeQuery` accepts a supported type and search subset, authorized subject scope and cursor.
+  `IFhirFacadeProjectionStore` provides tenant-scoped UID lookup and keyset reads without copying
+  clinical resources. `ISupportsBoundedFhirFacadeQueries` declares these guarantees.
+- Use allowlisted AQL shapes and bound values. Enforce current queryability, deletion and Patient
+  access before projection. Map through `$tofhir` with a fixed revision for the request.
+- Use one logical ID for both publication and facade: canonical lowercase D-form composition object
+  UUID, a dot, and 26 lowercase base32 characters derived from the stable emission key (63 total).
+  Decode the UUID for a tenant-scoped lookup, then verify resource type and the recomputed ID against
+  the authorized composition. No extra locator is needed. The linked Patient uses its existing identity.
+- Requests move from `Admitted` to `Executing`, then `ReturningPage`, `Exhausted` or `Refused`.
+  Bound query time and work, rows, mapped outputs and bytes across each request. A cap cannot
+  masquerade as exhaustion; refuse if there is no safe continuation.
+- Live keyset pages have a unique tie-breaker and can resume within one composition. Opaque expiring
+  cursors bind query, tenant, scope and mapping revision. Reauthorize each page; an ID or cursor
+  grants no access. There is no snapshot or exact total promise. A retry is a new bounded read.
+- **Coordinator default:** off by default. Before M3, enable only for explicit service identities
+  with enforced patient scopes. Tenant authentication alone is insufficient.
+- Return FHIR R4 outcomes, `searchset` next links and no-store for clinical responses. Advertise only
+  supported operations. `Patient/$summary` must produce a bounded, validated IPS document or refuse.
+  See [FHIR R4 search](https://hl7.org/fhir/R4/search.html) and
+  [IPS 2.0.1 $summary](https://hl7.org/fhir/uv/ips/OperationDefinition-summary.html).
+
+Candidate invariants:
+
+| If | Then | Verify |
+|---|---|---|
+| A request, ID or continuation crosses tenant/subject scope | No clinical result is queried outside the authorized scope or disclosed | Cross-tenant/subject and revoked-access E2E |
+| A composition-derived resource appears via both surfaces | They return the same logical ID; resolving it revalidates the current projection | Shared-ID, collision and authorization tests |
+| Many rows tie in order or one composition emits more than one page | An unchanged dataset resumes without omissions or repeats | Cursor integration tests across ties and within one composition |
+| A work cap is reached or mapping emits a failed required result | The response has a valid resumable boundary or a typed refusal, never false completion | Sparse, wide, timeout and invalid IPS fixture tests |
+
+### C-TERM@1: terminology as explicit mapping input
+
+- Core `ITerminologyLookup` reads an immutable evaluation view without network, clock or filesystem
+  access. Application's `ITerminologyResolver` resolves missing facts in bounded batches and resumes
+  evaluation with a new immutable view.
+- Requests include system, code, version, map or value-set canonical and version, direction and
+  required qualifiers. State is
+  `Required → Resolved | NoMatch/Invalid | Ambiguous | Unsupported | Unavailable`.
+- `ISupportsTerminology` declares which operations are configured. A pinned local ConceptMap can
+  translate; offline validation requires release-matched authoritative code or value-set data.
+- Retry transient unavailability within budget. Fall back only to compatible configured coverage,
+  never over a definitive negative. Do not choose an ambiguous match. Report fidelity and failures.
+- Cache by tenant, authority and full versioned request. Pin terminology inputs for an evaluation;
+  include the release binding in attempted delivery evidence. Send minimum code/context, no Patient
+  or composition payload.
+- **Coordinator default:** use openly licensed synthetic acceptance fixtures. Operators supply the
+  production terminology service, credentials and releases. See
+  [R4 ConceptMap $translate](https://hl7.org/fhir/R4/conceptmap-operation-translate.html) and
+  [R4 ValueSet $validate-code](https://hl7.org/fhir/R4/valueset-operation-validate-code.html).
+
+Candidate invariants:
+
+| If | Then | Verify |
+|---|---|---|
+| Mapping, clinical input and terminology view are unchanged | The engine returns the same terminology decisions and issues without I/O | Pure deterministic unit test |
+| No match, multiple acceptable matches or missing versioned coverage is returned | Required mapping does not choose an arbitrary code or silently drop a value | Adapter contract and mapping tests |
+| The remote service is unavailable | The operation retries within budget or uses only a compatible configured offline authority, with visible outcome | Remote/outage/local E2E and tenant cache separation |
+
 ## What is left to the builder
 
 - Internal algorithms, member names and test design.
