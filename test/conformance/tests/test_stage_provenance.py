@@ -249,3 +249,13 @@ def test_given_invalid_server_commit_when_replaying_then_refuses_official_report
     assert cli("--report-only", stage) == 2
     assert "server commit" in capsys.readouterr().err
     assert not cli.written
+
+
+def test_given_clean_lf_registry_under_autocrlf_when_replaying_then_accepts_it(cli, registry_repo, tmp_path):
+    registry, git = registry_repo
+    git("config", "core.autocrlf", "true")
+    assert b"\r\n" not in registry.read_bytes()
+    assert git("status", "--porcelain") == ""
+    stage = stage_dir(tmp_path, "run", {"A": "PASS"})
+
+    assert cli("--report-only", stage) == 0

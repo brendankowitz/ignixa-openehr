@@ -308,8 +308,14 @@ def evidence_run(tmp_path, monkeypatch, registry_repo):
     return stage, tmp_path / EVIDENCE_PATH
 
 
-def test_given_write_evidence_when_run_then_the_evidence_file_is_written_from_the_run_and_no_report(cli, evidence_run):
+@pytest.mark.parametrize("existing", [None, "stale uncommitted evidence"])
+def test_given_write_evidence_when_run_then_the_evidence_file_is_written_from_the_run_and_no_report(
+    cli, evidence_run, existing,
+):
     stage, evidence_file = evidence_run
+    if existing is not None:
+        evidence_file.parent.mkdir(parents=True)
+        evidence_file.write_text(existing, encoding="utf-8")
 
     assert cli("--report-only", stage, "--write-evidence", "NE-013") == 0
     assert json.loads(evidence_file.read_text(encoding="utf-8")) == {
@@ -319,21 +325,58 @@ def test_given_write_evidence_when_run_then_the_evidence_file_is_written_from_th
     assert cli.written == []
 
 
-def test_given_written_evidence_when_the_report_is_rebuilt_then_it_is_checked_and_accepted(cli, evidence_run):
-    stage, _ = evidence_run
+def test_given_uncommitted_evidence_when_the_report_is_rebuilt_then_it_requires_a_commit(
+    cli, evidence_run, registry_repo, capsys,
+):
+    stage, evidence_file = evidence_run
+    _, git = registry_repo
     assert cli("--report-only", stage, "--write-evidence", "NE-013") == 0
 
+    assert cli("--report-only", stage) == 2
+    assert "not committed at HEAD" in capsys.readouterr().err
+    assert not cli.written
+
+    git("add", str(evidence_file))
+    git("commit", "-qm", "Record evidence")
+    evidence_file.write_bytes(evidence_file.read_bytes() + b"\n")
+    assert cli("--report-only", stage) == 2
+    assert "evidence differs from HEAD" in capsys.readouterr().err
+    assert not cli.written
+
+    git("add", str(evidence_file))
+    git("commit", "-qm", "Review evidence edit")
     assert cli("--report-only", stage) == 0
     assert cli.written[0]["suites"][0]["tests"][0]["outcome"] == "named-exception"
     assert cli.written[0]["namedExceptions"][0]["evidence"] == EVIDENCE_PATH
 
 
+def test_given_uncommitted_evidence_when_replaying_for_supplementary_report_then_uses_it(
+    cli, evidence_run, tmp_path,
+):
+    from run_dir_helpers import CORE_CONFIG
+
+    stage, _ = evidence_run
+    assert cli("--report-only", stage, "--write-evidence", "NE-013") == 0
+    config = tmp_path / "supplementary.json"
+    config.write_text(json.dumps(dict(CORE_CONFIG, supplementary=True, report={
+        "json": "conformance-supplementary-probe.json",
+        "markdown": "conformance-supplementary-probe.md",
+    })), encoding="utf-8")
+
+    assert cli("--config", config, "--report-only", stage) == 0
+    assert cli.written[0]["supplementary"] is True
+    assert cli.written[0]["suites"][0]["tests"][0]["outcome"] == "named-exception"
+
+
 def test_given_evidence_that_differs_from_the_run_when_the_report_is_rebuilt_then_exit_two_naming_the_test(
-    cli, evidence_run, capsys
+    cli, evidence_run, registry_repo, capsys
 ):
     stage, evidence_file = evidence_run
     evidence_file.parent.mkdir(parents=True)
     evidence_file.write_text(json.dumps({CLI_TEST: ["BuiltIn.Set Test Variable"]}), encoding="utf-8")
+    _, git = registry_repo
+    git("add", str(evidence_file))
+    git("commit", "-qm", "Record stale evidence")
 
     assert cli("--report-only", stage) == 2
     assert CLI_TEST in capsys.readouterr().err

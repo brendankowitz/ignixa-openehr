@@ -18,7 +18,7 @@ from robot.version import get_version as robot_version
 from adaptations import build_adaptations, count_prerun_removals
 from conformance_config import RunnerConfig, apply_overrides, build_server_environment, load_config, parse_compat_overrides
 from errors import ConformanceError
-from evidence import check_not_run_evidence, not_run_evidence, write_not_run_evidence
+from evidence import check_not_run_evidence, load_not_run_evidence, not_run_evidence, write_not_run_evidence
 from layout_shim import ShimPlan, apply_layout_shim, plan_layout_shim
 from named_exceptions import NamedException, exception_tests_not_run, load_named_exceptions
 from report import (
@@ -76,18 +76,27 @@ def _matches_canonical(
     )
 
 
+def _normalize_line_endings(contents: bytes) -> bytes:
+    return contents.replace(b"\r\n", b"\n")
+
+
 def _registry_digest(contents: bytes) -> str:
-    return sha256(contents.replace(b"\r\n", b"\n")).hexdigest()
+    return sha256(_normalize_line_endings(contents)).hexdigest()
 
 
-def _registry_snapshot(config: RunnerConfig) -> bytes:
-    path = REPO_ROOT / config.named_exceptions
+def _input_snapshot(relative_path: str, label: str, *, official: bool) -> bytes:
+    path = REPO_ROOT / relative_path
     try:
         contents = path.read_bytes()
     except OSError as error:
-        raise ConformanceError(f"Cannot read named exceptions file {path}: {error}") from error
-    if not config.supplementary and contents != _git_output("cat-file", "--filters", f"HEAD:{config.named_exceptions}"):
-        raise ConformanceError("Named exceptions registry differs from HEAD; commit the registry before official reporting.")
+        raise ConformanceError(f"Cannot read {label} {path}: {error}") from error
+    if official:
+        try:
+            committed = _git_output("cat-file", "blob", f"HEAD:{relative_path}")
+        except ConformanceError as error:
+            raise ConformanceError(f"{label} {relative_path} is not committed at HEAD.") from error
+        if _normalize_line_endings(contents) != _normalize_line_endings(committed):
+            raise ConformanceError(f"{label} differs from HEAD: {relative_path}; commit it before official reporting.")
     return contents
 
 
@@ -152,7 +161,7 @@ def execute(args: argparse.Namespace) -> int:
         for path in (config.report_json, config.report_markdown)
     ):
         raise ConformanceError("Supplementary output filenames must start with conformance-supplementary-.")
-    registry = _registry_snapshot(config)
+    registry = _input_snapshot(config.named_exceptions, "Named exceptions registry", official=not config.supplementary)
     registry_digest = _registry_digest(registry)
     exceptions = load_named_exceptions(REPO_ROOT / config.named_exceptions, registry)
     if args.write_evidence:
@@ -364,7 +373,13 @@ def _build_report(config: RunnerConfig, metadata: dict, stage: Path, exceptions:
         suites_in_run=set(suite_ids(metadata)),
     )
     tests = {test.id: test for _, _, suite_tests in suites for test in suite_tests}
-    check_not_run_evidence(exceptions, tests, set(suite_ids(metadata)), REPO_ROOT)
+
+    def read_evidence(path: Path) -> dict[str, list[str]]:
+        relative_path = path.relative_to(REPO_ROOT).as_posix()
+        contents = _input_snapshot(relative_path, "Named-exception evidence", official=not config.supplementary)
+        return load_not_run_evidence(path, contents)
+
+    check_not_run_evidence(exceptions, tests, set(suite_ids(metadata)), REPO_ROOT, read_evidence)
     if config.supplementary:
         report["supplementary"] = True
     return report

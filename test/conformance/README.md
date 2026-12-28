@@ -418,6 +418,8 @@ A failing test that is expected, with a reason, is listed in `named-exceptions.j
   `NOT RUN`, at any depth, in execution order (setup, body, teardown; each keyword's body before the next step),
   repeats kept, arguments never included. It is generated mechanically from `output.xml` with
   `python test/conformance/run_cnf.py --report-only <run dir> --write-evidence <exception id>` (no report is written).
+  Commit the regenerated evidence before producing an official report; official reporting requires every registered
+  evidence file to match HEAD, ignoring only CRLF versus LF line endings.
   Every run and every `--report-only` (variants included) compares each matching test's NOT RUN steps with the recorded
   ones; any difference, a listed test missing from the file or a test in the file that the exception does not list,
   exits 2 naming the exception and test. NE-013 uses `evidence/ne-013-not-run.json`: after the required 409 on duplicate upload
