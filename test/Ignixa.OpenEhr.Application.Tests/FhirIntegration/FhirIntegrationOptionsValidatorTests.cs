@@ -60,7 +60,7 @@ public sealed class FhirIntegrationOptionsValidatorTests
         { "url-upper-host-default-port-final-slash", NotCanonical },
         { "url-ipv6-uncompressed", NotCanonical },
         { "url-ipv6-upper", NotCanonical },
-        { "url-ipv6-prefix", NotCanonical },
+        { "url-ipv6-prefix", BadUrl },
         { "url-backslash", BadUrl },
         { "label-no-separator", BadLabel },
         { "label-two-separators", BadLabel },

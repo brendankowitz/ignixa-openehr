@@ -114,7 +114,8 @@ internal static partial class OracleRows
         string s => "s:" + s,
         long or int or short or byte => "n:" + Normalize(Convert.ToDecimal(cell, CultureInfo.InvariantCulture)),
         decimal d => "n:" + Normalize(d),
-        double d => "n:" + Normalize(Convert.ToDecimal(d, CultureInfo.InvariantCulture)),
+        // By its shortest text: from .NET 11 a conversion keeps the exact binary value (12.34 becomes 12.33999...).
+        double d => "n:" + Normalize(decimal.Parse(d.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture)),
         JsonElement json => "j:" + CanonicalJson(json),
         AqlJsonObject json => "j:" + CanonicalJson(Parse(json)),
         _ => throw new InvalidOperationException($"Unexpected result cell type {cell.GetType()}."),
