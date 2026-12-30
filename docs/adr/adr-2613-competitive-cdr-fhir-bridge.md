@@ -118,8 +118,7 @@ and each closes with integrated acceptance at the main head.
    - An admin path to replace or delete a template that no data references.
    - ADL 1.4 template listing with metadata.
 
-   **Erratum (2026-12-28), proposed by the coordinator and pending the project owner's agreement at M1
-   acceptance.** "Re-upload behaviour as CNF expects" cannot be met as written:
+   **Erratum (2026-12-28), agreed by the project owner on 2026-12-30.** "Re-upload behaviour as CNF expects" cannot be met as written:
    - ITS-REST 1.1.0 requires `409 Conflict` when a template with the same `template_id` already exists,
      identical content included (`definition_template_adl1.4_upload` in the
      [published Definition OpenAPI](https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/computable/OAS/definition-validation.openapi.yaml)).
@@ -411,7 +410,7 @@ Every check is observed at the integrated main head of its milestone.
      primary-spec citation and is then recorded as an upstream CNF issue. NE-011 is tracked
      separately as harness configuration. The API author (m1-10a) owns NE-008.
 
-     **Erratum (2026-12-28), pending the project owner's agreement at M1 acceptance:** keep NE-010 and
+     **Erratum (2026-12-28), agreed by the project owner on 2026-12-30:** keep NE-010 and
      NE-013 as cited upstream CNF defects, not server exceptions (see the erratum under M1 goal 3).
      Under this classification, NE-010 covers the different, unreferenced OPT and its two precondition
      tests move to NE-013.

@@ -4,7 +4,7 @@ An openEHR server built on [Ignixa](https://github.com/brendankowitz/ignixa-fhir
 
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-> **Project status:** early scaffold. The repository conventions, build configuration and repo guards are in place; the libraries and the server described in the ADR are not implemented yet.
+> **Project status:** in development, before the first release. The server, its SQL Server storage, AQL, the simplified formats and the one-way FHIR sync work and can be tried with the [compose stack](docs/guides/getting-started.md). No packages or images are published yet, and APIs can still change. The milestones are in [ADR 2613](docs/adr/adr-2613-competitive-cdr-fhir-bridge.md) and the known gaps in the [follow-up list](docs/roadmap/v0.1-follow-ups.md).
 
 ## What this is
 
@@ -28,7 +28,7 @@ dotnet test All.slnx
 
 | Path | Contents |
 |---|---|
-| `src/Core`, `src/Application`, `src/DataLayer` | Libraries, the server (Domain, Application, Api, Web) and its stores (InMemory, SqlServer), added per the ADR |
+| `src/Core`, `src/Application`, `src/DataLayer` | Libraries, the server (Domain, Application, Api, Web) and its stores (InMemory, SqlServer) |
 | `test/` | xUnit suites, one per library, E2E tests, the repo guards, and `test/conformance` (non-.NET openEHR conformance runner) |
 | `codegen/` | Code generators |
 | `deploy/` | Docker compose reference deployment |
