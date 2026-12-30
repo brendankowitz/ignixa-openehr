@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Storage;
@@ -16,7 +17,7 @@ using TestWrites = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestWrites;
 namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 
 [Trait("Category", "Integration")]
-public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : IClassFixture<SqlServerTestDatabases>
+public sealed partial class SchemaDeployerTests(SqlServerTestDatabases databases) : IClassFixture<SqlServerTestDatabases>
 {
     private const string LedgerSql = "SELECT CONCAT(Version, N':', Name) FROM dbo.SchemaVersion ORDER BY Version;";
 
@@ -52,7 +53,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
 
     private const string MarkersSql =
         """
-        SELECT CONCAT(TenantId, N'|', EhrId, N'|', ObjectUid, N'|', TrunkVersion, N'|', NumericFactsComplete)
+        SELECT CONCAT(TenantId, N'|', EhrId, N'|', ObjectUid, N'|', TrunkVersion, N'|', NumericFactsComplete, N'|', NumericFactsTrusted)
         FROM dbo.ObjectVersion ORDER BY TenantId, EhrId, ObjectUid, TrunkVersion;
         """;
 
@@ -135,7 +136,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         "UX_VersionedObject_Directory|1|TenantId,EhrId|([Kind]=(3))",
     ];
 
-    private static readonly string[] LatestLedger = ["1:BaselineStorage", "2:Node", "3:NodeQueryIndexes", "4:IngestionReceiptQuery", "5:NumericPathFacts", "6:DomainPorts", "7:Directory", "8:PhysicalDelete"];
+    private static readonly string[] LatestLedger = ["1:BaselineStorage", "2:Node", "3:NodeQueryIndexes", "4:IngestionReceiptQuery", "5:NumericPathFacts", "6:DomainPorts", "7:Directory", "8:PhysicalDelete", "9:PopulationCount"];
 
     // EHR ids in SQL Server's uniqueidentifier order, which compares the last group first.
     private static readonly Guid FirstEhr = new("00000000-0000-0000-0000-000000000001");
@@ -352,7 +353,8 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         IReadOnlyList<string> paths = await TestSql.StringsAsync(database, NumericPathsSql);
         IReadOnlyList<string> markers = await TestSql.StringsAsync(database, MarkersSql);
         facts.ShouldContain(fact => fact.EndsWith("|NULL", StringComparison.Ordinal));
-        markers.Count(marker => marker.EndsWith("|1", StringComparison.Ordinal)).ShouldBe(4);
+        markers.Count(marker => marker.EndsWith("|1|1", StringComparison.Ordinal)).ShouldBe(4);
+        markers.Count(marker => marker.EndsWith("|0|0", StringComparison.Ordinal)).ShouldBe(3);
         await SchemaReverts.ToVersionFourAsync(database);
         await TestSql.ExecuteAsync(database, "DELETE FROM dbo.Node WHERE ObjectUid = @uid AND TrunkVersion = 1;", ("@uid", amended));
 
@@ -720,7 +722,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(
             () => SchemaDeployer.DeployAsync(database, 1, CancellationToken.None));
 
-        ex.Message.ShouldContain("version 8");
+        ex.Message.ShouldContain("version 9");
         (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
     }
 
@@ -736,7 +738,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         await AqlTestData.CommitAsync(store, tenant, ehrId, Guid.NewGuid(), Vitals(72.5));
         await AqlTestData.NewEhrWithAsync(store, new TenantId(2), Vitals(5));
         await SchemaReverts.ToVersionSixAsync(database);
-        IReadOnlyList<string> rows = await TestSql.StringsAsync(database, VersionSixRowsSql);
+        IReadOnlyList<string> rows = await RowsAsync(database, VersionSixRowsSql);
         IReadOnlyList<string> ledgerBefore = await TestSql.StringsAsync(database, LedgerTimesSql);
         ledgerBefore.Count.ShouldBe(6);
         (await TestSql.StringsAsync(database, DirectorySchemaSql)).ShouldBe(VersionSixDirectorySchema);
@@ -746,17 +748,17 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
         IReadOnlyList<string> ledgerAfter = await TestSql.StringsAsync(database, LedgerTimesSql);
         ledgerAfter.Take(6).ShouldBe(ledgerBefore);
-        (await TestSql.StringsAsync(database, VersionSixRowsSql)).ShouldBe(rows);
+        (await RowsAsync(database, VersionSixRowsSql)).ShouldBe(rows);
         (await TestSql.StringsAsync(database, DirectorySchemaSql)).ShouldBe(LatestDirectorySchema);
         var folderUid = Guid.NewGuid();
         (await store.CommitAsync(tenant, TestWrites.CreateFolder(ehrId, folderUid, TestRm.At(5)), null, CancellationToken.None))
             .ShouldBeOfType<CommitResult.Committed>();
-        rows = await TestSql.StringsAsync(database, VersionSixRowsSql);
+        rows = await RowsAsync(database, VersionSixRowsSql);
 
         await SchemaDeployer.DeployAsync(database, CancellationToken.None);
 
         (await TestSql.StringsAsync(database, LedgerTimesSql)).ShouldBe(ledgerAfter);
-        (await TestSql.StringsAsync(database, VersionSixRowsSql)).ShouldBe(rows);
+        (await RowsAsync(database, VersionSixRowsSql)).ShouldBe(rows);
         (await TestSql.StringsAsync(database, DirectorySchemaSql)).ShouldBe(LatestDirectorySchema);
     }
 
@@ -770,7 +772,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         await StorageRows.InsertFirstVersionAsync(database, 1, ehrId, Guid.NewGuid());
         await TestSql.ExecuteAsync(database, "CREATE INDEX UX_VersionedObject_Directory ON dbo.VersionedObject (TenantId, TimeCreated);");
         IReadOnlyList<string> ledger = await TestSql.StringsAsync(database, LedgerTimesSql);
-        IReadOnlyList<string> rows = await TestSql.StringsAsync(database, VersionSixRowsSql);
+        IReadOnlyList<string> rows = await RowsAsync(database, VersionSixRowsSql);
         IReadOnlyList<string> schema = await TestSql.StringsAsync(database, DirectorySchemaSql);
 
         SqlException failure = await Should.ThrowAsync<SqlException>(() => SchemaDeployer.DeployAsync(database, CancellationToken.None));
@@ -778,7 +780,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         failure.Number.ShouldBe(1913);
         (await TestSql.StringsAsync(database, LedgerTimesSql)).ShouldBe(ledger);
         (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger[..6]);
-        (await TestSql.StringsAsync(database, VersionSixRowsSql)).ShouldBe(rows);
+        (await RowsAsync(database, VersionSixRowsSql)).ShouldBe(rows);
         (await TestSql.StringsAsync(database, DirectorySchemaSql)).ShouldBe(schema);
         SqlException refused = await Should.ThrowAsync<SqlException>(
             () => StoreSeedRows.InsertVersionedObjectAsync(database, 1, ehrId, Guid.NewGuid(), 3, TestRm.At(1)));
@@ -798,7 +800,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         await SchemaDeployer.DeployAsync(database, CancellationToken.None);
         await SeedIngestedCompositionAsync(database);
         await SchemaReverts.ToVersionSevenAsync(database);
-        IReadOnlyList<string> rows = await TestSql.StringsAsync(database, VersionSevenRowsSql);
+        IReadOnlyList<string> rows = await RowsAsync(database, VersionSevenRowsSql);
         IReadOnlyList<string> ledgerBefore = await TestSql.StringsAsync(database, LedgerTimesSql);
         ledgerBefore.Count.ShouldBe(7);
         (await TestSql.StringsAsync(database, PhysicalDeleteSchemaSql)).ShouldBeEmpty();
@@ -808,7 +810,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
         IReadOnlyList<string> ledgerAfter = await TestSql.StringsAsync(database, LedgerTimesSql);
         ledgerAfter.Take(7).ShouldBe(ledgerBefore);
-        (await TestSql.StringsAsync(database, VersionSevenRowsSql)).ShouldBe(rows);
+        (await RowsAsync(database, VersionSevenRowsSql)).ShouldBe(rows);
         (await TestSql.StringsAsync(database, PhysicalDeleteSchemaSql)).ShouldBe(LatestPhysicalDeleteSchema);
 
         // No backfill: versionless provenance of contributions stored before version 8 is not recoverable.
@@ -817,7 +819,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         await SchemaDeployer.DeployAsync(database, CancellationToken.None);
 
         (await TestSql.StringsAsync(database, LedgerTimesSql)).ShouldBe(ledgerAfter);
-        (await TestSql.StringsAsync(database, VersionSevenRowsSql)).ShouldBe(rows);
+        (await RowsAsync(database, VersionSevenRowsSql)).ShouldBe(rows);
         (await TestSql.StringsAsync(database, PhysicalDeleteSchemaSql)).ShouldBe(LatestPhysicalDeleteSchema);
     }
 
@@ -832,7 +834,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         await TestSql.ExecuteAsync(
             database, "CREATE INDEX IX_IngestionAssociation_VersionedObject ON dbo.IngestionAssociation (TenantId, VersionedObjectUid);");
         IReadOnlyList<string> ledger = await TestSql.StringsAsync(database, LedgerTimesSql);
-        IReadOnlyList<string> rows = await TestSql.StringsAsync(database, VersionSevenRowsSql);
+        IReadOnlyList<string> rows = await RowsAsync(database, VersionSevenRowsSql);
 
         SqlException failure = await Should.ThrowAsync<SqlException>(() => SchemaDeployer.DeployAsync(database, CancellationToken.None));
 
@@ -840,7 +842,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         failure.Message.ShouldContain("IX_IngestionAssociation_VersionedObject");
         (await TestSql.StringsAsync(database, LedgerTimesSql)).ShouldBe(ledger);
         (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger[..7]);
-        (await TestSql.StringsAsync(database, VersionSevenRowsSql)).ShouldBe(rows);
+        (await RowsAsync(database, VersionSevenRowsSql)).ShouldBe(rows);
         (await TestSql.StringsAsync(database, PhysicalDeleteSchemaSql)).ShouldBe(["IX_IngestionAssociation_VersionedObject"]);
 
         await TestSql.ExecuteAsync(database, "DROP INDEX IX_IngestionAssociation_VersionedObject ON dbo.IngestionAssociation;");
@@ -848,8 +850,15 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
 
         (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
         (await TestSql.StringsAsync(database, PhysicalDeleteSchemaSql)).ShouldBe(LatestPhysicalDeleteSchema);
-        (await TestSql.StringsAsync(database, VersionSevenRowsSql)).ShouldBe(rows);
+        (await RowsAsync(database, VersionSevenRowsSql)).ShouldBe(rows);
     }
+
+    // The rows without the columns migration 9 adds, so that rows read before and after it can be compared.
+    private static async Task<IReadOnlyList<string>> RowsAsync(string database, string sql) =>
+        [.. (await TestSql.StringsAsync(database, sql)).Select(row => MigrationNineColumns().Replace(row, string.Empty))];
+
+    [GeneratedRegex(",\"(IsQueryable|NumericFactsTrusted)\":(true|false)")]
+    private static partial Regex MigrationNineColumns();
 
     // An EHR with one composition committed with an ingestion receipt and its association.
     private static async Task SeedIngestedCompositionAsync(string database)

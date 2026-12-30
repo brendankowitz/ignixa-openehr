@@ -37,6 +37,24 @@ public sealed class AqlSqlCompilerNumericPopulationTests
         query.Parameters.Take(control.Parameters.Count).ShouldBe(control.Parameters);
     }
 
+    // The answer is one snapshot's only while every check of the stored data is made by the statement that counts.
+    [Fact]
+    public void GivenAnEligibleCount_WhenCompiling_ThenOneStatementHoldsEveryCheckAndTheCount()
+    {
+        string sql = Compile(Count + From + Where).Sql;
+        int start = sql.IndexOf("WITH paths AS", StringComparison.Ordinal);
+        string count = sql[start..sql.IndexOf(';', start)];
+
+        count.ShouldContain("SELECT @count = CASE WHEN @snapshot = 1");
+        count.ShouldContain("v.NumericFactsTrusted = 0");
+        count.ShouldContain("m.ExactValue IS NULL");
+        count.ShouldContain("f.ExactValue >= ");
+        count.ShouldContain("IsQueryable = 1");
+        count.ShouldEndWith("END");
+        sql[..start].ShouldNotContain("dbo.");
+        sql[(start + count.Length)..].TrimStart(';', '\r', '\n').ShouldStartWith("IF @count IS NOT NULL SELECT @count ELSE SELECT COUNT_BIG(*)");
+    }
+
     [Fact]
     public async Task GivenAnEligibleCount_WhenPagedAwayOrOverBudget_ThenItStillStopsBeforeConnecting()
     {

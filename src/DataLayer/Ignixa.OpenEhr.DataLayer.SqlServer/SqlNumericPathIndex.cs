@@ -48,6 +48,11 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// a root node; otherwise it raises <see cref="PayloadContractError"/>. Versions written otherwise keep the
 /// default, incomplete.
 /// </para>
+/// <para>
+/// The same statement sets <c>NumericFactsTrusted</c>, which is what a population count reads: complete, and no node
+/// has <see cref="AnomalousShape"/>. It is a second column, not a narrower meaning of the first, because a server of
+/// an earlier release may write to this schema and marks a version of any shape complete.
+/// </para>
 /// </remarks>
 internal static partial class SqlNumericPathIndex
 {
@@ -56,6 +61,16 @@ internal static partial class SqlNumericPathIndex
 
     /// <summary>The error number the batch raises when its payload or version breaks the contract of <see cref="FactSet.Payload"/>.</summary>
     internal const int PayloadContractError = 50102;
+
+    /// <summary>
+    /// The SQL test for a node that breaks what a count from facts assumes: that each anchor is under exactly one
+    /// COMPOSITION, the root. SQL equality ignores the trailing spaces of a padded OBSERVATION, which the extractor
+    /// does not take for an anchor. Migration 9 and the README's repair statement hold the same test.
+    /// </summary>
+    internal static string AnomalousShape(string node) =>
+        $"(({node}.Ordinal = 0 AND {node}.RmType <> N'COMPOSITION') "
+        + $"OR ({node}.Ordinal <> 0 AND {node}.RmType = N'COMPOSITION') "
+        + $"OR ({node}.RmType = N'OBSERVATION' AND DATALENGTH({node}.RmType) <> DATALENGTH(N'OBSERVATION')))";
 
     // One batch: check the lock and the payload, resolve or add every path, insert every fact, then mark the version
     // complete. The checks THROW, and the row-count checks after the fact INSERT and the mark already stop every
@@ -132,7 +147,11 @@ internal static partial class SqlNumericPathIndex
             IF @@ROWCOUNT <> @factCount
                 THROW {PayloadContractError}, N'A numeric fact names a path the payload does not hold.', 1;
 
-            UPDATE v SET NumericFactsComplete = 1
+            UPDATE v SET NumericFactsComplete = 1,
+                NumericFactsTrusted = CASE WHEN EXISTS (
+                    SELECT 1 FROM dbo.Node AS shape
+                    WHERE shape.TenantId = @tenantId AND shape.EhrId = @ehrId AND shape.ObjectUid = @objectUid AND shape.TrunkVersion = @trunkVersion
+                        AND {AnomalousShape("shape")}) THEN 0 ELSE 1 END
             FROM dbo.ObjectVersion AS v
             WHERE v.TenantId = @tenantId AND v.EhrId = @ehrId AND v.ObjectUid = @objectUid AND v.TrunkVersion = @trunkVersion
                 AND v.DataJson IS NOT NULL

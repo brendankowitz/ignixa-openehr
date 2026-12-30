@@ -213,7 +213,7 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
             FROM sys.indexes AS i
             WHERE i.object_id IN (OBJECT_ID(N'dbo.NumericPath'), OBJECT_ID(N'dbo.NumericFact'))
                 OR (i.object_id = OBJECT_ID(N'dbo.ObjectVersion')
-                    AND i.name IN (N'IX_ObjectVersion_LatestLive', N'IX_ObjectVersion_NumericFactsIncomplete'))
+                    AND i.name IN (N'IX_ObjectVersion_LatestLive', N'IX_ObjectVersion_NumericFactsIncomplete', N'IX_ObjectVersion_NumericFactsUntrusted'))
             ORDER BY 1;
             """);
 
@@ -225,6 +225,7 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
             "NumericPath.PK_NumericPath|CLUSTERED|1|TenantId,PathId|",
             "ObjectVersion.IX_ObjectVersion_LatestLive|NONCLUSTERED|0|TenantId,EhrId,ObjectUid,TrunkVersion|([IsLatest]=(1) AND [DataJson] IS NOT NULL)",
             "ObjectVersion.IX_ObjectVersion_NumericFactsIncomplete|NONCLUSTERED|0|TenantId,EhrId,ObjectUid,TrunkVersion|([IsLatest]=(1) AND [DataJson] IS NOT NULL AND [NumericFactsComplete]=(0))",
+            "ObjectVersion.IX_ObjectVersion_NumericFactsUntrusted|NONCLUSTERED|0|TenantId,EhrId,ObjectUid,TrunkVersion|([IsLatest]=(1) AND [DataJson] IS NOT NULL AND [NumericFactsTrusted]=(0))",
         ]);
     }
 
@@ -285,7 +286,7 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
     }
 
     [SqlServerFact]
-    public async Task GivenDeployedSchema_WhenInspectingNumericFactCoverage_ThenItIsANotNullBitDefaultingToIncomplete()
+    public async Task GivenDeployedSchema_WhenInspectingThePopulationCountColumns_ThenEachIsANotNullBitDefaultingToZero()
     {
         string database = await DeployedDatabaseAsync();
 
@@ -297,10 +298,17 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
                 d.name COLLATE DATABASE_DEFAULT, N'|', d.definition COLLATE DATABASE_DEFAULT)
             FROM sys.columns AS c
             LEFT JOIN sys.default_constraints AS d ON d.object_id = c.default_object_id
-            WHERE c.object_id = OBJECT_ID(N'dbo.ObjectVersion') AND c.name = N'NumericFactsComplete';
+            WHERE (c.object_id = OBJECT_ID(N'dbo.ObjectVersion') AND c.name IN (N'NumericFactsComplete', N'NumericFactsTrusted'))
+                OR (c.object_id = OBJECT_ID(N'dbo.Ehr') AND c.name = N'IsQueryable')
+            ORDER BY 1;
             """);
 
-        coverage.ShouldBe(["bit|0|DF_ObjectVersion_NumericFactsComplete|((0))"]);
+        coverage.ShouldBe(
+        [
+            "bit|0|DF_Ehr_IsQueryable|((0))",
+            "bit|0|DF_ObjectVersion_NumericFactsComplete|((0))",
+            "bit|0|DF_ObjectVersion_NumericFactsTrusted|((0))",
+        ]);
     }
 
     [SqlServerFact]

@@ -60,6 +60,21 @@ It rewrites no existing rows.
    source without a version ID or refuse erased IDs or sources.
 4. Check `/health/ready` before restoring traffic.
 
+## Upgrade to schema 0009
+
+Migration `0009` adds what fast population counts read: `dbo.ObjectVersion.NumericFactsTrusted`, `dbo.Ehr.IsQueryable`,
+an index and a trigger. It needs no new grants.
+
+1. Schedule a maintenance window, stop every pre-`0009` binary, and take a verified backup. Apply the schema before
+   starting the new binaries; their commits write the new columns. The migration reads every version's nodes once and
+   blocks every read and write of `dbo.Ehr` and `dbo.ObjectVersion` until the deployment commits.
+2. If it fails with error 50103, an EHR_STATUS is not valid JSON. The message names the tenant, EHR, object and version.
+   The deployment has rolled back; repair the document and deploy again.
+3. If a pre-`0009` binary has written to the upgraded database, answers stay correct, but population counts are slow for
+   the tenants it wrote compositions for. Stop the old binary, then run the
+   [repair statement](/ignixa-openehr/reference/sqlserver/#schema-first-upgrade-and-rollback) once.
+4. Check `/health/ready` before restoring traffic.
+
 ## Operate purge keys
 
 Configure `OpenEhr:PurgeKeys` before enabling purges. Follow [Purge keys](/ignixa-openehr/server/configuration/#purge-keys)
@@ -117,6 +132,6 @@ by running pre-`0008` binaries against a database on which purges have run.
 ## Population AQL
 
 Eligible numeric population counts can use the numeric path index when `READ_COMMITTED_SNAPSHOT` is on and the
-session is at `READ COMMITTED`; otherwise they use the JSON evaluator. Large-scale population-query performance has
-not been measured. See [numeric population counts](/ignixa-openehr/reference/sqlserver/#numeric-population-counts-schema-5)
+session is at `READ COMMITTED`; otherwise they use the JSON evaluator, which is much slower on a large database.
+See [numeric population counts](/ignixa-openehr/reference/sqlserver/#numeric-population-counts-schemas-5-and-9)
 for the qualifying query shape and conditions for fallback.

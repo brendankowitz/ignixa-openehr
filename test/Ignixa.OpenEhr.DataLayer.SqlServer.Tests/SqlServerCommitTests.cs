@@ -203,19 +203,19 @@ public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : ICl
             store, Tenant, TestWrites.Contribution(ehrId, TestRm.At(2), [WithQuantity(TestWrites.UpdateCompositionVersion(compositionUid, 2, TestRm.At(2)), 80)]));
         await CommitAsync(store, Tenant, TestWrites.DeleteComposition(ehrId, compositionUid, 3, TestRm.At(3)));
 
-        IReadOnlyList<(bool IsComposition, int TrunkVersion, bool Complete)> coverage = await TestSql.QueryAsync(
+        IReadOnlyList<(bool IsComposition, int TrunkVersion, bool Complete, bool Trusted)> coverage = await TestSql.QueryAsync(
             database,
             """
-            SELECT CONVERT(bit, CASE WHEN ObjectUid = @compositionUid THEN 1 ELSE 0 END), TrunkVersion, NumericFactsComplete
+            SELECT CONVERT(bit, CASE WHEN ObjectUid = @compositionUid THEN 1 ELSE 0 END), TrunkVersion, NumericFactsComplete, NumericFactsTrusted
             FROM dbo.ObjectVersion
             WHERE TenantId = 1 AND ObjectUid IN (@ehrStatusUid, @compositionUid)
             ORDER BY 1, TrunkVersion;
             """,
-            reader => (reader.GetBoolean(0), reader.GetInt32(1), reader.GetBoolean(2)),
+            reader => (reader.GetBoolean(0), reader.GetInt32(1), reader.GetBoolean(2), reader.GetBoolean(3)),
             ("@ehrStatusUid", ehrStatusUid),
             ("@compositionUid", compositionUid));
 
-        coverage.ShouldBe([(false, 1, false), (true, 1, true), (true, 2, true), (true, 3, false)]);
+        coverage.ShouldBe([(false, 1, false, false), (true, 1, true, true), (true, 2, true, true), (true, 3, false, false)]);
     }
 
     [SqlServerFact]

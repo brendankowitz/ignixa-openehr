@@ -35,7 +35,8 @@ internal static class AqlBenchmarkPlan
         compiled.JsonControl.ShouldNotBeNull();
         // A fresh database, one worker, one exact statement. Fail closed on eviction/recompile or stale evidence.
         const string Sql = """
-            SELECT s.execution_count, s.last_logical_reads, s.last_spills, CONVERT(nvarchar(max), p.query_plan)
+            SELECT s.execution_count, s.last_logical_reads, s.last_spills, CONVERT(nvarchar(max), p.query_plan),
+                SUBSTRING(t.text, s.statement_start_offset / 2 + 1, (s.statement_end_offset - s.statement_start_offset) / 2 + 1)
             FROM sys.dm_exec_query_stats s
             CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t
             CROSS APPLY sys.dm_exec_query_plan_stats(s.plan_handle) p
@@ -43,9 +44,15 @@ internal static class AqlBenchmarkPlan
             """;
         // Only this read-only lookup is retried: the sampled executions and the assertions below must never be.
         (var rows, int retries) = await RetryDatabaseTransitionAsync(() => TestSql.QueryAsync(database, Sql,
-            r => (Executions: r.GetInt64(0), Reads: r.GetInt64(1), Spills: r.GetInt64(2), Xml: r.GetString(3)),
+            r => (Executions: r.GetInt64(0), Reads: r.GetInt64(1), Spills: r.GetInt64(2), Xml: r.GetString(3), Statement: r.GetString(4)),
             ("@sql", compiled.Sql)), LastPlanRetryDelay);
-        var last = rows.Single();
+        // The batch has one row per statement that ran; the fallback's has the OPENJSON.
+        if (rows.Any(r => r.Statement.Contains("OPENJSON", StringComparison.Ordinal)))
+        {
+            throw new InvalidOperationException("The indexed execution ran the JSON fallback.");
+        }
+
+        var last = rows.Single(r => r.Statement.Contains("dbo.NumericFact", StringComparison.Ordinal));
         last.Executions.ShouldBe((long)execution);
         string proof = IndexedProof(XDocument.Parse(last.Xml));
         string transition = retries == 0 ? string.Empty : FormattableString.Invariant($" (last-plan read retried {retries}x after SQL error {DatabaseInTransition})");
@@ -72,34 +79,27 @@ internal static class AqlBenchmarkPlan
         }
     }
 
-    private static string IndexedProof(XDocument document)
+    private static string IndexedProof(params XDocument[] documents)
     {
-        XElement[] objects = [.. document.Descendants(Plan + "Object")];
-        XElement[] Counters(Func<XElement, bool> matches)
-        {
-            XElement[] operators = [.. objects.Where(matches).Select(o => o.Ancestors(Plan + "RelOp").First())];
-            operators.ShouldNotBeEmpty();
-            return [.. operators.SelectMany(op =>
-            {
-                XElement[] threads = [.. op.Elements(Plan + "RunTimeInformation").Elements(Plan + "RunTimeCountersPerThread")];
-                threads.ShouldNotBeEmpty();
-                return threads;
-            })];
-        }
+        XElement[] objects = [.. documents.SelectMany(d => d.Descendants(Plan + "Object"))];
+        XElement[] Counters(Func<XElement, bool> matches) =>
+        [
+            .. objects.Where(matches).Select(o => o.Ancestors(Plan + "RelOp").First())
+                .SelectMany(op => op.Elements(Plan + "RunTimeInformation").Elements(Plan + "RunTimeCountersPerThread")),
+        ];
 
         static long Executions(XElement[] counters) => counters.Sum(t => (long)t.Attribute("ActualExecutions")!);
-        XElement[] json = Counters(o => (string?)o.Attribute("Table") == NodeTable && (string?)o.Attribute("Alias") != "[shape]");
-        XElement[] openJson = Counters(o => ((string?)o.Attribute("Table"))?.Contains("OPENJSON", StringComparison.OrdinalIgnoreCase) == true);
-        if (Executions(json) != 0 || Executions(openJson) != 0)
+
+        // The fallback is a statement of its own, so when it did not run its operators have no counters or no plan at all.
+        if (Executions(Counters(o => (string?)o.Attribute("Table") == NodeTable)) != 0
+            || Executions(Counters(o => ((string?)o.Attribute("Table"))?.Contains("OPENJSON", StringComparison.OrdinalIgnoreCase) == true)) != 0)
         {
             throw new InvalidOperationException("The indexed execution ran the JSON fallback.");
         }
 
-        XElement[] shape = Counters(o => (string?)o.Attribute("Alias") == "[shape]");
         XElement[] facts = Counters(o => (string?)o.Attribute("Alias") == "[f]" && (string?)o.Attribute("Table") == "[NumericFact]");
-        Executions(shape).ShouldBeGreaterThan(0);
         Executions(facts).ShouldBeGreaterThan(0);
-        XElement[] active = [.. shape.Where(t => (long)t.Attribute("ActualExecutions")! > 0)];
+        XElement[] active = [.. facts.Where(t => (long)t.Attribute("ActualExecutions")! > 0)];
         string Cost(string key, bool maximum = false)
         {
             if (active.Any(t => t.Attribute(key) is null))
@@ -111,7 +111,7 @@ internal static class AqlBenchmarkPlan
             return (maximum ? values.Max() : values.Sum()).ToString(CultureInfo.InvariantCulture);
         }
 
-        return FormattableString.Invariant($"JSON/OPENJSON executions=0; shape rows read={Cost("ActualRowsRead")} output={Cost("ActualRows")} logical reads={Cost("ActualLogicalReads")} CPU ms={Cost("ActualCPUms")} max thread elapsed ms={Cost("ActualElapsedms", maximum: true)}");
+        return FormattableString.Invariant($"JSON/OPENJSON executions=0; fact rows={Cost("ActualRows")} threads={active.Length} logical reads={Cost("ActualLogicalReads")} CPU ms={Cost("ActualCPUms")} max thread elapsed ms={Cost("ActualElapsedms", maximum: true)}");
     }
 
     public static async Task<IReadOnlyList<string>> DescribeAsync(
@@ -137,7 +137,7 @@ internal static class AqlBenchmarkPlan
         command.CommandText = compiled.Sql;
         command.CommandTimeout = (int)Math.Ceiling(commandTimeout.TotalSeconds);
         command.Parameters.AddRange([.. compiled.Parameters]);
-        string? planXml = null;
+        List<string> plans = [];
         long resultRows = 0;
         long resultTextBytes = 0;
         await using (SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken))
@@ -149,7 +149,7 @@ internal static class AqlBenchmarkPlan
                 {
                     if (isPlan)
                     {
-                        planXml = await reader.GetFieldValueAsync<string>(0, cancellationToken);
+                        plans.Add(await reader.GetFieldValueAsync<string>(0, cancellationToken));
                     }
                     else
                     {
@@ -161,7 +161,9 @@ internal static class AqlBenchmarkPlan
             while (await reader.NextResultAsync(cancellationToken));
         }
 
-        planXml.ShouldNotBeNull();
+        // A batch gives one plan per statement that ran; the one that reads the facts is the one to describe.
+        plans.ShouldNotBeEmpty();
+        string planXml = plans.Find(p => p.Contains("[NumericFact]", StringComparison.Ordinal)) ?? plans[^1];
         if (Environment.GetEnvironmentVariable(AqlBenchmarkReport.OutputFileVariable) is { Length: > 0 } path)
         {
             await File.WriteAllTextAsync($"{path}.{name}.sqlplan", planXml, cancellationToken);
@@ -171,7 +173,7 @@ internal static class AqlBenchmarkPlan
         List<string> lines = Summarize(document, resultRows, resultTextBytes);
         if (compiled.JsonControl is not null)
         {
-            lines.Add("  " + IndexedProof(document));
+            lines.Add("  " + IndexedProof([.. plans.Select(XDocument.Parse)]));
         }
 
         return lines;

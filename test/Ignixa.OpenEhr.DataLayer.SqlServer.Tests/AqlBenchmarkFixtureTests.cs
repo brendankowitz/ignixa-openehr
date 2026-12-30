@@ -92,16 +92,17 @@ public sealed class AqlBenchmarkFixtureTests(SqlServerTestDatabases databases, I
             string evidence = await AqlBenchmarkPlan.VerifyIndexedAsync(dataset.Database, compiled, i);
             output.WriteLine(evidence);
             evidence.ShouldContain("JSON/OPENJSON executions=0");
+            evidence.ShouldContain("fact rows=23");
         }
 
-        await TestSql.ExecuteAsync(dataset.Database, "UPDATE TOP (1) dbo.ObjectVersion SET NumericFactsComplete = 0 WHERE NumericFactsComplete = 1;");
+        await TestSql.ExecuteAsync(dataset.Database, "UPDATE TOP (1) dbo.ObjectVersion SET NumericFactsTrusted = 0 WHERE NumericFactsTrusted = 1;");
         RowsOf(await QueryAsync(dataset.Database, query)).ShouldBe([[19L]]);
         InvalidOperationException error = await Should.ThrowAsync<InvalidOperationException>(() => AqlBenchmarkPlan.VerifyIndexedAsync(dataset.Database, compiled, 3));
         error.Message.ShouldContain("JSON fallback");
-        await TestSql.ExecuteAsync(dataset.Database, "UPDATE dbo.ObjectVersion SET NumericFactsComplete = 1 WHERE ObjectUid IN (SELECT ObjectUid FROM dbo.Node);");
+        await TestSql.ExecuteAsync(dataset.Database, "UPDATE dbo.ObjectVersion SET NumericFactsTrusted = 1 WHERE ObjectUid IN (SELECT ObjectUid FROM dbo.Node);");
         IReadOnlyList<string> plan = await AqlBenchmarkPlan.DescribeAsync(dataset.Database, compiled, "smoke", TimeSpan.FromSeconds(60), CancellationToken.None);
         output.WriteLine(plan[^1]);
-        plan[^1].ShouldContain("shape rows read=330");
+        plan[^1].ShouldContain("fact rows=23");
     }
 
     [SqlServerFact]

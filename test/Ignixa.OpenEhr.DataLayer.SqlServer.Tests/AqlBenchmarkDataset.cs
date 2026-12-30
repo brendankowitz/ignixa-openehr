@@ -186,6 +186,11 @@ internal sealed record AqlBenchmarkDataset(string Database, string TemplateFacts
                 log(FormattableString.Invariant($"allocated log bytes after={after}; growth={after - before}"));
             }
         }
+
+        // The store and the compiler need the current schema, whatever is measured next.
+        var rest = Stopwatch.StartNew();
+        await SchemaDeployer.DeployAsync(database, cancellationToken);
+        log(FormattableString.Invariant($"deployment from v5 to v{SchemaDeployer.LatestVersion}; wall={rest.Elapsed}"));
     }
 
     private static async Task<long?> ReadLogSizeAsync(string database, Action<string> log)

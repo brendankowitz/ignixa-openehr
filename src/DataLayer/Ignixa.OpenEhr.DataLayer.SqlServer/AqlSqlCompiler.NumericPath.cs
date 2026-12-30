@@ -83,43 +83,47 @@ internal sealed partial class AqlSqlCompiler
         };
     }
 
-    private CompiledAqlQuery NumericStatement(LoweringState state, NumericCount count, CompiledAqlQuery json, string queryableEhrs)
+    private CompiledAqlQuery NumericStatement(LoweringState state, NumericCount count, CompiledAqlQuery json)
     {
-        // A complete fact set proves the walk ran, not the grain of a named COMPOSITION join. Legacy
-        // documents can have a nonmatching root or an extra COMPOSITION, and BIN2 equality accepts a
-        // space-padded OBSERVATION which the exact extractor did not anchor. Rule those out even when
-        // the dictionary has no hit. In an ordinary tree the one root contains every anchor, at any depth.
-        // CASE over scalar subqueries lets SQL Server skip the entire original aggregate on the clean path.
+        // Three statements. The capability check is alone because the system views it reads would force the count
+        // into a serial plan. The second makes every other check and the count from one snapshot; NULL means that a
+        // check failed, since a count is never NULL. The JSON statement then answers from its own, later snapshot,
+        // which is right whatever was committed in between: the answer is always wholly one statement's. A check
+        // moved out of the second statement would break that.
+        //
+        // Facts prove the walk ran, not the grain of a named COMPOSITION join, so versions must be trusted, not just
+        // complete (SqlNumericPathIndex.AnomalousShape). Ehr.IsQueryable is the latest EHR_STATUS's is_queryable.
+        // The hash join keeps the optimizer from seeking the live version of each hit; it also fixes the join order.
         string sql = $"""
+            DECLARE @snapshot bit = CASE WHEN EXISTS ({SnapshotCapability}) THEN 1 ELSE 0 END;
+            DECLARE @count bigint;
             WITH paths AS (
                 SELECT p.PathId FROM dbo.NumericPath AS p
                 WHERE p.TenantId = @tenantId AND p.PathHash = HASHBYTES('SHA2_256', @numericPath)
                     AND p.Path COLLATE {Bin2} = @numericPath AND DATALENGTH(p.Path) = DATALENGTH(@numericPath)
             )
-            SELECT CASE WHEN EXISTS ({SnapshotCapability})
+            SELECT @count = CASE WHEN @snapshot = 1
               AND NOT EXISTS (
                 SELECT 1 FROM dbo.ObjectVersion AS v
                 JOIN dbo.VersionedObject AS vo ON vo.TenantId = @tenantId AND vo.EhrId = v.EhrId AND vo.ObjectUid = v.ObjectUid
                 WHERE v.TenantId = @tenantId AND v.IsLatest = 1 AND v.DataJson IS NOT NULL
-                  AND v.NumericFactsComplete = 0 AND vo.Kind = 1)
+                  AND v.NumericFactsTrusted = 0 AND vo.Kind = 1)
               AND NOT EXISTS (
                 SELECT 1 FROM dbo.NumericFact AS m JOIN paths AS p ON p.PathId = m.PathId
                 WHERE m.TenantId = @tenantId AND m.ExactValue IS NULL)
-              AND NOT EXISTS (
-                SELECT 1 FROM dbo.Node AS shape
-                WHERE shape.TenantId = @tenantId AND (
-                    (shape.Ordinal = 0 AND shape.RmType <> N'COMPOSITION')
-                    OR (shape.Ordinal <> 0 AND shape.RmType = N'COMPOSITION')
-                    OR (shape.RmType = N'OBSERVATION' AND DATALENGTH(shape.RmType) <> DATALENGTH(N'OBSERVATION'))))
             THEN (
-                SELECT COUNT_BIG(*) FROM (
-                    SELECT DISTINCT f.TenantId, f.EhrId, f.ObjectUid, f.TrunkVersion, f.AnchorOrdinal
-                    FROM dbo.NumericFact AS f JOIN paths AS p ON p.PathId = f.PathId
-                    WHERE f.TenantId = @tenantId AND f.ExactValue {Symbol(count.Operator)} {count.Operand}
-                ) AS hits
-                JOIN dbo.ObjectVersion AS live ON {LatestLive(state, "live", "hits")}
-                JOIN ({queryableEhrs}) ON {_ehr}.TenantId = @tenantId AND {_ehr}.EhrId = hits.EhrId
-            ) ELSE ({json.Sql}) END
+                SELECT COALESCE(SUM(counted.Anchors), 0) FROM (
+                    SELECT hits.EhrId, COUNT_BIG(*) AS Anchors FROM (
+                        SELECT DISTINCT f.TenantId, f.EhrId, f.ObjectUid, f.TrunkVersion, f.AnchorOrdinal
+                        FROM paths AS p JOIN dbo.NumericFact AS f ON f.PathId = p.PathId
+                        WHERE f.TenantId = @tenantId AND f.ExactValue {Symbol(count.Operator)} {count.Operand}
+                    ) AS hits
+                    INNER HASH JOIN dbo.ObjectVersion AS live ON {LatestLive(state, "live", "hits")}
+                    GROUP BY hits.EhrId
+                ) AS counted
+                JOIN dbo.Ehr AS {_ehr} ON {_ehr}.TenantId = @tenantId AND {_ehr}.EhrId = counted.EhrId AND {_ehr}.IsQueryable = 1
+            ) END;
+            IF @count IS NOT NULL SELECT @count ELSE {json.Sql};
             """;
         return json with
         {
