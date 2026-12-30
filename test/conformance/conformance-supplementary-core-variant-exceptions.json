@@ -574,7 +574,7 @@
       "id": "NCV-005",
       "title": "Post-delete assertion derives a version UID from a weak ETag as if it were strong",
       "category": "upstream-defect",
-      "reason": "With the fixture corrected, DELETE returns 204. The follow-up GET contains an encoded quote in its version UID because upstream extracts it from the weak ETag with offsets for a strong tag. The server rejects the malformed UID. ITS-REST requires the W/ indicator.",
+      "reason": "With the fixture corrected, DELETE returns 204. The follow-up GET contains an encoded quote in its version UID because upstream extracts it from the weak ETag with offsets for a strong tag. The server rejects the malformed UID. ITS-REST says the ETag should have the W/ indicator, and that servers may still support the form without it.",
       "reference": "https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/overview.html#tag/Requests_and_responses/HTTP-headers/ETag-and-Last-Modified",
       "approval": "approved",
       "tests": [

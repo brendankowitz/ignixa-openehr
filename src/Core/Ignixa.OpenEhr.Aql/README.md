@@ -194,12 +194,14 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
 This package does not execute queries. `SqlServerAqlExecutor` answers `NotSupported` for these constructs, although they parse; the in-memory data layer executes no AQL at all. The main limits are:
 
 - An aggregate beside a non-aggregate path column (implicit grouping)
+- A path compared with another path (`WHERE c/name/value = o/name/value`); the right side must be a literal, a parameter or a supported function
 - Remote terminology expansion (`TERMINOLOGY(...)` and URIs in `MATCHES`)
 - Whole `EHR`, `VERSION` and `VERSIONED_OBJECT` projections, and a repeated attribute selected whole
 - Independent repeated projection branches, and multivalued traversal without a predicate
 - Class predicates on `EHR_STATUS`, scalar paths inside its `other_details`, and predicates on `FOLDER` or `CONTAINS` below it
-- `ORDER BY`, `MIN` and `MAX` over `DV_DATE`, `DV_TIME`, `DV_DURATION` and partial `DV_DATE_TIME` values, and a date-only literal compared with a date-time
-- Numbers in comparisons with a magnitude of `10^20` or more, or with nonzero digits after the 18th decimal place, and an `AVG` whose exact mean needs more than 18 decimal places
+- `ORDER BY`, `MIN` and `MAX` over `DV_DATE`, `DV_TIME`, `DV_DURATION` and partial `DV_DATE_TIME` values
+- Date-only (`'2026-01-01'`), time-only (`'10:00:00'`) and offset-less date-time (`'2026-01-01T10:00:00'`) literals compared with a path or listed in `MATCHES`, whatever the path, `DV_DATE` included. A compact literal such as `'20260101'` is not recognised as a date and is compared as text
+- Numbers in comparisons with a magnitude of `10^20` or more, or with nonzero digits after the 18th decimal place, stored numbers in exponent notation (`1e2`), and an `AVG` whose exact mean needs more than 18 decimal places
 - `DISTINCT`, `ORDER BY`, comparisons and value aggregates over whole objects
 
 The exact rules are in the SQL Server data layer README: [AQL execution](../../DataLayer/Ignixa.OpenEhr.DataLayer.SqlServer/README.md#aql-execution) and [Whole objects](../../DataLayer/Ignixa.OpenEhr.DataLayer.SqlServer/README.md#whole-objects).
