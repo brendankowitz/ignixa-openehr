@@ -38,12 +38,15 @@ The check looks at the request URI the client builds, before any handler runs. A
 
 ## Dependency injection
 
-The client has two public constructors: the one above, and a three-parameter one (`httpClient`, `address`, `accessTokenProvider`) kept so that binaries compiled against the first release still load. Both take an `HttpClient`, so the parameterless `AddHttpClient<OpenEhrClient>()` cannot choose between them and throws `InvalidOperationException` when the client is resolved. Register it with a factory:
+Register the address, and the typed client resolves:
 
 ```csharp
-services.AddHttpClient<OpenEhrClient>()
-    .AddTypedClient(httpClient => new OpenEhrClient(httpClient, address, accessTokenProvider: ct => tokens.GetAsync(ct)));
+services.AddSingleton(OpenEhrServiceAddress.ForTenant(new Uri("https://ehr.example.org/api"), tenantId: 7));
+services.AddSingleton<Func<CancellationToken, ValueTask<string?>>>(ct => tokens.GetAsync(ct));   // optional
+services.AddHttpClient<OpenEhrClient>();
 ```
+
+A registered `OpenEhrClientOptions` is used too. `allowInsecureCredentialTransport` stays `false`; to set it, build the client in an `AddTypedClient` factory.
 
 ## Writes, `Prefer` and versions
 

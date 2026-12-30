@@ -54,23 +54,4 @@ public sealed class ClientOptionsTests
         handler.SingleRequest.Header("Accept").ShouldBe("application/json");
         handler.SingleRequest.Body.ShouldBe(Fixtures.EhrStatusJson);
     }
-
-    // Binaries compiled against the three-parameter constructor bind to exactly that signature.
-    [Fact]
-    public void GivenTheFirstReleasesConstructor_WhenBound_ThenItStillExists()
-    {
-        typeof(OpenEhrClient).GetConstructor([typeof(HttpClient), typeof(OpenEhrServiceAddress), typeof(Func<CancellationToken, ValueTask<string?>>)])
-            .ShouldNotBeNull();
-    }
-
-    [Fact]
-    public async Task GivenTheThreeParameterConstructor_WhenTheRequestIsNotHttps_ThenTheTokenIsNotSent()
-    {
-        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, "[]");
-        var client = new OpenEhrClient(new HttpClient(handler), OpenEhrServiceAddress.SingleTenant(new Uri("http://ehr.example.org")), _ => ValueTask.FromResult<string?>("token"));
-
-        await Should.ThrowAsync<InvalidOperationException>(() => client.ListTemplatesAsync());
-
-        handler.Requests.ShouldBeEmpty();
-    }
 }

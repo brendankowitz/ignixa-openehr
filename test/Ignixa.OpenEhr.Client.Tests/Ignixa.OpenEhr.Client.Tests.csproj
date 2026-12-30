@@ -20,6 +20,11 @@
     <PackageReference Include="Shouldly" />
   </ItemGroup>
 
+  <!-- Tests only: AddHttpClient, for the typed-client registration the README documents. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\..\src\Core\Ignixa.OpenEhr.Client\Ignixa.OpenEhr.Client.csproj" />
   </ItemGroup>

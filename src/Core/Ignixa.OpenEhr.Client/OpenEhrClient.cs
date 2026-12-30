@@ -77,17 +77,6 @@ public sealed class OpenEhrClient(
     private readonly OpenEhrServiceAddress _address = address ?? throw new ArgumentNullException(nameof(address));
     private readonly OpenEhrClientOptions _options = options ?? new OpenEhrClientOptions();
 
-    /// <summary>
-    /// The first release's constructor, kept for binaries compiled against it: canonical JSON, and a token only over HTTPS.
-    /// </summary>
-    /// <param name="httpClient">The transport, typically from <c>IHttpClientFactory</c>.</param>
-    /// <param name="address">The openEHR base path to call.</param>
-    /// <param name="accessTokenProvider">As for the primary constructor.</param>
-    public OpenEhrClient(HttpClient httpClient, OpenEhrServiceAddress address, Func<CancellationToken, ValueTask<string?>>? accessTokenProvider)
-        : this(httpClient, address, accessTokenProvider, allowInsecureCredentialTransport: false)
-    {
-    }
-
     /// <summary><c>OPTIONS /</c>: the server's conformance description.</summary>
     public Task<OpenEhrResponse<OpenEhrSystemOptions>> GetSystemOptionsAsync(CancellationToken cancellationToken = default)
         => ReadAsync(Request(HttpMethod.Options, string.Empty, Json), Ok, OpenEhrSystemOptions.Parse, cancellationToken);
