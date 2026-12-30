@@ -34,13 +34,23 @@ internal static class AqlBenchmarkPlan
     {
         compiled.JsonControl.ShouldNotBeNull();
         // A fresh database, one worker, one exact statement. Fail closed on eviction/recompile or stale evidence.
+        // The text of a cached trigger is read from its own database, which another test may be dropping. So this database's
+        // plans are set aside first, by an attribute that is read without opening it, in a statement of its own.
         const string Sql = """
+            DECLARE @mine TABLE (sql_handle varbinary(64), plan_handle varbinary(64), statement_start_offset int, statement_end_offset int,
+                execution_count bigint, last_logical_reads bigint, last_spills bigint);
+            INSERT INTO @mine
+            SELECT s.sql_handle, s.plan_handle, s.statement_start_offset, s.statement_end_offset, s.execution_count, s.last_logical_reads, s.last_spills
+            FROM sys.dm_exec_query_stats s
+            CROSS APPLY sys.dm_exec_plan_attributes(s.plan_handle) a
+            WHERE a.attribute = N'dbid' AND CONVERT(int, a.value) = DB_ID();
+
             SELECT s.execution_count, s.last_logical_reads, s.last_spills, CONVERT(nvarchar(max), p.query_plan),
                 SUBSTRING(t.text, s.statement_start_offset / 2 + 1, (s.statement_end_offset - s.statement_start_offset) / 2 + 1)
-            FROM sys.dm_exec_query_stats s
+            FROM @mine s
             CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t
             CROSS APPLY sys.dm_exec_query_plan_stats(s.plan_handle) p
-            WHERE p.dbid = DB_ID() AND RIGHT(t.text, LEN(@sql)) = @sql;
+            WHERE RIGHT(t.text, LEN(@sql)) = @sql;
             """;
         // Only this read-only lookup is retried: the sampled executions and the assertions below must never be.
         (var rows, int retries) = await RetryDatabaseTransitionAsync(() => TestSql.QueryAsync(database, Sql,

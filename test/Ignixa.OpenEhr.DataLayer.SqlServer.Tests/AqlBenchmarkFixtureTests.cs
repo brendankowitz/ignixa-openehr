@@ -105,6 +105,31 @@ public sealed class AqlBenchmarkFixtureTests(SqlServerTestDatabases databases, I
         plan[^1].ShouldContain("fact rows=23");
     }
 
+    // Other tests drop their databases in SINGLE_USER while this lookup runs. Reading the text of a cached trigger opens its
+    // database, and every store write of an EHR_STATUS caches one.
+    [SqlServerFact]
+    public async Task GivenACachedTriggerOfADatabaseThatCannotBeOpened_WhenVerifying_ThenOnlyTheMeasuredDatabaseIsRead()
+    {
+        AqlBenchmarkDataset dataset = await AqlBenchmarkDataset.CreateAsync(databases, output.WriteLine, CancellationToken.None, ehrs: 1);
+        string query = "SELECT COUNT(*) FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o[" + BloodPressure
+            + "] WHERE o/" + ItemPath("at0004") + "/value/magnitude >= 140";
+        CompiledAqlQuery compiled = AqlSqlCompiler.Compile(Parse(query), new Dictionary<string, object?>(), 1, 0, 1001);
+        (string other, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrAsync(store, new TenantId(1), Guid.NewGuid());
+        await QueryAsync(other, query);
+        await QueryAsync(dataset.Database, query);
+        await using var only = new SqlConnection(other);
+        await only.OpenAsync();
+        await using SqlCommand single = only.CreateCommand();
+        single.CommandText = "ALTER DATABASE CURRENT SET SINGLE_USER WITH ROLLBACK IMMEDIATE;";
+        await single.ExecuteNonQueryAsync();
+
+        string evidence = await AqlBenchmarkPlan.VerifyIndexedAsync(dataset.Database, compiled, 1);
+
+        evidence.ShouldContain("JSON/OPENJSON executions=0");
+        evidence.ShouldNotContain("retried");
+    }
+
     [SqlServerFact]
     public async Task GivenWritesDisabled_WhenCommitting_ThenNodesPersistWithoutFactsOrCoverage()
     {
