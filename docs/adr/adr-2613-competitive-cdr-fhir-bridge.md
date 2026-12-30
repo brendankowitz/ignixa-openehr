@@ -416,12 +416,15 @@ Every check is observed at the integrated main head of its milestone.
    - XML is accepted and returned on every endpoint that serves RM.
 
    **Erratum (2026-12-30), recommended wording adopted on the project owner's instruction of
-   2026-12-30.** The samples in scope are the canonical XML compositions that are not deliberately
-   malformed; TDD is out of M1 scope. Each must validate against the ITS-XML XSDs once its v1
-   namespace URI is mapped to the v2 URI of those XSDs and its elements are in schema order.
-   `old_minimal_evaluation.composition.participations.xml` writes `archetype_details` before `name`;
-   the reader accepts that order, the server always writes schema order, and the diagnostic is
-   pinned by a test.
+   2026-12-30.** The samples in scope are the canonical XML in the CNF Robot test data (20 files) and
+   beside the CNF templates (63 files); TDD is out of M1 scope. Each valid sample must validate
+   against the ITS-XML XSDs once its v1 namespace URI is mapped to the v2 URI of those XSDs and its
+   elements are in schema order. A sample that breaks the schema for any other reason is not valid.
+   63 files are valid (18 and 45). Two Robot files are deliberately malformed. The other 18, all
+   beside the templates, are named in a test list with the reason and the pinned result: 5 are
+   refused by the reader, and 13 are read and written back with their defect unchanged. 54 files, not
+   one, write `archetype_details` before `name`; the reader accepts that order and the server always
+   writes schema order.
 
 4. **CNF.**
    - Resolve NE-003, NE-008, NE-010, NE-013, NE-014 and NE-023, plus the FLAT, STRUCTURED and
