@@ -75,6 +75,27 @@ internal sealed class AqlRmPathType
     /// </summary>
     public bool IsAmbiguous => !IsPrimitive && !IsObject;
 
+    /// <summary>
+    /// The kinds of value the text at <paramref name="attribute"/> of this value can belong to: only a <c>value</c> is the
+    /// text of a date, time or duration. A type without the attribute is left out because it holds no text there.
+    /// </summary>
+    public AqlTextOwners TextOwners(string attribute)
+    {
+        if (attribute != "value")
+        {
+            return AqlTextOwners.Text;
+        }
+
+        return IsOpen
+            ? AqlTextOwners.Any
+            : _types.Where(t => t.FindAttribute(attribute) is not null).Aggregate(AqlTextOwners.None, (owners, t) => owners | t.RmName switch
+            {
+                "DV_DATE_TIME" => AqlTextOwners.DateTime,
+                "DV_DATE" or "DV_TIME" or "DV_DURATION" => AqlTextOwners.Partial,
+                _ => AqlTextOwners.Text,
+            });
+    }
+
     /// <summary>The type of a containment variable of a concrete class: exactly its class expression's type.</summary>
     public static AqlRmPathType Of(RmTypeInfo declared) => Of([declared]);
 

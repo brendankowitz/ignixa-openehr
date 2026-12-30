@@ -526,6 +526,21 @@ for ordering. Comparisons, `LIKE`, `MATCHES`, scalar functions and `MIN`, `MAX`,
 known to hold structured values. Use supported scalar paths such as `c/context/start_time/value` or a
 composition quantity's `/magnitude`.
 
+### Date-times in AQL
+
+A string compared with a DV_DATE_TIME is compared as an instant, not as text, whether it is a literal, a `GET` or
+`POST` parameter, a parameter of a stored query or a `MATCHES` item. `2026-01-01T12:00:00+02:00` therefore equals a stored
+`2026-01-01T10:00:00Z`. Give a date, a time with seconds and an offset; compact forms, a comma fraction and short offsets
+such as `+02` are accepted. In a `GET` query string, encode `+` as `%2B`.
+
+On a path that can hold several types, such as `value/value` of an ELEMENT, each row is compared by its own type: a
+DV_DATE_TIME by instant and a DV_TEXT by its characters. A date-time matches no DV_DATE, DV_TIME or DV_DURATION. On a path
+that can only hold a DV_DATE_TIME, a string that is not an exact instant (no offset, no seconds, an impossible date, or a
+nonzero digit past the seventh fractional one) is refused with 400.
+
+Previously, a string parameter was compared with a DV_DATE_TIME as text, which returned wrong rows when offsets or
+fractions differed, and a date-time literal never matched a DV_TEXT. Clients that relied on either now get other rows.
+
 ### AQL limits
 
 The Api bounds each request before it reaches the Application. Over a bound is 400 naming the field and the bound.

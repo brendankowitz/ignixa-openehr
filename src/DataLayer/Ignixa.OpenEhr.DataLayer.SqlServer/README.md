@@ -44,6 +44,16 @@ A complete offset-bearing value that cannot be converted exactly by the SQL exec
 
 Short numeric offsets (`±hh` and `±hhmm`) count as offsets, not as missing offsets. Complete values with those spellings, such as `2026-01-01T10:00:00+02` and `20260101T100000+0200`, return `NotSupported` for chronological operations; incomplete hour and hour-minute forms still match no instant comparison.
 
+A string operand (a literal, a string parameter or a `MATCHES` item) compares with each row by the type stored there. A literal and a parameter with the same text give the same rows, except for the date-only and time-only literals below:
+
+| Stored value | Operand is an exact instant | Operand is a date-time but no exact instant | Operand is other text |
+| --- | --- | --- | --- |
+| `DV_DATE_TIME` | by instant | no match | no match |
+| Text, such as `DV_TEXT` | by characters | by characters | by characters |
+| `DV_DATE`, `DV_TIME`, `DV_DURATION` | no match | no match | by characters |
+
+An exact instant is a date, a time with seconds and an offset, in any openEHR ISO 8601 spelling: extended or compact, a dot or comma fraction, and `Z`, `±hh`, `±hhmm` or `±hh:mm`. Fractional digits and leap seconds follow the rules for stored values above. "No match" makes every operator false, `!=` included, so a `NOT` around the comparison is true. On a path that can only hold a `DV_DATE_TIME`, such as `c/context/start_time/value`, an operand that is not an exact instant returns `NotSupported` instead. The other spellings are accepted only in operands; a stored value in one of them is still refused. Date-only and time-only literals in extended form (`'2026-01-01'`, `'10:00:00'`) return `NotSupported` on every path, but the same text in a parameter compares by characters.
+
 Numeric comparisons use exact decimals with magnitude below `10^20` and no nonzero digits after the 18th fractional place; stored exponential notation is unsupported. Returned numeric scalars, including extrema, must also fit the materializer's 28-significant-digit limit. An unsupported scalar encountered during evaluation can fail the query as a whole with `NotSupported`.
 
 `DISTINCT` and `COUNT(DISTINCT ...)` identify a number by its value, not its stored spelling: `1`, `1.0` and `1e0` are one value. The comparison is exact at any precision and in exponential notation, so it does not refuse the numbers that comparisons do; a returned number still has to fit the materializer's limit.

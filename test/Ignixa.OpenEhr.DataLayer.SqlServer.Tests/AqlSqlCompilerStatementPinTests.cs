@@ -25,6 +25,8 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 /// like-observation-text-not and where-integer-ordinal-distinct.
 /// The 82 that compare, order or take the extreme of a possible date-time were retaken because its conversion now drops
 /// zeros past the seventh fractional digit (F103). With that one fragment mapped back, every earlier digest still matched.
+/// where-duration-string-compare, where-text-equals and where-text-no-match were retaken because a string on a path of several
+/// types no longer compares with a DV_DATE_TIME as text (F246). Without that one test, their earlier digests still matched.
 /// Ordering by a whole data value of unknown type and comparing a whole object were pinned here and are now refused; see
 /// <see cref="AqlSqlCompilerStructuredValueTests"/>.
 /// </remarks>
@@ -195,7 +197,7 @@ public sealed partial class AqlSqlCompilerStatementPinTests
         ["oracle: where-boolean-false"] = "3A7D5E9271D72929",
         ["oracle: where-boolean"] = "6367BD977D41C80E",
         ["oracle: where-datetime-same-offset"] = "93CA5E3520DC97CC",
-        ["oracle: where-duration-string-compare"] = "E0C9BD1A372E9E35",
+        ["oracle: where-duration-string-compare"] = "10A0E77373979502",
         ["oracle: where-exists-and-probe"] = "508E9AC98561DD3B",
         ["oracle: where-exists-probe"] = "17FC4BD70AF5038A",
         ["oracle: where-integer-ordinal-distinct"] = "5B003962D0259A22",
@@ -213,8 +215,8 @@ public sealed partial class AqlSqlCompilerStatementPinTests
         ["oracle: where-temporal-gt"] = "084BB443F8BFAA3E",
         ["oracle: where-temporal-range"] = "559B148AD49CFD63",
         ["oracle: where-temporal-utc-equivalent"] = "480D38E6409AD114",
-        ["oracle: where-text-equals"] = "4C599F0CAD12FC3E",
-        ["oracle: where-text-no-match"] = "D245123BA20ACB9A",
+        ["oracle: where-text-equals"] = "154B0B40A75DAC03",
+        ["oracle: where-text-no-match"] = "2682067F00E1CCCD",
         ["scoped: named composition"] = "665D2D72B7842AAB",
         ["scoped: projected optional chains"] = "A4A01412063187D4",
         ["scoped: witness under a node"] = "B08FEE84FC846F18",

@@ -1046,10 +1046,12 @@ internal sealed partial class AqlSqlCompiler
         List<string> tail = [];
         ValueShape shape = ValueShape.Scalar;
         AqlRmPathType? structured = null;
+        var owners = AqlTextOwners.Text;
         for (int i = 1; i < path.Segments.Length; i++)
         {
             _cancellationToken.ThrowIfCancellationRequested();
             string attribute = path.Segments[i].Attribute;
+            owners = current.TextOwners(attribute);
             (AqlRmPathType next, bool multiple, _) = current.Advance(attribute, predicated: false);
             if (multiple && i < path.Segments.Length - 1)
             {
@@ -1062,7 +1064,11 @@ internal sealed partial class AqlSqlCompiler
             current = next;
         }
 
-        return new MetadataJson(alias, $"{alias}.AuditJson", tail, shape, structured) { MayBeNumber = current.MayBeNumber };
+        return new MetadataJson(alias, $"{alias}.AuditJson", tail, shape, structured)
+        {
+            MayBeNumber = current.MayBeNumber,
+            TextOwners = owners,
+        };
     }
 
     /// <summary>
@@ -1084,7 +1090,8 @@ internal sealed partial class AqlSqlCompiler
 
         if (StatusScalars.Any(scalar => scalar.AsSpan().SequenceEqual(attributes)))
         {
-            return new MetadataJson(row, $"{row}.DataJson", attributes, ValueShape.Scalar);
+            // None of the allowlisted scalars is the text of a date, time or duration.
+            return new MetadataJson(row, $"{row}.DataJson", attributes, ValueShape.Scalar) { TextOwners = AqlTextOwners.Text };
         }
 
         return DocumentType("EHR_STATUS", attributes)?.Shape == ValueShape.Object
@@ -1104,19 +1111,24 @@ internal sealed partial class AqlSqlCompiler
         }
 
         return DocumentType("FOLDER", attributes) is { } type
-            ? new MetadataJson(row, $"{row}.DataJson", attributes, type.Shape, type.Structured) { MayBeNumber = type.MayBeNumber }
+            ? new MetadataJson(row, $"{row}.DataJson", attributes, type.Shape, type.Structured)
+            {
+                MayBeNumber = type.MayBeNumber,
+                TextOwners = type.Owners,
+            }
             : throw new AqlNotSupportedException(
                 AqlUnsupportedReason.Path,
                 $"The FOLDER path {string.Join('/', attributes)} is not lowered to SQL; only RM attributes reached through single-valued steps are.");
     }
 
     /// <summary>
-    /// The shape, any structured type and whether it may be a number, of the value at <paramref name="attributes"/> inside a document of
+    /// The shape, any structured type, whether it may be a number and the owners of its text, of the value at <paramref name="attributes"/> inside a document of
     /// <paramref name="rmType"/>, or null when the RM defines no such attribute or a step before the last holds several values.
     /// </summary>
-    private (ValueShape Shape, AqlRmPathType? Structured, bool MayBeNumber)? DocumentType(string rmType, string[] attributes)
+    private (ValueShape Shape, AqlRmPathType? Structured, bool MayBeNumber, AqlTextOwners Owners)? DocumentType(string rmType, string[] attributes)
     {
         AqlRmPathType current = AqlRmPathType.Of(RmTypeRegistry.Get(rmType));
+        var owners = AqlTextOwners.Text;
         for (int i = 0; i < attributes.Length; i++)
         {
             _cancellationToken.ThrowIfCancellationRequested();
@@ -1125,17 +1137,18 @@ internal sealed partial class AqlSqlCompiler
                 return null;
             }
 
+            owners = current.TextOwners(attributes[i]);
             (current, bool multiple, _) = current.Advance(attributes[i], predicated: false);
             if (multiple)
             {
-                return i == attributes.Length - 1 ? (ValueShape.Bare, null, current.MayBeNumber) : null;
+                return i == attributes.Length - 1 ? (ValueShape.Bare, null, current.MayBeNumber, owners) : null;
             }
         }
 
         ValueShape shape = current.IsObject ? ValueShape.Object
             : current.IsPrimitive ? ValueShape.Scalar
             : ValueShape.Mixed;
-        return (shape, StructuredType(current, multiple: false), current.MayBeNumber);
+        return (shape, StructuredType(current, multiple: false), current.MayBeNumber, owners);
     }
 
     /// <summary>
@@ -1170,7 +1183,7 @@ internal sealed partial class AqlSqlCompiler
 
         var document = (MetadataJson)value;
         string json = NewAlias(ref state, "j");
-        var reference = new ValueRef($"{json}.v", $"{json}.t", $"{json}.r", ValueShape.Scalar, null);
+        var reference = new ValueRef($"{json}.v", $"{json}.t", $"{json}.r", ValueShape.Scalar, null) { TextOwners = document.TextOwners };
         return $"EXISTS (SELECT 1 FROM ({JsonScalarSelect(ref state, document.Document, document.Tail)}) AS {json} "
             + $"WHERE {Compare(ref state, reference, comparison.Operator, scalar)})";
     }
@@ -1223,6 +1236,7 @@ internal sealed partial class AqlSqlCompiler
                 Shape = document.Shape,
                 Structured = document.Structured,
                 MayBeNumber = document.MayBeNumber,
+                TextOwners = document.TextOwners,
             };
         }
 
@@ -1245,10 +1259,12 @@ internal sealed partial class AqlSqlCompiler
         ValueShape shape = ValueShape.Scalar;
         AqlRmPathType? structured = null;
         bool mayBeStructured = false;
+        var owners = AqlTextOwners.Text;
         for (int i = 0; i < segments.Length; i++)
         {
             _cancellationToken.ThrowIfCancellationRequested();
             AqlPathSegment segment = segments[i];
+            owners = current.TextOwners(segment.Attribute);
             (AqlRmPathType next, bool multiple, bool mayMultiply) = current.Advance(segment.Attribute, segment.Predicate is not null);
             if (segment.Predicate is { } predicate)
             {
@@ -1311,6 +1327,7 @@ internal sealed partial class AqlSqlCompiler
             Structured = structured,
             MayBeStructured = mayBeStructured,
             MayBeNumber = current.MayBeNumber,
+            TextOwners = owners,
         };
     }
 
@@ -1597,26 +1614,56 @@ internal sealed partial class AqlSqlCompiler
             AqlScalar.BooleanValue boolean when op is AqlComparisonOperator.Equal or AqlComparisonOperator.NotEqual =>
                 $"{reference.T} = 3 AND {reference.V} {Symbol(op)} {Text(ref state, boolean.Value ? "true" : "false")}",
             AqlScalar.BooleanValue => throw new AqlNotSupportedException(AqlUnsupportedReason.Comparison, "A boolean can only be compared with = or !=."),
-            AqlScalar.TextValue text => TextComparison(reference, op, Text(ref state, text.Value)),
-            AqlScalar.InstantValue instant =>
-                $"(CASE WHEN {reference.T} = 1 AND {IsInstantType(reference)} THEN {ExactStoredInstant(reference.V)} END) "
-                + $"{Symbol(op)} {Instant(ref state, instant.Value)}",
+            AqlScalar.TextValue text => StringOperandComparison(ref state, reference, op, text.Value),
+            AqlScalar.InstantValue instant => InstantComparison(ref state, reference, op, instant.Value),
             _ => throw new AqlNotSupportedException(AqlUnsupportedReason.Comparison, "Unsupported comparison operand."),
         };
         return Flag(test);
     }
 
+    /// <summary>
+    /// A string operand against a value of the type its row holds: a DV_DATE_TIME by instant, any other text by its
+    /// characters. Values of different types do not match, whatever the operator: a date-time against a DV_DATE, DV_TIME or
+    /// DV_DURATION, and text that is no exact instant against a DV_DATE_TIME, which is refused where only that type can be.
+    /// </summary>
+    private static string StringOperandComparison(ref LoweringState state, ValueRef reference, AqlComparisonOperator op, string text)
+    {
+        AqlInstant operand = AqlInstant.Read(text);
+        AqlTextOwners owners = reference.TextOwners;
+        if (owners == AqlTextOwners.DateTime)
+        {
+            return operand.Value is { } only
+                ? InstantComparison(ref state, reference, op, only)
+                : throw new AqlNotSupportedException(AqlUnsupportedReason.Value, operand.Refusal!);
+        }
+
+        bool mayBeDateTime = owners.HasFlag(AqlTextOwners.DateTime);
+        string textual = mayBeDateTime ? IsTextual(reference) : $"{reference.T} = {JsonString}";
+        if (operand.IsDateTime && owners.HasFlag(AqlTextOwners.Partial))
+        {
+            textual += $" AND ISNULL({reference.R}, N'') NOT IN {PartialTypes}";
+        }
+
+        string characters = $"{textual} AND {TextComparison(reference, op, Text(ref state, text))}";
+        return mayBeDateTime && operand.Value is { } instant
+            ? $"({characters}) OR {InstantComparison(ref state, reference, op, instant)}"
+            : characters;
+    }
+
+    private static string InstantComparison(ref LoweringState state, ValueRef reference, AqlComparisonOperator op, DateTimeOffset instant) =>
+        $"(CASE WHEN {reference.T} = 1 AND {IsInstantType(reference)} THEN {ExactStoredInstant(reference.V)} END) "
+        + $"{Symbol(op)} {Instant(ref state, instant)}";
+
     private static string TextComparison(ValueRef reference, AqlComparisonOperator op, string parameter)
     {
         string v = reference.V;
         string equal = $"{v} COLLATE {Bin2} = {parameter} COLLATE {Bin2} AND DATALENGTH({v}) = DATALENGTH({parameter})";
-        string body = op switch
+        return op switch
         {
             AqlComparisonOperator.Equal => equal,
             AqlComparisonOperator.NotEqual => $"NOT ({equal})",
             _ => $"{TextKey(v)} {Symbol(op)} {TextKey(parameter)}",
         };
-        return $"{reference.T} = 1 AND {body}";
     }
 
     private static string OffsetShape(string v) =>
@@ -2270,6 +2317,13 @@ internal sealed partial class AqlSqlCompiler
 
         /// <summary>True when the stored value may be a JSON number, whose text is one of several spellings of its value.</summary>
         public bool MayBeNumber { get; init; }
+
+        /// <summary>
+        /// The kinds of value the text can belong to: what <see cref="R"/> says when it is fixed, else every kind unless the
+        /// path's RM types rule some out.
+        /// </summary>
+        public AqlTextOwners TextOwners { get; init; } =
+            R == NoOwnerType ? AqlTextOwners.Text : R == DateTimeType ? AqlTextOwners.DateTime : AqlTextOwners.Any;
     }
 
     /// <summary>A metadata path's value: a stored column, or a value inside a version row's JSON document.</summary>
@@ -2286,6 +2340,9 @@ internal sealed partial class AqlSqlCompiler
     {
         /// <summary>As for <see cref="ValueRef.MayBeNumber"/>; false for the EHR_STATUS scalars, which are text and booleans.</summary>
         public bool MayBeNumber { get; init; }
+
+        /// <summary>As for <see cref="ValueRef.TextOwners"/>.</summary>
+        public AqlTextOwners TextOwners { get; init; } = AqlTextOwners.Any;
     }
 
     private sealed record Witness(string Alias, AqlClassExpression Expression, ImmutableArray<string> Extras);
