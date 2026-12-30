@@ -1,0 +1,14 @@
+UPDATE v SET NumericFactsComplete = 0
+FROM dbo.ObjectVersion AS v
+WHERE v.NumericFactsComplete = 1 AND EXISTS (
+    SELECT 1 FROM dbo.Node AS shape
+    WHERE shape.TenantId = v.TenantId AND shape.EhrId = v.EhrId AND shape.ObjectUid = v.ObjectUid AND shape.TrunkVersion = v.TrunkVersion AND (
+        (shape.Ordinal = 0 AND shape.RmType <> N'COMPOSITION')
+        OR (shape.Ordinal <> 0 AND shape.RmType = N'COMPOSITION')
+        OR (shape.RmType = N'OBSERVATION' AND DATALENGTH(shape.RmType) <> DATALENGTH(N'OBSERVATION'))));
+
+GO
+IF COL_LENGTH(N'dbo.Ehr', N'IsQueryable') IS NULL ALTER TABLE dbo.Ehr ADD IsQueryable bit NOT NULL CONSTRAINT DF_Ehr_IsQueryable DEFAULT (0);
+GO
+UPDATE e SET IsQueryable = CASE WHEN JSON_VALUE(s.DataJson, '$.is_queryable') = 'true' THEN 1 ELSE 0 END
+FROM dbo.Ehr AS e JOIN dbo.ObjectVersion AS s ON s.TenantId = e.TenantId AND s.EhrId = e.EhrId AND s.ObjectUid = e.EhrStatusUid AND s.TrunkVersion = 1;
