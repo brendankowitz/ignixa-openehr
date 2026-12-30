@@ -261,6 +261,21 @@ public sealed class SystemAndTemplateEndpointTests
         response.Representation.ShouldBe(Latin1TemplateXml);
     }
 
+    // Neither text is XML, so only the budget tells them apart: the longer one is refused unread.
+    [Theory]
+    [InlineData(50 * 1024 * 1024, "The template is not a well-formed XML document without a DTD.")]
+    [InlineData((50 * 1024 * 1024) + 1, "The template is longer than 52428800 characters.")]
+    public async Task GivenTemplateAroundTheUploadBudget_WhenUpload_ThenOnlyOneWithinItIsParsed(int length, string expected)
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.Created);
+
+        ArgumentException exception = await Should.ThrowAsync<ArgumentException>(() => TestClient.Create(handler).UploadTemplateAsync(new string('x', length)));
+
+        exception.ParamName.ShouldBe("templateXml");
+        exception.Message.ShouldStartWith(expected);
+        handler.Requests.ShouldBeEmpty();
+    }
+
     [Theory]
     [MemberData(nameof(MalformedXml))]
     public async Task GivenMalformedTemplate_WhenUpload_ThenThrowsArgumentExceptionBeforeSending(string templateXml)
