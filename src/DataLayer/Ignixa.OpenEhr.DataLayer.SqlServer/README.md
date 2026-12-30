@@ -200,6 +200,18 @@ For a retry, use a **new** output file, mount the same directory read-only, and 
 
 The separate plan capture of the population statement timed out too, so its plan below comes from the running request.
 
+**Rerun on main `d90f931`** (#163 changed the SQL for numeric `DISTINCT` and for possible date-times), on a freshly restored copy of the same database. The outcome is the same:
+
+| Series | Samples | Min / median / p95 / max (ms) | Result |
+| --- | ---: | ---: | --- |
+| EHR-scoped | 300 | 9.6 / 12.7 / **14.9** / 49.2 | PASS |
+| Numeric population | 0 | none | **FAIL (timeout)**: first warm-up, 300,038 ms |
+| JSON-only population control | 20 | 81,330 / 105,197 / 118,079 / 118,761 | no target |
+| Production commit | 100 | 18.6 / 25.4 / **43.3** / 53.9 | PASS |
+| Commit, fact writes disabled | 100 | 12.3 / 18.6 / 22.2 / 27.4 | no target |
+
+One run each, so small differences between the two tables are not evidence of a change. The causes and candidates below were measured on `69b5a78`; the candidates' answers were compared again on `d90f931` and still matched.
+
 **Why the population statement is slow.** These are single runs of parts of the statement, not percentiles.
 
 | Cause | Evidence |
