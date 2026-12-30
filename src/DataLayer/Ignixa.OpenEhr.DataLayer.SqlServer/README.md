@@ -46,6 +46,8 @@ Short numeric offsets (`±hh` and `±hhmm`) count as offsets, not as missing off
 
 Numeric comparisons use exact decimals with magnitude below `10^20` and no nonzero digits after the 18th fractional place; stored exponential notation is unsupported. Returned numeric scalars, including extrema, must also fit the materializer's 28-significant-digit limit. An unsupported scalar encountered during evaluation can fail the query as a whole with `NotSupported`.
 
+`DISTINCT` and `COUNT(DISTINCT ...)` identify a number by its value, not its stored spelling: `1`, `1.0` and `1e0` are one value. The comparison is exact at any precision and in exponential notation, so it does not refuse the numbers that comparisons do; a returned number still has to fit the materializer's limit.
+
 ### Whole objects
 
 A COMPOSITION, EHR_STATUS or FOLDER is returned from its own version's `ObjectVersion.DataJson`, and a LOCATABLE inside a composition from its `Node.JsonFragment`, which is the exact text of that subtree in the version. Selecting an object does not change which rows match: tenant, current queryability, latest or `ALL_VERSIONS` selection, and tombstones apply as they do to scalars.

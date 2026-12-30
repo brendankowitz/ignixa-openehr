@@ -56,6 +56,27 @@ internal sealed partial class AqlSqlCompiler
         $"{v} COLLATE {Bin2} NOT LIKE N'%[eE]%' AND TRY_CONVERT({NumberText}, {v}) IS NOT NULL "
         + $"AND (CHARINDEX(N'.', {v}) = 0 OR SUBSTRING({v}, CHARINDEX(N'.', {v}) + 19, LEN({v})) COLLATE {Bin2} NOT LIKE N'%[^0]%')";
 
+    /// <summary>
+    /// The identity of the JSON number lexeme <paramref name="v"/> by value: its sign, its significant digits and the
+    /// power of ten they are multiplied by (<c>-1.50e2</c> is <c>-15E1</c>), or <c>0</c>. It is textual, so it is exact for
+    /// any number, including those <see cref="ExactNumber"/> refuses; only an exponent beyond 30 digits raises.
+    /// </summary>
+    private static string NumberKey(string v)
+    {
+        string exponentAt = $"PATINDEX(N'%[eE]%', {v} + N'e')";
+        string mantissa = $"LEFT({v}, {exponentAt} - 1)";
+        string exponent = $"TRY_CONVERT(decimal(30, 0), ISNULL(NULLIF(SUBSTRING({v}, {exponentAt} + 1, DATALENGTH({v})), N''), N'0'))";
+
+        // The digits with each zero as a space, so trimming spaces trims zeros.
+        string digits = $"REPLACE(REPLACE(REPLACE({mantissa}, N'-', N''), N'.', N''), N'0', N' ')";
+        string significant = $"REPLACE(LTRIM(RTRIM({digits})), N' ', N'0')";
+        string fractionBytes = $"DATALENGTH(SUBSTRING({mantissa}, CHARINDEX(N'.', {mantissa} + N'.') + 1, DATALENGTH({v})))";
+        string trailingZeroBytes = $"(DATALENGTH({digits}) - DATALENGTH(RTRIM({digits})))";
+        return $"(CASE WHEN {significant} = N'' THEN N'0' ELSE CONCAT(CASE WHEN LEFT({v}, 1) = N'-' THEN N'-' END, {significant}, N'E', "
+            + $"ISNULL({exponent}, CONVERT(decimal(30, 0), {AqlUnsupportedValue.Raise(AqlUnsupportedValue.Number, v)})) "
+            + $"+ ({trailingZeroBytes} - {fractionBytes}) / 2) END)";
+    }
+
     private static string IsInstantType(ValueRef reference) => $"{reference.R} = {DateTimeType}";
 
     private static string IsTextual(ValueRef reference) =>

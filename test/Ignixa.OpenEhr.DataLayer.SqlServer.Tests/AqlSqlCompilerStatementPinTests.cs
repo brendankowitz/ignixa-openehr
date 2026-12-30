@@ -21,6 +21,8 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 /// order for the fixed-width UTC text of an EHR's creation time. Nine oracle digests were retaken solely for the
 /// <c>value/value</c> sort guard: contains-admin, contains-instruction, contains-obs, like-observation-text-not,
 /// like-on-element-text, matches-integers, select-dv-ordinal-object, where-integer-ordinal-distinct and where-not-and-or.
+/// Three were retaken because DISTINCT now keys a possible number by its value, not its spelling (F91): agg-count-distinct-magnitude,
+/// like-observation-text-not and where-integer-ordinal-distinct.
 /// Ordering by a whole data value of unknown type and comparing a whole object were pinned here and are now refused; see
 /// <see cref="AqlSqlCompilerStructuredValueTests"/>.
 /// </remarks>
@@ -49,7 +51,7 @@ public sealed partial class AqlSqlCompilerStatementPinTests
     {
         ["oracle: agg-avg-duration-probe"] = "4E22A65F64A971B2",
         ["oracle: agg-avg-sum-quantity"] = "5FC55B4FEB512D22",
-        ["oracle: agg-count-distinct-magnitude"] = "E7A76E1F5ADDEC4C",
+        ["oracle: agg-count-distinct-magnitude"] = "825D99A5F729871D",
         ["oracle: agg-count-version"] = "803C5ED5D15B8FCB",
         ["oracle: agg-magnitude-count-min-max"] = "1EE2FE69B09AF75C",
         ["oracle: agg-magnitude-one-ehr"] = "D25AD2D976A30CE5",
@@ -133,7 +135,7 @@ public sealed partial class AqlSqlCompilerStatementPinTests
         ["oracle: like-multi-wildcard"] = "72883A91BCE5F237",
         ["oracle: like-name-suffix-and-not"] = "FFB4168110752F7D",
         ["oracle: like-not-template-count-probe"] = "EC1F17CF56E8DE30",
-        ["oracle: like-observation-text-not"] = "01C043457AF8313C",
+        ["oracle: like-observation-text-not"] = "13A4B65CBA0808C1",
         ["oracle: like-on-element-text"] = "8C45C1501996EC9C",
         ["oracle: like-percent-literal"] = "FF8D921C9731E057",
         ["oracle: like-single-char"] = "635E0FBA50D825F0",
@@ -194,7 +196,7 @@ public sealed partial class AqlSqlCompilerStatementPinTests
         ["oracle: where-duration-string-compare"] = "E0C9BD1A372E9E35",
         ["oracle: where-exists-and-probe"] = "508E9AC98561DD3B",
         ["oracle: where-exists-probe"] = "17FC4BD70AF5038A",
-        ["oracle: where-integer-ordinal-distinct"] = "3C91EBD8E6D049F9",
+        ["oracle: where-integer-ordinal-distinct"] = "26D40AB47E9C4A57",
         ["oracle: where-integer-vs-real-numerator"] = "084E2B1E3C64763C",
         ["oracle: where-not-and-or"] = "6FD657CA0AB2AA91",
         ["oracle: where-not-equal-op"] = "5B9C9CB0A89A992D",

@@ -1048,7 +1048,7 @@ internal sealed partial class AqlSqlCompiler
             current = next;
         }
 
-        return new MetadataJson(alias, $"{alias}.AuditJson", tail, shape, structured);
+        return new MetadataJson(alias, $"{alias}.AuditJson", tail, shape, structured) { MayBeNumber = current.MayBeNumber };
     }
 
     /// <summary>
@@ -1089,16 +1089,16 @@ internal sealed partial class AqlSqlCompiler
         }
 
         return DocumentType("FOLDER", attributes) is { } type
-            ? new MetadataJson(row, $"{row}.DataJson", attributes, type.Shape, type.Structured)
+            ? new MetadataJson(row, $"{row}.DataJson", attributes, type.Shape, type.Structured) { MayBeNumber = type.MayBeNumber }
             : throw new AqlNotSupportedException(
                 $"The FOLDER path {string.Join('/', attributes)} is not lowered to SQL; only RM attributes reached through single-valued steps are.");
     }
 
     /// <summary>
-    /// The shape and any structured type of the value at <paramref name="attributes"/> inside a document of
+    /// The shape, any structured type and whether it may be a number, of the value at <paramref name="attributes"/> inside a document of
     /// <paramref name="rmType"/>, or null when the RM defines no such attribute or a step before the last holds several values.
     /// </summary>
-    private (ValueShape Shape, AqlRmPathType? Structured)? DocumentType(string rmType, string[] attributes)
+    private (ValueShape Shape, AqlRmPathType? Structured, bool MayBeNumber)? DocumentType(string rmType, string[] attributes)
     {
         AqlRmPathType current = AqlRmPathType.Of(RmTypeRegistry.Get(rmType));
         for (int i = 0; i < attributes.Length; i++)
@@ -1112,14 +1112,14 @@ internal sealed partial class AqlSqlCompiler
             (current, bool multiple, _) = current.Advance(attributes[i], predicated: false);
             if (multiple)
             {
-                return i == attributes.Length - 1 ? (ValueShape.Bare, null) : null;
+                return i == attributes.Length - 1 ? (ValueShape.Bare, null, current.MayBeNumber) : null;
             }
         }
 
         ValueShape shape = current.IsObject ? ValueShape.Object
             : current.IsPrimitive ? ValueShape.Scalar
             : ValueShape.Mixed;
-        return (shape, StructuredType(current, multiple: false));
+        return (shape, StructuredType(current, multiple: false), current.MayBeNumber);
     }
 
     /// <summary>
@@ -1205,6 +1205,7 @@ internal sealed partial class AqlSqlCompiler
             {
                 Shape = document.Shape,
                 Structured = document.Structured,
+                MayBeNumber = document.MayBeNumber,
             };
         }
 
@@ -1290,6 +1291,7 @@ internal sealed partial class AqlSqlCompiler
             Shape = shape,
             Structured = structured,
             MayBeStructured = mayBeStructured,
+            MayBeNumber = current.MayBeNumber,
         };
     }
 
@@ -1832,8 +1834,19 @@ internal sealed partial class AqlSqlCompiler
             {
                 _cancellationToken.ThrowIfCancellationRequested();
                 ValueRef reference = selectedPaths[i].Reference;
-                inner.Add($"{reference.V} COLLATE {Bin2} AS v{i}, {reference.T} AS t{i}, MIN({reference.R}) AS r{i}");
-                groups.Add($"{reference.V} COLLATE {Bin2}, {reference.T}, DATALENGTH({reference.V})");
+                if (reference.MayBeNumber)
+                {
+                    // Every spelling of one number is one group, which shows the first of them; other values are as below.
+                    inner.Add($"MIN({reference.V} COLLATE {Bin2}) AS v{i}, {reference.T} AS t{i}, MIN({reference.R}) AS r{i}");
+                    groups.Add($"CASE WHEN {reference.T} = {JsonNumber} THEN {NumberKey(reference.V)} ELSE {reference.V} END COLLATE {Bin2}, {reference.T}, "
+                        + $"CASE WHEN {reference.T} = {JsonNumber} THEN 0 ELSE DATALENGTH({reference.V}) END");
+                }
+                else
+                {
+                    inner.Add($"{reference.V} COLLATE {Bin2} AS v{i}, {reference.T} AS t{i}, MIN({reference.R}) AS r{i}");
+                    groups.Add($"{reference.V} COLLATE {Bin2}, {reference.T}, DATALENGTH({reference.V})");
+                }
+
                 AddOrderKey(Distinct(i), null);
             }
 
@@ -1979,6 +1992,11 @@ internal sealed partial class AqlSqlCompiler
         ValueRef reference = CountArgument(ref state, function);
         string present = $"{reference.T} IS NOT NULL AND {reference.T} <> 0";
         string distinctKey = reference.NodeKey ?? $"CONCAT({reference.T}, N':', DATALENGTH({reference.V}), N':', {reference.V} COLLATE {Bin2})";
+        if (reference.NodeKey is null && reference.MayBeNumber)
+        {
+            distinctKey = $"CASE WHEN {reference.T} = {JsonNumber} THEN {NumberKey(reference.V)} COLLATE {Bin2} ELSE {distinctKey} END";
+        }
+
         select.Add(function.Distinct
             ? $"COUNT_BIG(DISTINCT CASE WHEN {present} THEN {distinctKey} END)"
             : $"COUNT_BIG(CASE WHEN {present} THEN 1 END)");
@@ -2226,6 +2244,9 @@ internal sealed partial class AqlSqlCompiler
         /// guarded; see <see cref="HoldsStructured"/>.
         /// </summary>
         public bool MayBeStructured { get; init; }
+
+        /// <summary>True when the stored value may be a JSON number, whose text is one of several spellings of its value.</summary>
+        public bool MayBeNumber { get; init; }
     }
 
     /// <summary>A metadata path's value: a stored column, or a value inside a version row's JSON document.</summary>
@@ -2238,7 +2259,11 @@ internal sealed partial class AqlSqlCompiler
     /// <paramref name="Row"/>; <paramref name="Structured"/> is as for <see cref="ValueRef.Structured"/>.
     /// </summary>
     private sealed record MetadataJson(
-        string Row, string Document, IReadOnlyList<string> Tail, ValueShape Shape, AqlRmPathType? Structured = null) : MetadataValue;
+        string Row, string Document, IReadOnlyList<string> Tail, ValueShape Shape, AqlRmPathType? Structured = null) : MetadataValue
+    {
+        /// <summary>As for <see cref="ValueRef.MayBeNumber"/>; false for the EHR_STATUS scalars, which are text and booleans.</summary>
+        public bool MayBeNumber { get; init; }
+    }
 
     private sealed record Witness(string Alias, AqlClassExpression Expression, ImmutableArray<string> Extras);
 }
