@@ -1169,7 +1169,7 @@ ids) or its credentials.
   3 or with `RequestVersionOrHigher`, so an `Alt-Svc` advertisement is never followed), but if it did, QUIC's
   diagnostics would see what TLS protects.
 
-Not guarded, because what the client makes them write carries no path, header or body. Surveyed on .NET 10 with a
+Not guarded, because what the client makes them write carries no path, header or body. Surveyed on .NET 11.0.1 with a
 loopback TLS source, every `System.Net` EventSource enabled at `Verbose` with every keyword, a request with a bearer
 token to `/r4/Patient/{id}` and a token request with a `client_secret`: only the guarded sources carried any of them
 (`System.Net.Http`'s `RequestStart`, `Private.InternalDiagnostics.System.Net.Http`'s `HandlerMessage`,

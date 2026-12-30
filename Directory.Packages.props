@@ -24,9 +24,11 @@
     <PackageVersion Include="YamlDotNet" Version="18.1.2" />
     <PackageVersion Include="JsonSchema.Net" Version="7.4.0" />
     <!-- Persistence -->
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="11.0.1" />
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.1" />
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.InMemory" Version="11.0.1" />
+    <!-- Not referenced yet. EF Core 11 needs SqlClient 7.1 and Pkcs 11, above the pins here, so it fails restore
+         (NU1109) until SqlClient is moved to 7 as a change of its own. -->
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.10" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.10" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.10" />
     <PackageVersion Include="Microsoft.Data.SqlClient" Version="6.1.5" />
     <!-- Schema deployer (versioned DACPAC/script deployment). 170.4.83 is the ignixa-fhir pin, not the newest
          (170.6.60); its transitive ScriptDom (180.18.1) and SqlClient (6.1.5) floors are already satisfied here. -->
