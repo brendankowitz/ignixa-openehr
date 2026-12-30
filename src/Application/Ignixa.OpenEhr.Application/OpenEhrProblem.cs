@@ -752,7 +752,7 @@ public abstract record OpenEhrProblem
             AqlUnsupportedReason.RepeatedPath =>
                 "The AQL query uses a repeated attribute, or a path that can reach several values, where this server supports only a single value.",
             AqlUnsupportedReason.StructuredValue =>
-                "The AQL query uses a whole object or structured value in a place where this server supports only scalar values; use a scalar path inside it.",
+                "The AQL query uses a whole object or structured value in a place where this server supports only scalar values.",
             AqlUnsupportedReason.Comparison =>
                 "The AQL query uses a comparison that this server does not support for these operands.",
             AqlUnsupportedReason.Value =>
@@ -768,7 +768,7 @@ public abstract record OpenEhrProblem
             AqlUnsupportedReason.Negation =>
                 "The AQL query combines NOT with another condition on the same repeated element, which is ambiguous.",
             AqlUnsupportedReason.Complexity =>
-                "The AQL query is too complex for this server; use fewer values, paths, containments or nested function calls.",
+                "The AQL query is too complex for this server: it uses too many values, paths, containments or nested function calls.",
             AqlUnsupportedReason.StoredValue =>
                 "The AQL query reaches a stored value that this server cannot compare, order or return exactly.",
             AqlUnsupportedReason.Calculation =>

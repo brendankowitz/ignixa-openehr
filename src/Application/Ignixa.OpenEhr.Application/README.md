@@ -108,7 +108,7 @@ reasons can quote identifiers, literals and parameter values from the query, so 
 | `Predicate` | `The AQL query uses a predicate that this server does not support where it stands.` |
 | `Path` | `The AQL query uses a path or variable that this server does not support.` |
 | `RepeatedPath` | `The AQL query uses a repeated attribute, or a path that can reach several values, where this server supports only a single value.` |
-| `StructuredValue` | `The AQL query uses a whole object or structured value in a place where this server supports only scalar values; use a scalar path inside it.` |
+| `StructuredValue` | `The AQL query uses a whole object or structured value in a place where this server supports only scalar values.` |
 | `Comparison` | `The AQL query uses a comparison that this server does not support for these operands.` |
 | `Value` | `The AQL query uses a literal or parameter value that is missing, null or not one this server can compare exactly.` |
 | `LikePattern` | `The AQL query uses LIKE with a pattern or operand that this server does not support.` |
@@ -116,7 +116,7 @@ reasons can quote identifiers, literals and parameter values from the query, so 
 | `Aggregate` | `The AQL query uses an aggregate function with values or other columns that this server does not support.` |
 | `Ordering` | `The AQL query uses ORDER BY or TOP in a way that this server does not support.` |
 | `Negation` | `The AQL query combines NOT with another condition on the same repeated element, which is ambiguous.` |
-| `Complexity` | `The AQL query is too complex for this server; use fewer values, paths, containments or nested function calls.` |
+| `Complexity` | `The AQL query is too complex for this server: it uses too many values, paths, containments or nested function calls.` |
 | `StoredValue` | `The AQL query reaches a stored value that this server cannot compare, order or return exactly.` |
 | `Calculation` | `The AQL query calculates a result that is undefined or that this server cannot return exactly.` |
 

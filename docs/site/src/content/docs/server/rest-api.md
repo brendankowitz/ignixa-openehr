@@ -558,7 +558,7 @@ enforces them independently; they are not cluster-wide.
 The executor refuses an over-limit result rather than truncating it. The 400 `errors` item for a result above
 `MaxRows` or `MaxResultBytes` is `The result of the AQL query is above this server's row or size limit; select fewer or smaller values, or page with a smaller LIMIT or fetch.`
 For an unsupported query it is one fixed sentence per kind of construct, such as `The AQL query uses a path or variable that this server does not support.`
-A shape budget refusal is `The AQL query is too complex for this server; use fewer values, paths, containments or nested function calls.`
+A shape budget refusal is `The AQL query is too complex for this server: it uses too many values, paths, containments or nested function calls.`
 The [Application reference](/ignixa-openehr/reference/application/) lists every sentence.
 The SQL Server executor also exposes `unsupportedFeature` for a feature it does not support at all, such as
 `PathComparison`, and for a refused operation on a whole object or structured value, including `ORDER BY` when a mixed
