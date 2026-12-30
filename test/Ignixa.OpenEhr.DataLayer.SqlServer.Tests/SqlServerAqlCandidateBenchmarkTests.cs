@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Ignixa.OpenEhr.Domain;
@@ -95,9 +96,9 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
         {
             if (candidate.Setup is { } setup)
             {
-                long start = System.Diagnostics.Stopwatch.GetTimestamp();
+                long start = Stopwatch.GetTimestamp();
                 await RunSetupAsync(dataset.Database, setup);
-                report.Note(FormattableString.Invariant($"{candidate.Name}: setup took {System.Diagnostics.Stopwatch.GetElapsedTime(start)}"));
+                report.Note(FormattableString.Invariant($"{candidate.Name}: setup took {Stopwatch.GetElapsedTime(start)}"));
             }
 
             string sql = candidate.For(current, Comparison);
@@ -113,12 +114,31 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
             if (series.IsComplete)
             {
                 series.Details.AddRange(await AqlBenchmarkPlan.DescribeAsync(dataset.Database,
-                    current with { Sql = sql, JsonControl = null }, "candidate-" + candidate.Name, TimeSpan.FromMinutes(5), cancellationToken));
+                    Compile(Comparison) with { Sql = sql, JsonControl = null }, "candidate-" + candidate.Name, TimeSpan.FromMinutes(5), cancellationToken));
             }
 
             report.Checkpoint();
         }
 
+        await report.PublishAsync(output.WriteLine);
+    }
+
+    /// <summary>The production and control commit series, after every candidate's setup, to show what its schema costs a commit.</summary>
+    [SqlServerBenchmarkFact]
+    public async Task GivenEveryCandidateSetup_WhenTimingCommits_ThenTheReportHoldsEverySample()
+    {
+        CancellationToken cancellationToken = CancellationToken.None;
+        string name = Environment.GetEnvironmentVariable(DatabaseVariable).ShouldNotBeNull();
+        var report = new AqlBenchmarkReport(Environment.GetEnvironmentVariable(AqlBenchmarkReport.OutputFileVariable));
+        AqlBenchmarkDataset dataset = await AqlBenchmarkDataset.ResumeCurrentAsync(
+            databases, await SqlServerTestDatabases.OpenPersistentAsync(name, cancellationToken), report.Note, cancellationToken);
+        foreach (Candidate candidate in Candidates().Where(c => c.Setup is not null))
+        {
+            await RunSetupAsync(dataset.Database, candidate.Setup!);
+            report.Note("setup applied: " + candidate.Name);
+        }
+
+        await SqlServerAqlBenchmarkTests.MeasureCommitsAsync(dataset, report, cancellationToken);
         await report.PublishAsync(output.WriteLine);
     }
 
