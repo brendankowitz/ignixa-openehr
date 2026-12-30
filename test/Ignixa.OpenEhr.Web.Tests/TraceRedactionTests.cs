@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Diagnostics;
+
 namespace Ignixa.OpenEhr.Web.Tests;
 
 /// <summary>Query strings carry patient and query data, so no setting may turn off their redaction in traces.</summary>
@@ -32,14 +34,23 @@ public sealed class TraceRedactionTests
         ((int)response.StatusCode).ShouldBe(200);
     }
 
-    // .NET's HTTP client takes this switch before its environment variable, DOTNET_SYSTEM_NET_HTTP_DISABLEURIREDACTION.
+    // StartupHook runs in the child process, with the variable set before the host starts.
     [Fact]
-    public async Task GivenTheHost_WhenItStarts_ThenTheHttpClientsOwnRedactionIsForcedOn()
+    public async Task GivenTheVariableThatTurnsOffTheHttpClientsRedaction_WhenARequestIsSent_ThenItsSpanCarriesNoQueryValue()
     {
-        await using WebFactory factory = new();
-        using HttpClient client = factory.CreateClient();
+        string assembly = typeof(TraceRedactionTests).Assembly.Location;
+        var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet", [assembly])
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        start.Environment["DOTNET_STARTUP_HOOKS"] = assembly;
+        start.Environment["DOTNET_SYSTEM_NET_HTTP_DISABLEURIREDACTION"] = "true";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
 
-        AppContext.TryGetSwitch("System.Net.Http.DisableUriRedaction", out bool disabled).ShouldBeTrue();
-        disabled.ShouldBeFalse();
+        ProcessTextOutput child = await Process.RunAndCaptureTextAsync(start, timeout.Token);
+
+        child.StandardOutput.ShouldContain("url.full, http://127.0.0.1:1/ehr?*", customMessage: child.StandardError);
+        child.StandardOutput.ShouldNotContain("Zq7Subject");
     }
 }
