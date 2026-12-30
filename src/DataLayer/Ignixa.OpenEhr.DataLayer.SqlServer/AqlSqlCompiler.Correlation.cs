@@ -67,7 +67,7 @@ internal sealed partial class AqlSqlCompiler
                 throw new AqlNotSupportedException(
                     AqlUnsupportedReason.Negation,
                     "An AND combines a condition containing NOT with another condition on the same repeated element (for example the events of an observation); "
-                    + "whether they test the same occurrence or independent ones is ambiguous. Negate the whole conjunction, as in NOT (a AND b), or select the element's path.");
+                    + "whether they test the same occurrence or independent ones is ambiguous. Selecting the element's path binds both to one occurrence.");
             }
 
             claimed.UnionWith(trace.Keys);

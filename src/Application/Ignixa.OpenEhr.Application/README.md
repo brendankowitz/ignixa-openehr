@@ -115,7 +115,7 @@ reasons can quote identifiers, literals and parameter values from the query, so 
 | `Function` | `The AQL query uses a function with an argument that this server does not support.` |
 | `Aggregate` | `The AQL query uses an aggregate function with values or other columns that this server does not support.` |
 | `Ordering` | `The AQL query uses ORDER BY or TOP in a way that this server does not support.` |
-| `Negation` | `The AQL query combines NOT with another condition on the same repeated element, which is ambiguous; negate the whole conjunction instead.` |
+| `Negation` | `The AQL query combines NOT with another condition on the same repeated element, which is ambiguous.` |
 | `Complexity` | `The AQL query is too complex for this server; use fewer values, paths, containments or nested function calls.` |
 | `StoredValue` | `The AQL query reaches a stored value that this server cannot compare, order or return exactly.` |
 | `Calculation` | `The AQL query calculates a result that is undefined or that this server cannot return exactly.` |

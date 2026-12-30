@@ -383,7 +383,7 @@ public sealed class QueryEndpointsTests
         { AqlUnsupportedReason.Function, "The AQL query uses a function with an argument that this server does not support." },
         { AqlUnsupportedReason.Aggregate, "The AQL query uses an aggregate function with values or other columns that this server does not support." },
         { AqlUnsupportedReason.Ordering, "The AQL query uses ORDER BY or TOP in a way that this server does not support." },
-        { AqlUnsupportedReason.Negation, "The AQL query combines NOT with another condition on the same repeated element, which is ambiguous; negate the whole conjunction instead." },
+        { AqlUnsupportedReason.Negation, "The AQL query combines NOT with another condition on the same repeated element, which is ambiguous." },
         { AqlUnsupportedReason.Complexity, "The AQL query is too complex for this server; use fewer values, paths, containments or nested function calls." },
         { AqlUnsupportedReason.StoredValue, "The AQL query reaches a stored value that this server cannot compare, order or return exactly." },
         { AqlUnsupportedReason.Calculation, "The AQL query calculates a result that is undefined or that this server cannot return exactly." },

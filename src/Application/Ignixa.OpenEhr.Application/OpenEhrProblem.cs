@@ -766,7 +766,7 @@ public abstract record OpenEhrProblem
             AqlUnsupportedReason.Ordering =>
                 "The AQL query uses ORDER BY or TOP in a way that this server does not support.",
             AqlUnsupportedReason.Negation =>
-                "The AQL query combines NOT with another condition on the same repeated element, which is ambiguous; negate the whole conjunction instead.",
+                "The AQL query combines NOT with another condition on the same repeated element, which is ambiguous.",
             AqlUnsupportedReason.Complexity =>
                 "The AQL query is too complex for this server; use fewer values, paths, containments or nested function calls.",
             AqlUnsupportedReason.StoredValue =>
