@@ -95,7 +95,7 @@ public sealed class AqlBenchmarkFixtureTests(SqlServerTestDatabases databases, I
             evidence.ShouldContain("fact rows=23");
         }
 
-        await TestSql.ExecuteAsync(dataset.Database, "UPDATE TOP (1) dbo.ObjectVersion SET NumericFactsTrusted = 0 WHERE NumericFactsTrusted = 1;");
+        await TestSql.ExecuteAsync(dataset.Database, "UPDATE TOP (1) dbo.ObjectVersion SET NumericFactsTrusted = 0 WHERE NumericFactsComplete = 1;");
         RowsOf(await QueryAsync(dataset.Database, query)).ShouldBe([[19L]]);
         InvalidOperationException error = await Should.ThrowAsync<InvalidOperationException>(() => AqlBenchmarkPlan.VerifyIndexedAsync(dataset.Database, compiled, 3));
         error.Message.ShouldContain("JSON fallback");
@@ -140,5 +140,7 @@ public sealed class AqlBenchmarkFixtureTests(SqlServerTestDatabases databases, I
         (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.Node;")).ShouldBe(11);
         (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.NumericFact;")).ShouldBe(0);
         (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.ObjectVersion WHERE NumericFactsComplete = 1;")).ShouldBe(0);
+        (await TestSql.QueryAsync(database, "SELECT NumericFactsTrusted FROM dbo.ObjectVersion WHERE DataJson LIKE N'%COMPOSITION%';", reader => reader.GetBoolean(0)))
+            .ShouldBe([false]);
     }
 }

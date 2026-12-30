@@ -49,9 +49,10 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// default, incomplete.
 /// </para>
 /// <para>
-/// The same statement sets <c>NumericFactsTrusted</c>, which is what a population count reads: complete, and no node
-/// has <see cref="AnomalousShape"/>. It is a second column, not a narrower meaning of the first, because a server of
-/// an earlier release may write to this schema and marks a version of any shape complete.
+/// The same statement sets <c>NumericFactsTrusted</c>, which is what a population count reads: 1 when no node has
+/// <see cref="AnomalousShape"/>, otherwise 0, which stops counts from facts. It is a second column, not a narrower
+/// meaning of the first, because a server of an earlier release may write to this schema and marks a version of any
+/// shape complete.
 /// </para>
 /// </remarks>
 internal static partial class SqlNumericPathIndex

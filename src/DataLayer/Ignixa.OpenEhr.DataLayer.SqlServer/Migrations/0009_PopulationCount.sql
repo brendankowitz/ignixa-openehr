@@ -1,16 +1,20 @@
 -- What a numeric population count reads instead of the tenant's Nodes and EHR_STATUS documents.
 --
---   * ObjectVersion.NumericFactsTrusted is 1 only for a version whose facts are stored
---     (NumericFactsComplete = 1) and whose Nodes have the shape a count from facts assumes: a root
---     that is a COMPOSITION, no COMPOSITION below it, and no space-padded OBSERVATION (SQL equality
---     ignores trailing spaces, the fact extractor does not). The query must not use the facts while a
---     latest live COMPOSITION version of the tenant is untrusted;
---     IX_ObjectVersion_NumericFactsUntrusted finds those. NumericFactsComplete keeps its meaning
---     (the facts were stored, whatever the shape).
---   * It is a separate column that defaults to 0 because a server of an earlier release can run on
---     this schema. That server marks a version of any shape complete, so NumericFactsComplete cannot
---     vouch for the shape. What it writes stays untrusted, and the query then reads the JSON. The
---     README has the statement that trusts such versions afterwards.
+--   * ObjectVersion.NumericFactsTrusted says whether a latest live version stops a count from facts:
+--         0     it does. The version is a COMPOSITION whose facts are not known to be stored with the
+--               shape a count assumes.
+--         1     it does not. The writer proved it: the facts are stored (NumericFactsComplete = 1), the
+--               root Node is a COMPOSITION, there is no COMPOSITION below it, and no space-padded
+--               OBSERVATION (SQL equality ignores trailing spaces, the fact extractor does not). Or no
+--               count reads the version: it is not a COMPOSITION, or it is a deletion.
+--         NULL  it does not. The version is older than this migration, which found nothing against it.
+--     IX_ObjectVersion_NumericFactsUntrusted finds the zeros. The query also tests the kind, because a
+--     server of an earlier release leaves an EHR_STATUS at 0.
+--   * The default is 0, so a version written without the column, as such a server does, stops counts
+--     until it is checked. NumericFactsComplete cannot stand in: that server marks any shape complete.
+--     The README has the statement that checks such versions afterwards.
+--   * NULL is only what ADD leaves in the rows that exist, so that no edition of SQL Server rewrites
+--     them. Nothing may write NULL: it would vouch for a version that nobody checked.
 --   * Ehr.IsQueryable is 1 exactly when JSON_VALUE(DataJson, '$.is_queryable') = 'true' holds for the
 --     EHR's latest EHR_STATUS, the test every other query makes on the document. A missing or odd
 --     value is 0. TR_ObjectVersion_IsQueryable keeps it, in the transaction that stores the status
@@ -20,10 +24,10 @@
 -- The trigger does not see a bulk copy (unless it asks for triggers) or a direct UPDATE of a stored
 -- EHR_STATUS. Nothing in the product does either; whoever does must set IsQueryable too.
 --
--- Rows are filled from positive evidence, after migration 5's backfill when both run in one
--- deployment. An EHR_STATUS that is not valid JSON makes the migration fail and roll back, naming the
--- row by its ids only. The deployment's schema locks block every use of dbo.Ehr and dbo.ObjectVersion
--- until it commits, so no version can be written between the fill and the trigger.
+-- Rows are checked and filled after migration 5's backfill when both run in one deployment. An
+-- EHR_STATUS that is not valid JSON makes the migration fail and roll back, naming a row by its ids
+-- only. The deployment's schema locks block every use of dbo.Ehr and dbo.ObjectVersion until it
+-- commits, so no version can be written between a check or fill and the trigger.
 --
 -- Single batch: the deployer runs this script without GO splitting inside its transaction. A batch is
 -- compiled before it adds a column, so statements that name a new one run through EXEC.
@@ -31,23 +35,27 @@
 -- Ehr before ObjectVersion, the order in which a commit locks them.
 ALTER TABLE dbo.Ehr ADD IsQueryable bit NOT NULL CONSTRAINT DF_Ehr_IsQueryable DEFAULT (0);
 
--- Added as 1 and then cleared, so that only the few versions that are not trusted are rewritten. No
--- other session can insert while the default is 1.
-ALTER TABLE dbo.ObjectVersion ADD NumericFactsTrusted bit NOT NULL
-    CONSTRAINT DF_ObjectVersion_NumericFactsTrusted DEFAULT (1);
+-- Nullable and without WITH VALUES: the rows that exist stay NULL and are not rewritten.
+ALTER TABLE dbo.ObjectVersion ADD NumericFactsTrusted bit NULL
+    CONSTRAINT DF_ObjectVersion_NumericFactsTrusted DEFAULT (0);
+
+-- Two statements: with the tests joined by OR, SQL Server seeks the Nodes of one version after another.
+EXEC (N'
+UPDATE v SET NumericFactsTrusted = 0
+FROM dbo.ObjectVersion AS v
+JOIN dbo.VersionedObject AS o ON o.TenantId = v.TenantId AND o.EhrId = v.EhrId AND o.ObjectUid = v.ObjectUid
+WHERE o.Kind = 1 AND v.DataJson IS NOT NULL AND v.NumericFactsComplete = 0;');
 
 EXEC (N'
 UPDATE v SET NumericFactsTrusted = 0
 FROM dbo.ObjectVersion AS v
-WHERE v.NumericFactsComplete = 0 OR EXISTS (
+JOIN dbo.VersionedObject AS o ON o.TenantId = v.TenantId AND o.EhrId = v.EhrId AND o.ObjectUid = v.ObjectUid
+WHERE o.Kind = 1 AND v.DataJson IS NOT NULL AND EXISTS (
     SELECT 1 FROM dbo.Node AS shape
     WHERE shape.TenantId = v.TenantId AND shape.EhrId = v.EhrId AND shape.ObjectUid = v.ObjectUid AND shape.TrunkVersion = v.TrunkVersion
         AND ((shape.Ordinal = 0 AND shape.RmType <> N''COMPOSITION'')
             OR (shape.Ordinal <> 0 AND shape.RmType = N''COMPOSITION'')
             OR (shape.RmType = N''OBSERVATION'' AND DATALENGTH(shape.RmType) <> DATALENGTH(N''OBSERVATION''))));');
-
-ALTER TABLE dbo.ObjectVersion DROP CONSTRAINT DF_ObjectVersion_NumericFactsTrusted;
-ALTER TABLE dbo.ObjectVersion ADD CONSTRAINT DF_ObjectVersion_NumericFactsTrusted DEFAULT (0) FOR NumericFactsTrusted;
 
 EXEC (N'
 CREATE NONCLUSTERED INDEX IX_ObjectVersion_NumericFactsUntrusted
@@ -67,10 +75,12 @@ BEGIN CATCH
     IF ERROR_NUMBER() <> 13609
         THROW;
 
-    DECLARE @invalidStatus nvarchar(400);
+    -- ISJSON is stricter than JSON_VALUE, so the row it finds first need not be the one that failed.
+    DECLARE @invalidStatus nvarchar(1000);
     SELECT TOP (1) @invalidStatus = CONCAT(
-        N'Migration 9 cannot read is_queryable: an EHR_STATUS is not valid JSON. Tenant ', s.TenantId,
-        N', EHR ', s.EhrId, N', object ', s.ObjectUid, N', version ', s.TrunkVersion, N'.')
+        N'Migration 9 cannot read is_queryable. EHR_STATUS documents that are not valid JSON: ', COUNT(*) OVER (),
+        N'. The first is tenant ', s.TenantId, N', EHR ', s.EhrId, N', object ', s.ObjectUid, N', version ', s.TrunkVersion,
+        N'; if there are more, any of them may be the one that stopped the migration.')
     FROM dbo.Ehr AS e
     JOIN dbo.ObjectVersion AS s
         ON s.TenantId = e.TenantId AND s.EhrId = e.EhrId AND s.ObjectUid = e.EhrStatusUid AND s.IsLatest = 1

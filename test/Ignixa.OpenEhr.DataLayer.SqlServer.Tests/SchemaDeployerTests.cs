@@ -51,9 +51,10 @@ public sealed partial class SchemaDeployerTests(SqlServerTestDatabases databases
     // Every dictionary row; a duplicate path would show twice.
     private const string NumericPathsSql = "SELECT CONCAT(TenantId, N'|', Path) FROM dbo.NumericPath ORDER BY TenantId, Path;";
 
+    // The trust mark is NULL where the migration found nothing against a version and 1 where the writer stored it.
     private const string MarkersSql =
         """
-        SELECT CONCAT(TenantId, N'|', EhrId, N'|', ObjectUid, N'|', TrunkVersion, N'|', NumericFactsComplete, N'|', NumericFactsTrusted)
+        SELECT CONCAT(TenantId, N'|', EhrId, N'|', ObjectUid, N'|', TrunkVersion, N'|', NumericFactsComplete, N'|', ISNULL(NumericFactsTrusted, 1))
         FROM dbo.ObjectVersion ORDER BY TenantId, EhrId, ObjectUid, TrunkVersion;
         """;
 
@@ -354,7 +355,7 @@ public sealed partial class SchemaDeployerTests(SqlServerTestDatabases databases
         IReadOnlyList<string> markers = await TestSql.StringsAsync(database, MarkersSql);
         facts.ShouldContain(fact => fact.EndsWith("|NULL", StringComparison.Ordinal));
         markers.Count(marker => marker.EndsWith("|1|1", StringComparison.Ordinal)).ShouldBe(4);
-        markers.Count(marker => marker.EndsWith("|0|0", StringComparison.Ordinal)).ShouldBe(3);
+        markers.Count(marker => marker.EndsWith("|0|1", StringComparison.Ordinal)).ShouldBe(3);
         await SchemaReverts.ToVersionFourAsync(database);
         await TestSql.ExecuteAsync(database, "DELETE FROM dbo.Node WHERE ObjectUid = @uid AND TrunkVersion = 1;", ("@uid", amended));
 

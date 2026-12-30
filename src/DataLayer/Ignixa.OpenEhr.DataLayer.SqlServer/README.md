@@ -98,11 +98,21 @@ WHERE o/data[at0001]/events[at0006]/data[at0003]/items[at0004]/value/magnitude >
 
 The EHR is unscoped; COMPOSITION and OBSERVATION must be named. The only projection is `COUNT(*)` (alias allowed), without `DISTINCT` or `TOP`. The single, non-negated comparison uses `=`, `!=`, `<`, `<=`, `>` or `>=` and an exact numeric literal or parameter. All four node predicates and the observation archetype are literal IDs. No additional predicates, classes, historical selectors, functions or other tails qualify. Ordinary admission, paging and result limits still apply.
 
-The compiled SQL is one batch. Its first statement checks that the session reads committed row versions. The second makes every other check and the count from one snapshot. If a check failed, a third, the typed JSON evaluator, answers from its own snapshot. The answer is always wholly one statement's, so a commit between them cannot produce a count that was never true; a fallback only answers as of a slightly later moment. The command timeout covers the whole batch.
+The compiled SQL is one batch. Its first statement checks that the session reads committed row versions, and its second looks up the path's id. The third makes every check of the stored data and the count from one snapshot, including that the id is still the only one listed for the path. If a check failed, a fourth, the typed JSON evaluator, answers from its own snapshot. The answer is always wholly one statement's, so a commit between them cannot produce a count that was never true; a fallback only answers as of a slightly later moment. The command timeout covers the whole batch.
 
-The count takes each matching `(tenant, EHR, object, trunk version, observation ordinal)` once, including observations below SECTIONs, only on latest live versions with a queryable latest EHR_STATUS. Any untrusted latest live COMPOSITION in the tenant or any unsupported marker for the requested tenant/path, even alongside a match or in history, routes the whole count through the JSON evaluator. That evaluator, not the marker, decides refusal.
+This form of the counting statement was sampled 100 times over 1,000,000 compositions on a 4-vCPU Developer edition server: p95 1,003.8 ms, and 1,792.3 ms with the features that Standard edition lacks switched off. ADR 2613 asks for less than 2 s. The second figure emulates Standard edition, about 10% under the target; it does not prove the target for Standard edition itself.
 
-`ObjectVersion.NumericFactsTrusted` (schema 9) says that a version's facts may be counted: they are stored (`NumericFactsComplete`), and its Node rows have the shape the count assumes. A root that does not match COMPOSITION, a nested COMPOSITION or a space-padded OBSERVATION (SQL equality ignores trailing spaces, the extractor does not) breaks that shape. The writer stores the mark with the version, so the query does not read the tenant's Nodes. Superseded and deleted versions are never counted, so they do not select JSON either.
+The count takes each matching `(tenant, EHR, object, trunk version, observation ordinal)` once, including observations below SECTIONs, only on latest live versions with a queryable latest EHR_STATUS. Any latest live COMPOSITION in the tenant whose `NumericFactsTrusted` is 0, a path listed twice, or any unsupported marker for the requested tenant/path, even alongside a match or in history, routes the whole count through the JSON evaluator. That evaluator, not the marker, decides refusal.
+
+`ObjectVersion.NumericFactsTrusted` (schema 9) says whether a version stops a count from facts, so the query does not read the tenant's Nodes:
+
+| Value | Meaning |
+| --- | --- |
+| 0 | Stops it: a COMPOSITION whose facts are not known to be stored with the shape a count assumes. The default, so also what a version 8 server writes. |
+| 1 | Does not: the writer stored the facts (`NumericFactsComplete`) and proved the shape, or no count reads the version (another kind, or a deletion). |
+| NULL | Does not: the version is older than migration `0009`, which checked it. Nothing else may write NULL. |
+
+A root that does not match COMPOSITION, a nested COMPOSITION or a space-padded OBSERVATION (SQL equality ignores trailing spaces, the extractor does not) breaks that shape. Superseded and deleted versions are never counted, so they do not select JSON either.
 
 `Ehr.IsQueryable` (schema 9) holds what `JSON_VALUE(DataJson, '$.is_queryable') = 'true'` gives for the EHR's latest EHR_STATUS. The trigger `dbo.TR_ObjectVersion_IsQueryable` keeps it in the transaction that stores the status version. Only this query reads it; every other query reads the document. Two writes bypass the trigger, and whoever makes one must set `IsQueryable` too: a bulk copy without the fire-triggers option, and a direct `UPDATE` of a stored EHR_STATUS. The store does neither.
 
@@ -327,25 +337,36 @@ Observed composition commit cost around `0007`, from the existing commit harness
 
 Both runs completed, but both missed the harness's 200 ms p95 target. The tail is noisy: p95 for the control series, which writes no numeric facts, was 159.014 ms and 61.340 ms. A build on the same host also overlapped part of the schema 6 run only. These samples do not isolate the cost of the index and show neither a regression nor an improvement.
 
-Migration `0009` (`PopulationCount`) adds `dbo.ObjectVersion.NumericFactsTrusted`, `dbo.Ehr.IsQueryable`, the index `IX_ObjectVersion_NumericFactsUntrusted` and the trigger `dbo.TR_ObjectVersion_IsQueryable` (see [Numeric population counts](#numeric-population-counts-schemas-5-and-9)). Deploy it before the new binary, whose commits write the new columns and so fail on a version 8 database, and in a maintenance window: its Sch-M locks on `dbo.Ehr` and `dbo.ObjectVersion` block every read and write of those tables until the deployment commits. It reads every version's Node rows once and rewrites the versions that are not trusted, which include every EHR_STATUS version and deletion. It needs no new grant: the trigger updates `dbo.Ehr` as the owner of both tables. An EHR_STATUS that is not valid JSON fails the deployment (error 50103), which rolls back whole; the message names the tenant, EHR, object and version, never the content. Repair that document and deploy again.
+Migration `0009` (`PopulationCount`) adds `dbo.ObjectVersion.NumericFactsTrusted`, `dbo.Ehr.IsQueryable`, the index `IX_ObjectVersion_NumericFactsUntrusted` and the trigger `dbo.TR_ObjectVersion_IsQueryable` (see [Numeric population counts](#numeric-population-counts-schemas-5-and-9)). Deploy it before the new binary, whose commits write the new columns and so fail on a version 8 database, and in a maintenance window: its Sch-M locks on `dbo.Ehr` and `dbo.ObjectVersion` block every read and write of those tables until the deployment commits. It reads all Node rows, and rewrites `dbo.Ehr` but only those COMPOSITION versions whose facts are incomplete or whose nodes have the wrong shape, normally none. It needs no new grant: the trigger updates `dbo.Ehr` as the owner of both tables.
 
-**Older binaries on version 9.** A version 8 binary still runs on this schema and its answers, and those of the new binary, stay right: the trigger covers its EHR_STATUS writes, and the compositions it writes stay untrusted, so the new binary answers that tenant's population counts from the JSON, slowly, for as long as one of them is a latest version. After the last old binary has stopped, run this statement once to trust them. It can run while the service does: it takes a few rows at a time, a stored version's nodes never change, and running it again changes nothing.
+An EHR_STATUS that is not valid JSON fails the deployment (error 50103), which rolls back whole. The message gives the number of such documents and the tenant, EHR, object and version of the first, never the content. SQL Server can read some documents it does not call valid, so with more than one, the named one need not be the one that stopped the migration: repair them all and deploy again.
+
+**Older binaries on version 9.** A version 8 binary still runs on this schema and its answers, and those of the new binary, stay right: the trigger covers its EHR_STATUS writes, and the compositions it writes keep the default 0, so the new binary answers that tenant's population counts from the JSON, slowly, for as long as one of them is a latest version. After the last old binary has stopped, run this statement once to check them. It can run while the service does. Commits and the statement can deadlock; SQL Server then ends the statement's current batch, not the commit, and the loop goes on. Running it again changes nothing. With `sqlcmd`, add `-b` so that an error sets the exit code.
 
 <!-- repair-untrusted-versions -->
 ```sql
-DECLARE @trusted int = 1;
-WHILE @trusted > 0
+SET QUOTED_IDENTIFIER ON; -- sqlcmd turns it off, and the filtered index needs it
+SET DEADLOCK_PRIORITY LOW;
+DECLARE @checked int = 1;
+WHILE @checked > 0
 BEGIN
-    UPDATE TOP (1000) v SET NumericFactsTrusted = 1
-    FROM dbo.ObjectVersion AS v
-    WHERE v.IsLatest = 1 AND v.DataJson IS NOT NULL AND v.NumericFactsTrusted = 0 AND v.NumericFactsComplete = 1
-        AND NOT EXISTS (
-            SELECT 1 FROM dbo.Node AS shape
-            WHERE shape.TenantId = v.TenantId AND shape.EhrId = v.EhrId AND shape.ObjectUid = v.ObjectUid AND shape.TrunkVersion = v.TrunkVersion
-                AND ((shape.Ordinal = 0 AND shape.RmType <> N'COMPOSITION')
-                    OR (shape.Ordinal <> 0 AND shape.RmType = N'COMPOSITION')
-                    OR (shape.RmType = N'OBSERVATION' AND DATALENGTH(shape.RmType) <> DATALENGTH(N'OBSERVATION'))));
-    SET @trusted = @@ROWCOUNT;
+    BEGIN TRY
+        UPDATE TOP (1000) v SET NumericFactsTrusted = 1
+        FROM dbo.ObjectVersion AS v
+        JOIN dbo.VersionedObject AS o ON o.TenantId = v.TenantId AND o.EhrId = v.EhrId AND o.ObjectUid = v.ObjectUid
+        WHERE v.IsLatest = 1 AND v.DataJson IS NOT NULL AND v.NumericFactsTrusted = 0
+            AND (o.Kind <> 1 OR (v.NumericFactsComplete = 1 AND NOT EXISTS (
+                SELECT 1 FROM dbo.Node AS shape
+                WHERE shape.TenantId = v.TenantId AND shape.EhrId = v.EhrId AND shape.ObjectUid = v.ObjectUid AND shape.TrunkVersion = v.TrunkVersion
+                    AND ((shape.Ordinal = 0 AND shape.RmType <> N'COMPOSITION')
+                        OR (shape.Ordinal <> 0 AND shape.RmType = N'COMPOSITION')
+                        OR (shape.RmType = N'OBSERVATION' AND DATALENGTH(shape.RmType) <> DATALENGTH(N'OBSERVATION'))))));
+        SET @checked = @@ROWCOUNT;
+    END TRY
+    BEGIN CATCH
+        IF ERROR_NUMBER() <> 1205 THROW;
+        WAITFOR DELAY '00:00:00.100';
+    END CATCH;
 END;
 ```
 

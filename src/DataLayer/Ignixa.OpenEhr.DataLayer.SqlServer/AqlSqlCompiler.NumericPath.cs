@@ -85,43 +85,52 @@ internal sealed partial class AqlSqlCompiler
 
     private CompiledAqlQuery NumericStatement(LoweringState state, NumericCount count, CompiledAqlQuery json)
     {
-        // Three statements. The capability check is alone because the system views it reads would force the count
-        // into a serial plan. The second makes every other check and the count from one snapshot; NULL means that a
-        // check failed, since a count is never NULL. The JSON statement then answers from its own, later snapshot,
-        // which is right whatever was committed in between: the answer is always wholly one statement's. A check
-        // moved out of the second statement would break that.
+        // Four statements. The capability check is alone because the system views it reads would force the count into a
+        // serial plan. The path's id is read alone because the optimizer estimates, and seeks, by a variable but not by
+        // a value it has yet to look up. The third makes every check of the stored data and the count from one snapshot,
+        // so it proves again that the id is the whole answer: the dictionary holds that one row for the path, or none
+        // when there is no id. NULL means that a check failed, since a count is never NULL. The JSON statement then
+        // answers from its own, later snapshot, which is right whatever was committed in between: the answer is always
+        // wholly one statement's. A check moved out of the third statement would break that.
         //
-        // Facts prove the walk ran, not the grain of a named COMPOSITION join, so versions must be trusted, not just
-        // complete (SqlNumericPathIndex.AnomalousShape). Ehr.IsQueryable is the latest EHR_STATUS's is_queryable.
-        // The hash join keeps the optimizer from seeking the live version of each hit; it also fixes the join order.
-        string sql = $"""
-            DECLARE @snapshot bit = CASE WHEN EXISTS ({SnapshotCapability}) THEN 1 ELSE 0 END;
-            DECLARE @count bigint;
-            WITH paths AS (
-                SELECT p.PathId FROM dbo.NumericPath AS p
+        // Facts prove the walk ran, not the grain of a named COMPOSITION join, so a version that is not known to have
+        // that grain stops the count (SqlNumericPathIndex.AnomalousShape). Ehr.IsQueryable is the latest EHR_STATUS's
+        // is_queryable. The hash joins keep the optimizer from seeking the live version and the EHR of each hit, and
+        // fix the join order: the live versions are the build side, whose size is known.
+        const string Paths = $"""
+            dbo.NumericPath AS p
                 WHERE p.TenantId = @tenantId AND p.PathHash = HASHBYTES('SHA2_256', @numericPath)
                     AND p.Path COLLATE {Bin2} = @numericPath AND DATALENGTH(p.Path) = DATALENGTH(@numericPath)
-            )
+            """;
+        string sql = $"""
+            DECLARE @snapshot bit = CASE WHEN EXISTS ({SnapshotCapability}) THEN 1 ELSE 0 END;
+            DECLARE @path int = (SELECT MIN(p.PathId) FROM {Paths});
+            DECLARE @count bigint;
             SELECT @count = CASE WHEN @snapshot = 1
+              AND EXISTS (
+                SELECT 1 FROM (SELECT MIN(p.PathId) AS First, MAX(p.PathId) AS Last FROM {Paths}) AS listed
+                WHERE (listed.First = @path AND listed.Last = @path) OR (listed.First IS NULL AND @path IS NULL))
               AND NOT EXISTS (
                 SELECT 1 FROM dbo.ObjectVersion AS v
                 JOIN dbo.VersionedObject AS vo ON vo.TenantId = @tenantId AND vo.EhrId = v.EhrId AND vo.ObjectUid = v.ObjectUid
                 WHERE v.TenantId = @tenantId AND v.IsLatest = 1 AND v.DataJson IS NOT NULL
                   AND v.NumericFactsTrusted = 0 AND vo.Kind = 1)
               AND NOT EXISTS (
-                SELECT 1 FROM dbo.NumericFact AS m JOIN paths AS p ON p.PathId = m.PathId
-                WHERE m.TenantId = @tenantId AND m.ExactValue IS NULL)
+                SELECT 1 FROM dbo.NumericFact AS m
+                WHERE m.TenantId = @tenantId AND m.PathId = @path AND m.ExactValue IS NULL)
             THEN (
-                SELECT COALESCE(SUM(counted.Anchors), 0) FROM (
-                    SELECT hits.EhrId, COUNT_BIG(*) AS Anchors FROM (
+                SELECT COUNT_BIG(*)
+                FROM dbo.Ehr AS {_ehr}
+                INNER HASH JOIN (
+                    SELECT live.EhrId
+                    FROM dbo.ObjectVersion AS live
+                    INNER HASH JOIN (
                         SELECT DISTINCT f.TenantId, f.EhrId, f.ObjectUid, f.TrunkVersion, f.AnchorOrdinal
-                        FROM paths AS p JOIN dbo.NumericFact AS f ON f.PathId = p.PathId
-                        WHERE f.TenantId = @tenantId AND f.ExactValue {Symbol(count.Operator)} {count.Operand}
-                    ) AS hits
-                    INNER HASH JOIN dbo.ObjectVersion AS live ON {LatestLive(state, "live", "hits")}
-                    GROUP BY hits.EhrId
-                ) AS counted
-                JOIN dbo.Ehr AS {_ehr} ON {_ehr}.TenantId = @tenantId AND {_ehr}.EhrId = counted.EhrId AND {_ehr}.IsQueryable = 1
+                        FROM dbo.NumericFact AS f
+                        WHERE f.TenantId = @tenantId AND f.PathId = @path AND f.ExactValue {Symbol(count.Operator)} {count.Operand}
+                    ) AS hits ON {LatestLive(state, "live", "hits")}
+                ) AS counted ON counted.EhrId = {_ehr}.EhrId
+                WHERE {_ehr}.TenantId = @tenantId AND {_ehr}.IsQueryable = 1
             ) END;
             IF @count IS NOT NULL SELECT @count ELSE {json.Sql};
             """;

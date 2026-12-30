@@ -95,14 +95,16 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesSubjectLinkIdentity
         WHERE TenantId = @tenantId AND EhrId = @ehrId AND ObjectUid = @objectUid AND IsLatest = 1;
         """;
 
+    // NumericFactsTrusted = 0 stops population counts from facts. Composition data starts so, until its facts are proved
+    // (SqlNumericPathIndex); a version that no count reads never does.
     private const string InsertObjectVersionSql =
         """
         INSERT INTO dbo.ObjectVersion (
             TenantId, EhrId, ObjectUid, TrunkVersion, VersionUid, PrecedingVersionUid, ContributionUid,
-            ContributionOrdinal, AuditJson, LifecycleState, TimeCommitted, DataJson, IsLatest)
+            ContributionOrdinal, AuditJson, LifecycleState, TimeCommitted, DataJson, IsLatest, NumericFactsTrusted)
         VALUES (
             @tenantId, @ehrId, @objectUid, @trunkVersion, @versionUid, @precedingVersionUid, @contributionUid,
-            @contributionOrdinal, @auditJson, @lifecycleState, @timeCommitted, @dataJson, 1);
+            @contributionOrdinal, @auditJson, @lifecycleState, @timeCommitted, @dataJson, 1, @numericFactsTrusted);
         """;
 
     private const string DeleteSubjectLinkSql =
@@ -640,7 +642,8 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesSubjectLinkIdentity
                 SqlParameters.NVarCharMax("@auditJson", version.AuditJson),
                 SqlParameters.NVarCharMax("@lifecycleState", version.LifecycleState),
                 SqlParameters.DateTime2Utc("@timeCommitted", version.TimeCommitted),
-                SqlParameters.NVarCharMax("@dataJson", version.DataJson));
+                SqlParameters.NVarCharMax("@dataJson", version.DataJson),
+                SqlParameters.Bit("@numericFactsTrusted", version is not { Kind: VersionedObjectKind.Composition, DataJson: not null }));
 
             // AQL reads the node rows of live composition versions; a deletion has no data to index.
             if (version is { Kind: VersionedObjectKind.Composition, DataJson: { } compositionJson })

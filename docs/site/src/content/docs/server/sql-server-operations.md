@@ -66,13 +66,16 @@ Migration `0009` adds what fast population counts read: `dbo.ObjectVersion.Numer
 an index and a trigger. It needs no new grants.
 
 1. Schedule a maintenance window, stop every pre-`0009` binary, and take a verified backup. Apply the schema before
-   starting the new binaries; their commits write the new columns. The migration reads every version's nodes once and
+   starting the new binaries; their commits write the new columns. The migration reads all stored nodes and
    blocks every read and write of `dbo.Ehr` and `dbo.ObjectVersion` until the deployment commits.
-2. If it fails with error 50103, an EHR_STATUS is not valid JSON. The message names the tenant, EHR, object and version.
-   The deployment has rolled back; repair the document and deploy again.
+2. If it fails with error 50103, an EHR_STATUS is not valid JSON. The message gives the number of such documents and
+   names the tenant, EHR, object and version of the first; with more than one, another may be the one that stopped the
+   migration. The deployment has rolled back; repair every such document and deploy again.
 3. If a pre-`0009` binary has written to the upgraded database, answers stay correct, but population counts are slow for
    the tenants it wrote compositions for. Stop the old binary, then run the
-   [repair statement](/ignixa-openehr/reference/sqlserver/#schema-first-upgrade-and-rollback) once.
+   [repair statement](/ignixa-openehr/reference/sqlserver/#schema-first-upgrade-and-rollback) once. The new service can
+   run meanwhile: if the two deadlock, SQL Server ends the statement's current batch, which it then repeats, and not a
+   commit.
 4. Check `/health/ready` before restoring traffic.
 
 ## Operate purge keys

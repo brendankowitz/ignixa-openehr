@@ -286,7 +286,7 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
     }
 
     [SqlServerFact]
-    public async Task GivenDeployedSchema_WhenInspectingThePopulationCountColumns_ThenEachIsANotNullBitDefaultingToZero()
+    public async Task GivenDeployedSchema_WhenInspectingThePopulationCountColumns_ThenEachIsABitDefaultingToZero()
     {
         string database = await DeployedDatabaseAsync();
 
@@ -307,7 +307,7 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
         [
             "bit|0|DF_Ehr_IsQueryable|((0))",
             "bit|0|DF_ObjectVersion_NumericFactsComplete|((0))",
-            "bit|0|DF_ObjectVersion_NumericFactsTrusted|((0))",
+            "bit|1|DF_ObjectVersion_NumericFactsTrusted|((0))",
         ]);
     }
 

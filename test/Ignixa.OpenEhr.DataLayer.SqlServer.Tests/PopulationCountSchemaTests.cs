@@ -24,7 +24,7 @@ public sealed class PopulationCountSchemaTests(SqlServerTestDatabases databases)
     // Both columns against what they stand for, one row per version and per EHR.
     private const string MarksSql =
         """
-        SELECT CONCAT(TenantId, N'|', ObjectUid, N'|', TrunkVersion, N'|', NumericFactsComplete, N'|', NumericFactsTrusted)
+        SELECT CONCAT(TenantId, N'|', ObjectUid, N'|', TrunkVersion, N'|', NumericFactsComplete, N'|', ISNULL(CONVERT(nvarchar(4), NumericFactsTrusted), N'NULL'))
         FROM dbo.ObjectVersion
         UNION ALL
         SELECT CONCAT(TenantId, N'|', EhrId, N'|', IsQueryable) FROM dbo.Ehr
@@ -73,7 +73,7 @@ public sealed class PopulationCountSchemaTests(SqlServerTestDatabases databases)
     [SqlServerTheory]
     [InlineData(8)]
     [InlineData(4)]
-    public async Task GivenAnOlderDatabaseWithData_WhenDeployingLatest_ThenBothColumnsAreWhatTheWriterStores(int version)
+    public async Task GivenAnOlderDatabaseWithData_WhenDeployingLatest_ThenNoVersionIsSuspectAndIsQueryableIsWhatTheTriggerStores(int version)
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
         Guid ehr = await NewEhrWithAsync(store, Tenant, Reading("a", 150), Composition("no facts"));
@@ -87,19 +87,20 @@ public sealed class PopulationCountSchemaTests(SqlServerTestDatabases databases)
         await NewEhrAsync(store, new TenantId(2), ehr, isQueryable: false);
         IReadOnlyList<string> stored = await TestSql.StringsAsync(database, MarksSql);
         stored.Count(m => m.EndsWith("|1|1", StringComparison.Ordinal)).ShouldBe(5);
-        stored.Count(m => m.EndsWith("|0|0", StringComparison.Ordinal)).ShouldBe(6);
+        stored.Count(m => m.EndsWith("|0|1", StringComparison.Ordinal)).ShouldBe(6);
         stored.Where(m => m.Split('|').Length == 3).Select(m => m[^1]).Order().ShouldBe(['0', '0', '0', '1']);
+        string[] migrated = [.. stored.Select(m => m.Split('|').Length == 5 ? m[..^1] + "NULL" : m)];
         await (version == 8 ? SchemaReverts.ToVersionEightAsync(database) : SchemaReverts.ToVersionFourAsync(database));
 
         await SchemaDeployer.DeployAsync(database, CancellationToken.None);
 
-        (await TestSql.StringsAsync(database, MarksSql)).ShouldBe(stored);
+        (await TestSql.StringsAsync(database, MarksSql)).ShouldBe(migrated);
         (await TestSql.StringsAsync(database, AddedObjectsSql)).ShouldBe(AddedObjects);
         IReadOnlyList<string> ledger = await TestSql.StringsAsync(database, LedgerSql);
 
         await SchemaDeployer.DeployAsync(database, CancellationToken.None);
 
-        (await TestSql.StringsAsync(database, MarksSql)).ShouldBe(stored);
+        (await TestSql.StringsAsync(database, MarksSql)).ShouldBe(migrated);
         (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(ledger);
     }
 
@@ -116,18 +117,18 @@ public sealed class PopulationCountSchemaTests(SqlServerTestDatabases databases)
         (await TestSql.StringsAsync(database, AddedObjectsSql)).ShouldBe(AddedObjects);
         await NewEhrWithAsync(new SqlServerOpenEhrStore(_ => database), Tenant, Reading("a", 150));
         (await TestSql.ScalarAsync<bool>(database, "SELECT IsQueryable FROM dbo.Ehr;")).ShouldBeTrue();
-        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.ObjectVersion WHERE NumericFactsTrusted = 1;")).ShouldBe(1);
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.ObjectVersion WHERE NumericFactsTrusted = 1;")).ShouldBe(2);
     }
 
     // Each breaks one part of the shape test; the last pair of rows guard the values it must let through.
     [SqlServerTheory]
-    [InlineData("UPDATE dbo.Node SET RmType = N'COM POSITION' WHERE Ordinal = 0;", false)]
-    [InlineData("UPDATE dbo.Node SET RmType = N'COMPOSITION' WHERE Ordinal = 1;", false)]
-    [InlineData("UPDATE dbo.Node SET RmType = N'OBSERVATION ' WHERE RmType = N'OBSERVATION';", false)]
-    [InlineData("UPDATE dbo.ObjectVersion SET NumericFactsComplete = 0;", false)]
-    [InlineData("UPDATE dbo.Node SET RmType = N'COMPOSITION ' WHERE Ordinal = 0;", true)]
-    [InlineData("UPDATE dbo.Node SET RmType = N'EVALUATION' WHERE RmType = N'OBSERVATION';", true)]
-    public async Task GivenAVersionOfAnyShapeMarkedComplete_WhenDeployingLatest_ThenItIsTrustedOnlyWithTheShapeACountNeeds(string change, bool trusted)
+    [InlineData("UPDATE dbo.Node SET RmType = N'COM POSITION' WHERE Ordinal = 0;", true)]
+    [InlineData("UPDATE dbo.Node SET RmType = N'COMPOSITION' WHERE Ordinal = 1;", true)]
+    [InlineData("UPDATE dbo.Node SET RmType = N'OBSERVATION ' WHERE RmType = N'OBSERVATION';", true)]
+    [InlineData("UPDATE dbo.ObjectVersion SET NumericFactsComplete = 0;", true)]
+    [InlineData("UPDATE dbo.Node SET RmType = N'COMPOSITION ' WHERE Ordinal = 0;", false)]
+    [InlineData("UPDATE dbo.Node SET RmType = N'EVALUATION' WHERE RmType = N'OBSERVATION';", false)]
+    public async Task GivenAVersionOfAnyShapeMarkedComplete_WhenDeployingLatest_ThenItStopsCountsUnlessItHasTheShapeTheyNeed(string change, bool stops)
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
         await NewEhrWithAsync(store, Tenant, Reading("a", 150));
@@ -136,7 +137,8 @@ public sealed class PopulationCountSchemaTests(SqlServerTestDatabases databases)
 
         await SchemaDeployer.DeployAsync(database, CancellationToken.None);
 
-        (await CompositionTrustAsync(database)).ShouldBe([trusted]);
+        (await CompositionTrustAsync(database)).ShouldBe([stops ? false : null]);
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.ObjectVersion WHERE NumericFactsTrusted IS NOT NULL;")).ShouldBe(stops ? 1 : 0);
     }
 
     [SqlServerFact]
@@ -183,24 +185,28 @@ public sealed class PopulationCountSchemaTests(SqlServerTestDatabases databases)
         await NewEhrWithAsync(store, new TenantId(2), Reading("a", 150));
         var broken = Guid.NewGuid();
         await NewEhrAsync(store, new TenantId(7), broken);
+        var alsoBroken = Guid.NewGuid();
+        await NewEhrAsync(store, new TenantId(8), alsoBroken);
         Guid status = await StatusAsync(database, broken);
         await SchemaReverts.ToVersionEightAsync(database);
-        await TestSql.ExecuteAsync(database, "UPDATE dbo.ObjectVersion SET DataJson = N'Zq-private' WHERE ObjectUid = @uid;", ("@uid", status));
+        await TestSql.ExecuteAsync(database, "UPDATE dbo.ObjectVersion SET DataJson = N'Zq-private' WHERE ObjectUid IN (@uid, @other);",
+            ("@uid", status), ("@other", await StatusAsync(database, alsoBroken)));
 
         SqlException failure = await Should.ThrowAsync<SqlException>(() => SchemaDeployer.DeployAsync(database, CancellationToken.None));
 
         failure.Number.ShouldBe(50103);
         failure.Message.ShouldBe(
-            $"Migration 9 cannot read is_queryable: an EHR_STATUS is not valid JSON. Tenant 7, EHR {Sql(broken)}, object {Sql(status)}, version 1.");
+            $"Migration 9 cannot read is_queryable. EHR_STATUS documents that are not valid JSON: 2. The first is tenant 7, EHR {Sql(broken)}, "
+            + $"object {Sql(status)}, version 1; if there are more, any of them may be the one that stopped the migration.");
         failure.Errors.Cast<SqlError>().ShouldAllBe(e => !e.Message.Contains("'Z'", StringComparison.Ordinal));
         (await TestSql.StringsAsync(database, AddedObjectsSql)).ShouldBeEmpty();
         (await TestSql.ScalarAsync<int>(database, "SELECT MAX(Version) FROM dbo.SchemaVersion;")).ShouldBe(8);
     }
 
-    // The column is first added with default 1. The migration is stopped at its next step, the read of Node, to show that
-    // no other session can store a version, which would then be trusted unseen.
+    // The migration is stopped while it reads Node, to show that no other session can store a version: one stored before the
+    // trigger exists would leave IsQueryable wrong. One stored afterwards without a mark stops counts.
     [SqlServerFact]
-    public async Task GivenAMigrationStoppedWhileTheDefaultIsOne_WhenAnotherSessionInserts_ThenItIsBlockedAndTheFinalDefaultIsZero()
+    public async Task GivenAMigrationStoppedAtTheNodes_WhenAnotherSessionInserts_ThenItIsBlockedAndALaterVersionStopsCounts()
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
         await NewEhrWithAsync(store, Tenant, Reading("a", 150));
@@ -217,7 +223,7 @@ public sealed class PopulationCountSchemaTests(SqlServerTestDatabases databases)
 
         refused.Number.ShouldBe(1222);
         await InsertEhrRowsAsync(database, [(1, Guid.NewGuid(), "{}")]);
-        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.ObjectVersion WHERE NumericFactsTrusted = 1;")).ShouldBe(1);
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.ObjectVersion WHERE NumericFactsTrusted = 0;")).ShouldBe(2);
     }
 
     // Create, update and a contribution that also ingests: every status version goes through the store's one insert.
@@ -296,6 +302,33 @@ public sealed class PopulationCountSchemaTests(SqlServerTestDatabases databases)
         (await TestSql.ScalarAsync<bool>(database, "SELECT IsQueryable FROM dbo.Ehr;")).ShouldBeFalse();
     }
 
+    [SqlServerTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GivenOneInsertOfASupersededAndALatestStatus_WhenInserted_ThenIsQueryableIsTheLatestOnes(bool latest)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        var ehr = Guid.NewGuid();
+        await NewEhrAsync(store, Tenant, ehr, isQueryable: !latest);
+
+        await TestSql.ExecuteAsync(
+            database,
+            """
+            UPDATE dbo.ObjectVersion SET IsLatest = 0;
+            INSERT INTO dbo.ObjectVersion (TenantId, EhrId, ObjectUid, TrunkVersion, VersionUid, ContributionUid, ContributionOrdinal,
+                                           AuditJson, LifecycleState, TimeCommitted, DataJson, IsLatest)
+            SELECT 1, @ehr, @uid, v.Trunk, CONVERT(nvarchar(36), NEWID()), ContributionUid, v.Trunk, N'{}', N'532', SYSUTCDATETIME(), v.Json, v.Latest
+            FROM dbo.Contribution
+            CROSS JOIN (VALUES (2, @superseded, 0), (3, @latest, 1), (4, @superseded, 0)) AS v (Trunk, Json, Latest);
+            """,
+            ("@ehr", ehr),
+            ("@uid", await StatusAsync(database, ehr)),
+            ("@latest", latest ? """{"is_queryable":true}""" : """{"is_queryable":false}"""),
+            ("@superseded", latest ? """{"is_queryable":false}""" : """{"is_queryable":true}"""));
+
+        (await TestSql.ScalarAsync<bool>(database, "SELECT IsQueryable FROM dbo.Ehr;")).ShouldBe(latest);
+    }
+
     // The trigger's update runs under the owner of both tables, so an existing runtime principal needs no new grant.
     [SqlLoginFact]
     public async Task GivenAStoreThatMayNotUpdateEhr_WhenItCommitsStatuses_ThenTheTriggerStillSetsIsQueryable()
@@ -341,7 +374,8 @@ public sealed class PopulationCountSchemaTests(SqlServerTestDatabases databases)
             ("@root", broken[0]), ("@nested", broken[1]), ("@padded", broken[2]), ("@incomplete", broken[3]));
         string repair = RepairStatement();
 
-        await TestSql.ExecuteAsync(database, repair);
+        // sqlcmd's default, under which a change of a filtered index is refused.
+        await TestSql.ExecuteAsync(database, "SET QUOTED_IDENTIFIER OFF; EXEC sys.sp_executesql @repair;", ("@repair", repair));
 
         IReadOnlyList<string> marks = await TestSql.StringsAsync(database, MarksSql);
         marks.Count(m => m.EndsWith("|1|1", StringComparison.Ordinal)).ShouldBe(3);
@@ -350,9 +384,36 @@ public sealed class PopulationCountSchemaTests(SqlServerTestDatabases databases)
             "SELECT COUNT(*) FROM dbo.ObjectVersion WHERE NumericFactsTrusted = 1 AND ObjectUid IN (@a, @b, @c, @d);",
             ("@a", broken[0]), ("@b", broken[1]), ("@c", broken[2]), ("@d", broken[3]))).ShouldBe(0);
 
+        (await TestSql.ScalarAsync<int>(
+            database,
+            "SELECT COUNT(*) FROM dbo.ObjectVersion AS v JOIN dbo.VersionedObject AS o ON o.ObjectUid = v.ObjectUid WHERE o.Kind <> 1 AND v.NumericFactsTrusted = 0;"))
+            .ShouldBe(0);
+
         await TestSql.ExecuteAsync(database, repair);
 
         (await TestSql.StringsAsync(database, MarksSql)).ShouldBe(marks);
+    }
+
+    // The writer holds the version the repair reaches last and then wants the first, as two commits' rows may lie. Its
+    // priority is just above LOW, so without the statement's own SET the writer would be the one to fail.
+    [SqlServerFact]
+    public async Task GivenARepairAndAWriterThatDeadlock_WhenBothRun_ThenTheWriterCommitsAndTheRepairStillFinishes()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(store, Tenant, Reading("a", 150), Reading("b", 150));
+        await TestSql.ExecuteAsync(database, "UPDATE dbo.ObjectVersion SET NumericFactsTrusted = 0 WHERE NumericFactsComplete = 1;");
+        IReadOnlyList<Guid> uids = await TestSql.QueryAsync(
+            database, "SELECT ObjectUid FROM dbo.ObjectVersion WHERE NumericFactsComplete = 1 ORDER BY ObjectUid;", reader => reader.GetGuid(0));
+        await using SqlConnection writer = await OpenAsync(database);
+        await RunAsync(writer, $"SET DEADLOCK_PRIORITY -4; BEGIN TRANSACTION; UPDATE dbo.ObjectVersion SET LifecycleState = N'553' WHERE ObjectUid = '{uids[1]}';");
+
+        Task repair = TestSql.ExecuteAsync(database, RepairStatement());
+        await WaitUntilBlockedByAsync(database, writer);
+        await RunAsync(writer, $"UPDATE dbo.ObjectVersion SET LifecycleState = N'553' WHERE ObjectUid = '{uids[0]}'; COMMIT;");
+        await repair;
+
+        (await TestSql.ScalarAsync<int>(
+            database, "SELECT COUNT(*) FROM dbo.ObjectVersion WHERE NumericFactsTrusted = 1 AND LifecycleState = N'553';")).ShouldBe(2);
     }
 
     // The migration and the README cannot share the writer's constant, so they are held to it here.
@@ -417,7 +478,7 @@ public sealed class PopulationCountSchemaTests(SqlServerTestDatabases databases)
     private static Task<IReadOnlyList<string>> QueryableAsync(string database) =>
         TestSql.StringsAsync(database, "SELECT CONCAT(TenantId, N':', IsQueryable) FROM dbo.Ehr ORDER BY TenantId;");
 
-    private static Task<IReadOnlyList<bool>> CompositionTrustAsync(string database) =>
+    private static Task<IReadOnlyList<bool?>> CompositionTrustAsync(string database) =>
         TestSql.QueryAsync(
             database,
             """
@@ -425,7 +486,7 @@ public sealed class PopulationCountSchemaTests(SqlServerTestDatabases databases)
             JOIN dbo.VersionedObject AS o ON o.TenantId = v.TenantId AND o.EhrId = v.EhrId AND o.ObjectUid = v.ObjectUid
             WHERE o.Kind = 1;
             """,
-            reader => reader.GetBoolean(0));
+            reader => reader.IsDBNull(0) ? (bool?)null : reader.GetBoolean(0));
 
     // The rows as the documents give them, so a wrong expectation in StatusDocuments cannot hide a wrong column.
     private static async Task ShouldMatchTheDocumentsAsync(string database, int count)

@@ -215,7 +215,7 @@ public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : ICl
             ("@ehrStatusUid", ehrStatusUid),
             ("@compositionUid", compositionUid));
 
-        coverage.ShouldBe([(false, 1, false, false), (true, 1, true, true), (true, 2, true, true), (true, 3, false, false)]);
+        coverage.ShouldBe([(false, 1, false, true), (true, 1, true, true), (true, 2, true, true), (true, 3, false, true)]);
     }
 
     [SqlServerFact]

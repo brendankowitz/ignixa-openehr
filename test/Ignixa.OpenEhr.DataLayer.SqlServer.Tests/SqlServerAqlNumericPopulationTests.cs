@@ -99,7 +99,8 @@ public sealed class SqlServerAqlNumericPopulationTests(SqlServerTestDatabases da
     [InlineData("superseded and broken", true)]
     [InlineData("deleted and broken", true)]
     [InlineData("other tenant broken", true)]
-    [InlineData("path listed twice", true)]
+    [InlineData("statuses of an earlier release", true)]
+    [InlineData("path listed twice", false)]
     [InlineData("untrusted", false)]
     [InlineData("unsupported number", false)]
     [InlineData("root is not COMPOSITION", false)]
@@ -136,6 +137,7 @@ public sealed class SqlServerAqlNumericPopulationTests(SqlServerTestDatabases da
             "superseded and broken" => BreakAsync(database, changed, "Ordinal = 0", "COM POSITION"),
             "deleted and broken" => BreakAsync(database, deleted, "RmType = N'OBSERVATION'", "COMPOSITION"),
             "other tenant broken" => BreakAsync(database, foreign, "Ordinal = 0", "COM POSITION"),
+            "statuses of an earlier release" => TestSql.ExecuteAsync(database, "UPDATE dbo.ObjectVersion SET NumericFactsTrusted = 0 WHERE NumericFactsComplete = 0;"),
             "path listed twice" => TestSql.ExecuteAsync(
                 database,
                 """
@@ -226,10 +228,67 @@ public sealed class SqlServerAqlNumericPopulationTests(SqlServerTestDatabases da
             await TestSql.ExecuteAsync(database, "UPDATE dbo.ObjectVersion SET NumericFactsTrusted = 0;");
         }
 
-        const string Gate = "IF @count IS NOT NULL";
+        (await HoldBeforeAsync(database, "IF @count IS NOT NULL", async () =>
+        {
+            await SetQueryableAsync(database, store, first, 2, false);
+            await CommitAsync(store, Tenant, second, Guid.NewGuid(), Composition("more", Reading(150), Reading(160), Reading(170)));
+        })).ShouldBe(expected);
+        RowsOf(await ControlAsync(database, Query)).ShouldBe([[3L]]);
+    }
+
+    // The path's id is looked up before the counting statement, which must see that the id is no longer the whole answer.
+    [SqlServerTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenThePathIsListedBetweenTheStatements_WhenCounting_ThenTheAnswerIncludesItsMatch(bool listedBefore)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateAsync(snapshot: true);
+        Guid ehr = await NewEhrWithAsync(store, Tenant, Composition("no such path"));
+        if (listedBefore)
+        {
+            await CommitAsync(store, Tenant, ehr, Guid.NewGuid(), Composition("first", Reading(140)));
+        }
+
+        var added = Guid.NewGuid();
+        long? counted = await HoldBeforeAsync(database, "SELECT @count = CASE", async () =>
+        {
+            if (listedBefore)
+            {
+                // The twin has the greater id, so the least id alone would still look right.
+                await TestSql.ExecuteAsync(
+                    database, "INSERT INTO dbo.NumericPath (TenantId, Path, PathHash) SELECT TenantId, Path, PathHash FROM dbo.NumericPath;");
+            }
+
+            await CommitAsync(store, Tenant, ehr, added, Composition("added", Reading(150)));
+            if (listedBefore)
+            {
+                await TestSql.ExecuteAsync(database, "UPDATE dbo.NumericFact SET PathId = (SELECT MAX(PathId) FROM dbo.NumericPath) WHERE ObjectUid = @uid;", ("@uid", added));
+            }
+        });
+
+        counted.ShouldBe(listedBefore ? 2L : 1L);
+        RowsOf(await ControlAsync(database, Query)).ShouldBe([[counted]]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenAPathNoVersionHas_WhenCounting_ThenTheFactsAnswerZero()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateAsync(snapshot: true);
+        (await FactCountAsync(database, Query)).ShouldBe(0L);
+        await NewEhrWithAsync(store, Tenant, Composition("no such path"));
+        await NewEhrWithAsync(store, new TenantId(2), Composition("other tenant", Reading(150)));
+
+        (await FactCountAsync(database, Query)).ShouldBe(0L);
+        RowsOf(await QueryAsync(database, Query)).ShouldBe([[0L]]);
+        RowsOf(await ControlAsync(database, Query)).ShouldBe([[0L]]);
+    }
+
+    /// <summary>Runs the batch, holding it before the statement that starts with <paramref name="statement"/> while <paramref name="meanwhile"/> commits.</summary>
+    private static async Task<long?> HoldBeforeAsync(string database, string statement, Func<Task> meanwhile)
+    {
         string sql = Compile(Query).Sql;
-        sql.ShouldContain(Gate);
-        sql = sql.Replace(Gate, "EXEC sys.sp_getapplock N'gate', N'Shared', N'Session'; EXEC sys.sp_releaseapplock N'gate', N'Session'; " + Gate, StringComparison.Ordinal);
+        sql.Split(statement).Length.ShouldBe(2);
+        sql = sql.Replace(statement, "EXEC sys.sp_getapplock N'gate', N'Shared', N'Session'; EXEC sys.sp_releaseapplock N'gate', N'Session'; " + statement, StringComparison.Ordinal);
         await using var holder = new SqlConnection(new SqlConnectionStringBuilder(database) { Pooling = false }.ConnectionString);
         await holder.OpenAsync();
         await using var gate = new SqlCommand("EXEC sys.sp_getapplock N'gate', N'Exclusive', N'Session';", holder);
@@ -248,13 +307,11 @@ public sealed class SqlServerAqlNumericPopulationTests(SqlServerTestDatabases da
             END;
             """,
             ("@holder", holder.ServerProcessId));
-        await SetQueryableAsync(database, store, first, 2, false);
-        await CommitAsync(store, Tenant, second, Guid.NewGuid(), Composition("more", Reading(150), Reading(160), Reading(170)));
+        await meanwhile();
         gate.CommandText = "EXEC sys.sp_releaseapplock N'gate', N'Session';";
         await gate.ExecuteNonQueryAsync();
 
-        (await running).ShouldBe(expected);
-        RowsOf(await ControlAsync(database, Query)).ShouldBe([[3L]]);
+        return await running;
     }
 
     // One contribution moves the match from one composition to the other, so every committed state holds exactly one.
