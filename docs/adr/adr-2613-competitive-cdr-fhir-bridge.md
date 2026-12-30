@@ -170,7 +170,8 @@ and each closes with integrated acceptance at the main head.
      transaction, so nothing is lost. Delivery is at-least-once, not exactly-once. Target writes
      are idempotent (conditional create or update keyed by stable ids, version-aware), so a
      redelivery produces no duplicate resources.
-   - Updates and deletes propagate.
+   - Updates and deletes propagate. *Proposed change:* a delete normally retires the FHIR resource
+     instead of deleting it; see question O1 in the [addendum](#addendum-2026-12-30-m2-design-after-the-target-and-ips-probes).
    - It is loop-safe with forward sync: FEEDER_AUDIT and FHIR `meta.source` provenance stop an
      echo.
 3. **Event-driven forward sync** where the source supports R4B/R5 topic-based Subscriptions (via
@@ -478,7 +479,8 @@ Every check is observed at the integrated main head of its milestone.
 
 ### M2
 1. Forward and reverse sync E2E against both Ignixa and HAPI, in compose:
-   - create, update and delete propagate both ways;
+   - create, update and delete propagate both ways (*proposed change:* outbound, a delete arrives as
+     the retired state chosen in O1 of the addendum);
    - there are no echo loops;
    - a re-run is idempotent;
    - an outbox crash test shows no loss, and redelivery after the crash leaves no duplicate target
@@ -489,8 +491,10 @@ Every check is observed at the integrated main head of its milestone.
 3. FHIR Connect: every mapping in the vendored corpus loads, or is rejected with a reason the
    specification gives.
 4. The FHIR facade serves read, the documented search subset for the IPS types, and
-   `Patient/$summary` producing a valid IPS Bundle. This is covered by E2E tests and paging, and
-   the Bundle validates with the Ignixa validator against the IPS profiles.
+   `Patient/$summary` producing a valid IPS Bundle. This is covered by E2E tests and paging.
+   *Proposed change (addendum of 2026-12-30):* the Bundle passes our own IPS rules and, in CI, the
+   official HL7 validator. This replaces "the Bundle validates with the Ignixa validator against the
+   IPS profiles", because that validator misses required IPS rules and rejects valid documents.
 5. Terminology translation is exercised by at least one mapping E2E with a configured terminology
    server, plus the offline ConceptMap fallback.
 6. Bulk `$export` and bulk import run E2E.
@@ -550,6 +554,7 @@ Each item gets its acceptance criteria in its design addendum.
    - Creating the Patient on the target is a follow-up option.
 5. **IPS profile conformance.**
    - The output targets IPS 2.0.1 (R4) profiles and is validated with the Ignixa validator.
+     *Proposed change:* see acceptance M2.4.
    - Must-support coverage is tracked per resource type, with documented gaps.
 6. **Scopes and consent** (settled in the M3 addendum).
    - Scopes:
@@ -650,6 +655,7 @@ M3 retains implicit grouping, class predicates, AVG coercion, date-only comparis
 ## M2 contracts (coordinator-approved draft)
 
 These contracts do not change the accepted milestone gates. M2 implementation waits for M1 acceptance.
+The [addendum of 2026-12-30](#addendum-2026-12-30-m2-design-after-the-target-and-ips-probes) proposes changes to them.
 The first durable transport is SQL plus in-process dispatch. A missing capability marker disables
 the feature with an explicit unsupported outcome. Enabling it with an unsupported store fails readiness.
 
@@ -784,7 +790,8 @@ operator-configured allowlist, not external code; refuse unregistered identifier
 - **Coordinator default:** off by default. Before M3, enable only for explicit service identities
   with enforced patient scopes. Tenant authentication alone is insufficient.
 - Return FHIR R4 outcomes, `searchset` next links and no-store for clinical responses. Advertise only
-  supported operations. `Patient/$summary` must produce a bounded, validated IPS document or refuse.
+  supported operations. `Patient/$summary` must produce a bounded, validated IPS document or refuse
+  (*proposed change:* it may answer with a visible "partially validated" notice, see the addendum).
   See [FHIR R4 search](https://hl7.org/fhir/R4/search.html) and
   [IPS 2.0.1 $summary](https://hl7.org/fhir/uv/ips/OperationDefinition-summary.html).
 - Mark a derived projection as such using the trusted source's absolute resource URL in `meta.source`;
@@ -837,6 +844,276 @@ Candidate invariants:
 | Mapping, clinical input and terminology view are unchanged | The engine returns the same terminology decisions and issues without I/O | Pure deterministic unit test |
 | No match, multiple acceptable matches or missing versioned coverage is returned | Required mapping does not choose an arbitrary code or silently drop a value | Adapter contract and mapping tests |
 | The remote service is unavailable | The operation retries within budget or uses only a compatible configured offline authority, with visible outcome | Remote/outage/local E2E and tenant cache separation |
+
+## Addendum (2026-12-30): M2 design after the target and IPS probes
+
+**Status: proposed.** Only the points under "Decisions already taken" are decided. M2 implementation still waits for M1
+acceptance. Where this addendum and the M2 contracts above differ, this text is the proposed replacement.
+
+The facts below come from the M2 probe (`probe/m2`, [#169](https://github.com/brendankowitz/ignixa-openehr/pull/169)): the
+pinned Ignixa FHIR image and HAPI 9.0.0 with the `Basic` resource, and `Ignixa.Validation` 0.6.108 with IPS 2.0.0. Its six CI
+runs with the race check are the source of the counts.
+
+### Decisions already taken
+
+Decided by the coordinator; the project owner may overrule them.
+
+- **Assigned uids.** For templates enabled for publishing (opt-in per template), the server assigns a `uid` at commit to
+  repeatable nodes without one and returns it to the client.
+- **`link`** is implemented in M2 (C-BRIDGE@2). It is no longer refused.
+- **F180** (source version ids that are not 64-bit integers) moves into M2, before a second source server is supported.
+- **Encounter** is mapped as plain FHIR R4, because IPS has no Encounter profile.
+- **No vendoring** of mapping-lib `projects/**/resources`. Templates have to come from another source, normally CKM.
+
+### Keys and prerequisites (proposed)
+
+- The emission key of a repeated item uses its node `uid`, or a business identifier configured for the template and path. An item
+  with neither, or with a key that is not unique, is refused visibly. `$tofhir` ids change with this, which needs a release note.
+- A client that drops the assigned uids on an update causes a retire and a create for every such item, on every update. The guide
+  must say so.
+- Before anything is published to a FHIR server: F179, F178, stable ids, F153 with F155, F136 to F138, F217 and F218.
+
+### Write guards (changes C-BRIDGE@1)
+
+What the servers offer:
+
+| Write | Ignixa FHIR | HAPI 9.0.0 |
+|---|---|---|
+| PUT with a stale `If-Match`, alone or in a transaction | Refused, 412 | Refused, 409 |
+| 20 parallel PUTs with the same `If-Match` | One lands | One lands |
+| PUT with `If-None-Match: *` on an existing id | Ignored, overwrites | Ignored, overwrites |
+| DELETE with a stale `If-Match` | Ignored, deletes | Ignored, deletes |
+| PUT with `If-Match` on an id that never existed | Refused, 412 | Creates, 201 |
+
+`If-Match` on PUT is the only guard both servers enforce. The rules follow from that.
+
+**Base version:** the newest version proven to be ours under rule 2, if no foreign version follows our last base; or, after
+`ResolveConflict` with overwrite, the version that the operator has seen. Never a version that is merely current.
+
+1. **Update:** PUT with `If-Match` on the base version. If an earlier attempt turns out to have landed, it becomes the base and
+   the newest content is sent on it. 409 and 412 both mean a failed precondition: reconcile. A 201 is a `Conflict`, because the resource should have existed.
+2. **What counts as ours.** Every send gets a new attempt ID, in `meta.extension` (HAPI keeps old values in `meta.tag`). A client
+   that edits our resource copies the attempt ID and `meta.source` along. So only the first version that carries an attempt ID
+   can be ours, and only if its content is what we sent. A later version with the same ID is foreign.
+3. **Conflict.** A foreign version is never adopted automatically. The conflict holds all later writes and the retirement of
+   that object until an operator uses `ResolveConflict`, which is audited and has two choices: keep the foreign version and
+   stop publishing the object, or overwrite the version that the operator has seen, which becomes the base version.
+4. **Retire instead of delete.** When an output disappears, read the base version from the target, change only the status
+   fields of the table below and the attempt ID, and PUT it with `If-Match` on the base version. If the item returns, update the
+   retired resource; do not create it.
+5. **First create:** GET must answer 404, or 410 for a deletion that we recorded. Then PUT. It is `Applied` if our attempt is the
+   first version, or follows only our recorded deletion or our own earlier attempts. Anything else is a `Conflict`; a 200
+   needs that history check. A 409 or 412 is a lost race: reconcile.
+6. **A 5xx, timeout or lost connection is `NotObserved`**, never a failure or a success. Read the history, then settle or retry.
+   In four of the six runs Ignixa answered a racing PUT with 500 after a database deadlock.
+7. **Skip an unchanged write** only if the last settled state is `Applied`, no attempt is open or in `Conflict`, and the content
+   without the attempt ID equals the last applied content. A retirement counts as applied content. Without the skip, Ignixa
+   makes a new version each time. If source and target are separate endpoints, a foreign edit stays unnoticed for as long as
+   the openEHR object does not change.
+8. **The bridge enforces reference order.** Check that the linked Patient exists, write referenced resources first, and retire a
+   resource only after our outputs that refer to it. Ignixa checks none of this. A reference that would close a cycle,
+   including one to the resource itself, is left out and reported as a fidelity issue. Otherwise retire and purge would wait
+   for each other.
+9. **Binding tests effects** on the real endpoint: a stale `If-Match` is refused, `meta.source` and the attempt ID are stored
+   unchanged, a write without them does not keep them, content comes back comparable, and history is complete. Statuses and the
+   CapabilityStatement are no proof: both servers accept headers that they ignore. HAPI keeps `meta.source` only when
+   configured to. These tests leave resources and history on the server, so the operator has to agree to them.
+
+**Sole-writer rule.** The operator declares that only the bridge writes resources with our ids on that endpoint. The bridge
+cannot verify it. It is required to publish a type without a retired state, and for a physical DELETE other than a purge.
+
+**Purge is a separate, physical step**, because a retired resource still holds clinical data. Our outputs are deleted in reverse
+reference order, by `_id` and `_lastUpdated` of the base version, and then the resource and its history are read. There
+is no unguarded DELETE by default. These cases become a visible item "remote purge not finished" that an operator must settle:
+
+| Case | What is on the target | How it is settled |
+|---|---|---|
+| Binding did not prove that both criteria are honoured, so nothing is sent | Our data | Audited forced delete |
+| A foreign change is found before the DELETE, so nothing is sent | The foreign version, with our data | Audited forced delete |
+| A foreign edit wins during the DELETE | The foreign version, with our data | Audited forced delete |
+| The history shows afterwards that a foreign edit was deleted | Nothing current; the lost edit is in the history | Audited acknowledgement |
+| The server refuses because another resource refers to ours (HAPI, 409) | Our data | The owner of that resource removes the reference, or the target's operator deletes ours. A forced delete does not help |
+
+The waiting and rechecking of C-BRIDGE@1 also apply to a forced delete, so the attempt IDs outlive the local purge. On both servers the history still shows the deleted content, so a finished purge
+reports "deleted, history remains on the target", never "erased". Erasing history is the target operator's task.
+
+#### Retired state per type
+
+Codes checked against the R4 definitions in `Ignixa.Specification` 0.6.108.
+
+| Type | Retired state | A reader has to know |
+|---|---|---|
+| MedicationStatement, MedicationRequest, Immunization, Procedure, Observation, DiagnosticReport, Encounter | `status` = `entered-in-error` | The field is always present |
+| AllergyIntolerance, Condition | `verificationStatus` = `entered-in-error`, and `clinicalStatus` removed (R4 rules ait-2, con-5) | The field is optional, so some readers do not check it |
+| Medication, Device, Specimen, Substance | `status` = `entered-in-error` | The field is optional |
+| Organization, Practitioner, PractitionerRole | `active` = `false` | Means "not in use", not "wrong" |
+| Basic, Bundle | None | Published only under the sole-writer rule |
+| Patient | Never retired by the bridge | The linked Patient is not ours |
+
+A type not listed is refused for publishing until its state is added here. A retired resource is still returned by a read, and by a
+search that does not filter on status. The facade reads openEHR data, so it and `$summary` do not show retired items.
+
+#### Loss windows that remain
+
+| Window | Ignixa FHIR | HAPI 9.0.0 |
+|---|---|---|
+| Update or retire | None observed | None observed. After the target's operator expunged the resource, a late PUT may create it again (inferred from the 201 above) |
+| First create: another client creates our id between our GET and PUT | Open. Overwritten; its version stays in the history | The same |
+| DELETE of a resource that another client edits at the same moment | Not proven closed: 0 of 57 accepted edits lost in five runs | Open: 14 of 109 accepted edits lost in six runs |
+| A create that timed out lands later | Open. The recheck in C-BRIDGE@1 narrows it but never closes it | The same |
+
+A late create carries no precondition. It can overwrite a newer version, a foreign edit or a retired state, and after a purge it
+can bring patient data back.
+
+Our ids are derived from a random UUID, so an accidental clash is unlikely. They are not secret: the facade shows them.
+
+### `$summary` (changes acceptance M2.4 and decision 5)
+
+`Ignixa.Validation` cannot decide alone whether a document is a valid IPS:
+
+- It does not apply the profiles that the Bundle profile names for its entries. Of 12 defects made in a published example, it
+  missed 8 as published. With the profiles declared on the entries it caught 6, reported 5 as not checked, and 1 could not be
+  decided.
+- It rejects an exact copy of the profile's own `Composition.type` pattern, so every IPS Composition that declares its profile is
+  expected to fail. A local test with a 2.0.1 build shows the same for `Observation.code` in the tobacco use, alcohol use and
+  pregnancy status profiles.
+
+Therefore:
+
+1. **Own rules**, checked before a response is sent. If one fails, `$summary` refuses:
+   - exactly one section each for problems, allergies and medications, and no other IPS section twice;
+   - each section refers only to the resource types that IPS allows there;
+   - exactly one Patient entry, which is the subject of the Composition;
+   - `Composition.type`, and `Observation.code` in the three profiles above, hold the code that the profile requires.
+2. **`Ignixa.Validation` as a second check.** Any error refuses the response, except a `pattern-mismatch` at the elements whose code
+   our own rule has just checked. This can refuse a valid document: the validator also rejects the language `fr-LU` in a published
+   example, and which side is right is not established.
+   - `slicing-deferred` and the other codes for a skipped rule mean "not validated", never "valid". Treating them so is
+     necessary, not sufficient, because the validator does not report every gap.
+   - If the own rules pass and the only findings are skipped rules, the document is returned with the response header
+     `Ignixa-Validation: partial` and the skipped codes. The document itself is not changed. This changes C-FACADE@1. Until the
+     validator enforces slicing, every IPS document is expected to carry this header.
+3. **The official HL7 validator in CI is the acceptance check**, with a pinned version and IPS package.
+
+### Other contracts (proposed)
+
+**C-BRIDGE@2, `link`**
+- One LINK per resolved FHIR reference, with a `DV_EHR_URI` that names the versioned object in the same EHR. The referenced
+  resource keeps its own source record and composition; it is never copied into the linking one.
+- A target that is not there yet does not block the commit. The missing link is reported, and added when the target arrives.
+- A reference to another patient, EHR or tenant refuses the whole source object. Depth and count are bounded; a cycle ends.
+- Outbound, a LINK becomes a reference only if its target is delivered and it closes no cycle. A purge is never blocked by a link.
+
+**C-BULK@1**
+- `$export` for the tenant and for all Patients follows FHIR Bulk Data Access, with `_type` and `_since` only. The content is
+  what the facade would return to the same caller. Items that fail go to the error file, without clinical content.
+- Export files are encrypted, readable only by the caller who started the job, and deleted at expiry, on cancel, and when a
+  purge touches an EHR in the job. The purge does not finish before that.
+- Import is our own operator operation, because R4 defines none. Each NDJSON line passes the same checks as sync, under one
+  configured source identity. Repeating an import changes nothing.
+
+**C-FACADE@1, search parameters.** `patient` is required except for Patient and for a read by id.
+
+| Type | Parameters besides `_id` and `patient` |
+|---|---|
+| Patient | `identifier` |
+| AllergyIntolerance | `code`, `clinical-status`, `date` |
+| Condition | `code`, `category`, `clinical-status`, `onset-date` |
+| MedicationStatement | `code`, `status`, `effective` |
+| MedicationRequest | `code`, `status`, `intent`, `authoredon` |
+| Immunization | `vaccine-code`, `status`, `date` |
+| Procedure | `code`, `status`, `date` |
+| Observation, DiagnosticReport | `code`, `category`, `status`, `date` |
+| Encounter | `class`, `status`, `date` |
+
+A parameter is advertised only if the active mapping can be inverted for it. Any other parameter answers 400 and is never
+ignored. `_count` (capped) and `_format` are also accepted. The first version has no `_sort`, chaining, includes or modifiers.
+
+**`mappingCode` allowlist.** Allow `generateNarrative`, because every IPS section needs text. Refuse
+`ehrStatusAddExternalREF`, because it changes the EHR status. Others are added one by one, each with a test.
+
+### Open for the project owner
+
+None of these is decided.
+
+**O1. How should the FHIR server show an entry that was removed from an openEHR composition, or whose composition was deleted?**
+Such an entry may have been correct; it was just taken out.
+
+| Option | Consequence |
+|---|---|
+| a. Mark it `entered-in-error` **(recommended)** | Safe against overwriting others' edits. The resource stays on the server, and a search that does not filter on status still returns it, so a removed allergy can look active to some readers. Others read it as a mistake, which is not always true |
+| b. Delete it on the FHIR server | Clean for readers. Needs the sole-writer declaration, because an edit made by someone else at the same moment can be lost. HAPI refuses it while another resource refers to the entry |
+| c. Use a softer state per type, such as "stopped" or "resolved" | States a clinical fact that nobody recorded |
+| d. Leave it unchanged | Readers see an entry that the openEHR record no longer has |
+
+**O2. Are the remaining loss windows acceptable?** They touch the anti-goal of altering clinical data silently.
+
+| Option | Consequence |
+|---|---|
+| a. Accept them: retire by default, detect and report conflicts, delete only for a purge or under the sole-writer rule **(recommended)** | Rarely, another client's edit can be overwritten or deleted. It is reported if a later check finds it, not prevented. A create that arrives very late can also undo a newer version, a retirement or a purge |
+| b. Refuse targets that lose edits on DELETE | Excludes HAPI, which acceptance M2.1 requires. Ignixa showed no loss, but that is not proven |
+| c. Refuse targets without a create-only write and a guarded DELETE | Excludes both tested servers, so there is no reverse sync |
+
+**O3. Who confirms that the mappings are clinically correct?** Tests show that data survives the round trip, not that it means
+the same. For example, an upstream medication section contains the fixed text "Hot flushes", which would appear in every
+patient's summary, and a round-trip test would not object.
+
+| Option | Consequence |
+|---|---|
+| a. A named clinician signs off each mapping and template; until then it is marked as not reviewed and publishing it is off **(recommended)** | Someone has to be found, and the M2 schedule depends on them |
+| b. Ship without review, clearly marked | Faster. Each operator carries the clinical risk |
+| c. Ship only mappings that the upstream project has reviewed | We have not checked whether such reviews exist, so this could mean few or no mappings |
+
+**O4. Three defaults that affect patients' data.** The contracts above contain them as coordinator defaults.
+
+| Question | Default, and recommendation | Alternative | Consequence of the default |
+|---|---|---|---|
+| Does `is_queryable=false` withdraw what was already published? | No. It only hides the EHR from the facade | Retire all its published resources | Published data stays visible on the FHIR server, and corrections still reach it |
+| Does a purge wait for the FHIR server? | No. Local data goes first, the remote delete has its own status | Finish only after the remote delete | An unreachable server cannot block a purge, but the data can remain there, possibly permanently, until an operator acts |
+| May the facade run before M3 adds user-level access control? | Only if switched on, for named service identities limited to given patients | Wait for M3 | Earlier use by integrations. Each service identity has to be trusted and configured |
+
+### Acceptance criteria
+
+These add to the M2 list above. The tests do not exist yet; the names are the plan. "Both" means Ignixa FHIR and HAPI.
+
+| Criterion | Test |
+|---|---|
+| A foreign edit before an update or retire is kept on both servers and reported as a conflict | `ReverseSyncE2ETests.GivenForeignEdit_WhenUpdatedOrRetired_ThenEditKeptAndConflictReported` |
+| Removing an item retires its resource as the owner decides in O1, and adding it back updates the same resource | `ReverseSyncE2ETests.GivenRemovedItem_WhenDelivered_ThenResourceRetiredAndReusedOnReturn` |
+| A foreign edit that copied our attempt ID is a conflict, not our own write | `FhirTargetWriterTests.GivenForeignEditWithCopiedMarker_WhenReconciled_ThenConflict` |
+| A conflict holds later writes and the retirement until an operator resolves it | `FhirTargetWriterTests.GivenConflict_WhenNextVersionDelivered_ThenHeldUntilResolved` |
+| Content that returns to its old value after an unsettled write is sent, not skipped | `FhirTargetWriterTests.GivenOpenAttempt_WhenContentReverts_ThenSent` |
+| A foreign create between GET and PUT is reported as a conflict | `FhirTargetWriterTests.GivenForeignCreateAfterRead_WhenCreated_ThenConflict` |
+| A 5xx or a lost response is reconciled from history, with no duplicate and no false success | `FhirTargetWriterTests.GivenServerErrorAfterOrBeforeWrite_WhenReconciled_ThenOutcomeMatchesTarget` |
+| Unchanged content is not sent again | `FhirTargetWriterTests.GivenUnchangedContent_WhenDelivered_ThenNoRequest` |
+| A target that ignores `If-Match` or drops our markers is refused at binding | `FhirTargetBindingTests.GivenTargetWithoutProvenEffect_WhenBound_ThenRefused` |
+| A type without a retired state is refused unless the sole-writer rule is declared | `FhirTargetBindingTests.GivenTypeWithoutRetiredState_WhenPublished_ThenRefusedWithoutSoleWriter` |
+| A purge deletes the resource on both servers, and its status says that history remains | `PurgeReverseSyncE2ETests.GivenPublishedEhr_WhenPurged_ThenResourcesGoneAndHistoryReported` |
+| A client that drops assigned uids gets retire plus create, never a write over another item | `EmissionKeyTests.GivenDroppedUids_WhenUpdated_ThenNoOtherItemOverwritten` |
+| An attempt found to have landed becomes the base, and the next content is delivered on it | `FhirTargetWriterTests.GivenLateLandedAttempt_WhenNextVersionDelivered_ThenAppliedOnIt` |
+| Overwriting after `ResolveConflict`, then retiring, does not conflict again | `FhirTargetWriterTests.GivenResolvedConflict_WhenRetired_ThenApplied` |
+| Resources that refer to each other can be published, retired and purged | `LinkMappingTests.GivenReferenceCycle_WhenPublished_ThenClosingReferenceReported` and a purge case |
+| A create that lands after a forced delete is found and deleted again | `PurgeReverseSyncE2ETests.GivenLateCreate_WhenForceDeleted_ThenFoundAndDeleted` |
+| The HTTP client never resends a create by itself, because a second version with the same attempt ID counts as foreign | `FhirTargetWriterTests.GivenDroppedConnection_WhenCreating_ThenOneRequest` |
+| Each case in the purge table leaves a visible open item, and nothing is deleted without a guard | `PurgeReverseSyncE2ETests`, one case per row |
+| Each broken own rule makes `$summary` refuse | `PatientSummaryRuleTests`, one case per rule |
+| A skipped validator rule is reported to the caller as partial validation | `PatientSummaryValidationTests.GivenSkippedRule_WhenValidated_ThenPartialReported` |
+| `$summary` documents pass the official HL7 validator | A CI job that validates documents written by `PatientSummaryE2ETests` |
+| Linked resources end with the same links in any order of arrival | `LinkMappingTests.GivenAnyArrivalOrder_WhenCommitted_ThenSameLinks` |
+| No export file with a purged patient's data is readable after the purge reports success | `BulkExportE2ETests.GivenRunningExport_WhenEhrPurged_ThenFilesGone` |
+| An unknown or unsupported search parameter answers 400 | `FhirFacadeSearchTests.GivenUnsupportedParameter_WhenSearched_ThenBadRequest` |
+
+### Not verified
+
+- What a purge compares once the local content hash is gone. Proposal: the kept version, its time and the attempt IDs only.
+- That a server returns our content unchanged enough to compare it with what we sent. Binding has to test it.
+- The servers' behaviour with types other than `Basic`, HAPI on a production database, and Azure Health Data Services, which
+  goal 1 names but no acceptance criterion covers.
+- IPS 2.0.1 as published. The probe used 2.0.0; a 2.0.1 build was only tested locally and gave the same results.
+- The official HL7 validator with our documents, and how much it can check without a terminology server.
+- Whether a `DV_EHR_URI` may name a versioned object without a version. Check the RM specification before C-BRIDGE@2 is frozen.
+- Whether CKM offers a suitable template, under a suitable licence, for every resource type.
+- The search parameter names exist in HAPI's R4 CapabilityStatement. They were not compared with the R4 specification itself.
 
 ## What is left to the builder
 
