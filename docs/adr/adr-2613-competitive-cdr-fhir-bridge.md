@@ -424,7 +424,10 @@ Every check is observed at the integrated main head of its milestone.
    beside the templates, are named in a test list with the reason and the pinned result: 5 are
    refused by the reader, and 13 are read and written back with their defect unchanged. 54 files, not
    one, write `archetype_details` before `name`; the reader accepts that order and the server always
-   writes schema order.
+   writes schema order. The server accepts the mixed form with a basic offset
+   (`2019-04-16T21:08:14,127+0000`) on commit and keeps it unchanged, although BASE 1.2.0 defines no
+   such form; XML output with such a value does not validate. This is kept for compatibility and
+   tracked as F258.
 
 4. **CNF.**
    - Resolve NE-003, NE-008, NE-010, NE-013, NE-014 and NE-023, plus the FLAT, STRUCTURED and

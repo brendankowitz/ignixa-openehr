@@ -9,9 +9,10 @@ using System.Xml.Schema;
 namespace Ignixa.OpenEhr.Serialization.Tests;
 
 /// <summary>
-/// Compares the content of two canonical XML documents: every leaf text and attribute, by element path and in document order
-/// within a path. It ignores what canonical XML lets a writer change: namespace version and prefixes, the order of differently
-/// named elements, the root's own <c>xsi:type</c>, and an <c>xsi:type</c> that only repeats the type the schema declares.
+/// Compares the content of two canonical XML documents: every leaf text and attribute, by element path with the index of each
+/// element among its same-named siblings (<c>items[2]</c>). It ignores what canonical XML lets a writer change: namespace version
+/// and prefixes, the order of differently named elements, the root's own <c>xsi:type</c>, and an <c>xsi:type</c> that only
+/// repeats the type the schema declares.
 /// </summary>
 internal static class XmlContentComparer
 {
@@ -38,7 +39,7 @@ internal static class XmlContentComparer
 
     private static IEnumerable<(string Path, string Value)> FactsOf(XElement element)
     {
-        var path = string.Join('/', element.AncestorsAndSelf().Reverse().Select(step => step.Name.LocalName));
+        var path = string.Join('/', element.AncestorsAndSelf().Reverse().Select(step => $"{step.Name.LocalName}[{step.ElementsBeforeSelf(step.Name).Count()}]"));
         foreach (var attribute in element.Attributes().Where(attribute => !attribute.IsNamespaceDeclaration))
         {
             if (attribute.Name == XsiType)
