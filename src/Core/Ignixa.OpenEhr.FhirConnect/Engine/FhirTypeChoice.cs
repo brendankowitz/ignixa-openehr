@@ -52,7 +52,7 @@ internal static class FhirTypeChoice
         if (allowed.Count == 1)
         {
             // A profiled type is passed by its profile name, which both the converter and the writer accept (SimpleQuantity).
-            return allowed[0].Profile is { } profile ? profile[(profile.LastIndexOf('/') + 1)..] : allowed[0].Code;
+            return allowed[0].Profile is { } profile ? profile[(profile.LastIndexOf('/', StringComparison.Ordinal) + 1)..] : allowed[0].Code;
         }
 
         if (HintType(hint) is { } hinted)

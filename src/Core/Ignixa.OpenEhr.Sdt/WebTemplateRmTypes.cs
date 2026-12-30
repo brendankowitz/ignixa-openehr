@@ -81,7 +81,7 @@ internal static class WebTemplateRmTypes
     public static string? IntervalArgument(string rmType)
     {
         var open = rmType.IndexOf('<', StringComparison.Ordinal);
-        var close = rmType.LastIndexOf('>');
+        var close = rmType.LastIndexOf('>', StringComparison.Ordinal);
         return open < 0 || close < open ? null : rmType[(open + 1)..close].Trim();
     }
 

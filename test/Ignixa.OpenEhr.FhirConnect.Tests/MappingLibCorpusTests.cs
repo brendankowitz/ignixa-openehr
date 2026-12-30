@@ -95,8 +95,8 @@ public class MappingLibCorpusTests
         var start = Array.IndexOf(lines, RejectionsHeading);
         start.ShouldBeGreaterThanOrEqualTo(0, $"the guide has no '{RejectionsHeading}' section");
         var rows = lines.Skip(start + 1)
-            .SkipWhile(line => !line.StartsWith('|'))
-            .TakeWhile(line => line.StartsWith('|'))
+            .SkipWhile(line => !line.StartsWith('|', StringComparison.Ordinal))
+            .TakeWhile(line => line.StartsWith('|', StringComparison.Ordinal))
             .Skip(2)
             .Select(line => line.Trim('|').Split('|', StringSplitOptions.TrimEntries));
 

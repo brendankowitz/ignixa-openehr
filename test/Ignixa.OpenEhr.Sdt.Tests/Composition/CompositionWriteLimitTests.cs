@@ -163,7 +163,7 @@ public partial class CompositionWriteLimitTests
                 foreach (JsonProperty property in element.EnumerateObject())
                 {
                     measures.Properties += inFragment || fragment ? 0 : 1;
-                    string? child = inFragment || fragment ? null : key is null || !structured ? property.Name : property.Name.StartsWith('|') ? key + property.Name : key + "/" + property.Name;
+                    string? child = inFragment || fragment ? null : key is null || !structured ? property.Name : property.Name.StartsWith('|', StringComparison.Ordinal) ? key + property.Name : key + "/" + property.Name;
                     Walk(property.Value, depth + 1, child, measures, structured, inFragment || fragment);
                 }
 
@@ -175,7 +175,7 @@ public partial class CompositionWriteLimitTests
                 foreach (JsonElement item in element.EnumerateArray())
                 {
                     // A STRUCTURED segment without an explicit index takes its item's position, part of the equivalent key.
-                    bool implied = structured && !inFragment && key is not null && !key.AsSpan(key.LastIndexOf('/') + 1).Contains(':');
+                    bool implied = structured && !inFragment && key is not null && !key.AsSpan(key.LastIndexOf('/', StringComparison.Ordinal) + 1).Contains(':');
                     Walk(item, depth + 1, implied ? $"{key}:{position}" : key, measures, structured, inFragment);
                     position++;
                 }

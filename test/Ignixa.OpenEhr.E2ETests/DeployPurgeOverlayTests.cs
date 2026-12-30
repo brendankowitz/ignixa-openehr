@@ -23,7 +23,7 @@ public sealed partial class DeployPurgeOverlayTests
         IReadOnlyList<string> lines = Service(service);
         int ports = IndexOf(lines, "ports:");
 
-        string[] published = [.. lines.Skip(ports + 1).TakeWhile(line => line.TrimStart().StartsWith('-')).Select(line => line.Trim())];
+        string[] published = [.. lines.Skip(ports + 1).TakeWhile(line => line.TrimStart().StartsWith('-', StringComparison.Ordinal)).Select(line => line.Trim())];
 
         published.ShouldHaveSingleItem().ShouldStartWith("- \"127.0.0.1:");
     }

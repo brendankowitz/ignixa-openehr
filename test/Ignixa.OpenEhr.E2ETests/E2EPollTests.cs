@@ -56,7 +56,9 @@ public sealed class E2EPollTests
             caller.Token);
 
         // Not WaitAsync: it would rethrow its own cancellation and drop the exception under test.
-        Task finished = await Task.WhenAny(waiting, Task.Delay(Promptly));
+        using var deadline = new CancellationTokenSource();
+        Task finished = await Task.WhenAny(waiting, Task.Delay(Promptly, deadline.Token));
+        await deadline.CancelAsync();
         finished.ShouldBeSameAs(waiting, "the caller's cancellation must end the wait promptly");
 
         // Awaited directly: Shouldly's ThrowAsync reports a canceled task as a fresh TaskCanceledException, hiding the exception under test.

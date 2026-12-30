@@ -10,7 +10,7 @@ Thank you for your interest in contributing. [`AGENTS.md`](AGENTS.md) is the dev
 
 ## Development Environment
 
-- **SDK**: .NET SDK 10.0.401 or a later compatible SDK selected by `global.json`.
+- **SDK**: .NET SDK 11.0.101 or a later compatible SDK selected by `global.json`.
 - **IDE**: Visual Studio, VS Code or Rider.
 - **Docker**: needed only for integration and E2E suites that run SQL Server or the compose deployment (Ignixa FHIR, SQL Server, Ignixa openEHR server). The openEHR conformance runner under `test/conformance` is not .NET and has its own instructions.
 

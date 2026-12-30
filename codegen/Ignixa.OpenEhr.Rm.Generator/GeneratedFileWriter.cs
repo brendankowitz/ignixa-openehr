@@ -88,7 +88,7 @@ public static class GeneratedFileWriter
         foreach (var file in files)
         {
             Check(file);
-            for (var separator = file.LastIndexOf('/'); separator > 0; separator = file.LastIndexOf('/', separator - 1))
+            for (var separator = file.LastIndexOf('/', StringComparison.Ordinal); separator > 0; separator = file.LastIndexOf('/', separator - 1, StringComparison.Ordinal))
             {
                 var folder = file[..separator];
                 Check(folder);

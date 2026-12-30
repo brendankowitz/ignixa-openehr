@@ -26,7 +26,7 @@ internal static class RmTypeNames
     public static IReadOnlyList<string> Arguments(string rmTypeName)
     {
         var start = rmTypeName.IndexOf('<', StringComparison.Ordinal);
-        if (start < 0 || !rmTypeName.EndsWith('>'))
+        if (start < 0 || !rmTypeName.EndsWith('>', StringComparison.Ordinal))
         {
             return [];
         }

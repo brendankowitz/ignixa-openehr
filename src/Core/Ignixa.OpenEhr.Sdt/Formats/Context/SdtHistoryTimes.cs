@@ -175,7 +175,7 @@ internal static class SdtHistoryTimes
             return string.Empty;
         }
 
-        if (origin.EndsWith('Z'))
+        if (origin.EndsWith('Z', StringComparison.Ordinal))
         {
             return "Z";
         }

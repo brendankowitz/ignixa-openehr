@@ -317,7 +317,7 @@ public sealed partial class DeployFhirServiceTests
             if (item.StartsWith("- ", StringComparison.Ordinal))
             {
                 item = item[2..];
-                if (!item.Contains(':', StringComparison.Ordinal) || item.StartsWith('"'))
+                if (!item.Contains(':', StringComparison.Ordinal) || item.StartsWith('"', StringComparison.Ordinal))
                 {
                     continue;
                 }
@@ -339,7 +339,7 @@ public sealed partial class DeployFhirServiceTests
         foreach (string line in Section(block, "depends_on"))
         {
             string item = line.Trim();
-            if (item.EndsWith(':'))
+            if (item.EndsWith(':', StringComparison.Ordinal))
             {
                 current = item[..^1];
             }

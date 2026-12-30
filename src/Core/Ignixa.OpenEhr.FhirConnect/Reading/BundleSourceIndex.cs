@@ -140,7 +140,7 @@ internal sealed partial class BundleSourceIndex
             return (true, ordinal); // Never recover a rejected base for sharing with another entry.
         }
 
-        var written = fullUrl[..(fullUrl.LastIndexOf('/', fullUrl.LastIndexOf('/') - 1) + 1)];
+        var written = fullUrl[..(fullUrl.LastIndexOf('/', fullUrl.LastIndexOf('/', StringComparison.Ordinal) - 1, StringComparison.Ordinal) + 1)];
         if (!bases.TryGetValue((written, serviceBase), out var shared))
         {
             // Cache the strictness verdict, but allocate a shared scope only for a usable base pair.

@@ -114,7 +114,7 @@ internal sealed class SourceCoverage
         var bundle = resource && members["resourceType"]!.GetValue<string>() == "Bundle";
         foreach (var (name, value) in members)
         {
-            if (!name.StartsWith('_') && !(resource && ResourceMetadata.Contains(name)) && !(bundle && name == "type") && !(entry && EntryMetadata.Contains(name)))
+            if (!name.StartsWith('_', StringComparison.Ordinal) && !(resource && ResourceMetadata.Contains(name)) && !(bundle && name == "type") && !(entry && EntryMetadata.Contains(name)))
             {
                 yield return (name, value, bundle && name == "entry");
             }

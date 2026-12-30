@@ -76,7 +76,7 @@ internal sealed class SourceQuery
             return false;
         }
 
-        var lowering = new Lowering(body.StartsWith('%'));
+        var lowering = new Lowering(body.StartsWith('%', StringComparison.Ordinal));
         if (lowering.Lower(parsed, inWhere: false) is not { } lowered)
         {
             problem = lowering.Problem!;
@@ -227,13 +227,13 @@ internal sealed class SourceQuery
     {
         body = text;
         problem = null;
-        if (text.StartsWith('%'))
+        if (text.StartsWith('%', StringComparison.Ordinal))
         {
             problem = "uses a FHIRPath environment variable; only $resource and $fhirRoot are bound";
             return false;
         }
 
-        if (!text.StartsWith('$'))
+        if (!text.StartsWith('$', StringComparison.Ordinal))
         {
             return true;
         }

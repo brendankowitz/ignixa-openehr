@@ -151,7 +151,7 @@ public class ToOpenEhrContractTests
     [InlineData("http://hl7.org/fhir/StructureDefinition/DomainResource")]
     public void GivenAStartModelWithoutAConcreteResourceType_WhenConverted_ThenTheResultIsFatal(string? structureDefinition)
     {
-        var resource = structureDefinition?[(structureDefinition.LastIndexOf('/') + 1)..];
+        var resource = structureDefinition?[(structureDefinition.LastIndexOf('/', StringComparison.Ordinal) + 1)..];
 
         var result = InboundHarness.Run(BareRepository(resource!), PlanTemplate.BareTemplate, Observation);
 

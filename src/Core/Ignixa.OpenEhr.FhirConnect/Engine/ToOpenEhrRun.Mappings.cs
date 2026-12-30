@@ -435,7 +435,7 @@ internal sealed partial class ToOpenEhrRun
         var owner = element.Owner;
         var location = element.Element.Location;
         var prefix = owner.ViewPath + ".entry[";
-        if (owner.ResourceType == "Bundle" && location.StartsWith(prefix, StringComparison.Ordinal) && location.EndsWith(']')
+        if (owner.ResourceType == "Bundle" && location.StartsWith(prefix, StringComparison.Ordinal) && location.EndsWith(']', StringComparison.Ordinal)
             && int.TryParse(location.AsSpan(prefix.Length, location.Length - prefix.Length - 1), NumberStyles.None, CultureInfo.InvariantCulture, out var index)
             && owner.EntryRecords.FirstOrDefault(entry => entry.Index == index)?.Resource is { } resource)
         {

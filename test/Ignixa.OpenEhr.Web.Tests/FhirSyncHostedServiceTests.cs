@@ -330,7 +330,7 @@ public sealed class FhirSyncHostedServiceTests
 
         await harness.Service.StopAsync(CancellationToken.None);
 
-        // .NET 10 starts ExecuteAsync on the thread pool, so a stop this early may cancel it before it runs.
+        // .NET 10 and later start ExecuteAsync on the thread pool, so a stop this early may cancel it before it runs.
         harness.Service.ExecuteTask!.IsCompleted.ShouldBeTrue();
         harness.Runs.ShouldBeEmpty();
         harness.ServiceLogs().ShouldBeEmpty();
@@ -345,7 +345,7 @@ public sealed class FhirSyncHostedServiceTests
 
         await harness.Service.StopAsync(CancellationToken.None);
 
-        // .NET 10 starts ExecuteAsync on the thread pool, so a stop this early may cancel it before it runs.
+        // .NET 10 and later start ExecuteAsync on the thread pool, so a stop this early may cancel it before it runs.
         harness.Service.ExecuteTask!.IsCompleted.ShouldBeTrue();
         harness.Runs.ShouldBeEmpty();
         harness.Logs.Entries.ShouldBeEmpty();

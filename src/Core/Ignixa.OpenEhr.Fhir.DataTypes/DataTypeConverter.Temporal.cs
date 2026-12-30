@@ -181,7 +181,7 @@ public sealed partial class DataTypeConverter
     /// <param name="timePart">The time, after any <c>T</c>, that the RM parser accepted with an offset.</param>
     private static string ZoneText(string timePart)
     {
-        if (timePart.EndsWith('Z'))
+        if (timePart.EndsWith('Z', StringComparison.Ordinal))
         {
             return "Z";
         }

@@ -273,7 +273,7 @@ and each closes with integrated acceptance at the main head.
 
 ## Constraints
 
-- .NET 10, the Ignixa NuGet packages, SQL Server first, and the existing project layout and
+- .NET 11, the Ignixa NuGet packages, SQL Server first, and the existing project layout and
   ownership areas.
 - **Licences.**
   - CKM archetypes are CC-BY-SA 3.0. Vendored OPTs and archetypes keep their attribution and

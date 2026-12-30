@@ -85,7 +85,7 @@ internal sealed partial class ToFhirRun
             return;
         }
 
-        var resourceType = structureDefinition[(structureDefinition.LastIndexOf('/') + 1)..];
+        var resourceType = structureDefinition[(structureDefinition.LastIndexOf('/', StringComparison.Ordinal) + 1)..];
         foreach (var archetype in StartArchetypes(model))
         {
             var startBindings = OccurrenceBindings.None.Bind(archetype);

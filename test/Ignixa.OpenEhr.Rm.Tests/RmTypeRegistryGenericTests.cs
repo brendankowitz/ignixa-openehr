@@ -97,7 +97,7 @@ public class RmTypeRegistryGenericTests
                 .Concat(info.Attributes
                     .Where(a => !Primitives.Contains(a.RmTypeName))
                     .Select(a => $"{info.RmName}.{a.Name} {a.RmTypeName}")))
-            .Where(entry => !RmTypeRegistry.TryGet(entry[(entry.LastIndexOf(' ') + 1)..], out _))
+            .Where(entry => !RmTypeRegistry.TryGet(entry[(entry.LastIndexOf(' ', StringComparison.Ordinal) + 1)..], out _))
             .ToList();
 
         unresolved.ShouldBeEmpty();

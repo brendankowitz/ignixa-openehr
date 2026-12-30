@@ -91,7 +91,7 @@ internal static class FhirPathCorpus
     public static int? ChunkStart(string text)
     {
         var start = 0;
-        if (text.StartsWith('$'))
+        if (text.StartsWith('$', StringComparison.Ordinal))
         {
             var dot = text.IndexOf('.', StringComparison.Ordinal);
             var variable = text[..(dot < 0 ? text.Length : dot)];

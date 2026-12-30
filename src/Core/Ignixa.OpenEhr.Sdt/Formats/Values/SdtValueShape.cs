@@ -31,5 +31,5 @@ internal sealed class SdtValueShape(IEnumerable<string> own, IEnumerable<string>
 
     /// <summary>True when own key <paramref name="key"/> (<c>|x</c>, or <c>|x:i</c> for an indexed suffix) is one this shape reads.</summary>
     public bool ReadsOwn(string key) =>
-        Own.Contains(key) || (IndexedOwn.Count > 0 && key.LastIndexOf(':') is var colon and > 0 && IndexedOwn.Contains(key[..colon]));
+        Own.Contains(key) || (IndexedOwn.Count > 0 && key.LastIndexOf(':', StringComparison.Ordinal) is var colon and > 0 && IndexedOwn.Contains(key[..colon]));
 }

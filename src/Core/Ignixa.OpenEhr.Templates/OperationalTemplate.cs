@@ -169,7 +169,7 @@ public sealed partial class OperationalTemplate
     // for whitespace inside brackets and id-codes, and require RM attribute identifiers.
     internal static List<(string Name, string? Predicate, int End)> Segments(string path, bool reference = false)
     {
-        if (!path.StartsWith('/'))
+        if (!path.StartsWith('/', StringComparison.Ordinal))
         {
             throw new FormatException(reference ? null : DiagnosticBudget.Single($"Archetype path '{path}' must start with '/'."));
         }
@@ -208,7 +208,7 @@ public sealed partial class OperationalTemplate
         var open = segment.IndexOf('[', StringComparison.Ordinal);
         var name = open < 0 ? segment : segment[..open];
         var valid = name.Length > 0 && !name.Contains(']', StringComparison.Ordinal) && (open < 0
-            || (segment.EndsWith(']') && segment.Length - open > 2 && segment.IndexOf(']', StringComparison.Ordinal) == segment.Length - 1));
+            || (segment.EndsWith(']', StringComparison.Ordinal) && segment.Length - open > 2 && segment.IndexOf(']', StringComparison.Ordinal) == segment.Length - 1));
         if (!valid || (reference && !AttributeIdentifier().IsMatch(name)))
         {
             throw new FormatException(reference ? null : DiagnosticBudget.Single($"Archetype path '{path}' has a malformed segment '{segment}'."));

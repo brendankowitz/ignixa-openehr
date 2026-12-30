@@ -251,7 +251,11 @@ public class FeatureTests
 
         Task<ImmutableHashSet<AqlFeature>> scan = Task.Run(() => query.Features);
 
-        (await Task.WhenAny(scan, Task.Delay(TimeSpan.FromSeconds(30)))).ShouldBeSameAs(scan, "the scan expanded shared subtrees");
+        using var deadline = new CancellationTokenSource();
+        Task first = await Task.WhenAny(scan, Task.Delay(TimeSpan.FromSeconds(30), deadline.Token));
+        await deadline.CancelAsync();
+
+        first.ShouldBeSameAs(scan, "the scan expanded shared subtrees");
         (await scan).ShouldContain(shape switch
         {
             "where" => WhereOr,

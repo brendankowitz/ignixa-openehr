@@ -133,7 +133,7 @@ internal static class PathResolver
 
         if (node.Profile is { } profile && R4Schema.ProfileExcludes(profile, name))
         {
-            failure = WriteFailure.Schema($"'{name}' is not allowed by the {profile[(profile.LastIndexOf('/') + 1)..]} profile of '{node.Element!.Name}'");
+            failure = WriteFailure.Schema($"'{name}' is not allowed by the {profile[(profile.LastIndexOf('/', StringComparison.Ordinal) + 1)..]} profile of '{node.Element!.Name}'");
             return false;
         }
 
@@ -188,7 +188,7 @@ internal static class PathResolver
             // The same profile rules as dotted and object writes, at every step (SimpleQuantity has no comparator).
             if (profile is not null && R4Schema.ProfileExcludes(profile, name))
             {
-                failure = WriteFailure.Schema($"where({text}=...): '{name}' is not allowed by the {profile[(profile.LastIndexOf('/') + 1)..]} profile");
+                failure = WriteFailure.Schema($"where({text}=...): '{name}' is not allowed by the {profile[(profile.LastIndexOf('/', StringComparison.Ordinal) + 1)..]} profile");
                 return false;
             }
 

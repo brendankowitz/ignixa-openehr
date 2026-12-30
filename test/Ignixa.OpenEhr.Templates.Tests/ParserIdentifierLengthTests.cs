@@ -345,7 +345,7 @@ public class ParserIdentifierLengthTests
     private static int NodeStart(string xml, string rendered, bool attribute)
     {
         var at = xml.IndexOf(rendered, StringComparison.Ordinal);
-        return attribute ? xml.LastIndexOf(' ', at) : xml.LastIndexOf('<', at);
+        return attribute ? xml.LastIndexOf(' ', at, StringComparison.Ordinal) : xml.LastIndexOf('<', at, StringComparison.Ordinal);
     }
 
     /// <summary>The template's document, loaded and indexed as the parser does before it reads the constraints.</summary>

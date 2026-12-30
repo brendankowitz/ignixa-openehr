@@ -164,7 +164,7 @@ internal static partial class FhirPathDivergenceClassifier
     }
 
     private static bool IsInt32Minimum(Match integer) =>
-        integer.Value.StartsWith('-') && integer.Groups["digits"].Value.TrimStart('0') == "2147483648";
+        integer.Value.StartsWith('-', StringComparison.Ordinal) && integer.Groups["digits"].Value.TrimStart('0') == "2147483648";
 
     // The UTF-16 unit a \uXXXX escape at the position denotes, when the backslash there is not itself escaped.
     private static char? EscapedUnitAt(string text, int position)

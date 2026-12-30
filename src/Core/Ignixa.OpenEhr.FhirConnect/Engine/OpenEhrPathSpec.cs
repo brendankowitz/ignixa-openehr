@@ -58,7 +58,7 @@ internal sealed record OpenEhrPathSpec(OpenEhrAnchor Anchor, ArchetypePath? Rela
             }
         }
 
-        if (rest.StartsWith('/'))
+        if (rest.StartsWith('/', StringComparison.Ordinal))
         {
             rest = rest[1..];
         }

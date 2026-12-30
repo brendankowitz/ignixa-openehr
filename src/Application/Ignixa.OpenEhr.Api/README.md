@@ -156,11 +156,13 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   generic or stored-template 500, a database failure, a failure after the response started, a client abort and a
   failure writing the error body. The first failure handled names the request (a 500 whose body then fails to write
   keeps the original type; a 4xx whose body fails to write gets the write failure's). A malformed request answered with
-  its 4xx is not tagged. Where a missing `error.type` would otherwise come from: hosting's metric adds one only for an
-  exception that leaves the pipeline (none does), so without the tag the metric would carry none of hosting's; the
-  OpenTelemetry ASP.NET Core instrumentation the Web host registers (`AddAspNetCoreInstrumentation`, 1.21) adds the
-  status (`500`) to the metric for a 5xx answer through a startup filter, and its trace listener tags the activity with
-  the status (`500`) for a 5xx; both only when no `error.type` is there yet, so the middleware's type wins. An abort
+  its 4xx is not tagged. Where a missing `error.type` would otherwise come from: for a 5xx, hosting (from .NET 11) and the
+  OpenTelemetry ASP.NET Core instrumentation the Web host registers (`AddAspNetCoreInstrumentation`, 1.21) tag the
+  metric with the status (`500`), and the instrumentation's trace listener tags the activity with it; all only when no
+  `error.type` is there yet, so the middleware's type wins. On the activity, hosting's own .NET 11 tags would replace the
+  type with the status, so the Web host turns them off (the `AppContext` switch
+  `Microsoft.AspNetCore.Hosting.SuppressActivityOpenTelemetryData`) and the instrumentation stays the only writer of the
+  HTTP tags, `url.query` redaction included. An abort
   answered `200` or `499` would carry no `error.type` at all.
 - What the middleware does not cover: it keeps exception messages, inner exceptions and file-aware stacks out of the
   logs and the responses for the failures it handles, those thrown by the Api pipeline inside it. It does not sanitize

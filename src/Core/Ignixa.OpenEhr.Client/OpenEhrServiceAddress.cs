@@ -83,6 +83,6 @@ public sealed class OpenEhrServiceAddress
         }
 
         string root = serverRoot.GetLeftPart(UriPartial.Path);
-        return new Uri(root.EndsWith('/') ? root + apiPath : root + "/" + apiPath, UriKind.Absolute);
+        return new Uri(root.EndsWith('/', StringComparison.Ordinal) ? root + apiPath : root + "/" + apiPath, UriKind.Absolute);
     }
 }

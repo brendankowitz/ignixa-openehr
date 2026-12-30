@@ -136,7 +136,7 @@ internal sealed class ReferenceRemovalBatch(BundleReferenceIntegrity? graph, ICo
 
     private bool EmptyAfterCompaction(JsonArray array, HashSet<JsonNode> children)
     {
-        if (array.Parent is JsonObject && array.GetPropertyName().StartsWith('_'))
+        if (array.Parent is JsonObject && array.GetPropertyName().StartsWith('_', StringComparison.Ordinal))
         {
             // Metadata slots correspond to positions in the primitive value array, including null placeholders.
             var empty = true;

@@ -115,7 +115,9 @@ public sealed class BashTests
             var clock = Stopwatch.StartNew();
             Task<(int ExitCode, string Output)> run = Task.Run(() => Bash.Run(script, environment, Deadline));
 
-            Task first = await Task.WhenAny(run, Task.Delay(OuterBound));
+            using var outer = new CancellationTokenSource();
+            Task first = await Task.WhenAny(run, Task.Delay(OuterBound, outer.Token));
+            await outer.CancelAsync();
 
             first.ShouldBeSameAs(run, "Bash.Run did not return: it is still waiting for the script or its output");
             (await Should.ThrowAsync<TimeoutException>(run)).Message.ShouldBe(Bash.TimedOut);

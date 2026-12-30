@@ -867,7 +867,7 @@ public sealed class FhirTargetWriter
 
         if (!R4Schema.AllowsTarget(referenceType, contained.ResourceType))
         {
-            var targets = referenceType.TargetProfiles.Select(profile => profile[(profile.LastIndexOf('/') + 1)..]);
+            var targets = referenceType.TargetProfiles.Select(profile => profile[(profile.LastIndexOf('/', StringComparison.Ordinal) + 1)..]);
             return Refuse(WriteFailure.Schema($"a {contained.ResourceType} is not a target of this Reference (allowed: {string.Join(", ", targets)})"), target);
         }
 
@@ -912,7 +912,7 @@ public sealed class FhirTargetWriter
                 displaced.Add(old);
             }
             else if (node.Parent?.Type == "Reference" && node.Element?.Name == "reference" && node.Value is { } value
-                && value.TryGetValue<string>(out var text) && text.StartsWith('#'))
+                && value.TryGetValue<string>(out var text) && text.StartsWith('#', StringComparison.Ordinal))
             {
                 DisplaceLiteral((text[1..], node.ValueOrigin!, ContainedIdentities.PathOf(node)));
             }

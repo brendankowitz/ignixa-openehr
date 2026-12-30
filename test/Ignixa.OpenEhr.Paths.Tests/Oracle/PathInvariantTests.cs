@@ -193,7 +193,7 @@ public sealed class PathInvariantTests
             return "Text is a copy";
         }
 
-        if (path.IsAbsolute != text.StartsWith('/') || path.IsRoot != (text == "/"))
+        if (path.IsAbsolute != text.StartsWith('/', StringComparison.Ordinal) || path.IsRoot != (text == "/"))
         {
             return $"IsAbsolute {path.IsAbsolute}, IsRoot {path.IsRoot}";
         }

@@ -463,7 +463,7 @@ public partial class CnfRoundTripTests(ITestOutputHelper output)
         {
             foreach (JsonProperty property in element.EnumerateObject())
             {
-                string child = key is null || !structured ? property.Name : property.Name.StartsWith('|') ? key + property.Name : key + "/" + property.Name;
+                string child = key is null || !structured ? property.Name : property.Name.StartsWith('|', StringComparison.Ordinal) ? key + property.Name : key + "/" + property.Name;
                 Collect(property.Value, child, structured, fragments);
             }
         }

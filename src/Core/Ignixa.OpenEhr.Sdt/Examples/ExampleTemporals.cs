@@ -331,7 +331,7 @@ internal static class ExampleTemporals
     private static (char Unit, decimal Seconds) FinestDurationUnit(string? pattern)
     {
         pattern ??= "PYMWDTHMS";
-        if (pattern.Length > "PYMWDTHMS".Length || !pattern.StartsWith('P'))
+        if (pattern.Length > "PYMWDTHMS".Length || !pattern.StartsWith('P', StringComparison.Ordinal))
         {
             throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
         }
@@ -512,7 +512,7 @@ internal static class ExampleTemporals
         // A range compares only like with like: follow its bounds' zone.
         if (constraint?.Range is { } range && (range.Lower ?? range.Upper) is { } bound)
         {
-            return bound.EndsWith('Z') || HasOffset(bound, rmType == "DV_DATE_TIME");
+            return bound.EndsWith('Z', StringComparison.Ordinal) || HasOffset(bound, rmType == "DV_DATE_TIME");
         }
 
         return rmType == "DV_DATE_TIME";

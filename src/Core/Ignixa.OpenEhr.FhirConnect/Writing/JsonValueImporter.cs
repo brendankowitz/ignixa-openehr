@@ -31,7 +31,7 @@ internal static class JsonValueImporter
 
         foreach (var (key, value) in properties)
         {
-            var isElementKey = key.StartsWith('_');
+            var isElementKey = key.StartsWith('_', StringComparison.Ordinal);
             var name = isElementKey ? key[1..] : key;
             if (isElementKey && json.ContainsKey(name))
             {

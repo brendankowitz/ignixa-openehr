@@ -142,7 +142,7 @@ internal sealed class SourceNode(IElement element, FhirSource source, SourceNode
         string? wireName = null;
         foreach (var (key, value) in json)
         {
-            var wire = key.StartsWith('_') ? key[1..] : key;
+            var wire = key.StartsWith('_', StringComparison.Ordinal) ? key[1..] : key;
             if (name is null || wire == name || (wire.StartsWith(name, StringComparison.Ordinal)
                 && R4Schema.ElementForJsonKey(element.InstanceType, wire)?.Element is { IsChoice: true } choice && choice.Name == name))
             {

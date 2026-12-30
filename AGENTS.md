@@ -42,7 +42,7 @@ Use the smallest command that covers a change, then escalate. Do not add build o
 
 ## Contract C-REPO@2 (repository conventions)
 
-- Namespaces are `Ignixa.OpenEhr.*`; the target framework is `net10.0` (default in `Directory.Build.props`).
+- Namespaces are `Ignixa.OpenEhr.*`; the target framework is `net11.0` (default in `Directory.Build.props`).
 - `Directory.Packages.props` pre-declares every planned package version (central package management, transitive pinning on). Add or bump a version only through the scaffold owner. Reference packages in a csproj without a `Version`.
 - `All.slnx` is owned by the scaffold owner. Each new project is added through a change request.
 - Every library `src/**/Ignixa.OpenEhr.<Lib>.csproj` has `test/Ignixa.OpenEhr.<Lib>.Tests/Ignixa.OpenEhr.<Lib>.Tests.csproj`.

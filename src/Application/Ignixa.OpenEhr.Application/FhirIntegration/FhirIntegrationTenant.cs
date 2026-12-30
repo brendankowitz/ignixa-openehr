@@ -120,7 +120,7 @@ public sealed class FhirIntegrationTenant
     internal static string RestBase(string sourceBaseUrl)
     {
         string canonical = new Uri(sourceBaseUrl, UriKind.Absolute).AbsoluteUri;
-        return canonical.EndsWith('/') ? canonical : canonical + "/";
+        return canonical.EndsWith('/', StringComparison.Ordinal) ? canonical : canonical + "/";
     }
 
     private static CodePhrase Code(string terminology, string code) =>

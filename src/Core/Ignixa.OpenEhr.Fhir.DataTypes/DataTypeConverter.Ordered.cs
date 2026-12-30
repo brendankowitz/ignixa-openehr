@@ -199,7 +199,7 @@ public sealed partial class DataTypeConverter
     /// </summary>
     private static (bool Negative, string Digits, long Exponent) Canonical(string numeral)
     {
-        var negative = numeral.StartsWith('-');
+        var negative = numeral.StartsWith('-', StringComparison.Ordinal);
         var unsigned = numeral.AsSpan(negative ? 1 : 0);
         long exponent = 0;
         var exponentAt = unsigned.IndexOfAny('e', 'E');
@@ -337,5 +337,5 @@ public sealed partial class DataTypeConverter
     }
 
     /// <summary>The last segment of an HL7 extension URL, as the IG ledger names it: <c>quantity-precision</c>.</summary>
-    private static string ExtensionName(string url) => url[(url.LastIndexOf('/') + 1)..];
+    private static string ExtensionName(string url) => url[(url.LastIndexOf('/', StringComparison.Ordinal) + 1)..];
 }

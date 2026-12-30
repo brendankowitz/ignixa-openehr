@@ -22,6 +22,12 @@ using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 
+// From .NET 11 hosting writes OpenTelemetry's HTTP tags on the request's activity itself, and for a 5xx replaces the
+// error.type the Api's exception middleware set with the status, losing the failure's type. The OpenTelemetry
+// instrumentation registered below writes the same tags, keeps an error.type that is there and redacts url.query, so it
+// stays their only writer. Set before the host is built.
+AppContext.SetSwitch("Microsoft.AspNetCore.Hosting.SuppressActivityOpenTelemetryData", true);
+
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
 // The default host does not bind Kestrel:Limits to KestrelServerOptions (only endpoints and certificates are read from
@@ -66,7 +72,7 @@ WebApplication app = builder.Build();
 // Validates every ValidateOnStart option now. Left to RunAsync, a failure there disposes the host, and
 // WebApplicationFactory, which starts the built host on its own thread while this entry point runs on, can then fail
 // resolving from the disposed host instead of reporting the validation error.
-app.Services.GetRequiredService<IStartupValidator>().Validate();
+await app.Services.GetRequiredService<IAsyncStartupValidator>().ValidateAsync(CancellationToken.None);
 
 StartupLog.LogAuthenticationPosture(app.Logger, app.Services.GetRequiredService<IOptions<OpenEhrAuthenticationOptions>>().Value);
 StartupLog.LogStoragePosture(app.Logger, app.Services.GetRequiredService<IOptions<OpenEhrStorageOptions>>().Value);
