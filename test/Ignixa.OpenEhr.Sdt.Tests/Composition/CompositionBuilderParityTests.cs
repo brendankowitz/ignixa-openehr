@@ -79,7 +79,7 @@ public partial class CompositionBuilderParityTests(ITestOutputHelper output)
     /// node of an action whose transition the template leaves unconstrained; and a structure no constraint lets the
     /// builder create: vital signs' 24-hour average blood pressure event, whose template constrains only its width and
     /// math function, and clinical_content_validation's entries, whose mandatory data and description the template
-    /// constrains by node id only. The web template retains nothing below those structures either, so Sdt has no field
+    /// constrains by node id only (one has an element too, at0005, which has no term to name it by). The web template retains nothing below those structures either, so Sdt has no field
     /// route into them and a fragment would carry, not derive, their identity.
     /// </summary>
     private static readonly Dictionary<string, string[]> Skips = new(StringComparer.Ordinal)
@@ -113,6 +113,7 @@ public partial class CompositionBuilderParityTests(ITestOutputHelper output)
         ],
         ["cnf/valid_templates/validation/clinical_content_validation.opt"] =
         [
+            "/content[openEHR-EHR-EVALUATION.validation_evaliation_test.v0]/data[at0001]/item[at0005] (Attribute 'name' is not a writable attribute on this RM owner.)",
             "/content[openEHR-EHR-INSTRUCTION.valiadation_instruction_test.v0]/activities[at0001] (Mandatory attribute 'description' of ACTIVITY is missing.)",
             "/content[openEHR-EHR-ACTION.validation_action_test.v0] (Mandatory attribute 'ism_transition' of ACTION is missing.)",
             "/content[openEHR-EHR-EVALUATION.validation_evaliation_test.v1] (Mandatory attribute 'data' of EVALUATION is missing.)",

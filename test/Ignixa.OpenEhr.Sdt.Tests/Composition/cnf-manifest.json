@@ -28,6 +28,14 @@
             "note": "A representation limit, not a fixture defect: the OPT's content alternative for .v1 (optLine) precedes those for .v0 (line 446) and .v2 (line 541), but the fixture holds .v0 (/content/1) and .v2 (/content/2) before .v1 (/content/3). Reading restores one RM list in template order, and the list's owner is the composition root, which is never a fragment."
           },
           {
+            "kind": "item-node-id",
+            "pointer": "/content/1/data/item/archetype_node_id",
+            "value": "at0002",
+            "optLine": 392,
+            "optValue": "at0005",
+            "note": "Fixture defect: the OPT constrains the entry's ITEM_SINGLE to the ELEMENT at0005 (optLine, optValue), written outside any C_ATTRIBUTE, and the fixture holds another element (TemplateValidatorTests: node-id)."
+          },
+          {
             "kind": "node-id",
             "pointer": "/content/5/archetype_node_id",
             "value": "openEHR-EHR-INSTRUCTION.instruction_test.v0",
@@ -52,7 +60,7 @@
             "note": "Fixture defect: the OPT's only content alternative of this RM type (optLine, optValue) has another archetype id, so no template route or admitting constraint matches (TemplateValidatorTests: node-id)."
           }
         ],
-        "retained": "The fixture's other template validation findings (the five entry names outside their OPT name lists, the unknown ITEM_TABLE attribute 'rotated', the OPT's unaddressable children) do not refuse a write: they are carried and left to TemplateValidator, which pins them."
+        "retained": "The fixture's other template validation findings (the five entry names outside their OPT name lists, the unknown ITEM_TABLE attribute 'rotated') do not refuse a write: they are carried and left to TemplateValidator, which pins them."
       }
     },
     { "source": "compositions/CANONICAL_JSON/composition_evaluation_test__full.json", "templateId": "composition_evaluation_test", "opt": "validation/composition_evaluation_test.opt", "optSha256": "56d07530c39a9566d76099516974e956da1b9c65df08c432cf6c2ae69b2213bc" },

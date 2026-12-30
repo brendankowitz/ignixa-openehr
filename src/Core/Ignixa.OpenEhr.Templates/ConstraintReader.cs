@@ -43,9 +43,11 @@ internal static class ConstraintReader
     private static readonly string[] TemplateObjectFields = ["rm_type_name", "occurrences", "node_id", "attributes"];
 
     // children directly inside a C_COMPLEX_OBJECT, with no C_ATTRIBUTE naming the RM attribute they
-    // constrain, are not addressable by path: they are dropped and reported as a warning issue. The CNF
-    // valid corpus contains one (clinical_content_validation.opt).
+    // constrain, are not addressable by path: they are dropped and reported as a warning issue, unless
+    // ReadAttributes can attach them (an ITEM_SINGLE's one ELEMENT).
     private static readonly OptShape ComplexShape = ObjectShape.With([], repeated: ["attributes", "children"]);
+
+    private static readonly Interval<int> MandatoryExistence = new(1, true, 1, true);
 
     private static readonly OptShape RootShape = ComplexShape.With(
         ["archetype_id", "template_id"],
@@ -427,37 +429,56 @@ internal static class ConstraintReader
         return value;
     }
 
-    private static IReadOnlyList<CAttribute> ReadAttributes(OptElement element, List<OperationalTemplateIssue> issues, int depth) =>
-        element.Many("attributes").Select(attribute => ReadAttribute(attribute, issues, depth)).ToReadOnlyList();
-
-    // The dropped object is read in full so malformed content is still a syntax error rather than hidden by
-    // the drop; only the result is discarded. No RM attribute is inferred for it.
-    private static void ReportUnaddressableChildren(OptElement element, string? ownerNodeId, List<OperationalTemplateIssue> issues, int depth)
+    // Children outside any C_ATTRIBUTE come first, as their warnings precede those of the attributes.
+    private static IReadOnlyList<CAttribute> ReadAttributes(
+        OptElement element, string rmTypeName, string? nodeId, List<OperationalTemplateIssue> issues, int depth)
     {
-        foreach (var child in element.Many("children"))
-        {
-            var dropped = ReadObject(child, issues, depth + 1);
-            ParserDiagnostics.Warn(issues, child, UnaddressableChildrenCode, dropped.NodeId,
-                $"'children' ({dropped.RmTypeName} {dropped.NodeId ?? "without node id"}) outside any C_ATTRIBUTE in object {ownerNodeId ?? "without node id"} is not addressable by path and was dropped");
-        }
+        var singleItem = ReadStrayChildren(element, rmTypeName, nodeId, issues, depth);
+        var attributes = element.Many("attributes").Select(attribute => ReadAttribute(attribute, issues, depth));
+        return (singleItem is null ? attributes : attributes.Append(singleItem)).ToReadOnlyList();
     }
+
+    // Reads every child outside a C_ATTRIBUTE in full, so malformed content is still a syntax error rather than hidden.
+    // The one such child whose attribute is certain is returned under it; every other is dropped with a warning.
+    private static CAttribute? ReadStrayChildren(
+        OptElement element, string rmTypeName, string? ownerNodeId, List<OperationalTemplateIssue> issues, int depth)
+    {
+        var children = element.Many("children");
+        foreach (var child in children)
+        {
+            var stray = ReadObject(child, issues, depth + 1);
+            if (children.Count == 1 && IsSingleItem(element, rmTypeName, stray))
+            {
+                return new CAttribute(ShareName(child, "item"), MandatoryExistence, cardinality: null, matchNegated: null, [stray]);
+            }
+
+            ParserDiagnostics.Warn(issues, child, UnaddressableChildrenCode, stray.NodeId,
+                $"'children' ({stray.RmTypeName} {stray.NodeId ?? "without node id"}) outside any C_ATTRIBUTE in object {ownerNodeId ?? "without node id"} is not addressable by path and was dropped");
+        }
+
+        return null;
+    }
+
+    // ITEM_SINGLE has exactly one attribute that can hold an ELEMENT, the mandatory item, so its lone ELEMENT can
+    // constrain nothing else. No other type or shape is inferred: a second child, or an object that already
+    // constrains attributes, leaves the author's intent open.
+    private static bool IsSingleItem(OptElement owner, string ownerRmTypeName, CObject child) =>
+        ownerRmTypeName == "ITEM_SINGLE" && child.RmTypeName == "ELEMENT" && owner.Many("attributes").Count == 0;
 
     private static CComplexObject ReadComplexObject(OptElement element, List<OperationalTemplateIssue> issues, int depth)
     {
         var (rmTypeName, nodeId, occurrences) = ReadObjectHeader(element);
-        ReportUnaddressableChildren(element, nodeId, issues, depth);
-        return new CComplexObject(rmTypeName, nodeId, occurrences, ReadAttributes(element, issues, depth));
+        return new CComplexObject(rmTypeName, nodeId, occurrences, ReadAttributes(element, rmTypeName, nodeId, issues, depth));
     }
 
     private static CArchetypeRoot ReadArchetypeRoot(OptElement element, List<OperationalTemplateIssue> issues, int depth)
     {
         var (rmTypeName, nodeId, occurrences) = ReadObjectHeader(element);
-        ReportUnaddressableChildren(element, nodeId, issues, depth);
         return new CArchetypeRoot(
             rmTypeName,
             nodeId,
             occurrences,
-            ReadAttributes(element, issues, depth),
+            ReadAttributes(element, rmTypeName, nodeId, issues, depth),
             ReadObjectId(element.Required("archetype_id"), "archetype_id"),
             element.Optional("template_id") is { } templateId ? ReadTemplateId(templateId) : null,
             ReadTerms(element.Many("term_definitions")),

@@ -30,13 +30,11 @@ public sealed class TemplateExampleAcceptanceTests(SdtAcceptanceHost host) : ICl
     /// <summary>The templates without a committable example, with the Invalid error every representation answers.</summary>
     private static readonly Dictionary<string, string> Refusals = new(StringComparer.Ordinal)
     {
-        // Pinned by the Sdt example corpus: missing-required, unsatisfiable-constraint and unsupported-template.
+        // Pinned by the Sdt example corpus: missing-required and unsatisfiable-constraint.
         ["valid_templates/removed_optional_elements/minimal_action_removed_language.opt"] =
             "The template's example cannot be constructed: a field the template requires has no value. (missing-required)",
         ["valid_templates/validation/cardinality_of_section.opt"] =
             "The template's example cannot be constructed: a required value or count cannot satisfy the template. (unsatisfiable-constraint)",
-        ["valid_templates/validation/clinical_content_validation.opt"] =
-            "The template's example cannot be constructed: the template has a route or a constraint no example can meet. (unsupported-template)",
     };
 
     public static TheoryData<string> Templates() => CnfFixtures.ValidTemplateNames;

@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
+using Ignixa.OpenEhr.Rm;
 using static Ignixa.OpenEhr.Sdt.Tests.Compositions.CompositionHarness;
 
 namespace Ignixa.OpenEhr.Sdt.Tests.Compositions;
@@ -183,6 +184,14 @@ public class CnfManifestTests
             foreach (CnfRefusalCause cause in candidate.Refusal!.Causes)
             {
                 At(fixture, cause.Pointer).GetValue<string>().ShouldBe(cause.Value, cause.Pointer);
+                if (cause.Kind == "item-node-id")
+                {
+                    optLines[cause.OptLine - 1].Trim().ShouldBe($"<node_id>{cause.OptValue}</node_id>", cause.Pointer);
+                    cause.OptValue.ShouldNotBe(cause.Value);
+                    template.Tree.SelfAndDescendants().ShouldContain(node => node.NodeId == cause.OptValue, cause.Pointer);
+                    continue;
+                }
+
                 optLines[cause.OptLine - 1].Trim().ShouldBe($"<value>{cause.OptValue}</value>", cause.Pointer);
                 optLines[cause.OptLine - 2].Trim().ShouldBe("<archetype_id>", cause.Pointer);
                 template.Tree.Children.ShouldContain(child => child.NodeId == cause.OptValue, cause.Pointer);
@@ -209,6 +218,7 @@ public class CnfManifestTests
         WebTemplate template = Template(candidate.OptFile);
         Rm.Composition Fixture() => Parse(Text(CnfManifest.OutputPath(candidate.Source)));
         int[] defects = [.. candidate.Refusal!.Causes.Where(cause => cause.Kind == "node-id").Select(cause => Entry(cause.Pointer))];
+        CnfRefusalCause item = candidate.Refusal.Causes.Single(cause => cause.Kind == "item-node-id");
         int ordered = Entry(candidate.Refusal.Causes.Single(cause => cause.Kind == "list-order").Pointer);
 
         // Each wrong node id refuses on its own, at its own position.
@@ -220,13 +230,26 @@ public class CnfManifestTests
             WriteRefusal(template, alone, structured: true).ShouldBe(Issue("unrepresentable", "No lossless field representation.", "/content[0]"));
         }
 
+        Rm.Composition otherElement = Fixture();
+        otherElement.Content = [otherElement.Content![Entry(item.Pointer)]];
+        WriteRefusal(template, otherElement).ShouldBe(Issue("unrepresentable", "No lossless field representation.", "/content[0]/data/item"));
+        WriteRefusal(template, otherElement, structured: true).ShouldBe(Issue("unrepresentable", "No lossless field representation.", "/content[0]/data/item"));
+
+        // The entry with the wrong element stays, with the element the OPT names.
+        Rm.Composition WithTheOptsElement()
+        {
+            Rm.Composition fixture = Fixture();
+            ((ItemSingle)((Evaluation)fixture.Content![Entry(item.Pointer)]).Data!).Item!.ArchetypeNodeId = item.OptValue;
+            return fixture;
+        }
+
         // Without the wrong node ids the list order alone still refuses at the out-of-order entry.
-        Rm.Composition withoutDefects = Fixture();
+        Rm.Composition withoutDefects = WithTheOptsElement();
         withoutDefects.Content = [.. withoutDefects.Content!.Where((_, index) => !defects.Contains(index))];
         WriteRefusal(template, withoutDefects).ShouldBe(Issue("unrepresentable", "No lossless field representation.", $"/content[{ordered}]"));
 
         // In template order the rest round trips with equal canonical JSON in both shapes.
-        Rm.Composition inTemplateOrder = Fixture();
+        Rm.Composition inTemplateOrder = WithTheOptsElement();
         string[] routeOrder = [.. template.Tree.Children.Select(child => child.NodeId ?? string.Empty)];
         inTemplateOrder.Content = [.. inTemplateOrder.Content!.Where((_, index) => !defects.Contains(index)).OrderBy(entry => Array.IndexOf(routeOrder, entry.ArchetypeNodeId))];
         Canonical(ReadFlat(template, WriteFlat(template, inTemplateOrder)).Accepted()).ShouldBe(Canonical(inTemplateOrder));
