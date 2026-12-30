@@ -27,6 +27,11 @@ namespace Ignixa.OpenEhr.Client;
 /// or body the endpoint does not define.
 /// </para>
 /// <para>
+/// Cancellation and <see cref="HttpClient.Timeout"/> also end a body read that stalls, within about a second when the read
+/// ignores its token. That holds for <see cref="SocketsHttpHandler"/>, but not for a handler's own content or stream that
+/// blocks the calling thread or whose disposal waits for its pending read.
+/// </para>
+/// <para>
 /// The client does not own <paramref name="httpClient"/>; its <see cref="HttpClient.BaseAddress"/> is ignored in favour
 /// of <paramref name="address"/>. Instances are thread-safe when the <see cref="HttpClient"/> and token provider are.
 /// </para>
@@ -1193,7 +1198,8 @@ public sealed class OpenEhrClient(
     }
 
     // A transport may ignore the token it is given, so a stalled read is not waited for past cancellation. One that does
-    // observe the token ends within the grace period and keeps its own outcome. An abandoned read ends when the response is
+    // observe the token ends within the grace period and keeps its own outcome. A content that blocks before it returns its
+    // task, or a Dispose that waits for the read, is not covered: only a caller's own handler can supply one. An abandoned read ends when the response is
     // disposed, if it ever does; its failure is observed because nobody else will.
     private static async Task EndOrAbandonAsync(Task read, CancellationToken cancellationToken)
     {
