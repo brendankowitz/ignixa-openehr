@@ -39,7 +39,19 @@ internal static class AqlUnsupportedValue
     /// <summary>A stored offset-bearing date-time that the executor cannot convert exactly to an instant.</summary>
     public const string InstantInvalid = "instant_invalid";
 
-    /// <summary>A stored DV_DATE, DV_TIME or DV_DURATION.</summary>
+    /// <summary>A stored DV_DATE that is no date.</summary>
+    public const string Date = "date";
+
+    /// <summary>A stored DV_TIME that is no time, or is written with a comma, without colons or with a short offset.</summary>
+    public const string Time = "time";
+
+    /// <summary>A stored DV_TIME with a nonzero digit past the seventh fractional-second one.</summary>
+    public const string TimePrecision = "time_precision";
+
+    /// <summary>A stored DV_DURATION that is no duration.</summary>
+    public const string Duration = "duration";
+
+    /// <summary>A stored DV_DATE, DV_TIME or DV_DURATION to order or aggregate.</summary>
     public const string Partial = "partial";
 
     /// <summary>A stored object or array among the values ORDER BY sorts.</summary>
@@ -100,6 +112,12 @@ internal static class AqlUnsupportedValue
                 + "so it cannot be compared chronologically, ordered or aggregated exactly.",
             InstantInvalid => "A stored DV_DATE_TIME with an offset cannot be converted exactly by the SQL executor, "
                 + "so it cannot be compared chronologically, ordered or aggregated exactly.",
+            Date => "A stored DV_DATE is not a valid openEHR date, so it cannot be compared.",
+            Time => "A stored DV_TIME cannot be compared: it is not a valid openEHR time, or it is written with a decimal comma, "
+                + "without colons or with an offset other than Z or +01:00.",
+            TimePrecision => "A stored DV_TIME exceeds the precision of 100 nanoseconds that comparisons support: at most seven "
+                + "fractional-second digits, not counting trailing zeros.",
+            Duration => "A stored DV_DURATION is not a valid openEHR duration, so it cannot be compared.",
             Partial => "ORDER BY and MIN/MAX over DV_DATE, DV_TIME and DV_DURATION values are not supported: "
                 + "a partial or relative value has no chronological order the executor can apply exactly.",
             StructuredOrder => "ORDER BY matched a structured value, which has no order among the other values of its path; "

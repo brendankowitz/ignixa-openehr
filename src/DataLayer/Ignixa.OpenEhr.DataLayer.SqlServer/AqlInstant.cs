@@ -23,7 +23,8 @@ internal readonly record struct AqlInstant(bool IsDateTime, DateTimeOffset? Valu
     {
         if (!Iso8601DateTime.TryParse(text, out Iso8601DateTime value) || value.Time is not { } time)
         {
-            return new(false, null, "A string compared with a DV_DATE_TIME is not a valid ISO 8601 date with a time.");
+            return new(false, null, "A string compared with a DV_DATE_TIME is not a valid ISO 8601 date with a time: "
+                + "a date has no instant to compare, and neither has a time of day; use a date-time with an offset.");
         }
 
         if (time is not { Second: not null, Offset: { } offset })

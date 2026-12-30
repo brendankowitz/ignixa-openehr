@@ -1,0 +1,194 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text.Json;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Aql;
+using Ignixa.OpenEhr.Rm;
+using static Ignixa.OpenEhr.DataLayer.SqlServer.Tests.AqlTestData;
+
+namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
+
+/// <summary>
+/// A string compared with a stored DV_DATE, DV_TIME or DV_DURATION compares by the value it names, whatever its spelling,
+/// and matches nothing where the two have no definite order or are not of one type.
+/// </summary>
+[Trait("Category", "Integration")]
+public sealed class SqlServerAqlExecutorDateTimeDurationTests(SqlServerTestDatabases databases) : IClassFixture<SqlServerTestDatabases>
+{
+    private const string FromNotes = " FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o[" + Note + "]";
+
+    private static readonly string Any = "o/" + ItemPath("at0004") + "/value/value";
+
+    private static readonly string[] Dates =
+        ["2025", "2025-12-31", "2026", "2026-01", "202601", "2026-01-01", "20260101", "2026-01-02", "2026-02", "2027", "0000-02-29"];
+
+    private static readonly string[] Times =
+        ["09", "10", "10:00", "10:00:00", "10:00:00.5", "10:00:00.50000000000", "10:01", "23:59:60", "10Z", "10:00Z", "10:00:00Z", "12:00:00+02:00", "10:00:00.5Z", "01:00:00+02:00", "23:00:00Z"];
+
+    private static readonly string[] Durations =
+        ["-P1D", "PT0S", "-PT0S", "PT45M", "PT60M", "PT1H", "PT3600,0S", "PT1H0.0000000000000000000000000001S", "P7D", "P1W", "P10D", "P30D", "P1M", "P31D", "P12M", "P1Y", "P1Y2M1W3DT4H5M6.5S", "P2147483647Y2147483647M2147483647W2147483647DT2147483647H2147483647M79228162514264337593543950335S"];
+
+    // One relation of the stored value to the operand per stored value above: < = > or ? where nothing matches.
+    public static TheoryData<string, string> DateRelations => new()
+    {
+        { "2026-01-01", "< < ? ? ? = = > > > <" },
+        { "20260101", "< < ? ? ? = = > > > <" },
+        { "2026-01", "< < ? = = ? ? ? > > <" },
+        { "202601", "< < ? = = ? ? ? > > <" },
+        { "2026", "< < = ? ? ? ? ? ? > <" },
+        { "0000", "> > > > > > > > > > ?" },
+        { "2026-02-30", "? ? ? ? ? ? ? ? ? ? ?" },
+        { "10:00:00", "? ? ? ? ? ? ? ? ? ? ?" },
+        { "PT1H", "? ? ? ? ? ? ? ? ? ? ?" },
+        { "2026-01-01T00:00:00Z", "? ? ? ? ? ? ? ? ? ? ?" },
+        { "word", "? ? ? ? ? ? ? ? ? ? ?" },
+    };
+
+    public static TheoryData<string, string> TimeRelations => new()
+    {
+        { "10:00:00", "< ? ? = > > > > ? ? ? ? ? ? ?" },
+        { "100000", "< ? ? = > > > > ? ? ? ? ? ? ?" },
+        { "10:00:00,5", "< ? ? < = = > > ? ? ? ? ? ? ?" },
+        { "10:00", "< ? = ? ? ? > > ? ? ? ? ? ? ?" },
+        { "10", "< = ? ? ? ? ? > ? ? ? ? ? ? ?" },
+        { "10:00:00Z", "? ? ? ? ? ? ? ? ? ? = = > < >" },
+        { "10:00:00+00", "? ? ? ? ? ? ? ? ? ? = = > < >" },
+        { "120000+0200", "? ? ? ? ? ? ? ? ? ? = = > < >" },
+        { "10:00Z", "? ? ? ? ? ? ? ? ? = ? ? ? < >" },
+        { "10:00:00.12345678", "? ? ? ? ? ? ? ? ? ? ? ? ? ? ?" },
+        { "24:00:00", "? ? ? ? ? ? ? ? ? ? ? ? ? ? ?" },
+        { "2026-01-01", "? ? ? ? ? ? ? ? ? ? ? ? ? ? ?" },
+        { "word", "? ? ? ? ? ? ? ? ? ? ? ? ? ? ?" },
+    };
+
+    // P1M is 30.42 days and P1Y 365.24, the averages of the openEHR to_seconds, so P12M (365.04 days) is shorter than P1Y.
+    public static TheoryData<string, string> DurationRelations => new()
+    {
+        { "PT1H", "< < < < = = = > > > > > > > > > > >" },
+        { "PT45M", "< < < = > > > > > > > > > > > > > >" },
+        { "P1W", "< < < < < < < < = = > > > > > > > >" },
+        { "P9D", "< < < < < < < < < < > > > > > > > >" },
+        { "P30D", "< < < < < < < < < < < = > > > > > >" },
+        { "P1M", "< < < < < < < < < < < < = > > > > >" },
+        { "P12M", "< < < < < < < < < < < < < < = > > >" },
+        { "P1Y", "< < < < < < < < < < < < < < < = > >" },
+        { "PT31556736S", "< < < < < < < < < < < < < < < = > >" },
+        { "-PT0S", "< = = > > > > > > > > > > > > > > >" },
+        { "-PT24H", "= > > > > > > > > > > > > > > > > >" },
+        { "-PT24H0.5S", "> > > > > > > > > > > > > > > > > >" },
+        { "PT1H0.0000000000000000000000000001S", "< < < < < < < = > > > > > > > > > >" },
+        { "P2147483647Y2147483647M2147483647W2147483647DT2147483647H2147483647M79228162514264337593543950335S", "< < < < < < < < < < < < < < < < < =" },
+        { "-P2147483647Y2147483647M2147483647W2147483647DT2147483647H2147483647M79228162514264337593543950335S", "> > > > > > > > > > > > > > > > > >" },
+        { "2026-01-01", "? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ?" },
+        { "P", "? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ?" },
+        { "word", "? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ?" },
+    };
+
+    [SqlServerTheory]
+    [MemberData(nameof(DateRelations))]
+    public Task GivenStoredDates_WhenComparedWithAString_ThenTheyCompareByDay(string operand, string relations) =>
+        ShouldRelateAsync(Dates, value => new DvDate { Value = value }, operand, relations);
+
+    [SqlServerTheory]
+    [MemberData(nameof(TimeRelations))]
+    public Task GivenStoredTimes_WhenComparedWithAString_ThenTheyCompareByInstantOfOneDay(string operand, string relations) =>
+        ShouldRelateAsync(Times, value => new DvTime { Value = value }, operand, relations);
+
+    [SqlServerTheory]
+    [MemberData(nameof(DurationRelations))]
+    public Task GivenStoredDurations_WhenComparedWithAString_ThenTheyCompareBySeconds(string operand, string relations) =>
+        ShouldRelateAsync(Durations, value => new DvDuration { Value = value }, operand, relations);
+
+    [SqlServerTheory]
+    [InlineData("time", "100000")]
+    [InlineData("time", "10:00:00,5")]
+    [InlineData("time", "10:00:00.12345678")]
+    [InlineData("time", "10:00:00+02")]
+    [InlineData("time", "24:00:00")]
+    [InlineData("time", "10:60")]
+    [InlineData("date", "2026-02-30")]
+    [InlineData("date", "2026-1-1")]
+    [InlineData("duration", "P")]
+    [InlineData("duration", "P1D1Y")]
+    [InlineData("duration", "P1DT")]
+    [InlineData("duration", "PT.5S")]
+    [InlineData("duration", "PT0.00000000000000000000000000001S")]
+    public async Task GivenAStoredValueThatCannotBeReadExactly_WhenCompared_ThenTheQueryIsRefused(string type, string stored)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        (DataValue value, string operand) = type switch
+        {
+            "time" => ((DataValue)new DvTime { Value = stored }, "10:00:00"),
+            "date" => (new DvDate { Value = stored }, "2026-01-01"),
+            _ => (new DvDuration { Value = stored }, "PT1H"),
+        };
+        await NewEhrWithAsync(store, new TenantId(1), Holding("x", value));
+
+        AqlExecutionResult result = await QueryAsync(database, $"SELECT c/name/value{FromNotes} WHERE {Any} != '{operand}'");
+
+        result.ShouldBeOfType<AqlExecutionResult.NotSupported>().ReasonCode.ShouldBe(AqlUnsupportedReason.StoredValue);
+        // An operand of another type never reads the value.
+        RowsOf(await QueryAsync(database, $"SELECT c/name/value{FromNotes} WHERE {Any} != 'word'")).ShouldBeEmpty();
+    }
+
+    [SqlServerFact]
+    public async Task GivenTextRows_WhenComparedWithADateTimeOrDuration_ThenOnlyTheCharactersCount()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        string[] texts = ["2026-01-01", "20260101", "10:00:00", "PT60M"];
+        await NewEhrWithAsync(store, new TenantId(1), [.. texts.Select(text => Holding(text, new DvText { Value = text }))]);
+
+        foreach (string text in texts)
+        {
+            foreach (string test in new[] { "= {0}", "matches {{{0}}}" })
+            {
+                (await NamesAsync(database, test, text, literal: true)).ShouldBe([text]);
+                (await NamesAsync(database, test, text, literal: false)).ShouldBe([text]);
+            }
+        }
+    }
+
+    [SqlServerFact]
+    public async Task GivenAPathOfOneTemporalType_WhenTheOperandIsOfAnother_ThenItIsRefused()
+    {
+        (string database, _) = await CreateStoreAsync(databases);
+
+        // INTERVAL_EVENT.width can only hold a DV_DURATION.
+        const string Width = "SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c CONTAINS INTERVAL_EVENT i WHERE i/width/value ";
+        foreach (string operand in new[] { "word", "2026-01-01", "2026-01-01T10:00:00Z" })
+        {
+            (await QueryAsync(database, $"{Width}= '{operand}'")).ShouldBeOfType<AqlExecutionResult.NotSupported>()
+                .ReasonCode.ShouldBe(AqlUnsupportedReason.Value, operand);
+        }
+
+        RowsOf(await QueryAsync(database, Width + "> 'PT1H'")).ShouldBeEmpty();
+    }
+
+    private static Composition Holding(string name, DataValue value) =>
+        Composition(name, Observation(Note, Event("2026-01-01T10:00:00Z", ElementOf("at0004", "Item", value))));
+
+    private static async Task<string[]> NamesAsync(string database, string test, string operand, bool literal)
+    {
+        string aql = $"SELECT c/name/value{FromNotes} WHERE {Any} {string.Format(null, test, literal ? $"'{operand}'" : "$p")}";
+        Dictionary<string, object?> parameters = literal ? [] : new() { ["p"] = JsonSerializer.SerializeToElement(operand) };
+        return [.. RowsOf(await QueryAsync(database, aql, parameters)).Select(row => (string)row[0]!).Order(StringComparer.Ordinal)];
+    }
+
+    private async Task ShouldRelateAsync(string[] stored, Func<string, DataValue> valueOf, string operand, string relations)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(store, new TenantId(1), [.. stored.Select(value => Holding(value, valueOf(value))), Holding("number", new DvQuantity { Magnitude = 1, Units = "1" })]);
+        (string Value, string Relation)[] pairs = [.. stored.Zip(relations.Split(' '))];
+        relations.Split(' ').Length.ShouldBe(stored.Length);
+
+        foreach ((string test, string matching) in new[] { ("< {0}", "<"), ("<= {0}", "<="), ("= {0}", "="), ("matches {{{0}}}", "="), ("!= {0}", "<>"), (">= {0}", "=>"), ("> {0}", ">") })
+        {
+            string[] expected = [.. pairs.Where(p => matching.Contains(p.Relation, StringComparison.Ordinal)).Select(p => p.Value).Order(StringComparer.Ordinal)];
+            (await NamesAsync(database, test, operand, literal: false)).ShouldBe(expected, "parameter " + test);
+            (await NamesAsync(database, test, operand, literal: true)).ShouldBe(expected, "literal " + test);
+        }
+    }
+}

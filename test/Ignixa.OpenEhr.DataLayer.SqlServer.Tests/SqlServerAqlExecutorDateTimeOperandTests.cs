@@ -126,7 +126,7 @@ public sealed class SqlServerAqlExecutorDateTimeOperandTests(SqlServerTestDataba
         (string Where, string Operand, string[] Names)[] cases =
         [
             ("{1} = {0}", "word", ["word"]),
-            ("{1} != {0}", "word", ["date", "text"]),
+            ("{1} != {0}", "word", ["text"]),
             ("{1} > {0}", "2026-01-01T10:00:00", ["text", "word"]),
             ("{1} < {0}", "2026-01-01T10:00:00", []),
             ("NOT {1} = {0}", "word", ["date", "date-time", "number", "text"]),
@@ -166,8 +166,8 @@ public sealed class SqlServerAqlExecutorDateTimeOperandTests(SqlServerTestDataba
             }
         }
 
-        // Any other string still compares with them by its characters.
-        foreach ((string operand, string name) in new[] { ("20260101", "none"), ("2026-01", "none"), ("PT1H", "duration") })
+        // A string that names a value of their own type does compare.
+        foreach ((string operand, string name) in new[] { ("20260101", "date"), ("2026-01", "none"), ("PT60M", "duration"), ("12:00:00+02:00", "time") })
         {
             foreach ((string text, Dictionary<string, object?> parameters) in Forms("= {0}", operand))
             {

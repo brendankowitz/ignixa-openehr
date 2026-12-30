@@ -12,14 +12,14 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 
 /// <summary>
 /// A query literal or parameter value normalised to the four types the SQL executor compares. The value's type decides
-/// how a comparison runs, except that a string compares by instant with a stored DV_DATE_TIME.
+/// how a comparison runs, except that a string compares with a stored date, time or duration by the value it names.
 /// </summary>
 internal abstract record AqlScalar
 {
     private const int MaxDecimalScale = 18;
     private const decimal MaxMagnitude = 1e20m;
 
-    /// <summary>A string, whether a literal or a parameter: compared code unit by code unit, or as the instant it names with a DV_DATE_TIME.</summary>
+    /// <summary>A string, whether a literal or a parameter: compared code unit by code unit, or as the date, time or duration it names with a stored one.</summary>
     public sealed record TextValue(string Value) : AqlScalar;
 
     /// <summary>A number compared as <c>decimal(38,18)</c>.</summary>
@@ -31,16 +31,10 @@ internal abstract record AqlScalar
     /// <summary>The instant of a typed parameter, NOW() or CURRENT_DATE_TIME(), compared only against stored date-times that carry an offset.</summary>
     public sealed record InstantValue(DateTimeOffset Value) : AqlScalar;
 
-    /// <summary>Converts a literal; date-only and time-only literals are rejected.</summary>
+    /// <summary>Converts a literal. A date or a time is text like any other: what it is compared with decides how it is read.</summary>
     public static AqlScalar FromLiteral(AqlLiteral literal) => literal switch
     {
-        AqlStringLiteral { Temporal: AqlTemporalKind.None or AqlTemporalKind.DateTime } text => new TextValue(text.Value),
-        AqlStringLiteral { Temporal: AqlTemporalKind.Date } text => throw new AqlNotSupportedException(
-            AqlUnsupportedReason.Value,
-            $"The date literal {text} is not supported: a date has no instant to compare; use a date-time with an offset."),
-        AqlStringLiteral text => throw new AqlNotSupportedException(
-            AqlUnsupportedReason.Value,
-            $"The time literal {text} is not supported: a time of day has no instant to compare; use a date-time with an offset."),
+        AqlStringLiteral text => new TextValue(text.Value),
         AqlIntegerLiteral integer => Number(integer.Value, "literal " + integer),
         AqlRealLiteral real => Number(real.Value, "literal " + real),
         AqlBooleanLiteral boolean => new BooleanValue(boolean.Value),

@@ -1659,14 +1659,14 @@ internal sealed partial class AqlSqlCompiler
     }
 
     /// <summary>
-    /// A string operand against a value of the type its row holds: a DV_DATE_TIME by instant, any other text by its
-    /// characters. Values of different types do not match, whatever the operator: a date-time against a DV_DATE, DV_TIME or
-    /// DV_DURATION, and text that is no exact instant against a DV_DATE_TIME, which is refused where only that type can be.
+    /// A string operand against a value of the type its row holds: a DV_DATE_TIME, DV_DATE, DV_TIME or DV_DURATION by the
+    /// value the string names, any other text by its characters. A string that names no value of the stored type does not
+    /// match, whatever the operator, and is refused where only that one type can be.
     /// </summary>
     private static string StringOperandComparison(ref LoweringState state, ValueRef reference, AqlComparisonOperator op, string text)
     {
-        AqlInstant operand = AqlInstant.Read(text);
         AqlTextOwners owners = reference.TextOwners;
+        AqlInstant operand = AqlInstant.Read(text);
         if (owners == AqlTextOwners.DateTime)
         {
             return operand.Value is { } only
@@ -1674,17 +1674,44 @@ internal sealed partial class AqlSqlCompiler
                 : throw new AqlNotSupportedException(AqlUnsupportedReason.Value, operand.Refusal!);
         }
 
-        bool mayBeDateTime = owners.HasFlag(AqlTextOwners.DateTime);
-        string textual = mayBeDateTime ? IsTextual(reference) : $"{reference.T} = {JsonString}";
-        if (operand.IsDateTime && owners.HasFlag(AqlTextOwners.Partial))
+        if (owners is AqlTextOwners.Date or AqlTextOwners.Time or AqlTextOwners.Duration)
         {
-            textual += $" AND ISNULL({reference.R}, N'') NOT IN {PartialTypes}";
+            return TemporalComparison(ref state, reference, owners, op, text)
+                ?? throw new AqlNotSupportedException(AqlUnsupportedReason.Value, OtherTypeRefusal(owners));
         }
 
-        string characters = $"{textual} AND {TextComparison(reference, op, Text(ref state, text))}";
-        return mayBeDateTime && operand.Value is { } instant
-            ? $"({characters}) OR {InstantComparison(ref state, reference, op, instant)}"
-            : characters;
+        List<string> tests = [];
+        bool mayBeDateTime = owners.HasFlag(AqlTextOwners.DateTime);
+        if (owners == AqlTextOwners.None || owners.HasFlag(AqlTextOwners.Text))
+        {
+            string textual = mayBeDateTime ? IsTextual(reference) : $"{reference.T} = {JsonString}";
+            if ((owners & AqlTextOwners.Partial) != 0)
+            {
+                textual += $" AND ISNULL({reference.R}, N'') NOT IN {PartialTypes}";
+            }
+
+            tests.Add($"{textual} AND {TextComparison(reference, op, Text(ref state, text))}");
+        }
+
+        if (mayBeDateTime && operand.Value is { } instant)
+        {
+            tests.Add(InstantComparison(ref state, reference, op, instant));
+        }
+
+        foreach (AqlTextOwners owner in TemporalOwners)
+        {
+            if (owners.HasFlag(owner) && TemporalComparison(ref state, reference, owner, op, text) is { } test)
+            {
+                tests.Add(test);
+            }
+        }
+
+        return tests switch
+        {
+            [] => "1 = 0",
+            [string single] => single,
+            _ => $"({tests[0]}) OR {string.Join(" OR ", tests.Skip(1))}",
+        };
     }
 
     private static string InstantComparison(ref LoweringState state, ValueRef reference, AqlComparisonOperator op, DateTimeOffset instant) =>
@@ -2250,7 +2277,7 @@ internal sealed partial class AqlSqlCompiler
         public SqlParameter Materialize() => Type switch
         {
             SqlDbType.NVarChar => new(Name, Type, -1) { Value = Value },
-            SqlDbType.Decimal => new(Name, Type) { Precision = 38, Scale = 18, SqlValue = Value },
+            SqlDbType.Decimal => new(Name, Type) { Precision = 38, Scale = ((SqlDecimal)Value).Scale, SqlValue = Value },
             SqlDbType.DateTimeOffset => new(Name, Type) { Scale = 7, Value = Value },
             _ => new(Name, Type) { Value = Value },
         };
