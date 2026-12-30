@@ -17,7 +17,7 @@
 //   dotnet run probe/m2/ips.cs -- <package.tgz>
 // It validates every document Bundle among the package's examples, then changed copies of one of them, each with one defect:
 // once as published (only the Bundle declares its profile) and once with the IPS profile declared on each entry too.
-// A defect is caught, missed, or not checked because the validator says that it did not enforce a rule there.
+// A defect is caught, missed, or not checked because the validator says that it did not enforce the rule the defect breaks.
 // "Missed" and errors on a published example are findings, not failures. Exit code other than 0: the package holds no
 // profile, or no document that every change applies to, or the package could not be read, or a validation threw.
 
@@ -46,21 +46,22 @@ const string Allergies = "48765-2";
 const string Medications = "10160-0";
 const string WrongTarget = "Inside a slice: allergies entry refers to a Condition";
 
-// Element: where the validator has to report the defect, as a node of the unchanged document.
-(string Name, Func<JsonNode, JsonNode> Element, Action<JsonNode> Change)[] defects =
+// Element: where the validator has to report the defect. Rule: the element whose rule the defect breaks, which is the list for a
+// rule of a slice. Both are nodes of the unchanged document.
+(string Name, Func<JsonNode, JsonNode> Element, Func<JsonNode, JsonNode> Rule, Action<JsonNode> Change)[] defects =
 [
-    ("Base rule: Composition.status missing", d => Composition(d)["status"]!, d => Remove(Composition(d), "status")),
-    ("Profile minimum: Composition.subject missing", d => Composition(d)["subject"]!, d => Remove(Composition(d), "subject")),
-    ("Pattern: Composition.type is not 60591-5", d => Composition(d)["type"]!, d => Composition(d)["type"]!["coding"]![0]!["code"] = "11503-0"),
-    ("Slice minimum: no allergies section", Sections, d => Sections(d).Remove(Section(d, Allergies))),
-    ("Slice minimum: no medications section", Sections, d => Sections(d).Remove(Section(d, Medications))),
-    ("Slice maximum: two allergies sections", Sections, d => Sections(d).Add(Section(d, Allergies).DeepClone())),
-    ("Inside a slice: allergies section without title", d => Section(d, Allergies)["title"]!, d => Remove(Section(d, Allergies), "title")),
-    (WrongTarget, d => Section(d, Allergies)["entry"]![0]!, d => Section(d, Allergies)["entry"]![0]!["reference"] = (string)Entry(d, "Condition")["fullUrl"]!),
-    ("Bundle slice minimum: no Patient entry", d => d["entry"]!, d => d["entry"]!.AsArray().Remove(Entry(d, "Patient"))),
-    ("Bundle: type is collection", d => d["type"]!, d => d["type"] = "collection"),
-    ("Bundle: no identifier", d => d["identifier"]!, d => Remove(d, "identifier")),
-    ("Entry: AllergyIntolerance without code", d => Entry(d, "AllergyIntolerance")["resource"]!["code"]!, d => Remove(Entry(d, "AllergyIntolerance")["resource"]!, "code")),
+    ("Base rule: Composition.status missing", d => Composition(d)["status"]!, d => Composition(d)["status"]!, d => Remove(Composition(d), "status")),
+    ("Profile minimum: Composition.subject missing", d => Composition(d)["subject"]!, d => Composition(d)["subject"]!, d => Remove(Composition(d), "subject")),
+    ("Pattern: Composition.type is not 60591-5", d => Composition(d)["type"]!, d => Composition(d)["type"]!, d => Composition(d)["type"]!["coding"]![0]!["code"] = "11503-0"),
+    ("Slice minimum: no allergies section", Sections, Sections, d => Sections(d).Remove(Section(d, Allergies))),
+    ("Slice minimum: no medications section", Sections, Sections, d => Sections(d).Remove(Section(d, Medications))),
+    ("Slice maximum: two allergies sections", Sections, Sections, d => Sections(d).Add(Section(d, Allergies).DeepClone())),
+    ("Inside a slice: allergies section without title", d => Section(d, Allergies)["title"]!, Sections, d => Remove(Section(d, Allergies), "title")),
+    (WrongTarget, d => Section(d, Allergies)["entry"]![0]!, Sections, d => Section(d, Allergies)["entry"]![0]!["reference"] = (string)Entry(d, "Condition")["fullUrl"]!),
+    ("Bundle slice minimum: no Patient entry", d => d["entry"]!, d => d["entry"]!, d => d["entry"]!.AsArray().Remove(Entry(d, "Patient"))),
+    ("Bundle: type is collection", d => d["type"]!, d => d["type"]!, d => d["type"] = "collection"),
+    ("Bundle: no identifier", d => d["identifier"]!, d => d["identifier"]!, d => Remove(d, "identifier")),
+    ("Entry: AllergyIntolerance without code", d => Entry(d, "AllergyIntolerance")["resource"]!["code"]!, d => Entry(d, "AllergyIntolerance")["resource"]!["code"]!, d => Remove(Entry(d, "AllergyIntolerance")["resource"]!, "code")),
 ];
 
 // The codes with which Ignixa.Validation 0.6.108 says that it did not check a rule. Without them a defect would read as missed
@@ -118,11 +119,11 @@ string[] targets = [.. ProfileElement("Composition.section:sectionAllergies.entr
 bool restricted = targets.Length > 0 && !targets.Any(target => target is "Resource" or "Condition");
 Console.WriteLine($"Targets the package allows for an allergies entry: {(targets.Length == 0 ? "any" : string.Join(", ", targets))}{(restricted ? string.Empty : "; so the defect with a Condition is left out")}.");
 
-Console.WriteLine($"\nThe defects are made in {subjectName}. Not checked: the validator said that it did not enforce a rule at or above the changed element.");
+Console.WriteLine($"\nThe defects are made in {subjectName}. Not checked: the validator said that it did not enforce the rule on the element that the defect breaks.");
 Console.WriteLine("\n| Defect, full depth | As published | Profiles declared on the entries |\n| --- | --- | --- |");
-foreach ((string name, Func<JsonNode, JsonNode> element, Action<JsonNode> change) in defects.Where(defect => restricted || defect.Name != WrongTarget))
+foreach ((string name, Func<JsonNode, JsonNode> element, Func<JsonNode, JsonNode> rule, Action<JsonNode> change) in defects.Where(defect => restricted || defect.Name != WrongTarget))
 {
-    Console.WriteLine($"| {name} | {Result(subject, element, change, knownPublished)} | {Result(declared, element, change, knownDeclared)} |");
+    Console.WriteLine($"| {name} | {Result(subject, element, rule, change, knownPublished)} | {Result(declared, element, rule, change, knownDeclared)} |");
 }
 
 Console.WriteLine("\n| Not an error, unchanged document with profiles declared | Count | First |\n| --- | --- | --- |");
@@ -141,7 +142,7 @@ Issue[] Issues(JsonNode document, ValidationDepth depth)
         .Select(issue => new Issue(issue.Severity is IssueSeverity.Error or IssueSeverity.Fatal, issue.Code, issue.Path ?? string.Empty, issue.Message ?? string.Empty)).Distinct()];
 }
 
-string Result(JsonNode document, Func<JsonNode, JsonNode> element, Action<JsonNode> change, Issue[] known)
+string Result(JsonNode document, Func<JsonNode, JsonNode> element, Func<JsonNode, JsonNode> rule, Action<JsonNode> change, Issue[] known)
 {
     JsonNode node = element(document);
     string path = PathOf(node);
@@ -162,13 +163,22 @@ string Result(JsonNode document, Func<JsonNode, JsonNode> element, Action<JsonNo
         return "caught: " + Cell(caught.ToString());
     }
 
-    if (added.Length > 0)
+    string unreported = Unreported(issues, path, PathOf(rule(document)));
+    return added.Length == 0 ? unreported : $"{unreported}; another error is new: {Cell(added[0].ToString())}";
+}
+
+// A skipped rule further up does not name the defect, so it does not excuse a miss. It is only shown with it.
+string Unreported(Issue[] issues, string element, string rule)
+{
+    Issue[] skipped = [.. issues.Where(issue => !issue.IsError
+        && (uncheckedCodes.Contains(issue.Code) || issue.Message.Contains("could not be evaluated", StringComparison.Ordinal)))];
+    if (skipped.FirstOrDefault(issue => issue.Path == element || issue.Path == rule) is { } own)
     {
-        return "only reported elsewhere: " + Cell(added[0].ToString());
+        return $"**not checked** ({own.Code} at {own.Path})";
     }
 
-    Issue? skipped = issues.Where(issue => uncheckedCodes.Contains(issue.Code) && IsAt(path, issue.Path, exact: false)).MaxBy(issue => issue.Path.Length);
-    return skipped is null ? "**missed**" : $"**not checked** ({skipped.Code} at {skipped.Path})";
+    Issue? above = skipped.Where(issue => IsAt(rule, issue.Path, exact: false)).MaxBy(issue => issue.Path.Length);
+    return above is null ? "**missed**" : $"**missed**; a rule above it was also not enforced ({above.Code} at {above.Path})";
 }
 
 // A rule on a list is reported at the list itself; an error inside one of its items is about something else.
