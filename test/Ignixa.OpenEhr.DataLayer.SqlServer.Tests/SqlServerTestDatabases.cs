@@ -60,6 +60,15 @@ public sealed class SqlServerTestDatabases : IAsyncLifetime
         return ForDatabase(SqlServerTestConnection.Required, name);
     }
 
+    /// <summary>Returns a connection string for the database <paramref name="name"/>, which must exist. Disposal never drops it.</summary>
+    internal static async Task<string> OpenExistingAsync(string name)
+    {
+        int found = await TestSql.ScalarAsync<int>(SqlServerTestConnection.Required, "SELECT COUNT(*) FROM sys.databases WHERE name = @name;", ("@name", name));
+        return found == 1
+            ? ForDatabase(SqlServerTestConnection.Required, name)
+            : throw new InvalidOperationException($"The database '{name}' does not exist. Restore the loaded benchmark database first.");
+    }
+
     internal Task<string> RestoreSeedAsync(AqlBenchmarkSeed seed, CancellationToken cancellationToken) =>
         RestoreAsync(name => seed.RestoreAsync(name, cancellationToken));
 

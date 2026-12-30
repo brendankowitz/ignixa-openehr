@@ -16,7 +16,8 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 /// Costs on a loaded database that the latency benchmark does not cover: upgrading its schema, creating an EHR and updating
 /// an EHR_STATUS. Opt-in; both tests change the database that <see cref="DatabaseVariable"/> names, so restore it before each.
 /// </summary>
-[Trait("Category", "BenchmarkCandidates")]
+[Trait("Category", "BenchmarkEhrWrites")]
+[Collection(SqlServerBenchmarkSuites.Name)]
 public sealed class SqlServerEhrWriteBenchmarkTests(ITestOutputHelper output)
 {
     private const string DatabaseVariable = "IGNIXA_OPENEHR_BENCHMARK_DATABASE";
@@ -32,6 +33,7 @@ public sealed class SqlServerEhrWriteBenchmarkTests(ITestOutputHelper output)
     public async Task GivenTheLoadedDatabase_WhenDeployingTheCurrentSchema_ThenTheReportHoldsItsCost()
     {
         (string database, AqlBenchmarkReport report) = await OpenAsync();
+        int from = await RequireUpgradeFixtureAsync(database);
         await TestSql.ExecuteAsync(database, "CHECKPOINT;");
         (long log, long data, long allocated) = await SizesAsync(database);
         long start = Stopwatch.GetTimestamp();
@@ -40,7 +42,7 @@ public sealed class SqlServerEhrWriteBenchmarkTests(ITestOutputHelper output)
         await TestSql.ExecuteAsync(database, "CHECKPOINT;");
         (long logAfter, long dataAfter, long allocatedAfter) = await SizesAsync(database);
         report.Note(FormattableString.Invariant(
-            $"deployment to v{SchemaDeployer.LatestVersion}: wall={wall}; log bytes written={logAfter - log}; log allocated before={allocated} after={allocatedAfter}; data bytes used growth={dataAfter - data}"));
+            $"deployment from v{from} to v{SchemaDeployer.LatestVersion}: wall={wall}; log bytes written={logAfter - log}; log allocated before={allocated} after={allocatedAfter}; data bytes used growth={dataAfter - data}"));
         await report.PublishAsync(output.WriteLine);
     }
 
@@ -56,6 +58,7 @@ public sealed class SqlServerEhrWriteBenchmarkTests(ITestOutputHelper output)
         await MeasureAsync("EHR_STATUS update",
             [.. ehrs.Select(e => TestWrites.Contribution(e.Ehr, TestRm.At(2), [TestWrites.UpdateEhrStatusVersion(e.Status, 2, null, TestRm.At(2))]))]);
         await report.PublishAsync(output.WriteLine);
+        report.Series.Where(x => !x.IsComplete).Select(x => x.Name).ShouldBeEmpty("These series timed out, so they have no percentile.");
 
         (await UpdatedStatusesAsync() - updatedBefore).ShouldBe(ehrs.Length);
 
@@ -72,10 +75,33 @@ public sealed class SqlServerEhrWriteBenchmarkTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>
+    /// Refuses a database whose upgrade is not the one to time: one already at the latest schema, or not the untouched 1M fixture.
+    /// The row counts come from metadata, so the check leaves the buffer pool as it was.
+    /// </summary>
+    /// <returns>The schema version the upgrade starts from.</returns>
+    internal static async Task<int> RequireUpgradeFixtureAsync(string database)
+    {
+        int version = await TestSql.ScalarAsync<int>(database, "SELECT ISNULL(MAX(Version), 0) FROM dbo.SchemaVersion;");
+        if (version >= SchemaDeployer.LatestVersion)
+        {
+            throw new InvalidOperationException("The database is already at the latest schema, so there is no upgrade to time.");
+        }
+
+        (string Table, long Rows)[] rows = [.. await TestSql.QueryAsync(database, """
+            SELECT OBJECT_NAME(object_id), SUM(row_count) FROM sys.dm_db_partition_stats
+            WHERE index_id IN (0, 1) AND object_id IN (OBJECT_ID(N'dbo.Ehr'), OBJECT_ID(N'dbo.Node'), OBJECT_ID(N'dbo.ObjectVersion'))
+            GROUP BY object_id ORDER BY OBJECT_NAME(object_id);
+            """, r => (r.GetString(0), r.GetInt64(1)))];
+        return rows.SequenceEqual([("Ehr", 100_000L), ("Node", 11_000_000L), ("ObjectVersion", 1_100_000L)])
+            ? version
+            : throw new InvalidOperationException("The database does not hold the untouched 1M fixture. Found: " + string.Join(", ", rows));
+    }
+
     private static async Task<(string Database, AqlBenchmarkReport Report)> OpenAsync()
     {
         string name = Environment.GetEnvironmentVariable(DatabaseVariable).ShouldNotBeNull($"Set {DatabaseVariable}.");
-        return (await SqlServerTestDatabases.OpenPersistentAsync(name, CancellationToken.None),
+        return (await SqlServerTestDatabases.OpenExistingAsync(name),
             new AqlBenchmarkReport(Environment.GetEnvironmentVariable(AqlBenchmarkReport.OutputFileVariable)));
     }
 

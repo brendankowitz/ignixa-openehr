@@ -23,6 +23,7 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 /// standard run nor the SQL Server integration run loads the dataset. Run it alone: it needs the server to itself.
 /// </summary>
 [Trait("Category", "Benchmark")]
+[Collection(SqlServerBenchmarkSuites.Name)]
 public sealed class SqlServerAqlBenchmarkTests(SqlServerTestDatabases databases, ITestOutputHelper output) : IClassFixture<SqlServerTestDatabases>
 {
     /// <summary>

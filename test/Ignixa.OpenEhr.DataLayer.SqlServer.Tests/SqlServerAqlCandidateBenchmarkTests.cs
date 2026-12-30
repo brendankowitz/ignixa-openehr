@@ -25,6 +25,7 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 /// <c>name.sql</c> is an idempotent script for the schema or data the candidate needs.
 /// </summary>
 [Trait("Category", "BenchmarkCandidates")]
+[Collection(SqlServerBenchmarkSuites.Name)]
 public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases databases, ITestOutputHelper output) : IClassFixture<SqlServerTestDatabases>
 {
     private const string DirectoryVariable = "IGNIXA_OPENEHR_BENCHMARK_CANDIDATES";
@@ -73,9 +74,10 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
                 foreach (string comparison in Comparisons)
                 {
                     CompiledAqlQuery current = Compile(comparison);
-                    string expected = await AnswerAsync(database, current.Sql, current);
-                    (await AnswerAsync(database, candidate.For(current, comparison), current)).ShouldBe(expected, $"{candidate.Name}: {state}, {comparison}");
-                    answers.Add(expected);
+                    (string expected, string currentBranch) = await AnswerWithBranchAsync(database, current.Sql, current);
+                    (string answer, string branch) = await AnswerWithBranchAsync(database, candidate.For(current, comparison), current);
+                    answer.ShouldBe(expected, $"{candidate.Name}: {state}, {comparison}");
+                    answers.Add($"{expected} (current from {currentBranch}, candidate from {branch})");
                 }
 
                 output.WriteLine($"{candidate.Name}: {state}: same as current for {string.Join("; ", Comparisons.Zip(answers, (c, a) => $"{c} => {a}"))}");
@@ -122,6 +124,7 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
         }
 
         await report.PublishAsync(output.WriteLine);
+        report.Series.Where(x => !x.IsComplete).Select(x => x.Name).ShouldBeEmpty("These series timed out, so they have no percentile.");
     }
 
     /// <summary>The production and control commit series, after every candidate's setup, to show what its schema costs a commit.</summary>
@@ -141,6 +144,7 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
 
         await SqlServerAqlBenchmarkTests.MeasureCommitsAsync(dataset, report, cancellationToken);
         await report.PublishAsync(output.WriteLine);
+        report.Series.Where(x => !x.IsComplete).Select(x => x.Name).ShouldBeEmpty("These series timed out, so they have no percentile.");
     }
 
     // The one composition the anomalies touch; it holds sibling and nested observations.
@@ -222,6 +226,43 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
             await using var command = new SqlCommand(batch, connection) { CommandTimeout = 3600 };
             await command.ExecuteNonQueryAsync();
         }
+    }
+
+    // As AnswerAsync, with the branch that gave the answer. SQL Server sends no plan for a statement that fails.
+    [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Benchmark-only; every value is a bound parameter.")]
+    private static async Task<(string Answer, string Branch)> AnswerWithBranchAsync(string database, string sql, CompiledAqlQuery compiled)
+    {
+        string answer = await AnswerAsync(database, sql, compiled);
+        if (answer.StartsWith("SQL error", StringComparison.Ordinal))
+        {
+            return (answer, "a refusal");
+        }
+
+        await using var connection = new SqlConnection(database);
+        await connection.OpenAsync();
+        await using (var statistics = new SqlCommand("SET STATISTICS XML ON;", connection))
+        {
+            await statistics.ExecuteNonQueryAsync();
+        }
+
+        await using var command = new SqlCommand(sql, connection) { CommandTimeout = 300 };
+        command.Parameters.AddRange([.. compiled.Parameters.Select(p => (SqlParameter)((ICloneable)p).Clone())]);
+        List<string> plans = [];
+        await using SqlDataReader reader = await command.ExecuteReaderAsync();
+        do
+        {
+            while (await reader.ReadAsync())
+            {
+                if (reader.GetName(0) == AqlBenchmarkPlan.ShowplanColumn)
+                {
+                    plans.Add(reader.GetString(0));
+                }
+            }
+        }
+        while (await reader.NextResultAsync());
+
+        plans.ShouldNotBeEmpty();
+        return (answer, AqlBenchmarkPlan.RanOpenJson(plans) ? "JSON" : "facts");
     }
 
     // The count, or the refusal (an SQL error, or the fallback's marker columns), so that both statements must refuse alike.

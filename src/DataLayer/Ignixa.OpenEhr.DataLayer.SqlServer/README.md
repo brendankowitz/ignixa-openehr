@@ -107,7 +107,7 @@ ADR 2613 asks for a p95 under 2 s on 8 cores and names no SQL Server edition. Ov
 - **Warm server.** After SQL Server starts, the first two counts can take 9 to 14 s.
 - **Standard edition is not tested.** With the features it lacks switched off, the p95 was 1,920.1 and 2,006.8 ms: around the target, and it may miss it (F252).
 - **Concurrency.** A broad count uses every core and reserves about 0.5 GB. Four at once had a p95 of 5.2 s, so limit how many run at once.
-- **This shape only.** Every other population query, and any count that falls back to JSON, took about 100 s here, past the default 30 s command timeout.
+- **This shape only.** Answered from JSON, this same count took about 100 s here, past the default 30 s command timeout. Every other population query uses JSON too; their times were not measured.
 
 The count takes each matching `(tenant, EHR, object, trunk version, observation ordinal)` once, including observations below SECTIONs, only on latest live versions with a queryable latest EHR_STATUS. Any latest live COMPOSITION in the tenant whose `NumericFactsTrusted` is 0, a path listed twice, or any unsupported marker for the requested tenant/path, even alongside a match or in history, routes the whole count through the JSON evaluator. That evaluator, not the marker, decides refusal, and it can refuse a number that is not exact as `decimal(38, 18)` (F255).
 
@@ -185,13 +185,15 @@ For a retry, use a **new** output file, mount the same directory read-only, and 
 
 **Persistent database at the current schema.** Set `IGNIXA_OPENEHR_BENCHMARK_DATABASE` to the name of a database to create once and never drop. The harness deploys the current schema and loads the same fixture, facts included, in batches; each batch and its progress row commit together, so an interrupted load resumes at the next batch. A finished load is reused and checked again. The commit series adds EHRs and compositions, so back the database up after loading and restore it before each run. This route does not exercise the schema 4 to 5 upgrade. `AqlBenchmarkFixtureTests` checks that an interrupted and resumed load holds the same rows as the upgraded one.
 
-**Comparing statement candidates.** `SqlServerAqlCandidateBenchmarkTests` (category `BenchmarkCandidates`, same opt-in) runs hand-written alternatives to the population statement, one `*.sql` file each, from the directory in `IGNIXA_OPENEHR_BENCHMARK_CANDIDATES`. `{comparison}` and `{json}` stand for the compiled comparison and JSON fallback; an optional `.setup` file beside a statement holds its schema or data change. One test compares each candidate's answers with the current statement, one times each candidate, and one times commits after every setup. Setups change the named database, so restore it afterwards. The statement proposed for schema 8 and its broken variants were removed once #165 implemented it; they are in commit `3124ffdf`, under `BenchmarkCandidates` beside the tests.
+**Comparing statement candidates.** `SqlServerAqlCandidateBenchmarkTests` (category `BenchmarkCandidates`, same opt-in) runs hand-written alternatives to the population statement, one `*.sql` file each, from the directory in `IGNIXA_OPENEHR_BENCHMARK_CANDIDATES`. `{comparison}` and `{json}` stand for the compiled comparison and JSON fallback; an optional `.setup` file beside a statement holds its schema or data change. One test compares each candidate's answers with the current statement, one times each candidate, and one times commits after every setup. Setups change the named database, so restore it afterwards. The statement proposed for schema 8 and its broken variants were removed once #165 implemented it; their files are in the history of [PR #164](https://github.com/brendankowitz/ignixa-openehr/pull/164), under `BenchmarkCandidates`. The comparison reports whether each answer came from the facts or from JSON, and a timed series reports whether its plan ran OPENJSON.
 
 A file that starts with `CURRENT` times the compiled batch itself, with the rest of the file added to the options of its counting statement. The Standard-like series below used:
 
 ```text
 CURRENT , USE HINT('DISALLOW_BATCH_MODE', 'DISABLE_ROW_MODE_MEMORY_GRANT_FEEDBACK', 'DISABLE_CE_FEEDBACK', 'DISABLE_DOP_FEEDBACK')
 ```
+
+**Upgrade cost and EHR writes.** `SqlServerEhrWriteBenchmarkTests` (category `BenchmarkEhrWrites`, same opt-in) uses the database that `IGNIXA_OPENEHR_BENCHMARK_DATABASE` names, which must exist. One test times the upgrade to the latest schema; it refuses a database that is already there or does not hold the untouched 1M fixture. The other times EHR creates and EHR_STATUS updates, 5 + 100 each. Both change the database, so restore it and select one test by name for each run. The benchmark classes never run beside another test.
 
 | Series, in order | Warm-ups | Samples | p95 gate |
 | --- | ---: | ---: | ---: |
@@ -207,7 +209,7 @@ CURRENT , USE HINT('DISALLOW_BATCH_MODE', 'DISABLE_ROW_MODE_MEMORY_GRANT_FEEDBAC
 
 **Reads.** A sample times one `ExecuteAsync` call, including compilation and materialization, not AQL parsing or verification. Scoped results must match all 20 ordered time/systolic pairs. On the same unchanged data, both population queries count blood-pressure observation anchors with any systolic magnitude ≥ 140: 901,098 of 2M events qualify, yielding 714,285 anchors. C# formulas, relational Node counts and indexed occurrences must agree. This is not evidence for coded-text, string or date/time indexing. Every warm-up and sample is checked. There is no slow-sample cutoff. AQL command timeout is five minutes (production default: 30 seconds); a timeout is not a latency. Incomplete series keep raw values but have no median or nearest-rank p95 and fail the trial.
 
-**Plan evidence.** The database enables `LAST_QUERY_PLAN_STATS`. Immediately after each indexed execution, outside the timer, the harness checks the exact statement's cumulative execution count and last runtime counters. Missing evidence or any run of the JSON statement invalidates the trial. A separate `SET STATISTICS XML ON` execution per query captures the actual plan, including reads, spills and the read of the matching facts (summed CPU and maximum thread elapsed time, not an additive share of wall time). With file output, look beside the report for `.scoped.sqlplan`, `.indexed.sqlplan` and `.json.sqlplan`. Lightweight per-call plans can lack operator timing and read counters; the separate actual plan supplies those.
+**Plan evidence.** The database enables `LAST_QUERY_PLAN_STATS`. Immediately after each indexed execution, outside the timer, the harness checks how often the batch has run and the last runtime counters of its counting statement. Missing evidence or any run of the JSON statement invalidates the trial. A separate `SET STATISTICS XML ON` execution per query captures the actual plan, including reads, spills and the read of the matching facts (summed CPU and maximum thread elapsed time, not an additive share of wall time). With file output, look beside the report for `.scoped.sqlplan`, `.indexed.sqlplan` and `.json.sqlplan`. Lightweight per-call plans can lack operator timing and read counters; the separate actual plan supplies those.
 
 **Writes.** Only `SqlServerOpenEhrStore.CommitAsync` is timed, with a prebuilt two-event composition and a separate pre-created EHR per call. Both arms use the test command recorder. In the control only, it replaces the exact numeric write batch in the scratch database with `RETURN;`, retaining extraction, payload and round trip. The delta isolates SQL maintenance, not all extraction cost. Outside timing the harness verifies commit success, 11 Nodes, four exact facts and complete coverage (control: zero facts and incomplete), and measures physical log bytes written via `sys.dm_io_virtual_file_stats`. These database-wide deltas include block rounding and possible background writes, not exact transaction record sizes. No reads are benchmarked after these commits.
 
@@ -230,7 +232,7 @@ This measures the implementation from PR #165, not the hand-written statement [p
 | Population by the JSON path (control) | 1 | 5 + 20 | 78,669.3 | 90,019.3 | 113,622.8 | 114,832.1 | | |
 | Population by the JSON path (control) | 2 | 5 + 20 | 87,753.8 | 96,630.7 | 115,915.7 | 117,556.2 | | |
 
-The count did not spill and reserved about 480 MB. Only the numeric `COUNT` shape is covered; every other population query still takes the JSON path, at the control's speed.
+The count did not spill and reserved about 480 MB. Only the numeric `COUNT` shape is covered. Every other population query still takes the JSON path; their times were not measured.
 
 **The first counts after a start are slow.** The first two warm-ups took 13,936.0 and 8,877.8 ms in run 1, and 13,604.7 and 10,562.8 ms in run 2. Warm-ups are not part of a p95, so the gate describes a warm server. Two later restarts of SQL Server, with a copy of the statement, separated the parts:
 
@@ -243,7 +245,7 @@ Neither disk nor compilation explains it. Compiling took about 40 ms, waits for 
 
 **Migration 0009** took 2 min 21.5 s and 2 min 28.9 s for the gate runs, and 3 min 18.5 s on a third restore. Each wrote 26,742,784 bytes of log and grew the data by 5,439,488 bytes. An earlier version, with the two tests joined by `OR`, took 8 min 57.3 s.
 
-**EHR writes**, 5 + 100 samples per run, ms. "Before" is main at schema 8, each run on its own restore. "After" is #165 at schema 9; both runs used the second gate run's database, which also held that run's benchmark commits. The differences are within the spread between runs.
+**EHR writes**, 5 + 100 samples per run, ms. "Before" is main at schema 8, each run on its own restore. "After" is #165 at schema 9; both runs used the second gate run's database, which also held that run's benchmark commits. No slowdown was seen.
 
 | Write | Before: median / p95, runs 1 and 2 | After: median / p95, runs 1 and 2 |
 |---|---|---|
@@ -358,43 +360,7 @@ Discarded measurements: single runs of four statement-only candidates, taken whi
 
 Commit p95 with the flag and `Ehr.IsQueryable` in place was 22.6 and 20.7 ms, against 25.1 and 23.5 ms without them, each from 100 samples on a freshly restored database; with the indexed view as well it was 25.4 ms. These changes show no added commit cost, but the writer code that would maintain them does not exist, so its cost is **not** included. The structural predicate alone took about 25 µs for an 11-node version already in memory. The cost to EHR and EHR_STATUS writes is unmeasured. The 56.0 ms above followed the long read series on the same database; the difference from these runs was not investigated.
 
-**Proposed fix: candidate 13.** PR #165 has since implemented its approach in a changed form, measured [above](#schema-9-trial-2026-12-30-all-three-targets-met-at-default-settings). The rest of this section is the proposal as it was made. It has 41% margin; candidate 11 is a smaller change but has 8%. No statement-only candidate came near the target, because the structural check alone takes over 30 s. `Ehr.IsQueryable` must change in the same transaction as the latest status version. Parallel and batch-mode behaviour was measured on Developer edition only. Each statement of the batch reads its own snapshot, and the count comes from exactly one of them:
-
-```sql
-DECLARE @snapshot bit = CASE WHEN EXISTS (
-    SELECT 1 FROM sys.databases AS db
-    WHERE db.name = DB_NAME() AND db.is_read_committed_snapshot_on = 1
-      AND EXISTS (SELECT 1 FROM sys.dm_exec_sessions AS session
-                  WHERE session.session_id = @@SPID AND session.transaction_isolation_level = 2)) THEN 1 ELSE 0 END;
-DECLARE @count bigint;
-WITH paths AS (
-    SELECT p.PathId FROM dbo.NumericPath AS p
-    WHERE p.TenantId = @tenantId AND p.PathHash = HASHBYTES('SHA2_256', @numericPath)
-        AND p.Path COLLATE Latin1_General_100_BIN2 = @numericPath AND DATALENGTH(p.Path) = DATALENGTH(@numericPath)
-)
-SELECT @count = CASE WHEN @snapshot = 1
-  AND NOT EXISTS (
-    SELECT 1 FROM dbo.ObjectVersion AS v
-    JOIN dbo.VersionedObject AS vo ON vo.TenantId = @tenantId AND vo.EhrId = v.EhrId AND vo.ObjectUid = v.ObjectUid
-    WHERE v.TenantId = @tenantId AND v.IsLatest = 1 AND v.DataJson IS NOT NULL AND v.NumericFactsComplete = 0 AND vo.Kind = 1)
-  AND NOT EXISTS (
-    SELECT 1 FROM dbo.NumericFact AS m JOIN paths AS p ON p.PathId = m.PathId
-    WHERE m.TenantId = @tenantId AND m.ExactValue IS NULL)
-THEN (
-    SELECT COALESCE(SUM(counted.Anchors), 0) FROM (
-        SELECT hits.EhrId, COUNT_BIG(*) AS Anchors FROM (
-        SELECT DISTINCT f.TenantId, f.EhrId, f.ObjectUid, f.TrunkVersion, f.AnchorOrdinal
-        FROM dbo.NumericFact AS f
-        WHERE f.TenantId = @tenantId AND f.PathId = (SELECT p.PathId FROM paths AS p) AND f.ExactValue {comparison}
-    ) AS hits
-    INNER HASH JOIN dbo.ObjectVersion AS live ON live.TenantId = @tenantId AND live.EhrId = hits.EhrId AND live.ObjectUid = hits.ObjectUid
-        AND live.TrunkVersion = hits.TrunkVersion AND live.IsLatest = 1 AND live.DataJson IS NOT NULL
-        GROUP BY hits.EhrId
-    ) AS counted
-    JOIN dbo.Ehr AS e1 ON e1.TenantId = @tenantId AND e1.EhrId = counted.EhrId AND e1.IsQueryable = 1
-) END;
-IF @count IS NOT NULL SELECT @count ELSE {json};
-```
+**Proposed fix: candidate 13.** PR #165 has since implemented its approach in a changed form, measured [above](#schema-9-trial-2026-12-30-all-three-targets-met-at-default-settings). The rest of this section is the proposal as it was made. It has 41% margin; candidate 11 is a smaller change but has 8%. No statement-only candidate came near the target, because the structural check alone takes over 30 s. `Ehr.IsQueryable` must change in the same transaction as the latest status version. Parallel and batch-mode behaviour was measured on Developer edition only. Each statement of the batch reads its own snapshot, and the count comes from exactly one of them. The statement itself is in the history of [PR #164](https://github.com/brendankowitz/ignixa-openehr/pull/164).
 
 #### Schema 5 trial, 2026-12-19 — incomplete
 
@@ -415,7 +381,7 @@ The atomic upgrade lost its connection in `WriteBatchAsync` after **1:17:12.836*
 | Highest transaction used / reserved | 822,816,028 / 1,468,342,473 |
 | Highest transaction used + reserved in one sample | 2,291,158,501 |
 
-The upgrade was still running when Docker disconnected, after more than 77 minutes and with at least 2.5 GB of transaction log in use. These are lower bounds, not a completed migration time, log sizing recommendation or evidence of log exhaustion. Neither commit nor rollback was confirmed. In this trial the **1M population p95 and structural scan cost are unmeasured** (see the [schema 8 trial](#schema-8-trial-2026-12-30-scoped-and-commit-pass-population-fails)); the run never reached post-upgrade validation, any of the five timing series or full-size plans. The population latency target remains open. Restore the pinned v4 backup into a fresh database on a stable SQL host before drawing performance conclusions.
+The upgrade was still running when Docker disconnected, after more than 77 minutes and with at least 2.5 GB of transaction log in use. These are lower bounds, not a completed migration time, log sizing recommendation or evidence of log exhaustion. Neither commit nor rollback was confirmed. In this trial the **1M population p95 and structural scan cost are unmeasured** (see the [schema 8 trial](#schema-8-trial-2026-12-30-scoped-and-commit-pass-population-fails)); the run never reached post-upgrade validation, any of the five timing series or full-size plans. The population latency target remained open after this trial. Restore the pinned v4 backup into a fresh database on a stable SQL host before drawing performance conclusions.
 
 #### Historical pre-index environment
 

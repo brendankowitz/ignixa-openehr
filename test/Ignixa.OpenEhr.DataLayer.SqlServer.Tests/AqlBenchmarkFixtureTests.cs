@@ -13,6 +13,22 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 [Trait("Category", "Integration")]
 public sealed class AqlBenchmarkFixtureTests(SqlServerTestDatabases databases, ITestOutputHelper output) : IClassFixture<SqlServerTestDatabases>
 {
+    private static readonly string HypertensiveCount = "SELECT COUNT(*) FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o[" + BloodPressure
+        + "] WHERE o/" + ItemPath("at0004") + "/value/magnitude >= 140";
+
+    [SqlServerFact]
+    public async Task GivenAMissingLatestOrUnloadedDatabase_WhenPreparingToTimeAnUpgrade_ThenItIsRefused()
+    {
+        await Should.ThrowAsync<InvalidOperationException>(() => SqlServerTestDatabases.OpenExistingAsync("IgnixaOpenEhr_NoSuchDatabase"));
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, SchemaDeployer.LatestVersion - 1, CancellationToken.None);
+        (await Should.ThrowAsync<InvalidOperationException>(() => SqlServerEhrWriteBenchmarkTests.RequireUpgradeFixtureAsync(database)))
+            .Message.ShouldContain("untouched 1M fixture");
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+        (await Should.ThrowAsync<InvalidOperationException>(() => SqlServerEhrWriteBenchmarkTests.RequireUpgradeFixtureAsync(database)))
+            .Message.ShouldContain("already at the latest schema");
+    }
+
     [SqlServerFact]
     public async Task GivenActiveWrite_WhenSamplingFromAnotherConnection_ThenReportTheWritersTransaction()
     {
@@ -109,15 +125,16 @@ public sealed class AqlBenchmarkFixtureTests(SqlServerTestDatabases databases, I
     public async Task GivenAnUntrustedVersion_WhenVerifyingTheFirstExecution_ThenTheFallbackIsNamed()
     {
         AqlBenchmarkDataset dataset = await AqlBenchmarkDataset.CreateAsync(databases, output.WriteLine, CancellationToken.None, ehrs: 1);
-        string query = "SELECT COUNT(*) FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o[" + BloodPressure
-            + "] WHERE o/" + ItemPath("at0004") + "/value/magnitude >= 140";
-        CompiledAqlQuery compiled = AqlSqlCompiler.Compile(Parse(query), new Dictionary<string, object?>(), 1, 0, 1001);
+        CompiledAqlQuery compiled = AqlSqlCompiler.Compile(Parse(HypertensiveCount), new Dictionary<string, object?>(), 1, 0, 1001);
         await TestSql.ExecuteAsync(dataset.Database, "UPDATE TOP (1) dbo.ObjectVersion SET NumericFactsTrusted = 0 WHERE NumericFactsComplete = 1;");
-        await QueryAsync(dataset.Database, query);
+        await QueryAsync(dataset.Database, HypertensiveCount);
 
         InvalidOperationException error = await Should.ThrowAsync<InvalidOperationException>(() => AqlBenchmarkPlan.VerifyIndexedAsync(dataset.Database, compiled, 1));
 
         error.Message.ShouldBe("The indexed execution ran the JSON fallback.");
+        IReadOnlyList<string> plan = await AqlBenchmarkPlan.DescribeAsync(
+            dataset.Database, compiled with { JsonControl = null }, "fallback", TimeSpan.FromSeconds(60), CancellationToken.None);
+        plan[^1].ShouldBe("  OPENJSON executed: yes");
     }
 
     [SqlServerTheory]
@@ -126,9 +143,7 @@ public sealed class AqlBenchmarkFixtureTests(SqlServerTestDatabases databases, I
     [InlineData(0, 16, "SELECT 1;")]
     public async Task GivenStatementOffsets_WhenReadingItsText_ThenMinusOneIsTheEndOfTheBatch(int start, int end, string expected)
     {
-        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
-
-        string text = await TestSql.ScalarAsync<string>(database,
+        string text = await TestSql.ScalarAsync<string>(SqlServerTestConnection.Required,
             $"SELECT {AqlBenchmarkPlan.StatementText} FROM (SELECT @start AS statement_start_offset, @end AS statement_end_offset) AS s CROSS JOIN (SELECT CONVERT(nvarchar(max), N'SELECT 1; SELECT 2;') AS text) AS t;",
             ("@start", start), ("@end", end));
 
@@ -180,7 +195,7 @@ public sealed class AqlBenchmarkFixtureTests(SqlServerTestDatabases databases, I
             ("NumericFact", "SELECT f.EhrId, f.ObjectUid, f.TrunkVersion, f.AnchorOrdinal, f.LeafOrdinal, f.ExactValue, p.Path, p.PathHash FROM {0}.dbo.NumericFact f JOIN {0}.dbo.NumericPath p ON p.TenantId = f.TenantId AND p.PathId = f.PathId", 120),
             ("Node", "SELECT EhrId, ObjectUid, TrunkVersion, Ordinal, ParentOrdinal, AncestorPath, ArchetypeNodeId, RmType, ArchetypePath, JsonFragment FROM {0}.dbo.Node", 330),
             ("CompositionTemplateReference", "SELECT EhrId, ObjectUid, TrunkVersion, TemplateId FROM {0}.dbo.CompositionTemplateReference", 30),
-            ("ObjectVersion", "SELECT EhrId, ObjectUid, TrunkVersion, VersionUid, ContributionUid, IsLatest, NumericFactsComplete, DataJson FROM {0}.dbo.ObjectVersion", 33),
+            ("ObjectVersion", "SELECT EhrId, ObjectUid, TrunkVersion, VersionUid, ContributionUid, IsLatest, NumericFactsComplete, ISNULL(NumericFactsTrusted, 1) AS Trusted, DataJson FROM {0}.dbo.ObjectVersion", 33),
         ];
         foreach ((string name, string select, int rows) in tables)
         {
@@ -189,6 +204,10 @@ public sealed class AqlBenchmarkFixtureTests(SqlServerTestDatabases databases, I
             (await TestSql.ScalarAsync<int>(database, $"SELECT COUNT(*) FROM ({mine} INTERSECT {theirs}) AS same;")).ShouldBe(rows, name);
             (await TestSql.ScalarAsync<int>(database, $"SELECT COUNT(*) FROM dbo.{name};")).ShouldBe(rows, name);
         }
+
+        RowsOf(await QueryAsync(database, HypertensiveCount)).ShouldBe([[19L]]);
+        CompiledAqlQuery compiled = AqlSqlCompiler.Compile(Parse(HypertensiveCount), new Dictionary<string, object?>(), 1, 0, 1001);
+        (await AqlBenchmarkPlan.VerifyIndexedAsync(database, compiled, 1)).ShouldContain("JSON/OPENJSON executions=0");
     }
 
     [SqlServerFact]

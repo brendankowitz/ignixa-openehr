@@ -295,9 +295,9 @@ internal static class AqlBenchmarkSql
 
         INSERT INTO dbo.ObjectVersion
             (TenantId, EhrId, ObjectUid, TrunkVersion, VersionUid, PrecedingVersionUid, ContributionUid, ContributionOrdinal,
-             AuditJson, LifecycleState, TimeCommitted, DataJson, IsLatest{{(currentSchema ? ", NumericFactsComplete" : string.Empty)}})
+             AuditJson, LifecycleState, TimeCommitted, DataJson, IsLatest{{(currentSchema ? ", NumericFactsComplete, NumericFactsTrusted" : string.Empty)}})
         SELECT @tenantId, v.EhrId, v.ObjectUid, 1, v.VersionUid, NULL, v.ContributionUid, 0,
-               v.AuditJson, v.LifecycleState, @baseTime, v.DataJson, 1{{(currentSchema ? ", v.IsComposition" : string.Empty)}}
+               v.AuditJson, v.LifecycleState, @baseTime, v.DataJson, 1{{(currentSchema ? ", v.IsComposition, 1" : string.Empty)}}
         FROM (
             SELECT b.EhrId, b.StatusUid AS ObjectUid, b.StatusContributionUid AS ContributionUid,
                    REPLACE(tp.StatusVersionUid, tp.StatusUidText, b.StatusUidText) AS VersionUid,

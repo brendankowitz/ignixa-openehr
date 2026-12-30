@@ -23,7 +23,7 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 /// </remarks>
 internal static class AqlBenchmarkPlan
 {
-    private const string ShowplanColumn = "Microsoft SQL Server 2005 XML Showplan";
+    internal const string ShowplanColumn = "Microsoft SQL Server 2005 XML Showplan";
     private const string NodeTable = "[Node]";
     private const int DatabaseInTransition = 952;
     internal const int MaxLastPlanAttempts = 5;
@@ -101,25 +101,30 @@ internal static class AqlBenchmarkPlan
         }
     }
 
+    /// <summary>Whether any of a batch's actual plans ran OPENJSON, as the JSON fallback of a population count does.</summary>
+    internal static bool RanOpenJson(IEnumerable<string> plans) =>
+        Executions(Counters([.. plans.Select(XDocument.Parse)], IsOpenJson)) > 0;
+
+    private static bool IsOpenJson(XElement o) => ((string?)o.Attribute("Table"))?.Contains("OPENJSON", StringComparison.OrdinalIgnoreCase) == true;
+
+    private static XElement[] Counters(XDocument[] documents, Func<XElement, bool> matches) =>
+    [
+        .. documents.SelectMany(d => d.Descendants(Plan + "Object")).Where(matches).Select(o => o.Ancestors(Plan + "RelOp").First())
+            .SelectMany(op => op.Elements(Plan + "RunTimeInformation").Elements(Plan + "RunTimeCountersPerThread")),
+    ];
+
+    private static long Executions(XElement[] counters) => counters.Sum(t => (long)t.Attribute("ActualExecutions")!);
+
     private static string IndexedProof(params XDocument[] documents)
     {
-        XElement[] objects = [.. documents.SelectMany(d => d.Descendants(Plan + "Object"))];
-        XElement[] Counters(Func<XElement, bool> matches) =>
-        [
-            .. objects.Where(matches).Select(o => o.Ancestors(Plan + "RelOp").First())
-                .SelectMany(op => op.Elements(Plan + "RunTimeInformation").Elements(Plan + "RunTimeCountersPerThread")),
-        ];
-
-        static long Executions(XElement[] counters) => counters.Sum(t => (long)t.Attribute("ActualExecutions")!);
-
         // The fallback is a statement of its own, so when it did not run its operators have no counters or no plan at all.
-        if (Executions(Counters(o => (string?)o.Attribute("Table") == NodeTable)) != 0
-            || Executions(Counters(o => ((string?)o.Attribute("Table"))?.Contains("OPENJSON", StringComparison.OrdinalIgnoreCase) == true)) != 0)
+        if (Executions(Counters(documents, o => (string?)o.Attribute("Table") == NodeTable)) != 0
+            || Executions(Counters(documents, IsOpenJson)) != 0)
         {
             throw new InvalidOperationException("The indexed execution ran the JSON fallback.");
         }
 
-        XElement[] facts = Counters(o => (string?)o.Attribute("Alias") == "[f]" && (string?)o.Attribute("Table") == "[NumericFact]");
+        XElement[] facts = Counters(documents, o => (string?)o.Attribute("Alias") == "[f]" && (string?)o.Attribute("Table") == "[NumericFact]");
         Executions(facts).ShouldBeGreaterThan(0);
         XElement[] active = [.. facts.Where(t => (long)t.Attribute("ActualExecutions")! > 0)];
         string Cost(string key, bool maximum = false)
@@ -196,6 +201,10 @@ internal static class AqlBenchmarkPlan
         if (compiled.JsonControl is not null)
         {
             lines.Add("  " + IndexedProof([.. plans.Select(XDocument.Parse)]));
+        }
+        else
+        {
+            lines.Add("  OPENJSON executed: " + (RanOpenJson(plans) ? "yes" : "no"));
         }
 
         return lines;
