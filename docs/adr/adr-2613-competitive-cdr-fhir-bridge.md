@@ -885,18 +885,21 @@ What the servers offer:
 | DELETE with a stale `If-Match` | Ignored, deletes | Ignored, deletes |
 | PUT with `If-Match` on an id that never existed | Refused, 412 | Creates, 201 |
 
-`If-Match` on PUT is the only guard both servers enforce. The rules follow from that:
+`If-Match` on PUT is the only guard both servers enforce. The rules follow from that.
 
-1. **Update:** PUT with `If-Match` set to the version of our last `Applied` write, never to the ETag of a fresh GET. 409 and 412
-   both mean a failed precondition: reconcile. A 201 is a `Conflict`, because the resource should have existed.
+**Base version:** the newest version proven to be ours under rule 2, if no foreign version follows our last base; or, after
+`ResolveConflict` with overwrite, the version that the operator has seen. Never a version that is merely current.
+
+1. **Update:** PUT with `If-Match` on the base version. If an earlier attempt turns out to have landed, it becomes the base and
+   the newest content is sent on it. 409 and 412 both mean a failed precondition: reconcile. A 201 is a `Conflict`, because the resource should have existed.
 2. **What counts as ours.** Every send gets a new attempt ID, in `meta.extension` (HAPI keeps old values in `meta.tag`). A client
    that edits our resource copies the attempt ID and `meta.source` along. So only the first version that carries an attempt ID
    can be ours, and only if its content is what we sent. A later version with the same ID is foreign.
 3. **Conflict.** A foreign version is never adopted automatically. The conflict holds all later writes and the retirement of
    that object until an operator uses `ResolveConflict`, which is audited and has two choices: keep the foreign version and
-   stop publishing the object, or overwrite the version that the operator has seen, with `If-Match` on it.
-4. **Retire instead of delete.** When an output disappears, read the version of our last `Applied` write from the target, change
-   only the status fields of the table below, and PUT it with `If-Match` on that version. If the item returns, update the
+   stop publishing the object, or overwrite the version that the operator has seen, which becomes the base version.
+4. **Retire instead of delete.** When an output disappears, read the base version from the target, change only the status
+   fields of the table below and the attempt ID, and PUT it with `If-Match` on the base version. If the item returns, update the
    retired resource; do not create it.
 5. **First create:** GET must answer 404, or 410 for a deletion that we recorded. Then PUT. It is `Applied` if our attempt is the
    first version, or follows only our recorded deletion or our own earlier attempts. Anything else is a `Conflict`; a 200
@@ -908,7 +911,9 @@ What the servers offer:
    makes a new version each time. If source and target are separate endpoints, a foreign edit stays unnoticed for as long as
    the openEHR object does not change.
 8. **The bridge enforces reference order.** Check that the linked Patient exists, write referenced resources first, and retire a
-   resource only after our outputs that refer to it. Ignixa checks none of this.
+   resource only after our outputs that refer to it. Ignixa checks none of this. A reference that would close a cycle,
+   including one to the resource itself, is left out and reported as a fidelity issue. Otherwise retire and purge would wait
+   for each other.
 9. **Binding tests effects** on the real endpoint: a stale `If-Match` is refused, `meta.source` and the attempt ID are stored
    unchanged, a write without them does not keep them, content comes back comparable, and history is complete. Statuses and the
    CapabilityStatement are no proof: both servers accept headers that they ignore. HAPI keeps `meta.source` only when
@@ -918,18 +923,18 @@ What the servers offer:
 cannot verify it. It is required to publish a type without a retired state, and for a physical DELETE other than a purge.
 
 **Purge is a separate, physical step**, because a retired resource still holds clinical data. Our outputs are deleted in reverse
-reference order, by `_id` and `_lastUpdated` of our last applied version, and then the resource and its history are read. There
+reference order, by `_id` and `_lastUpdated` of the base version, and then the resource and its history are read. There
 is no unguarded DELETE by default. These cases become a visible item "remote purge not finished" that an operator must settle:
 
-| Case | What is on the target |
-|---|---|
-| Binding did not prove that both criteria are honoured, so nothing is sent | Our data |
-| A foreign change is found before the DELETE, so nothing is sent | The foreign version, with our data |
-| A foreign edit wins during the DELETE | The foreign version, with our data |
-| The history shows afterwards that a foreign edit was deleted | Nothing current; the lost edit is in the history |
-| The server refuses because another resource refers to ours (HAPI, 409) | Our data |
+| Case | What is on the target | How it is settled |
+|---|---|---|
+| Binding did not prove that both criteria are honoured, so nothing is sent | Our data | Audited forced delete |
+| A foreign change is found before the DELETE, so nothing is sent | The foreign version, with our data | Audited forced delete |
+| A foreign edit wins during the DELETE | The foreign version, with our data | Audited forced delete |
+| The history shows afterwards that a foreign edit was deleted | Nothing current; the lost edit is in the history | Audited acknowledgement |
+| The server refuses because another resource refers to ours (HAPI, 409) | Our data | The owner of that resource removes the reference, or the target's operator deletes ours. A forced delete does not help |
 
-The way out is an audited forced delete. On both servers the history still shows the deleted content, so a finished purge
+The waiting and rechecking of C-BRIDGE@1 also apply to a forced delete, so the attempt IDs outlive the local purge. On both servers the history still shows the deleted content, so a finished purge
 reports "deleted, history remains on the target", never "erased". Erasing history is the target operator's task.
 
 #### Retired state per type
@@ -997,7 +1002,7 @@ Therefore:
   resource keeps its own source record and composition; it is never copied into the linking one.
 - A target that is not there yet does not block the commit. The missing link is reported, and added when the target arrives.
 - A reference to another patient, EHR or tenant refuses the whole source object. Depth and count are bounded; a cycle ends.
-- Outbound, a LINK becomes a reference only if its target is delivered. A purge is never blocked by a link.
+- Outbound, a LINK becomes a reference only if its target is delivered and it closes no cycle. A purge is never blocked by a link.
 
 **C-BULK@1**
 - `$export` for the tenant and for all Patients follows FHIR Bulk Data Access, with `_type` and `_since` only. The content is
@@ -1085,6 +1090,11 @@ These add to the M2 list above. The tests do not exist yet; the names are the pl
 | A type without a retired state is refused unless the sole-writer rule is declared | `FhirTargetBindingTests.GivenTypeWithoutRetiredState_WhenPublished_ThenRefusedWithoutSoleWriter` |
 | A purge deletes the resource on both servers, and its status says that history remains | `PurgeReverseSyncE2ETests.GivenPublishedEhr_WhenPurged_ThenResourcesGoneAndHistoryReported` |
 | A client that drops assigned uids gets retire plus create, never a write over another item | `EmissionKeyTests.GivenDroppedUids_WhenUpdated_ThenNoOtherItemOverwritten` |
+| An attempt found to have landed becomes the base, and the next content is delivered on it | `FhirTargetWriterTests.GivenLateLandedAttempt_WhenNextVersionDelivered_ThenAppliedOnIt` |
+| Overwriting after `ResolveConflict`, then retiring, does not conflict again | `FhirTargetWriterTests.GivenResolvedConflict_WhenRetired_ThenApplied` |
+| Resources that refer to each other can be published, retired and purged | `LinkMappingTests.GivenReferenceCycle_WhenPublished_ThenClosingReferenceReported` and a purge case |
+| A create that lands after a forced delete is found and deleted again | `PurgeReverseSyncE2ETests.GivenLateCreate_WhenForceDeleted_ThenFoundAndDeleted` |
+| The HTTP client never resends a create by itself, because a second version with the same attempt ID counts as foreign | `FhirTargetWriterTests.GivenDroppedConnection_WhenCreating_ThenOneRequest` |
 | Each case in the purge table leaves a visible open item, and nothing is deleted without a guard | `PurgeReverseSyncE2ETests`, one case per row |
 | Each broken own rule makes `$summary` refuse | `PatientSummaryRuleTests`, one case per rule |
 | A skipped validator rule is reported to the caller as partial validation | `PatientSummaryValidationTests.GivenSkippedRule_WhenValidated_ThenPartialReported` |
@@ -1095,6 +1105,7 @@ These add to the M2 list above. The tests do not exist yet; the names are the pl
 
 ### Not verified
 
+- What a purge compares once the local content hash is gone. Proposal: the kept version, its time and the attempt IDs only.
 - That a server returns our content unchanged enough to compare it with what we sent. Binding has to test it.
 - The servers' behaviour with types other than `Basic`, HAPI on a production database, and Azure Health Data Services, which
   goal 1 names but no acceptance criterion covers.
