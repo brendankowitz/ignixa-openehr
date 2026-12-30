@@ -168,7 +168,7 @@ docs/adr, docs/guides
   - Ad-hoc queries: `GET` and `POST /query/aql`.
 - **Headers and statuses.**
   - `Prefer`, weak `ETag`, `Location` (on a create, and on an EHR_STATUS or COMPOSITION update, whether the answer is 200 or 204; not on a delete), `Last-Modified`, and the `openehr-version` and `openehr-audit-details` headers (with legacy names accepted).
-  - Status codes follow the spec: 400, 404, 406, 409, 412, 415 and 422.
+  - Status codes follow the spec: 400, 404, 406, 408 (a query stopped by its time limit), 409, 412, 415 and 422.
 - **Error bodies.** `{message, code, errors[]}`.
 - **Formats.** Canonical JSON only in v0.1. XML, FLAT, STRUCTURED, DIRECTORY, tags, stored queries and admin endpoints are deferred.
 
@@ -194,8 +194,7 @@ docs/adr, docs/guides
   - `ORDER BY`;
   - `LIMIT` and `OFFSET`;
   - `COUNT` and `MIN`/`MAX`.
-- **Rejected input.** Anything outside the subset is rejected with a 400 that names the kind of construct, through a closed set of fixed sentences that never quote the query.
-- **Limits.** A query stopped by the command timeout is a 408 without `Retry-After`. A query the server refuses to admit because it is busy is a 503.
+- **Rejected input.** Anything outside the subset is rejected with a 400 that names the construct, through a closed set of fixed sentences and never the query text.
 - **Compilation.** The SQL Server compiler translates `CONTAINS` to node-index joins and paths to `JSON_VALUE` over node fragments. Query values are always bound as SQL parameters, never concatenated into the query text.
 - **Results.** Results use the `RESULT_SET` JSON shape. The in-memory store returns 501 for AQL.
 
