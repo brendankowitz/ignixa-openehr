@@ -68,7 +68,14 @@ builder.Services.AddHealthChecks()
     .AddCheck("self", () => HealthCheckResult.Healthy(), tags: ["live"]);
 
 WebApplication app = builder.Build();
-TraceRedaction.RequireOn(app.Configuration);
+
+// Query strings carry patient data, so OpenTelemetry's settings to stop redacting them in traces have no effect here. The
+// last source wins and every other one is in place by now; the instrumentation reads the values when the host starts.
+builder.Configuration.AddInMemoryCollection(
+[
+    new("OTEL_DOTNET_EXPERIMENTAL_ASPNETCORE_DISABLE_URL_QUERY_REDACTION", "false"),
+    new("OTEL_DOTNET_EXPERIMENTAL_HTTPCLIENT_DISABLE_URL_QUERY_REDACTION", "false"),
+]);
 
 // Validates every ValidateOnStart option now. Left to RunAsync, a failure there disposes the host, and
 // WebApplicationFactory, which starts the built host on its own thread while this entry point runs on, can then fail

@@ -4,34 +4,22 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Diagnostics;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Ignixa.OpenEhr.Web.Tests;
 
 /// <summary>Query strings carry patient and query data, so no setting may turn off their redaction in traces.</summary>
 public sealed class TraceRedactionTests
 {
-    [Theory]
-    [InlineData("OTEL_DOTNET_EXPERIMENTAL_ASPNETCORE_DISABLE_URL_QUERY_REDACTION", "true")]
-    [InlineData("OTEL_DOTNET_EXPERIMENTAL_HTTPCLIENT_DISABLE_URL_QUERY_REDACTION", "True")]
-    [InlineData("OTEL_DOTNET_EXPERIMENTAL_ASPNETCORE_DISABLE_URL_QUERY_REDACTION", " true\0")]
-    public async Task GivenASettingThatTurnsOffUrlRedaction_WhenTheHostStarts_ThenItRefusesAndNamesTheSetting(string key, string value)
+    // On .NET 11 the instrumentation's own setting has no visible effect on the span, so the value it would read is checked.
+    [Fact]
+    public async Task GivenTheSettingThatTurnsOffTheClientInstrumentationsRedaction_WhenTheHostStarts_ThenItIsOverridden()
     {
-        await using WebFactory factory = new WebFactory().WithAppSetting(key, value);
+        const string Setting = "OTEL_DOTNET_EXPERIMENTAL_HTTPCLIENT_DISABLE_URL_QUERY_REDACTION";
+        await using WebFactory factory = new WebFactory().WithAppSetting(Setting, "true");
 
-        factory.StartupFailure().ShouldContain($"InvalidOperationException: {key} must not be set: it turns off the redaction of query values in traces, which carry patient data.");
-    }
-
-    [Theory]
-    [InlineData("OTEL_DOTNET_EXPERIMENTAL_ASPNETCORE_DISABLE_URL_QUERY_REDACTION")]
-    [InlineData("OTEL_DOTNET_EXPERIMENTAL_HTTPCLIENT_DISABLE_URL_QUERY_REDACTION")]
-    public async Task GivenASettingThatKeepsUrlRedactionOn_WhenTheHostStarts_ThenItServes(string key)
-    {
-        await using WebFactory factory = new WebFactory().WithAppSetting(key, "false");
-        using HttpClient client = factory.CreateClient();
-
-        using HttpResponseMessage response = await client.GetAsync("/health/live");
-
-        ((int)response.StatusCode).ShouldBe(200);
+        factory.Services.GetRequiredService<IConfiguration>()[Setting].ShouldBe("false");
     }
 
     // The child process is the server with the runtime configuration it ships with. StartupHook sends the request before
