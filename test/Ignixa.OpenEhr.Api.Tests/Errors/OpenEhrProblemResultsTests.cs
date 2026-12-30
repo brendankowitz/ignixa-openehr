@@ -22,6 +22,7 @@ public sealed class OpenEhrProblemResultsTests
         { new OpenEhrProblem.NotFound("The tenant has no template with this template id."), 404, "The tenant has no template with this template id." },
         { new OpenEhrProblem.AlreadyExists("A template with this template id already exists in the tenant."), 409, "A template with this template id already exists in the tenant." },
         { new OpenEhrProblem.NotSupported("This server's storage does not execute AQL queries."), 501, "This server's storage does not execute AQL queries." },
+        { new OpenEhrProblem.QueryTimeout("The query took too long."), 408, "The query took too long." },
     };
 
     [Fact]
@@ -71,6 +72,7 @@ public sealed class OpenEhrProblemResultsTests
             new OpenEhrProblem.Unprocessable(["m"]),
             new OpenEhrProblem.NotSupported("m"),
             new OpenEhrProblem.ServiceUnavailable("m"),
+            new OpenEhrProblem.QueryTimeout("m"),
             new OpenEhrProblem.AqlUnsupported(Feature: null),
             new OpenEhrProblem.NotAcceptable("m"),
         ];

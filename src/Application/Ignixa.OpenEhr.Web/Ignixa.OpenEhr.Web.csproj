@@ -22,6 +22,14 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- .NET's HTTP client redacts query values, which carry patient data, in its traces and events unless this setting or
+         the environment variable DOTNET_SYSTEM_NET_HTTP_DISABLEURIREDACTION says otherwise. This one wins over the
+         variable. It is set here, in runtimeconfig.json, because .NET reads it once, at the process's first request,
+         which a monitoring agent's startup hook can send before Program.cs runs. -->
+    <RuntimeHostConfigurationOption Include="System.Net.Http.DisableUriRedaction" Value="false" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- The composition tests resolve the bound storage settings and replace the schema deployment seam. -->
     <InternalsVisibleTo Include="Ignixa.OpenEhr.Web.Tests" />
   </ItemGroup>

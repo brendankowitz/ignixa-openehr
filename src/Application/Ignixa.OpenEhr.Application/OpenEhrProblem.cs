@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Aql.Ast;
+using Ignixa.OpenEhr.Domain.Aql;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Application;
@@ -31,7 +32,7 @@ namespace Ignixa.OpenEhr.Application;
 /// failed-receipts listing (<c>ListFailedFhirReceiptsQuery</c>) and the FHIR sync job's run
 /// (<c>RunFhirSyncCommand</c>); the last two are not rows here (their outcomes are in the README's FHIR sync sections),
 /// and no other request returns it (the template upload never does, whatever the storage). Only the AQL endpoints (ad-hoc
-/// and stored) return <see cref="ServiceUnavailable"/>.
+/// and stored) return <see cref="ServiceUnavailable"/> and <see cref="QueryTimeout"/>.
 /// The composition and contribution writes, and FHIR <c>$commit</c>, validate each COMPOSITION against its template
 /// outside the store's transaction and state the revisions they validated against; a template replaced or deleted
 /// between the check and the commit makes the commit check again, once for the composition and contribution routes
@@ -464,7 +465,8 @@ namespace Ignixa.OpenEhr.Application;
 /// <see cref="AqlUnsupported"/>: 400 for a construct or value the store cannot execute.
 /// <see cref="EhrNotFound"/> (an <c>ehr_id</c> given that is not an EHR of the tenant): 404. <see cref="NotSupported"/>
 /// (the store does not execute AQL at all, as the in-memory store): 501. <see cref="ServiceUnavailable"/> (the store
-/// refused to admit the query now; retry later): 503. The AQL guardrails
+/// refused to admit the query now): 503. <see cref="QueryTimeout"/> (the store stopped the query at its time limit): 408.
+/// The AQL guardrails
 /// (<see cref="Queries.AqlGuardrailOptions.MaxFetch"/>, <see cref="Queries.AqlGuardrailOptions.MaxLimit"/>) add
 /// <see cref="Invalid"/> 400 for a <c>fetch</c> or a <c>LIMIT</c> above the configured maximum, with a fixed sentence that
 /// states the maximum.
@@ -504,7 +506,7 @@ namespace Ignixa.OpenEhr.Application;
 /// port: 501, before the input is read; or, as for the ad-hoc query, it does not execute AQL at all: 501).
 /// <see cref="Invalid"/> (a name or a version that is not valid: 400; then every <see cref="Invalid"/> of the ad-hoc query
 /// above, since the stored text is run by the ad-hoc handler). <see cref="NotFound"/> (the tenant has no stored query with
-/// the name and a matching version): 404. <see cref="EhrNotFound"/>, <see cref="ServiceUnavailable"/> and
+/// the name and a matching version): 404. <see cref="EhrNotFound"/>, <see cref="ServiceUnavailable"/>, <see cref="QueryTimeout"/> and
 /// <see cref="AqlUnsupported"/> as for the ad-hoc query.
 /// </description>
 /// </item>
@@ -716,12 +718,62 @@ public abstract record OpenEhrProblem
     public sealed record ServiceUnavailable(string Message) : OpenEhrProblem;
 
     /// <summary>
-    /// The executor refused this query, not AQL execution as a whole. HTTP 400 with a fixed error and, when reported
-    /// by the executor, the unsupported <paramref name="Feature"/>. Never carries the executor's free-text reason.
+    /// The store stopped an AQL query at its time limit. HTTP 408, as ITS-REST defines for a query that exceeds the
+    /// server's execution time. Unlike <see cref="ServiceUnavailable"/> it does not invite a prompt retry: the same query
+    /// would probably spend the whole limit again.
     /// </summary>
-    public sealed record AqlUnsupported(AqlFeature? Feature) : OpenEhrProblem
+    public sealed record QueryTimeout(string Message) : OpenEhrProblem;
+
+    /// <summary>
+    /// The executor refused this query, not AQL execution as a whole. HTTP 400 with one fixed error per
+    /// <paramref name="Reason"/> and, when reported by the executor, the unsupported <paramref name="Feature"/>. Never
+    /// carries the executor's free-text reason.
+    /// </summary>
+    public sealed record AqlUnsupported(AqlFeature? Feature, AqlUnsupportedReason Reason = AqlUnsupportedReason.Unspecified)
+        : OpenEhrProblem
     {
-        /// <summary>The caller-safe error detail, with or without a reported feature.</summary>
+        /// <summary>The caller-safe error detail when the executor names no kind of construct.</summary>
         public const string Error = "The AQL query uses a construct, value or result size this server cannot execute.";
+
+        /// <summary>
+        /// The caller-safe error detail for <see cref="Reason"/>: one fixed sentence per defined member, and
+        /// <see cref="Error"/> for any other value.
+        /// </summary>
+        public string Detail => Reason switch
+        {
+            AqlUnsupportedReason.Feature =>
+                "The AQL query uses a language feature this server does not support.",
+            AqlUnsupportedReason.Containment =>
+                "The AQL query uses a class expression, containment or version selector in FROM that this server does not support.",
+            AqlUnsupportedReason.Predicate =>
+                "The AQL query uses a predicate that this server does not support where it stands.",
+            AqlUnsupportedReason.Path =>
+                "The AQL query uses a path or variable that this server does not support.",
+            AqlUnsupportedReason.RepeatedPath =>
+                "The AQL query uses a repeated attribute, or a path that can reach several values, where this server supports only a single value.",
+            AqlUnsupportedReason.StructuredValue =>
+                "The AQL query uses a whole object or structured value in a place where this server supports only scalar values.",
+            AqlUnsupportedReason.Comparison =>
+                "The AQL query uses a comparison that this server does not support for these operands.",
+            AqlUnsupportedReason.Value =>
+                "The AQL query uses a literal or parameter value that is missing, null or not one this server can compare exactly.",
+            AqlUnsupportedReason.LikePattern =>
+                "The AQL query uses LIKE with a pattern or operand that this server does not support.",
+            AqlUnsupportedReason.Function =>
+                "The AQL query uses a function with an argument that this server does not support.",
+            AqlUnsupportedReason.Aggregate =>
+                "The AQL query uses an aggregate function with values or other columns that this server does not support.",
+            AqlUnsupportedReason.Ordering =>
+                "The AQL query uses ORDER BY or TOP in a way that this server does not support.",
+            AqlUnsupportedReason.Negation =>
+                "The AQL query combines NOT with another condition on the same repeated element, which is ambiguous.",
+            AqlUnsupportedReason.Complexity =>
+                "The AQL query is too complex for this server: it uses too many values, paths, containments or nested function calls.",
+            AqlUnsupportedReason.StoredValue =>
+                "The AQL query reaches a stored value that this server cannot compare, order or return exactly.",
+            AqlUnsupportedReason.Calculation =>
+                "The AQL query calculates a result that is undefined or that this server cannot return exactly.",
+            _ => Error,
+        };
     }
 }

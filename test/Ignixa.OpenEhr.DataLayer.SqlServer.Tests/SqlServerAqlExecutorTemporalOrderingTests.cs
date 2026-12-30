@@ -77,7 +77,7 @@ public sealed class SqlServerAqlExecutorTemporalOrderingTests(SqlServerTestDatab
         foreach (string overprecision in new[]
         {
             "2026-01-01T10:00:00.12345678Z",
-            "2026-01-01T10:00:00.12345670Z",
+            "2026-01-01T10:00:00.12345670001Z",
             "2026-01-01T10:00:00.123456789+01:00",
             "2026-01-01T10:00:00.123456789012Z",
             "2026-01-01T10:00:00.99999995Z",
@@ -99,9 +99,44 @@ public sealed class SqlServerAqlExecutorTemporalOrderingTests(SqlServerTestDatab
                 var refusal = (await QueryAsync(database, aql)).ShouldBeOfType<AqlExecutionResult.NotSupported>(aql);
                 refusal.Reason.ShouldContain("fractional-second precision");
                 refusal.Reason.ShouldNotContain(overprecision);
+                refusal.ReasonCode.ShouldBe(AqlUnsupportedReason.StoredValue);
             }
         }
     }
+
+    [SqlServerTheory]
+    [InlineData("2026-01-01T10:00:00.12345670Z", "2026-01-01T10:00:00.1234567Z")]
+    [InlineData("2026-01-01T10:00:00.0000000000Z", "2026-01-01T10:00:00Z")]
+    [InlineData("2026-01-01T10:00:00.50000000000000000000+02:00", "2026-01-01T08:00:00.5Z")]
+    [InlineData("2026-01-01T10:00:00.25000000-05:30", "2026-01-01T15:30:00.25Z")]
+    [InlineData("2026-01-01T10:00:60.00000000Z", "2026-01-01T10:01:00Z")]
+    [InlineData("2026-01-01T10:00:60.123456700-01:00", "2026-01-01T11:01:00.1234567Z")]
+    public async Task GivenAStoredTimeWithTrailingFractionZeros_WhenUsingChronologicalOperations_ThenItIsTheInstantOfTheEquivalentLiteral(
+        string stored, string instant)
+    {
+        const string Before = "2025-01-01T00:00:00Z";
+        const string After = "2027-01-01T00:00:00Z";
+        string database = await SeedTimesAsync(After, stored, Before);
+
+        await WhereShouldReturnAsync(database, "=", instant, [stored]);
+        await WhereShouldReturnAsync(database, ">", instant, [After]);
+        await WhereShouldReturnAsync(database, "<=", instant, [Before, stored]);
+        foreach (string select in new[] { "SELECT ", "SELECT DISTINCT " })
+        {
+            RowsOf(await QueryAsync(database, select + EventTime + FromBp + " ORDER BY " + EventTime)).ShouldBe([[Before], [stored], [After]]);
+        }
+
+        RowsOf(await QueryAsync(database, "SELECT MIN(" + EventTime + "), MAX(" + EventTime + ")" + FromBp + " WHERE " + EventTime + " = '" + instant + "'"))
+            .ShouldBe([[stored, stored]]);
+    }
+
+    [SqlServerTheory]
+    [InlineData("2026-02-30T10:00:00.00000000Z")]
+    [InlineData("2026-01-01T10:00:00.00000000xZ")]
+    [InlineData("2026-01-01T10:00:00.00000000+02")]
+    [InlineData("2026-01-01T10:00:00.00000000-0200")]
+    public Task GivenTrailingFractionZerosOnAnUnconvertibleValue_WhenUsingChronologicalOperations_ThenItIsStillRefused(string invalid) =>
+        ChronologicalUsesShouldRefuseAsync(invalid);
 
     [SqlServerFact]
     public async Task GivenInstantsWithoutAnOffsetOrIncomplete_WhenOrderingOrTakingExtrema_ThenEachIsNotSupported()
@@ -139,7 +174,9 @@ public sealed class SqlServerAqlExecutorTemporalOrderingTests(SqlServerTestDatab
             "SELECT MIN(" + NoteValue + ")" + FromNote,
         })
         {
-            (await QueryAsync(database, aql)).ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("DV_DATE");
+            var refusal = (await QueryAsync(database, aql)).ShouldBeOfType<AqlExecutionResult.NotSupported>();
+            refusal.Reason.ShouldContain("DV_DATE");
+            refusal.ReasonCode.ShouldBe(AqlUnsupportedReason.StoredValue);
         }
     }
 

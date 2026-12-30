@@ -15,6 +15,8 @@ using Medino;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Ignixa.OpenEhr.Api.Endpoints;
@@ -110,6 +112,11 @@ internal static class QueryEndpoints
         OpenEhrResult<AqlResultSet> result = await mediator.SendAsync(execution, cancellationToken);
         if (!result.IsSuccess)
         {
+            if (result.Problem is OpenEhrProblem.QueryTimeout)
+            {
+                LogTimeLimit(context);
+            }
+
             return Problem(result.Problem);
         }
 
@@ -124,6 +131,13 @@ internal static class QueryEndpoints
 
         return AqlResultSetContent.Result(result.Value, href);
     }
+
+    // A timed-out query is an answer, not an exception, so the exception middleware never records it. The line holds only
+    // the trace id: the query, its name, its parameters and the EHR id are the caller's data.
+    private static void LogTimeLimit(HttpContext context) =>
+        context.RequestServices.GetRequiredService<ILoggerFactory>()
+            .CreateLogger(typeof(QueryEndpoints))
+            .LogWarning("The store stopped an AQL query at its time limit; trace id {TraceId}.", context.TraceIdentifier);
 
     private static OpenEhrErrorResult Problem(OpenEhrProblem problem) => OpenEhrProblemResults.ToResult(problem, OpenEhrProblemContext.None);
 }

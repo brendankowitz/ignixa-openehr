@@ -5,6 +5,7 @@
 
 using System.Data;
 using Ignixa.OpenEhr.Aql.Ast;
+using Ignixa.OpenEhr.Domain.Aql;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 
@@ -78,7 +79,7 @@ internal sealed partial class AqlSqlCompiler
         {
             0 => null,
             1 => names[0],
-            _ => throw new AqlNotSupportedException("The numeric population index needs exactly one decimal operand."),
+            _ => throw new AqlNotSupportedException(AqlUnsupportedReason.Comparison, "The numeric population index needs exactly one decimal operand."),
         };
     }
 

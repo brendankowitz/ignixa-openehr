@@ -56,6 +56,27 @@ internal sealed partial class AqlSqlCompiler
         $"{v} COLLATE {Bin2} NOT LIKE N'%[eE]%' AND TRY_CONVERT({NumberText}, {v}) IS NOT NULL "
         + $"AND (CHARINDEX(N'.', {v}) = 0 OR SUBSTRING({v}, CHARINDEX(N'.', {v}) + 19, LEN({v})) COLLATE {Bin2} NOT LIKE N'%[^0]%')";
 
+    /// <summary>
+    /// The identity of the JSON number lexeme <paramref name="v"/> by value: its sign, its significant digits and the
+    /// power of ten they are multiplied by (<c>-1.50e2</c> is <c>-15E1</c>), or <c>0</c>. It is textual, so it is exact for
+    /// any number, including those <see cref="ExactNumber"/> refuses; only an exponent beyond 30 digits raises.
+    /// </summary>
+    private static string NumberKey(string v)
+    {
+        string exponentAt = $"PATINDEX(N'%[eE]%', {v} + N'e')";
+        string mantissa = $"LEFT({v}, {exponentAt} - 1)";
+        string exponent = $"TRY_CONVERT(decimal(30, 0), ISNULL(NULLIF(SUBSTRING({v}, {exponentAt} + 1, DATALENGTH({v})), N''), N'0'))";
+
+        // The digits with each zero as a space, so trimming spaces trims zeros.
+        string digits = $"REPLACE(REPLACE(REPLACE({mantissa}, N'-', N''), N'.', N''), N'0', N' ')";
+        string significant = $"REPLACE(LTRIM(RTRIM({digits})), N' ', N'0')";
+        string fractionBytes = $"DATALENGTH(SUBSTRING({mantissa}, CHARINDEX(N'.', {mantissa} + N'.') + 1, DATALENGTH({v})))";
+        string trailingZeroBytes = $"(DATALENGTH({digits}) - DATALENGTH(RTRIM({digits})))";
+        return $"(CASE WHEN {significant} = N'' THEN N'0' ELSE CONCAT(CASE WHEN LEFT({v}, 1) = N'-' THEN N'-' END, {significant}, N'E', "
+            + $"ISNULL({exponent}, CONVERT(decimal(30, 0), {AqlUnsupportedValue.Raise(AqlUnsupportedValue.Number, v)})) "
+            + $"+ ({trailingZeroBytes} - {fractionBytes}) / 2) END)";
+    }
+
     private static string IsInstantType(ValueRef reference) => $"{reference.R} = {DateTimeType}";
 
     private static string IsTextual(ValueRef reference) =>
@@ -94,20 +115,25 @@ internal sealed partial class AqlSqlCompiler
         $"({v} COLLATE {Bin2} LIKE N'%T{TwoDigits}%{HourOffset}' OR {v} COLLATE {Bin2} LIKE N'%T{TwoDigits}%{CompactOffset}')";
 
     /// <summary>
-    /// The instant of a stored offset-bearing date-time. Offsetless and incomplete forms yield NULL. A fraction past
-    /// seven digits raises before conversion; short offsets on complete values are recognized but not converted.
+    /// The instant of a stored offset-bearing date-time. Offsetless and incomplete forms yield NULL. Zeros past the
+    /// seventh fractional digit name the same instant and are dropped before conversion; any other digit there raises
+    /// rather than being rounded away. Short offsets on complete values are recognized but not converted.
     /// A canonical <c>:60</c> is the next second with its fraction and offset kept. Other offset-bearing values that
     /// cannot be converted raise rather than being treated as absent.
     /// </summary>
     private static string ExactStoredInstant(string v)
     {
         string shortOffset = ShortOffsetShape(v);
+        string longFraction = $"{v} COLLATE {Bin2} LIKE N'%.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]%'";
+        string excess = $"SUBSTRING({v}, CHARINDEX(N'.', {v}) + 8, DATALENGTH({v})) COLLATE {Bin2}";
+        string excessEnd = $"PATINDEX(N'%[^0]%', {excess})";
+        string normalized = $"(CASE WHEN {longFraction} THEN STUFF({v}, CHARINDEX(N'.', {v}) + 8, {excessEnd} - 1, N'') ELSE {v} END)";
         return $"(CASE WHEN {OffsetShape(v)} OR {shortOffset} THEN CASE WHEN {MissingSecondsShape(v)} THEN NULL "
-            + $"WHEN {v} COLLATE {Bin2} LIKE N'%.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]%' THEN "
+            + $"WHEN {longFraction} AND SUBSTRING({excess}, {excessEnd}, 1) LIKE N'[1-9]' THEN "
             + $"CONVERT(datetimeoffset(7), {AqlUnsupportedValue.Raise(AqlUnsupportedValue.InstantPrecision, v)}) "
             + $"WHEN {shortOffset} THEN {InvalidInstant(v)} "
-            + $"WHEN {v} COLLATE {Bin2} LIKE {LeapSecondShape} THEN {LeapSecondInstant(v)} "
-            + $"ELSE COALESCE(TRY_CONVERT(datetimeoffset(7), {v}, 127), {InvalidInstant(v)}) END END)";
+            + $"WHEN {v} COLLATE {Bin2} LIKE {LeapSecondShape} THEN {LeapSecondInstant(v, normalized)} "
+            + $"ELSE COALESCE(TRY_CONVERT(datetimeoffset(7), {normalized}, 127), {InvalidInstant(v)}) END END)";
     }
 
     private static string InvalidInstant(string v) =>
@@ -115,12 +141,12 @@ internal sealed partial class AqlSqlCompiler
 
     /// <summary>
     /// The next second after the stored <c>:60</c> lexeme <paramref name="v"/>, parsed as <c>:59</c> and advanced by one
-    /// second. Raises when the lexeme is not an instant at :59, and when the next second leaves SQL's range, in UTC or
+    /// second; <paramref name="normalized"/> is the lexeme with at most seven fractional digits. Raises when it is not an instant at :59, and when the next second leaves SQL's range, in UTC or
     /// in local time, so the addition never overflows.
     /// </summary>
-    private static string LeapSecondInstant(string v)
+    private static string LeapSecondInstant(string v, string normalized)
     {
-        string basis = $"TRY_CONVERT(datetimeoffset(7), STUFF({v}, 18, 2, N'59'), 127)";
+        string basis = $"TRY_CONVERT(datetimeoffset(7), STUFF({normalized}, 18, 2, N'59'), 127)";
         return $"(CASE WHEN {basis} IS NULL THEN {InvalidInstant(v)} "
             + $"WHEN {basis} >= {LeapSecondUtcLimit} OR CONVERT(datetime2(7), {basis}) >= {LeapSecondLocalLimit} "
             + $"THEN CONVERT(datetimeoffset(7), {AqlUnsupportedValue.Raise(AqlUnsupportedValue.InstantRange, v)}) "

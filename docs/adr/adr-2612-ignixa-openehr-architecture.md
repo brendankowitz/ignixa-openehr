@@ -194,7 +194,7 @@ docs/adr, docs/guides
   - `ORDER BY`;
   - `LIMIT` and `OFFSET`;
   - `COUNT` and `MIN`/`MAX`.
-- **Rejected input.** Anything outside the subset is rejected with a 400 that names the construct, through a closed set of fixed sentences and never the query text.
+- **Rejected input.** Anything outside the subset is rejected with a 400 that names the kind of construct, by one fixed sentence per kind and never the query text. The answer adds `unsupportedFeature` when the executor lets the feature be named.
 - **Compilation.** The SQL Server compiler translates `CONTAINS` to node-index joins and paths to `JSON_VALUE` over node fragments. Query values are always bound as SQL parameters, never concatenated into the query text.
 - **Results.** Results use the `RESULT_SET` JSON shape. The in-memory store returns 501 for AQL.
 

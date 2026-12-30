@@ -7,6 +7,7 @@ using System.Data;
 using System.Data.SqlTypes;
 using System.Globalization;
 using Ignixa.OpenEhr.Aql.Ast;
+using Ignixa.OpenEhr.Domain.Aql;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 
@@ -130,6 +131,7 @@ internal sealed partial class AqlSqlCompiler
         if (IsInstantClock(call) || right is AqlFunctionCall other && IsInstantClock(other))
         {
             throw new AqlNotSupportedException(
+                AqlUnsupportedReason.Comparison,
                 "NOW() and CURRENT_DATE_TIME() can only be compared with a path, such as a DV_DATE_TIME value, which then compares as an instant; "
                 + "as text, date-times do not order chronologically.");
         }
@@ -139,6 +141,7 @@ internal sealed partial class AqlSqlCompiler
         if (r.Type != l.Type)
         {
             throw new AqlNotSupportedException(
+                AqlUnsupportedReason.Comparison,
                 $"{comparison} compares {Describe(l.Type)} with {Describe(r.Type)}; both sides of a function comparison must have the same type.");
         }
 
@@ -149,7 +152,7 @@ internal sealed partial class AqlSqlCompiler
         {
             FunctionType.Number => $"{lv} {Symbol(op)} {rv}",
             FunctionType.Boolean when op is AqlComparisonOperator.Equal or AqlComparisonOperator.NotEqual => $"{lv} {Symbol(op)} {rv}",
-            FunctionType.Boolean => throw new AqlNotSupportedException("A boolean can only be compared with = or !=."),
+            FunctionType.Boolean => throw new AqlNotSupportedException(AqlUnsupportedReason.Comparison, "A boolean can only be compared with = or !=."),
             _ => op switch
             {
                 AqlComparisonOperator.Equal => TextEqual(lv, rv),
@@ -224,7 +227,7 @@ internal sealed partial class AqlSqlCompiler
             AqlFunction.Round => new(Round(ref state, Argument(ref state, call, 0, FunctionType.Number), RoundDigits(call)), FunctionType.Number),
             AqlFunction.CurrentDate or AqlFunction.CurrentTime or AqlFunction.CurrentDateTime or AqlFunction.Now or AqlFunction.CurrentTimezone =>
                 new(Text(ref state, Clock(call.Function)), FunctionType.Text),
-            _ => throw new AqlNotSupportedException($"The function {AqlFunctionCall.NameOf(call.Function)} is not supported."),
+            _ => throw new AqlNotSupportedException(AqlUnsupportedReason.Function, $"The function {AqlFunctionCall.NameOf(call.Function)} is not supported."),
         };
     }
 
@@ -250,6 +253,7 @@ internal sealed partial class AqlSqlCompiler
         if (typed.Type != expected)
         {
             throw new AqlNotSupportedException(
+                AqlUnsupportedReason.Function,
                 $"{AqlFunctionCall.NameOf(call.Function)} argument {index + 1} must be {Describe(expected)}, but {argument} is {Describe(typed.Type)}.");
         }
 
@@ -281,7 +285,7 @@ internal sealed partial class AqlSqlCompiler
         }
 
         public override Lowered<Typed> VisitNullLiteral(AqlNullLiteral node, FunctionContext context) =>
-            throw new AqlNotSupportedException($"NULL is not a {context.Where} argument: a function of NULL has no value to return.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Function, $"NULL is not a {context.Where} argument: a function of NULL has no value to return.");
 
         // A string literal is text as written, even when it looks like a date.
         public override Lowered<Typed> VisitStringLiteral(AqlStringLiteral node, FunctionContext context)
@@ -311,6 +315,7 @@ internal sealed partial class AqlSqlCompiler
                 AqlScalar.NumberValue number => new(Decimal(ref state, number.Value), FunctionType.Number),
                 AqlScalar.BooleanValue boolean => new(Bit(ref state, boolean.Value), FunctionType.Boolean),
                 _ => throw new AqlNotSupportedException(
+                    AqlUnsupportedReason.Function,
                     $"{operand} is a date-time; {context.Where} takes text or numbers. Compare a date-time path with it directly instead."),
             };
             return new(result, state);
@@ -452,6 +457,7 @@ internal sealed partial class AqlSqlCompiler
             _ => null,
         };
         return digits ?? throw new AqlNotSupportedException(
+            AqlUnsupportedReason.Function,
             $"ROUND digits must be an integer literal or an integer parameter, but {call.Arguments[1]} is not.");
     }
 
