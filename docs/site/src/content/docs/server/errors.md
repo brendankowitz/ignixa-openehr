@@ -113,6 +113,9 @@ The outermost middleware (`OpenEhrExceptionMiddleware`) handles exceptions as fo
 - **A database failure** (a `DbException` anywhere in the exception chain) answers the same 500, but is logged as one
   fixed line with the exception types and the SQL Server error numbers only, because database messages can name the
   server, the database or the login.
+- **An AQL query stopped at the command timeout** is not an exception: it answers 408. The query endpoints log it once, at
+  Warning, as `The store stopped an AQL query at its time limit; trace id <id>.` The line holds nothing of the
+  query, its parameters or the EHR.
 - **A stored template** that no longer parses, or that no encoding can write, answers 500
   `A stored template could not be read. Trace id: <id>` and is logged the same way as an unhandled exception; the body
   never carries the reason, which would quote the OPT.

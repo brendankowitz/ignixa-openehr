@@ -116,6 +116,10 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   `IDatabaseErrorDescriber`; without one the Api logs `DbException.ErrorCode`). Once the response has started, the
   same line says `after the response started` and the request is aborted; after a client abort the request is aborted
   as for any failure then (see below). The schema deployment logs its failures with the same description (`ExceptionDescription`).
+- Logging an AQL query stopped at the store's time limit (`CommandTimeout`): it is answered 408, not as a failure, so the
+  query endpoints log it themselves, once per query, at Warning (category `Ignixa.OpenEhr.Api.Endpoints.QueryEndpoints`):
+  `The store stopped an AQL query at its time limit; trace id <id>.` The line never holds the
+  query, its name, its parameters, the EHR id or SQL text.
 - Logging any other unexpected exception: its message and its inner exceptions' messages can carry file-system paths
   and request data, and a provider given the exception renders them all, with source file names when symbols are
   deployed. It is answered with its fixed 500 and logged at Error as `Unhandled exception; trace id <id>. Exception

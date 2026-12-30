@@ -13,6 +13,8 @@ using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.Queries;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Aql;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using static Ignixa.OpenEhr.Api.Tests.Endpoints.OpenEhrRequests;
 
 namespace Ignixa.OpenEhr.Api.Tests.Endpoints;
@@ -440,6 +442,58 @@ public sealed class QueryEndpointsTests
 
         (await response.ShouldBeOpenEhrErrorAsync(503)).ShouldBe(Busy);
         response.Headers.RetryAfter!.ToString().ShouldBe("1");
+    }
+
+    [Theory]
+    [InlineData("GET", false)]
+    [InlineData("POST", false)]
+    [InlineData("GET", true)]
+    [InlineData("POST", true)]
+    public async Task GivenTheStoreStoppedTheQueryAtItsTimeLimit_WhenExecuted_ThenOneFixedWarningWithoutAnythingOfTheRequestIsLogged(string method, bool stored)
+    {
+        const string SecretQuery = "SELECT e/ehr_id/value AS zqcolumn FROM EHR e WHERE e/ehr_id/value != $zqname";
+        using var logs = new RecordingLoggerProvider();
+        await using OpenEhrFactory factory = Enabled(new FakeAqlExecutor(new AqlExecutionResult.TimedOut()))
+            .WithServices(services => services.AddSingleton<ILoggerProvider>(logs));
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await client.CreateEhrAsync();
+        if (stored)
+        {
+            using var query = new StringContent(SecretQuery, Encoding.UTF8, "text/plain");
+            using HttpResponseMessage put = await client.PutAsync("/openehr/v1/definition/query/org.example::zqslow/1.0.0", query);
+            put.StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+
+        string path = $"/openehr/v1/query/{(stored ? "org.example::zqslow" : "aql")}?ehr_id={ehrId}";
+        string text = stored ? string.Empty : $"&q={Uri.EscapeDataString(SecretQuery)}";
+        logs.Entries.Clear(); // the host's startup warnings
+        string attribute = stored ? string.Empty : $"\"q\":\"{SecretQuery}\",";
+        using HttpResponseMessage response = method == "GET"
+            ? await client.SendJsonAsync(HttpMethod.Get, $"{path}{text}&zqname=zqvalue")
+            : await client.SendJsonAsync(HttpMethod.Post, path, $$$"""{{{{attribute}}}"offset":0,"fetch":5,"query_parameters":{"zqname":"zqvalue"}}""");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.RequestTimeout);
+        (string _, LogLevel level, string message, Exception? exception) =
+            logs.Entries.Where(entry => entry.Category.StartsWith("Ignixa.", StringComparison.Ordinal) && entry.Level >= LogLevel.Warning).ShouldHaveSingleItem();
+        level.ShouldBe(LogLevel.Warning);
+        message.ShouldMatch("^The store stopped an AQL query at its time limit; trace id [^ ]+\\.$");
+        message.ShouldNotContain("zq");
+        message.ShouldNotContain(ehrId);
+        exception.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenTheStoreIsBusy_WhenExecuted_ThenNoTimeLimitWarningIsLogged()
+    {
+        using var logs = new RecordingLoggerProvider();
+        await using OpenEhrFactory factory = Enabled(new FakeAqlExecutor(new AqlExecutionResult.Busy()))
+            .WithServices(services => services.AddSingleton<ILoggerProvider>(logs));
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, $"/openehr/v1/query/aql?q={EncodedQuery}");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+        logs.Entries.ShouldAllBe(entry => !entry.Message.Contains("time limit"));
     }
 
     [Theory]
