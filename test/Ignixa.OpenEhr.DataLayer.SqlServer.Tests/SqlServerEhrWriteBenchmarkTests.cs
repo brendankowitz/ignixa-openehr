@@ -50,14 +50,17 @@ public sealed class SqlServerEhrWriteBenchmarkTests(ITestOutputHelper output)
         (string database, AqlBenchmarkReport report) = await OpenAsync();
         var store = new SqlServerOpenEhrStore(_ => database);
         (Guid Ehr, Guid Status)[] ehrs = [.. Enumerable.Range(0, Warmups + Samples).Select(_ => (Guid.NewGuid(), Guid.NewGuid()))];
+        // An earlier run on this persistent database leaves its own second versions behind.
+        int updatedBefore = await UpdatedStatusesAsync();
         await MeasureAsync("EHR create", [.. ehrs.Select(e => TestWrites.NewEhr(e.Ehr, e.Status, null, TestRm.At(0)))]);
         await MeasureAsync("EHR_STATUS update",
             [.. ehrs.Select(e => TestWrites.Contribution(e.Ehr, TestRm.At(2), [TestWrites.UpdateEhrStatusVersion(e.Status, 2, null, TestRm.At(2))]))]);
         await report.PublishAsync(output.WriteLine);
 
-        int updated = await TestSql.ScalarAsync<int>(database,
+        (await UpdatedStatusesAsync() - updatedBefore).ShouldBe(ehrs.Length);
+
+        Task<int> UpdatedStatusesAsync() => TestSql.ScalarAsync<int>(database,
             "SELECT COUNT(*) FROM dbo.ObjectVersion v JOIN dbo.Ehr e ON e.TenantId = v.TenantId AND e.EhrId = v.EhrId AND e.EhrStatusUid = v.ObjectUid WHERE v.TenantId = 1 AND v.IsLatest = 1 AND v.TrunkVersion = 2;");
-        updated.ShouldBe(ehrs.Length);
 
         async Task MeasureAsync(string name, ContributionWrite[] writes)
         {
