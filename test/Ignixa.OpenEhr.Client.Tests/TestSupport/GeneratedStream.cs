@@ -10,9 +10,10 @@ namespace Ignixa.OpenEhr.Client.Tests.TestSupport;
 /// unknown to the client. It counts what was read, so a test can prove a reader stopped early. With
 /// <c>hangAtEnd</c> it never ends: once the bytes are spent, a read waits until its token is cancelled. With <c>failAtEnd</c>
 /// the read after the last byte throws that exception, as a connection dropped mid-body would; with both, the hanging
-/// read throws it when cancelled, as a socket aborted on cancellation would.
+/// read throws it when cancelled, as a socket aborted on cancellation would. With <c>ignoresToken</c> a hanging read never
+/// ends at all, as a transport that does not observe cancellation would.
 /// </summary>
-internal sealed class GeneratedStream(long length, byte fill = (byte)' ', bool hangAtEnd = false, Exception? failAtEnd = null) : Stream
+internal sealed class GeneratedStream(long length, byte fill = (byte)' ', bool hangAtEnd = false, Exception? failAtEnd = null, bool ignoresToken = false) : Stream
 {
     private readonly TaskCompletionSource _hanging = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -44,7 +45,7 @@ internal sealed class GeneratedStream(long length, byte fill = (byte)' ', bool h
             _hanging.TrySetResult();
             try
             {
-                await Task.Delay(Timeout.Infinite, cancellationToken);
+                await Task.Delay(Timeout.Infinite, ignoresToken ? CancellationToken.None : cancellationToken);
             }
             catch (OperationCanceledException) when (failAtEnd is not null)
             {

@@ -161,7 +161,7 @@ public abstract class ScopingContractTests : OpenEhrStoreContractTestBase
         (await stores.Templates.AddAsync(Tenant1, template, CancellationToken.None)).ShouldBeTrue();
 
         (await stores.Templates.GetAsync(Tenant2, "vitals", CancellationToken.None)).ShouldBeNull();
-        (await stores.Templates.ListAsync(Tenant2, CancellationToken.None)).ShouldBeEmpty();
+        (await stores.Templates.ListSummariesAsync(Tenant2, CancellationToken.None)).ShouldBeEmpty();
         (await stores.Templates.AddAsync(Tenant2, template, CancellationToken.None)).ShouldBeTrue();
     }
 

@@ -45,20 +45,14 @@ public abstract class PortGuardContractTests : OpenEhrStoreContractTestBase
             ["Contributions.ExistsAsync"] = () => stores.Contributions.ExistsAsync(none, uid, token),
             ["Templates.AddAsync"] = () => stores.Templates.AddAsync(none, new TemplateRecord("t", "<t/>", null, null, TestRm.At(1)), token),
             ["Templates.GetAsync"] = () => stores.Templates.GetAsync(none, "t", token),
-            ["Templates.ListAsync"] = () => stores.Templates.ListAsync(none, token),
+            ["Templates.ListSummariesAsync"] = () => stores.Templates.ListSummariesAsync(none, token),
             ["Ingestion.GetReceiptAsync"] = () => stores.Ingestion.GetReceiptAsync(none, receipt, token),
             ["Ingestion.RecordFailureAsync"] = () => stores.Ingestion.RecordFailureAsync(none, receipt, "x", 1, token),
             ["Ingestion.GetAssociationAsync"] = () => stores.Ingestion.GetAssociationAsync(none, receipt.Resource, token),
             ["Ingestion.GetCheckpointAsync"] = () => stores.Ingestion.GetCheckpointAsync(none, TestWrites.SourceEndpoint, token),
         };
 
-        // Optional ports are guarded where the store implements them (TemplateSummaryStoreContractTests requires the port).
-        if (stores.TemplateSummaries is { } summaries)
-        {
-            calls["TemplateSummaries.ListSummariesAsync"] = () => summaries.ListSummariesAsync(none, token);
-        }
-
-        // Likewise for the stored query port (StoredQueryStoreContractTests requires it).
+        // Optional ports are guarded where the store implements them (StoredQueryStoreContractTests requires this one).
         if (stores.StoredQueries is { } storedQueries)
         {
             var queryName = QualifiedQueryName.Parse("q");

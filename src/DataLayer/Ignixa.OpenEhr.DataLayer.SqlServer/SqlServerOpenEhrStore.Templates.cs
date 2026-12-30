@@ -98,21 +98,12 @@ public sealed partial class SqlServerOpenEhrStore
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<TemplateRecord>> ListAsync(TenantId tenantId, CancellationToken cancellationToken)
-    {
-        // Sorted here: ORDER BY on an nvarchar(max) BIN2 column orders by code point, not by UTF-16 code unit as
-        // StringComparer.Ordinal does, so the two differ for supplementary characters.
-        List<TemplateRecord> templates = await QueryListAsync(tenantId, SelectTemplateColumns + ";", ReadTemplate, cancellationToken);
-        templates.Sort(static (left, right) => string.CompareOrdinal(left.TemplateId, right.TemplateId));
-        return templates;
-    }
-
-    /// <inheritdoc />
     public async Task<IReadOnlyList<TemplateSummary>> ListSummariesAsync(TenantId tenantId, CancellationToken cancellationToken)
     {
         List<TemplateSummary> summaries = await QueryListAsync(
             tenantId, SelectTemplateSummariesSql, ReadTemplateSummary, cancellationToken);
-        // Match ListAsync's UTF-16 ordering; SQL comparisons pad shorter strings with spaces.
+        // Sorted here: ORDER BY on an nvarchar(max) BIN2 column orders by code point, not by UTF-16 code unit as
+        // StringComparer.Ordinal does, so the two differ for supplementary characters, and it pads shorter strings with spaces.
         summaries.Sort(static (left, right) => string.CompareOrdinal(left.TemplateId, right.TemplateId));
         return summaries;
     }

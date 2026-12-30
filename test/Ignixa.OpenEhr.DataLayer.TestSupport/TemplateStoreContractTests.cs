@@ -68,7 +68,7 @@ public abstract class TemplateStoreContractTests : OpenEhrStoreContractTestBase
         (await stores.Templates.GetAsync(Tenant1, "vitals", CancellationToken.None))!.OptXml.ShouldBe("<plain/>");
         (await stores.Templates.GetAsync(Tenant1, "vitals ", CancellationToken.None))!.OptXml.ShouldBe("<trailing/>");
         (await stores.Templates.GetAsync(Tenant1, "vitals  ", CancellationToken.None)).ShouldBeNull();
-        (await stores.Templates.ListAsync(Tenant1, CancellationToken.None)).Select(t => t.TemplateId).ShouldBe(["vitals", "vitals "]);
+        (await stores.Templates.ListRecordsAsync(Tenant1, CancellationToken.None)).Select(t => t.TemplateId).ShouldBe(["vitals", "vitals "]);
     }
 
     [Fact]
@@ -80,7 +80,7 @@ public abstract class TemplateStoreContractTests : OpenEhrStoreContractTestBase
             await stores.Templates.AddAsync(Tenant1, Template(id, "<t/>"), CancellationToken.None);
         }
 
-        IReadOnlyList<TemplateRecord> templates = await stores.Templates.ListAsync(Tenant1, CancellationToken.None);
+        IReadOnlyList<TemplateRecord> templates = await stores.Templates.ListRecordsAsync(Tenant1, CancellationToken.None);
 
         templates.Select(t => t.TemplateId).ShouldBe(["B", "a", "b"]);
     }
@@ -94,7 +94,7 @@ public abstract class TemplateStoreContractTests : OpenEhrStoreContractTestBase
         await stores.Templates.AddAsync(Tenant1, Template("vitals", optXml), CancellationToken.None);
 
         (await stores.Templates.GetAsync(Tenant1, "vitals", CancellationToken.None))!.OptXml.ShouldBe(optXml);
-        (await stores.Templates.ListAsync(Tenant1, CancellationToken.None)).Single().OptXml.ShouldBe(optXml);
+        (await stores.Templates.ListRecordsAsync(Tenant1, CancellationToken.None)).Single().OptXml.ShouldBe(optXml);
     }
 
     private static TemplateRecord Template(string templateId, string optXml) =>

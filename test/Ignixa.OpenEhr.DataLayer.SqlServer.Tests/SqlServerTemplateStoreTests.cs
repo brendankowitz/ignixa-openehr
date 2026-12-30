@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Domain.Templates;
@@ -44,7 +45,7 @@ public sealed class SqlServerTemplateStoreTests(SqlServerTestDatabases databases
 
         added.ShouldBeFalse();
         (await store.GetAsync(Tenant, "vitals", CancellationToken.None)).ShouldBe(first);
-        (await store.ListAsync(Tenant, CancellationToken.None)).ShouldBe([first]);
+        (await store.ListRecordsAsync(Tenant, CancellationToken.None)).ShouldBe([first]);
     }
 
     [SqlServerFact]
@@ -58,7 +59,7 @@ public sealed class SqlServerTemplateStoreTests(SqlServerTestDatabases databases
                 .ShouldBeTrue(id);
         }
 
-        IReadOnlyList<TemplateRecord> listed = await store.ListAsync(Tenant, CancellationToken.None);
+        IReadOnlyList<TemplateRecord> listed = await store.ListRecordsAsync(Tenant, CancellationToken.None);
 
         listed.Select(t => t.TemplateId).ShouldBe(["B", "a", "b", "vitals", "vitals "]);
         foreach (string id in ids)
@@ -78,7 +79,7 @@ public sealed class SqlServerTemplateStoreTests(SqlServerTestDatabases databases
         await store.AddAsync(Tenant, template, CancellationToken.None);
 
         (await store.GetAsync(OtherTenant, "vitals", CancellationToken.None)).ShouldBeNull();
-        (await store.ListAsync(OtherTenant, CancellationToken.None)).ShouldBeEmpty();
+        (await store.ListSummariesAsync(OtherTenant, CancellationToken.None)).ShouldBeEmpty();
         (await store.AddAsync(OtherTenant, template, CancellationToken.None)).ShouldBeTrue();
     }
 
@@ -94,10 +95,9 @@ public sealed class SqlServerTemplateStoreTests(SqlServerTestDatabases databases
             (await templates.AddAsync(Tenant, new TemplateRecord(id, "<template/>", null, null, Created), CancellationToken.None))
                 .ShouldBeTrue();
         }
-        ITemplateSummaryStore store = templates.ShouldBeAssignableTo<ITemplateSummaryStore>();
 
         using var recorder = SqlCommandRecorder.Start(database);
-        IReadOnlyList<TemplateSummary> summaries = await store.ListSummariesAsync(Tenant, CancellationToken.None);
+        IReadOnlyList<TemplateSummary> summaries = await templates.ListSummariesAsync(Tenant, CancellationToken.None);
 
         // SQL pads "x" with a space for comparison, so "x\u0001" sorts first in SQL but not in .NET.
         // The leading surrogate U+D83D also sorts before U+E000, unlike a code-point comparison.

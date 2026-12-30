@@ -82,7 +82,7 @@ The text returned is the text stored, not necessarily the text a client sent. Th
 - A population query reads all 110,000 nodes and sorts all 10,000 compositions before it returns 1,001. The sort is estimated at 5 to 37 rows, so its grant is too small and it spills. The unordered scalar control spills by the same amount, so whole objects are not the cause.
 - **LOB reads are 0 because these documents are about 2.4 KB and fit in the row.** Text above SQL Server's 8,000-byte in-row limit is stored off the row and adds LOB reads that this fixture does not show.
 
-### Numeric population counts (schema 5)
+### Numeric population counts (schemas 5 and 9)
 
 The fact plan requires **both `READ_COMMITTED_SNAPSHOT` ON and a session known to be at `READ COMMITTED`**. The executor does not change either setting or take a tenant reader lock. With default locking `READ COMMITTED`, another isolation level or no affirmative capability result, it runs the original typed JSON query. A metadata-only check routes the command; the fact statement checks again rather than trusting a previous connection or setting. Changing RCSI requires other connections to leave the database. A forced disconnect cannot carry an in-flight statement across the change, and a reconnected command must pass its own check.
 
@@ -98,9 +98,30 @@ WHERE o/data[at0001]/events[at0006]/data[at0003]/items[at0004]/value/magnitude >
 
 The EHR is unscoped; COMPOSITION and OBSERVATION must be named. The only projection is `COUNT(*)` (alias allowed), without `DISTINCT` or `TOP`. The single, non-negated comparison uses `=`, `!=`, `<`, `<=`, `>` or `>=` and an exact numeric literal or parameter. All four node predicates and the observation archetype are literal IDs. No additional predicates, classes, historical selectors, functions or other tails qualify. Ordinary admission, paging and result limits still apply.
 
-One statement snapshot covers dictionary resolution (tenant, hash, binary path and byte length), coverage, markers, matches and visibility. It counts each matching `(tenant, EHR, object, trunk version, observation ordinal)` once, including observations below SECTIONs, only on latest live versions with a queryable latest EHR_STATUS. Any incomplete latest live COMPOSITION in the tenant or any unsupported marker for the requested tenant/path, even alongside a match or in history, routes the whole count through the typed JSON evaluator. That evaluator, not the marker, decides refusal.
+The compiled SQL is one batch. Its first statement checks that the session reads committed row versions, and its second looks up the path's id. The third makes every check of the stored data and the count from one snapshot, including that the id is still the only one listed for the path. If a check failed, a fourth, the typed JSON evaluator, answers from its own snapshot. The answer is always wholly one statement's, so a commit between them cannot produce a count that was never true; a fallback only answers as of a slightly later moment. The command timeout covers the whole batch.
 
-The fact key does not prove the number of matching COMPOSITION ancestors. The statement also checks the tenant's Node rows for a root that does not match COMPOSITION, a nested COMPOSITION or a space-padded OBSERVATION (SQL equality ignores trailing spaces, the extractor does not). Any such row conservatively selects JSON. **Cost:** this structural check can scan the tenant's Nodes even when the JSON branch does no work; schema 5 has no narrow structural coverage flag. The small-fixture plan is not a population latency result.
+The counting statement is compiled for each execution, because a plan made for a small tenant is slow for a large one, and it names the index `IX_ObjectVersion_LatestLive` (schema 5). Do not drop, disable or rename that index: SQL Server would refuse the statement and every population count of this shape would fail, without falling back to the JSON query.
+
+ADR 2613 asks for a p95 under 2 s on 8 cores and names no SQL Server edition. Over 1,000,000 compositions, on a 4-vCPU Developer edition server at default settings, the p95 was 1,008.8 and 1,122.4 ms in two runs ([details](#schema-9-trial-2026-12-30-all-three-targets-met-at-default-settings)). The limits of that result:
+
+- **Warm server.** After SQL Server starts, the first two counts can take 9 to 14 s.
+- **Standard edition is not tested.** With the features it lacks switched off, the p95 was 1,920.1 and 2,006.8 ms: around the target, and it may miss it (F252).
+- **Concurrency.** A broad count uses every core and reserves about 0.5 GB. Four at once had a p95 of 5.2 s, so limit how many run at once.
+- **This shape only.** Every other population query, and any count that falls back to JSON, took about 100 s here, past the default 30 s command timeout.
+
+The count takes each matching `(tenant, EHR, object, trunk version, observation ordinal)` once, including observations below SECTIONs, only on latest live versions with a queryable latest EHR_STATUS. Any latest live COMPOSITION in the tenant whose `NumericFactsTrusted` is 0, a path listed twice, or any unsupported marker for the requested tenant/path, even alongside a match or in history, routes the whole count through the JSON evaluator. That evaluator, not the marker, decides refusal, and it can refuse a number that is not exact as `decimal(38, 18)` (F255).
+
+`ObjectVersion.NumericFactsTrusted` (schema 9) says whether a version stops a count from facts, so the query does not read the tenant's Nodes:
+
+| Value | Meaning |
+| --- | --- |
+| 0 | Stops it: a COMPOSITION whose facts are not known to be stored with the shape a count assumes. The default, so also what a version 8 server writes. |
+| 1 | Does not: the writer stored the facts (`NumericFactsComplete`) and proved the shape, or no count reads the version (another kind, or a deletion). |
+| NULL | Does not: the version is older than migration `0009`, which checked it. Nothing else may write NULL. |
+
+A root that does not match COMPOSITION, a nested COMPOSITION or a space-padded OBSERVATION (SQL equality ignores trailing spaces, the extractor does not) breaks that shape. Superseded and deleted versions are never counted, so they do not select JSON either.
+
+`Ehr.IsQueryable` (schema 9) holds what `JSON_VALUE(DataJson, '$.is_queryable') = 'true'` gives for the EHR's latest EHR_STATUS. The trigger `dbo.TR_ObjectVersion_IsQueryable` keeps it in the transaction that stores the status version. Only this query reads it; every other query reads the document. Two writes bypass the trigger, and whoever makes one must set `IsQueryable` too: a bulk copy without the fire-triggers option, and a direct `UPDATE` of a stored EHR_STATUS. The store does neither.
 
 ### Aggregation and limits
 
@@ -164,7 +185,13 @@ For a retry, use a **new** output file, mount the same directory read-only, and 
 
 **Persistent database at the current schema.** Set `IGNIXA_OPENEHR_BENCHMARK_DATABASE` to the name of a database to create once and never drop. The harness deploys the current schema and loads the same fixture, facts included, in batches; each batch and its progress row commit together, so an interrupted load resumes at the next batch. A finished load is reused and checked again. The commit series adds EHRs and compositions, so back the database up after loading and restore it before each run. This route does not exercise the schema 4 to 5 upgrade. `AqlBenchmarkFixtureTests` checks that an interrupted and resumed load holds the same rows as the upgraded one.
 
-**Comparing statement candidates.** `SqlServerAqlCandidateBenchmarkTests` (category `BenchmarkCandidates`, same opt-in) runs hand-written alternatives to the population statement, one `*.sql` file each, from the directory in `IGNIXA_OPENEHR_BENCHMARK_CANDIDATES`. `{comparison}` and `{json}` stand for the compiled comparison and JSON fallback; an optional `.setup` file beside a statement holds its schema or data change. One test compares each candidate's answers with the current statement, one times each candidate, and one times commits after every setup. Setups change the named database, so restore it afterwards. The proposed statement is in `BenchmarkCandidates/proposed` beside the tests. Each directory under `BenchmarkCandidates/broken` omits one of its conditions, so the equivalence test must fail for each.
+**Comparing statement candidates.** `SqlServerAqlCandidateBenchmarkTests` (category `BenchmarkCandidates`, same opt-in) runs hand-written alternatives to the population statement, one `*.sql` file each, from the directory in `IGNIXA_OPENEHR_BENCHMARK_CANDIDATES`. `{comparison}` and `{json}` stand for the compiled comparison and JSON fallback; an optional `.setup` file beside a statement holds its schema or data change. One test compares each candidate's answers with the current statement, one times each candidate, and one times commits after every setup. Setups change the named database, so restore it afterwards. The statement proposed for schema 8 and its broken variants were removed once #165 implemented it; they are in commit `3124ffdf`, under `BenchmarkCandidates` beside the tests.
+
+A file that starts with `CURRENT` times the compiled batch itself, with the rest of the file added to the options of its counting statement. The Standard-like series below used:
+
+```text
+CURRENT , USE HINT('DISALLOW_BATCH_MODE', 'DISABLE_ROW_MODE_MEMORY_GRANT_FEEDBACK', 'DISABLE_CE_FEEDBACK', 'DISABLE_DOP_FEEDBACK')
+```
 
 | Series, in order | Warm-ups | Samples | p95 gate |
 | --- | ---: | ---: | ---: |
@@ -180,13 +207,13 @@ For a retry, use a **new** output file, mount the same directory read-only, and 
 
 **Reads.** A sample times one `ExecuteAsync` call, including compilation and materialization, not AQL parsing or verification. Scoped results must match all 20 ordered time/systolic pairs. On the same unchanged data, both population queries count blood-pressure observation anchors with any systolic magnitude ≥ 140: 901,098 of 2M events qualify, yielding 714,285 anchors. C# formulas, relational Node counts and indexed occurrences must agree. This is not evidence for coded-text, string or date/time indexing. Every warm-up and sample is checked. There is no slow-sample cutoff. AQL command timeout is five minutes (production default: 30 seconds); a timeout is not a latency. Incomplete series keep raw values but have no median or nearest-rank p95 and fail the trial.
 
-**Plan evidence.** The database enables `LAST_QUERY_PLAN_STATS`. Immediately after each indexed execution, outside the timer, the harness checks the exact statement's cumulative execution count and last runtime counters. Missing evidence or any JSON-branch Node or `OPENJSON` execution invalidates the trial. A separate `SET STATISTICS XML ON` execution per query captures the actual plan, including reads, spills and the `[shape]` structural check (summed CPU and maximum thread elapsed time, not an additive share of wall time). With file output, look beside the report for `.scoped.sqlplan`, `.indexed.sqlplan` and `.json.sqlplan`. Lightweight per-call plans can lack operator timing and read counters; the separate actual plan supplies those.
+**Plan evidence.** The database enables `LAST_QUERY_PLAN_STATS`. Immediately after each indexed execution, outside the timer, the harness checks the exact statement's cumulative execution count and last runtime counters. Missing evidence or any run of the JSON statement invalidates the trial. A separate `SET STATISTICS XML ON` execution per query captures the actual plan, including reads, spills and the read of the matching facts (summed CPU and maximum thread elapsed time, not an additive share of wall time). With file output, look beside the report for `.scoped.sqlplan`, `.indexed.sqlplan` and `.json.sqlplan`. Lightweight per-call plans can lack operator timing and read counters; the separate actual plan supplies those.
 
 **Writes.** Only `SqlServerOpenEhrStore.CommitAsync` is timed, with a prebuilt two-event composition and a separate pre-created EHR per call. Both arms use the test command recorder. In the control only, it replaces the exact numeric write batch in the scratch database with `RETURN;`, retaining extraction, payload and round trip. The delta isolates SQL maintenance, not all extraction cost. Outside timing the harness verifies commit success, 11 Nodes, four exact facts and complete coverage (control: zero facts and incomplete), and measures physical log bytes written via `sys.dm_io_virtual_file_stats`. These database-wide deltas include block rounding and possible background writes, not exact transaction record sizes. No reads are benchmarked after these commits.
 
-#### Schema 9 trial of PR #165, 2026-12-30: all three targets met at default settings
+#### Schema 9 trial, 2026-12-30: all three targets met at default settings
 
-This measures the implementation in PR #165 (`9d785046`), not the hand-written statement proposed above. Same machine, SQL Server and 1,000,000 live compositions as the schema 8 trial. For each run, a schema 8 backup was restored and upgraded by the real `Migrations/0009_PopulationCount.sql` through the deployer. That branch was merged with this benchmark harness in a local worktree only.
+This measures the implementation from PR #165, not the hand-written statement [proposed below](#schema-8-trial-2026-12-30-scoped-and-commit-pass-population-fails). The runs used its commit `9d785046`, whose product code is the same as on main at `f7075642`. Same machine, SQL Server and 1,000,000 live compositions as the schema 8 trial. For each run, a schema 8 backup was restored and upgraded by the real `Migrations/0009_PopulationCount.sql` through the deployer. That branch was merged with this benchmark harness in a local worktree only.
 
 **Gate: two separate harness runs, SQL Server's default settings, every sample kept (ms).**
 
@@ -232,7 +259,7 @@ Neither disk nor compilation explains it. Compiling took about 40 ms, waits for 
 
 A broad count uses every core and reserves about 0.5 GB at default settings, so limit how many run at once. More than four, or less memory than the 11,264 MB here, was not tested.
 
-**One untrusted composition moves the tenant to the slow path.** A live composition whose facts are not proved complete, such as one written by a server of an earlier release, makes every numeric population count of its tenant answer from JSON, which took about 100 s here. The answer stays right, but the default 30 s command timeout ends it first.
+**One untrusted composition moves the tenant to the slow path.** A live composition whose facts are not proved complete, such as one written by a server of an earlier release, makes every numeric population count of its tenant answer from JSON, which took about 100 s here. The answer stays right, but the default 30 s command timeout ends it first. The JSON evaluator can also refuse the whole count when it reads a number that is not exact as `decimal(38, 18)` (F255).
 
 **Selective counts and small tenants**, same method, 20 + 100 samples, median / p95 ms. Ten facts were edited, and a second tenant with 1,000 compositions was added, on a scratch copy.
 
@@ -301,7 +328,7 @@ One run each, so small differences between the two tables are not evidence of a 
 | Serial plan | `sys.databases` forces it (`NonParallelizableIntrinsicFunction`), and so does `sys.dm_exec_sessions` (`CouldNotGenerateValidParallelPlan`). `@@SPID` and `DB_NAME()` alone do not |
 | `is_queryable` read from JSON | 100,000 keyed status seeks take about 1.05 s serial or 0.35–0.50 s parallel with the JSON, and 0.56 s or 0.17–0.26 s without it |
 
-**Candidates.** None is in the compiler or schema, and they answer only the [numeric `COUNT` shape](#numeric-population-counts-schema-5): every other population query still takes the JSON path, whose p95 for this count was 111.3 s. Each of 13 hand-written statements gave the current statement's answer for seven comparisons in six data states, which cover superseded and deleted versions, EHRs that never were or stopped being queryable, a second tenant, an unsupported number, an incomplete version and malformed structure. Seven variants of the proposed batch, each missing one condition, all fail the same comparison. No run included commits between the batch's statements. "Flag" means that the writer marks a structurally anomalous version `NumericFactsComplete = 0`, which replaces the structural check at read time.
+**Candidates.** None was in the compiler or schema when measured, and they answer only the [numeric `COUNT` shape](#numeric-population-counts-schemas-5-and-9): every other population query still takes the JSON path, whose p95 for this count was 111.3 s. Each of 13 hand-written statements gave the current statement's answer for seven comparisons in six data states, which cover superseded and deleted versions, EHRs that never were or stopped being queryable, a second tenant, an unsupported number, an incomplete version and malformed structure. Seven variants of the proposed batch, each missing one condition, all fail the same comparison. No run included commits between the batch's statements. "Flag" means that the writer marks a structurally anomalous version `NumericFactsComplete = 0`, which replaces the structural check at read time.
 
 | Candidate | Needs | Measurement |
 | --- | --- | --- |
@@ -331,7 +358,7 @@ Discarded measurements: single runs of four statement-only candidates, taken whi
 
 Commit p95 with the flag and `Ehr.IsQueryable` in place was 22.6 and 20.7 ms, against 25.1 and 23.5 ms without them, each from 100 samples on a freshly restored database; with the indexed view as well it was 25.4 ms. These changes show no added commit cost, but the writer code that would maintain them does not exist, so its cost is **not** included. The structural predicate alone took about 25 µs for an 11-node version already in memory. The cost to EHR and EHR_STATUS writes is unmeasured. The 56.0 ms above followed the long read series on the same database; the difference from these runs was not investigated.
 
-**Proposed fix: candidate 13.** It has 41% margin; candidate 11 is a smaller change but has 8%. No statement-only candidate came near the target, because the structural check alone takes over 30 s. `Ehr.IsQueryable` must change in the same transaction as the latest status version. Parallel and batch-mode behaviour was measured on Developer edition only. Each statement of the batch reads its own snapshot, and the count comes from exactly one of them:
+**Proposed fix: candidate 13.** PR #165 has since implemented its approach in a changed form, measured [above](#schema-9-trial-2026-12-30-all-three-targets-met-at-default-settings). The rest of this section is the proposal as it was made. It has 41% margin; candidate 11 is a smaller change but has 8%. No statement-only candidate came near the target, because the structural check alone takes over 30 s. `Ehr.IsQueryable` must change in the same transaction as the latest status version. Parallel and batch-mode behaviour was measured on Developer edition only. Each statement of the batch reads its own snapshot, and the count comes from exactly one of them:
 
 ```sql
 DECLARE @snapshot bit = CASE WHEN EXISTS (
@@ -511,6 +538,56 @@ Observed composition commit cost around `0007`, from the existing commit harness
 | Mean log bytes written | 47,349.8 | 46,858.2 |
 
 Both runs completed, but both missed the harness's 200 ms p95 target. The tail is noisy: p95 for the control series, which writes no numeric facts, was 159.014 ms and 61.340 ms. A build on the same host also overlapped part of the schema 6 run only. These samples do not isolate the cost of the index and show neither a regression nor an improvement.
+
+Migration `0009` (`PopulationCount`) adds `dbo.ObjectVersion.NumericFactsTrusted`, `dbo.Ehr.IsQueryable`, the index `IX_ObjectVersion_NumericFactsUntrusted` and the trigger `dbo.TR_ObjectVersion_IsQueryable` (see [Numeric population counts](#numeric-population-counts-schemas-5-and-9)). Deploy it before the new binary, whose commits write the new columns and so fail on a version 8 database, and in a maintenance window: its Sch-M locks on `dbo.Ehr` and `dbo.ObjectVersion` block every read and write of those tables until the deployment commits. It reads all Node rows, and rewrites `dbo.Ehr` but only those COMPOSITION versions whose facts are incomplete or whose nodes have the wrong shape, normally none. It needs no new grant: the trigger updates `dbo.Ehr` as the owner of both tables.
+
+An EHR_STATUS that is not valid JSON fails the deployment (error 50103), which rolls back whole. The message gives the number of such documents and the tenant, EHR, object and version of the first, never the content. SQL Server can read some documents it does not call valid, so with more than one, the named one need not be the one that stopped the migration: repair them all and deploy again.
+
+**Older binaries on version 9.** A version 8 binary still runs on this schema and its answers, and those of the new binary, stay right: the trigger covers its EHR_STATUS writes, and the compositions it writes keep the default 0, so the new binary answers that tenant's population counts from the JSON for as long as one of them is a latest version.
+
+**A single such composition slows every numeric population count of its tenant**, from about 1 s to about 100 s in a tenant of 1,000,000 compositions. The default command timeout of 30 s ends such a query first, and the client gets a 408. This query lists the affected tenants, normally none:
+
+<!-- count-untrusted-versions -->
+```sql
+SET QUOTED_IDENTIFIER ON; -- sqlcmd turns it off, and the filtered index needs it
+SELECT v.TenantId, COUNT_BIG(*) AS UntrustedCompositions
+FROM dbo.ObjectVersion AS v
+JOIN dbo.VersionedObject AS o ON o.TenantId = v.TenantId AND o.EhrId = v.EhrId AND o.ObjectUid = v.ObjectUid
+WHERE v.IsLatest = 1 AND v.DataJson IS NOT NULL AND v.NumericFactsTrusted = 0 AND o.Kind = 1
+GROUP BY v.TenantId
+ORDER BY v.TenantId;
+```
+
+**If a version 8 binary ran on the upgraded database, as in a rolling upgrade, make the following statement the last step**, once the last such binary has stopped. It checks the compositions and marks the sound ones; run the query again afterwards. What it still lists has a shape or facts that no write through the API can leave, and needs investigation.
+
+The statement can run while the service does. Commits and the statement can deadlock; SQL Server then ends the statement's current batch, not the commit, and the loop goes on. Keep the lock hint: with `READ_COMMITTED_SNAPSHOT` on, the statement would otherwise see a composition committed while it waits, but not its nodes, and trust it without having checked it. Running it again changes nothing. With `sqlcmd`, add `-b` so that an error sets the exit code.
+
+<!-- repair-untrusted-versions -->
+```sql
+SET QUOTED_IDENTIFIER ON; -- sqlcmd turns it off, and the filtered index needs it
+SET DEADLOCK_PRIORITY LOW;
+DECLARE @checked int = 1;
+WHILE @checked > 0
+BEGIN
+    BEGIN TRY
+        UPDATE TOP (1000) v SET NumericFactsTrusted = 1
+        FROM dbo.ObjectVersion AS v
+        JOIN dbo.VersionedObject AS o ON o.TenantId = v.TenantId AND o.EhrId = v.EhrId AND o.ObjectUid = v.ObjectUid
+        WHERE v.IsLatest = 1 AND v.DataJson IS NOT NULL AND v.NumericFactsTrusted = 0
+            AND (o.Kind <> 1 OR (v.NumericFactsComplete = 1 AND NOT EXISTS (
+                SELECT 1 FROM dbo.Node AS shape WITH (READCOMMITTEDLOCK)
+                WHERE shape.TenantId = v.TenantId AND shape.EhrId = v.EhrId AND shape.ObjectUid = v.ObjectUid AND shape.TrunkVersion = v.TrunkVersion
+                    AND ((shape.Ordinal = 0 AND shape.RmType <> N'COMPOSITION')
+                        OR (shape.Ordinal <> 0 AND shape.RmType = N'COMPOSITION')
+                        OR (shape.RmType = N'OBSERVATION' AND DATALENGTH(shape.RmType) <> DATALENGTH(N'OBSERVATION'))))));
+        SET @checked = @@ROWCOUNT;
+    END TRY
+    BEGIN CATCH
+        IF ERROR_NUMBER() <> 1205 THROW;
+        WAITFOR DELAY '00:00:00.100';
+    END CATCH;
+END;
+```
 
 ## Hosted template protection authority
 

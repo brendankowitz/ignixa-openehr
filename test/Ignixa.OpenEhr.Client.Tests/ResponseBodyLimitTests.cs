@@ -134,6 +134,27 @@ public sealed class ResponseBodyLimitTests
         transport.StatusCode.ShouldBeNull();
         body.BytesRead.ShouldBe(100);
     }
+
+    // A transport that already classified its failure, by an error or a status, keeps its own exception, whichever way the
+    // body is read.
+    [Theory]
+    [InlineData(true, HttpRequestError.ConnectionError, null)]
+    [InlineData(false, HttpRequestError.ConnectionError, null)]
+    [InlineData(true, HttpRequestError.ResponseEnded, HttpStatusCode.BadGateway)]
+    [InlineData(false, HttpRequestError.ResponseEnded, HttpStatusCode.BadGateway)]
+    public async Task GivenTheBodyFailsWithAClassifiedHttpRequestException_WhenReading_ThenItPropagatesUnchanged(bool stream, HttpRequestError error, HttpStatusCode? status)
+    {
+        IOException inner = status is null ? new IOException("socket") : new HttpIOException(error, "socket");
+        var failure = new HttpRequestException(error, "connection lost", inner, status);
+        var handler = new FakeHttpMessageHandler().RespondWith(_ => Task.FromResult(stream
+            ? Response(HttpStatusCode.OK, new GeneratedStream(1, (byte)'[', failAtEnd: failure))
+            : new HttpResponseMessage(HttpStatusCode.OK) { Content = new GeneratedContent([(byte)'['], failAtEnd: failure) }));
+
+        Exception? exception = await Record.ExceptionAsync(() => Client(handler).ListTemplatesAsync());
+
+        exception.ShouldBeSameAs(failure);
+    }
+
     [Fact]
     public async Task GivenBodyReadFailsBecauseCallerCancelled_WhenReading_ThenFailureIsNotReportedAsTransportError()
     {
@@ -149,6 +170,90 @@ public sealed class ResponseBodyLimitTests
 
         exception.ShouldBeSameAs(failure);
     }
+
+    [Fact]
+    public async Task GivenContentWithoutAStreamOverLimit_WhenReading_ThenThrowsBodyTooLargeWithoutBufferingIt()
+    {
+        var content = new GeneratedContent([], length: 1024 * 1024);
+        var handler = new FakeHttpMessageHandler().RespondWith(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content }));
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => Client(handler).ListTemplatesAsync());
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.BodyTooLarge);
+        exception.StatusCode.ShouldBe(HttpStatusCode.OK);
+        content.BytesWritten.ShouldBe(Limit);
+    }
+
+    [Fact]
+    public async Task GivenStreamContentThatBuffersItsReadStreamOverLimit_WhenReading_ThenThrowsBodyTooLargeWithoutBufferingIt()
+    {
+        var body = new GeneratedStream(1024 * 1024);
+        var content = new BufferingStreamContent(body);
+        var handler = new FakeHttpMessageHandler().RespondWith(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content }));
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => Client(handler).ListTemplatesAsync());
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.BodyTooLarge);
+        content.Buffered.ShouldBeFalse();
+        body.BytesRead.ShouldBeLessThan(1024 * 1024);
+    }
+
+    [Fact]
+    public async Task GivenContentWithoutAStreamExactlyAtLimit_WhenReading_ThenSucceeds()
+    {
+        byte[] json = Encoding.UTF8.GetBytes("[" + new string(' ', Limit - 2) + "]");
+        var handler = new FakeHttpMessageHandler().RespondWith(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new GeneratedContent(json) }));
+
+        OpenEhrResponse<IReadOnlyList<OpenEhrTemplateMetadata>> response = await Client(handler).ListTemplatesAsync();
+
+        response.Value.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenContentWithoutAStreamFailsPartwayThrough_WhenReading_ThenThrowsTheSameTransportFailureAsAStream()
+    {
+        var failure = new HttpIOException(HttpRequestError.ResponseEnded, "secret body fragment");
+        var handler = new FakeHttpMessageHandler().RespondWith(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new GeneratedContent([(byte)'['], failAtEnd: failure) }));
+
+        Exception? exception = await Record.ExceptionAsync(() => Client(handler).ListTemplatesAsync());
+
+        HttpRequestException transport = exception.ShouldBeOfType<HttpRequestException>();
+        transport.HttpRequestError.ShouldBe(HttpRequestError.ResponseEnded);
+        transport.Message.ShouldBe("The response body could not be read.");
+        transport.InnerException.ShouldBeSameAs(failure);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GivenCallerCancelsABodyReadThatIgnoresItsToken_WhenReading_ThenTheReadIsAbandoned(bool stream)
+    {
+        using var cts = new CancellationTokenSource();
+        var body = new GeneratedStream(0, hangAtEnd: true, ignoresToken: true);
+        var content = new GeneratedContent([], hangAtEnd: true);
+        var handler = new FakeHttpMessageHandler().RespondWith(_ => Task.FromResult(
+            stream ? Response(HttpStatusCode.OK, body) : new HttpResponseMessage(HttpStatusCode.OK) { Content = content }));
+
+        Task<OpenEhrResponse<IReadOnlyList<OpenEhrTemplateMetadata>>> call = Client(handler).ListTemplatesAsync(cts.Token);
+        await (stream ? body.Hanging : content.Hanging).WaitAsync(TimeSpan.FromSeconds(10));
+        await cts.CancelAsync();
+        Exception? exception = await Record.ExceptionAsync(() => call.WaitAsync(TimeSpan.FromSeconds(10)));
+
+        exception.ShouldBeAssignableTo<OperationCanceledException>()!.CancellationToken.ShouldBe(cts.Token);
+    }
+
+    [Fact]
+    public async Task GivenABodyReadThatIgnoresItsTokenStallsPastHttpClientTimeout_WhenReading_ThenThrowsTimeoutAsHttpClientDoes()
+    {
+        var body = new GeneratedStream(0, hangAtEnd: true, ignoresToken: true);
+        var handler = new FakeHttpMessageHandler().RespondWith(_ => Task.FromResult(Response(HttpStatusCode.OK, body)));
+        var client = new OpenEhrClient(new HttpClient(handler) { Timeout = TimeSpan.FromMilliseconds(200) }, OpenEhrServiceAddress.SingleTenant(new Uri("https://ehr.example.org")));
+
+        Exception? exception = await Record.ExceptionAsync(() => client.ListTemplatesAsync().WaitAsync(TimeSpan.FromSeconds(10)));
+
+        exception.ShouldBeOfType<TaskCanceledException>().InnerException.ShouldBeOfType<TimeoutException>();
+    }
+
     private static OpenEhrClient Client(FakeHttpMessageHandler handler)
         => new(new HttpClient(handler) { MaxResponseContentBufferSize = Limit }, OpenEhrServiceAddress.SingleTenant(new Uri("https://ehr.example.org")));
 

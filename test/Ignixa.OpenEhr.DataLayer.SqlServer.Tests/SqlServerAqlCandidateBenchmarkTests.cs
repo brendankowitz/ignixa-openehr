@@ -20,7 +20,8 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 /// <summary>
 /// Compares hand-written alternatives to the numeric population statement, before any of them is put in the compiler. Opt-in:
 /// <see cref="DirectoryVariable"/> names a directory of <c>*.sql</c> statements. In each, <c>{comparison}</c> stands for the
-/// compiled operator and operand and <c>{json}</c> for the compiled JSON fallback. An optional <c>name.setup</c> beside
+/// compiled operator and operand and <c>{json}</c> for the compiled JSON fallback. A file that starts with <c>CURRENT</c> is
+/// the compiled batch itself, with the rest of the file added to the options of its counting statement. An optional <c>name.setup</c> beside
 /// <c>name.sql</c> is an idempotent script for the schema or data the candidate needs.
 /// </summary>
 [Trait("Category", "BenchmarkCandidates")]
@@ -42,11 +43,11 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
         [
             ("clean", (_, _, _) => Task.CompletedTask),
             ("unsupported number", (_, store, ehr) => CommitAsync(store, Tenant, ehr, Guid.NewGuid(), Composition("marker", Reading(1e30, 160)))),
-            ("incomplete version", (database, _, ehr) => AnomalyAsync(database, ehr, "UPDATE dbo.ObjectVersion SET NumericFactsComplete = 0 WHERE TenantId = 1 AND EhrId = @ehr AND " + SiblingsOnly
+            ("incomplete version", (database, _, ehr) => AnomalyAsync(database, ehr, "UPDATE dbo.ObjectVersion SET NumericFactsComplete = 0, NumericFactsTrusted = 0 WHERE TenantId = 1 AND EhrId = @ehr AND " + SiblingsOnly
                 + " DELETE dbo.NumericFact WHERE TenantId = 1 AND EhrId = @ehr AND " + SiblingsOnly)),
-            ("root is not COMPOSITION", (database, _, ehr) => AnomalyAsync(database, ehr, "UPDATE dbo.Node SET RmType = N'COM POSITION' WHERE TenantId = 1 AND EhrId = @ehr AND Ordinal = 0 AND " + SiblingsOnly)),
-            ("nested COMPOSITION", (database, _, ehr) => AnomalyAsync(database, ehr, "UPDATE dbo.Node SET RmType = N'COMPOSITION' WHERE TenantId = 1 AND EhrId = @ehr AND RmType = N'SECTION' AND " + SiblingsOnly)),
-            ("padded OBSERVATION", (database, _, ehr) => AnomalyAsync(database, ehr, """
+            ("root is not COMPOSITION", (database, _, ehr) => AnomalyAsync(database, ehr, Untrusted + "UPDATE dbo.Node SET RmType = N'COM POSITION' WHERE TenantId = 1 AND EhrId = @ehr AND Ordinal = 0 AND " + SiblingsOnly)),
+            ("nested COMPOSITION", (database, _, ehr) => AnomalyAsync(database, ehr, Untrusted + "UPDATE dbo.Node SET RmType = N'COMPOSITION' WHERE TenantId = 1 AND EhrId = @ehr AND RmType = N'SECTION' AND " + SiblingsOnly)),
+            ("padded OBSERVATION", (database, _, ehr) => AnomalyAsync(database, ehr, Untrusted + """
                 DECLARE @anchors TABLE (ObjectUid uniqueidentifier, TrunkVersion int, Ordinal int);
                 UPDATE dbo.Node SET RmType = N'OBSERVATION ' OUTPUT inserted.ObjectUid, inserted.TrunkVersion, inserted.Ordinal INTO @anchors
                 WHERE TenantId = 1 AND EhrId = @ehr AND RmType = N'OBSERVATION' AND
@@ -144,6 +145,9 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
 
     // The one composition the anomalies touch; it holds sibling and nested observations.
     private const string SiblingsOnly = "ObjectUid = (SELECT TOP (1) ObjectUid FROM dbo.Node WHERE TenantId = 1 AND EhrId = @ehr AND RmType = N'SECTION');";
+
+    // The writer marks a version with such nodes. Marking every version of the EHR is enough to select the fallback.
+    private const string Untrusted = "UPDATE dbo.ObjectVersion SET NumericFactsTrusted = 0 WHERE TenantId = 1 AND EhrId = @ehr AND NumericFactsComplete = 1; ";
 
     private static IReadOnlyList<Candidate> Candidates()
     {
@@ -247,8 +251,18 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
 
     private sealed record Candidate(string Name, string Template, string? Setup)
     {
+        private const string CurrentPrefix = "CURRENT";
+        private const string CurrentOption = "OPTION (RECOMPILE)";
+
         public string For(CompiledAqlQuery current, string comparison)
         {
+            if (Template.StartsWith(CurrentPrefix, StringComparison.Ordinal))
+            {
+                string[] parts = current.Sql.Split(CurrentOption);
+                parts.Length.ShouldBe(2);
+                return parts[0] + CurrentOption[..^1] + Template[CurrentPrefix.Length..].Trim() + ")" + parts[1];
+            }
+
             string operand = AqlSqlCompiler.DecimalOperand(current.Parameters.Select(p => (p.ParameterName, p.SqlDbType))).ShouldNotBeNull();
             string symbol = comparison.Split(' ')[0] is "!=" ? "<>" : comparison.Split(' ')[0];
             return Template.Replace("{comparison}", symbol + " " + operand, StringComparison.Ordinal)

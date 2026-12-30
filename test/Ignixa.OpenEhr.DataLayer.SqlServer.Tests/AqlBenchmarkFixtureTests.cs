@@ -92,16 +92,72 @@ public sealed class AqlBenchmarkFixtureTests(SqlServerTestDatabases databases, I
             string evidence = await AqlBenchmarkPlan.VerifyIndexedAsync(dataset.Database, compiled, i);
             output.WriteLine(evidence);
             evidence.ShouldContain("JSON/OPENJSON executions=0");
+            evidence.ShouldContain("fact rows=23");
         }
 
-        await TestSql.ExecuteAsync(dataset.Database, "UPDATE TOP (1) dbo.ObjectVersion SET NumericFactsComplete = 0 WHERE NumericFactsComplete = 1;");
+        await TestSql.ExecuteAsync(dataset.Database, "UPDATE TOP (1) dbo.ObjectVersion SET NumericFactsTrusted = 0 WHERE NumericFactsComplete = 1;");
         RowsOf(await QueryAsync(dataset.Database, query)).ShouldBe([[19L]]);
         InvalidOperationException error = await Should.ThrowAsync<InvalidOperationException>(() => AqlBenchmarkPlan.VerifyIndexedAsync(dataset.Database, compiled, 3));
         error.Message.ShouldContain("JSON fallback");
-        await TestSql.ExecuteAsync(dataset.Database, "UPDATE dbo.ObjectVersion SET NumericFactsComplete = 1 WHERE ObjectUid IN (SELECT ObjectUid FROM dbo.Node);");
+        await TestSql.ExecuteAsync(dataset.Database, "UPDATE dbo.ObjectVersion SET NumericFactsTrusted = 1 WHERE ObjectUid IN (SELECT ObjectUid FROM dbo.Node);");
         IReadOnlyList<string> plan = await AqlBenchmarkPlan.DescribeAsync(dataset.Database, compiled, "smoke", TimeSpan.FromSeconds(60), CancellationToken.None);
         output.WriteLine(plan[^1]);
-        plan[^1].ShouldContain("shape rows read=330");
+        plan[^1].ShouldContain("fact rows=23");
+    }
+
+    [SqlServerFact]
+    public async Task GivenAnUntrustedVersion_WhenVerifyingTheFirstExecution_ThenTheFallbackIsNamed()
+    {
+        AqlBenchmarkDataset dataset = await AqlBenchmarkDataset.CreateAsync(databases, output.WriteLine, CancellationToken.None, ehrs: 1);
+        string query = "SELECT COUNT(*) FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o[" + BloodPressure
+            + "] WHERE o/" + ItemPath("at0004") + "/value/magnitude >= 140";
+        CompiledAqlQuery compiled = AqlSqlCompiler.Compile(Parse(query), new Dictionary<string, object?>(), 1, 0, 1001);
+        await TestSql.ExecuteAsync(dataset.Database, "UPDATE TOP (1) dbo.ObjectVersion SET NumericFactsTrusted = 0 WHERE NumericFactsComplete = 1;");
+        await QueryAsync(dataset.Database, query);
+
+        InvalidOperationException error = await Should.ThrowAsync<InvalidOperationException>(() => AqlBenchmarkPlan.VerifyIndexedAsync(dataset.Database, compiled, 1));
+
+        error.Message.ShouldBe("The indexed execution ran the JSON fallback.");
+    }
+
+    [SqlServerTheory]
+    [InlineData(20, -1, "SELECT 2;")]
+    [InlineData(20, 34, "SELECT 2")]
+    [InlineData(0, 16, "SELECT 1;")]
+    public async Task GivenStatementOffsets_WhenReadingItsText_ThenMinusOneIsTheEndOfTheBatch(int start, int end, string expected)
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+
+        string text = await TestSql.ScalarAsync<string>(database,
+            $"SELECT {AqlBenchmarkPlan.StatementText} FROM (SELECT @start AS statement_start_offset, @end AS statement_end_offset) AS s CROSS JOIN (SELECT CONVERT(nvarchar(max), N'SELECT 1; SELECT 2;') AS text) AS t;",
+            ("@start", start), ("@end", end));
+
+        text.ShouldBe(expected);
+    }
+
+    // Other tests drop their databases in SINGLE_USER while this lookup runs. Reading the text of a cached trigger opens its
+    // database, and every store write of an EHR_STATUS caches one.
+    [SqlServerFact]
+    public async Task GivenACachedTriggerOfADatabaseThatCannotBeOpened_WhenVerifying_ThenOnlyTheMeasuredDatabaseIsRead()
+    {
+        AqlBenchmarkDataset dataset = await AqlBenchmarkDataset.CreateAsync(databases, output.WriteLine, CancellationToken.None, ehrs: 1);
+        string query = "SELECT COUNT(*) FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o[" + BloodPressure
+            + "] WHERE o/" + ItemPath("at0004") + "/value/magnitude >= 140";
+        CompiledAqlQuery compiled = AqlSqlCompiler.Compile(Parse(query), new Dictionary<string, object?>(), 1, 0, 1001);
+        (string other, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrAsync(store, new TenantId(1), Guid.NewGuid());
+        await QueryAsync(other, query);
+        await QueryAsync(dataset.Database, query);
+        await using var only = new SqlConnection(other);
+        await only.OpenAsync();
+        await using SqlCommand single = only.CreateCommand();
+        single.CommandText = "ALTER DATABASE CURRENT SET SINGLE_USER WITH ROLLBACK IMMEDIATE;";
+        await single.ExecuteNonQueryAsync();
+
+        string evidence = await AqlBenchmarkPlan.VerifyIndexedAsync(dataset.Database, compiled, 1);
+
+        evidence.ShouldContain("JSON/OPENJSON executions=0");
+        evidence.ShouldNotContain("retried");
     }
 
     [SqlServerFact]
@@ -145,5 +201,7 @@ public sealed class AqlBenchmarkFixtureTests(SqlServerTestDatabases databases, I
         (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.Node;")).ShouldBe(11);
         (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.NumericFact;")).ShouldBe(0);
         (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.ObjectVersion WHERE NumericFactsComplete = 1;")).ShouldBe(0);
+        (await TestSql.QueryAsync(database, "SELECT NumericFactsTrusted FROM dbo.ObjectVersion WHERE DataJson LIKE N'%COMPOSITION%';", reader => reader.GetBoolean(0)))
+            .ShouldBe([false]);
     }
 }

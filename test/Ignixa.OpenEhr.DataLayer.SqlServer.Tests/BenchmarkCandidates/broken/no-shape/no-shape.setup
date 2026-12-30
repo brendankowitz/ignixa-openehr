@@ -1,4 +1,0 @@
-IF COL_LENGTH(N'dbo.Ehr', N'IsQueryable') IS NULL ALTER TABLE dbo.Ehr ADD IsQueryable bit NOT NULL CONSTRAINT DF_Ehr_IsQueryable DEFAULT (0);
-GO
-UPDATE e SET IsQueryable = CASE WHEN JSON_VALUE(s.DataJson, '$.is_queryable') = 'true' THEN 1 ELSE 0 END
-FROM dbo.Ehr AS e JOIN dbo.ObjectVersion AS s ON s.TenantId = e.TenantId AND s.EhrId = e.EhrId AND s.ObjectUid = e.EhrStatusUid AND s.IsLatest = 1;

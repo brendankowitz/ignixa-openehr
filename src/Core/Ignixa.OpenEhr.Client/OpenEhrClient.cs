@@ -27,6 +27,11 @@ namespace Ignixa.OpenEhr.Client;
 /// or body the endpoint does not define.
 /// </para>
 /// <para>
+/// Cancellation and <see cref="HttpClient.Timeout"/> also end a body read that stalls, within about a second when the read
+/// ignores its token. That holds for <see cref="SocketsHttpHandler"/>, but not for a handler's own content or stream that
+/// blocks the calling thread or whose disposal waits for its pending read.
+/// </para>
+/// <para>
 /// The client does not own <paramref name="httpClient"/>; its <see cref="HttpClient.BaseAddress"/> is ignored in favour
 /// of <paramref name="address"/>. Instances are thread-safe when the <see cref="HttpClient"/> and token provider are.
 /// </para>
@@ -69,6 +74,9 @@ public sealed class OpenEhrClient(
     private static readonly HttpStatusCode[] Created = [HttpStatusCode.Created];
     private static readonly HttpStatusCode[] NoContent = [HttpStatusCode.NoContent];
     private static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    // How long a cancelled or timed-out body read may take to end by itself before it is abandoned.
+    private static readonly TimeSpan AbandonAfter = TimeSpan.FromSeconds(1);
 
     private readonly HttpClient _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
     private readonly OpenEhrServiceAddress _address = address ?? throw new ArgumentNullException(nameof(address));
@@ -897,6 +905,12 @@ public sealed class OpenEhrClient(
     private static ByteArrayContent TemplateContent(string templateXml)
     {
         ArgumentNullException.ThrowIfNull(templateXml);
+        if (templateXml.Length > XmlText.MaxUploadCharacters)
+        {
+            throw new ArgumentException(
+                string.Create(CultureInfo.InvariantCulture, $"The template is longer than {XmlText.MaxUploadCharacters} characters."), nameof(templateXml));
+        }
+
         if (!XmlText.IsWellFormedDocument(templateXml))
         {
             throw new ArgumentException("The template is not a well-formed XML document without a DTD.", nameof(templateXml));
@@ -1114,7 +1128,7 @@ public sealed class OpenEhrClient(
     }
 
     // The body, or null when it is longer than limit. Status and headers are already in hand (ResponseHeadersRead), and at
-    // most limit + 1 bytes are read, so a body of unknown length cannot exhaust memory. HttpClient enforces the same limit
+    // most limit + 1 bytes are kept, so a body of unknown length cannot exhaust memory. HttpClient enforces the same limit
     // only when it buffers, and then without the status.
     private static async Task<byte[]?> ReadBodyAsync(HttpContent content, long limit, CancellationToken cancellationToken)
     {
@@ -1123,37 +1137,89 @@ public sealed class OpenEhrClient(
             return null;
         }
 
+        using var body = new BoundedBody(limit);
+        try
+        {
+            // Only StreamContent itself is known to hand out its stream. Any other content, a subclass of it included, may
+            // buffer its whole body to make one, without a limit, so those are copied into the bounded body instead.
+            await EndOrAbandonAsync(
+                content.GetType() == typeof(StreamContent) ? ReadStreamAsync(content, body, cancellationToken) : CopyAsync(content, body, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (BodyLimitException)
+        {
+            return null;
+        }
+        catch (IOException exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw Unreadable(exception);
+        }
+
+        return body.ToArray();
+    }
+
+    // A body that fails mid-read is a transport failure, reported as HttpClient reports it when it buffers. Cancellation
+    // and timeout keep their own paths.
+    private static HttpRequestException Unreadable(IOException exception) => new(ErrorOf(exception), "The response body could not be read.", exception);
+
+    private static HttpRequestError ErrorOf(IOException exception) =>
+        exception is HttpIOException http ? http.HttpRequestError : HttpRequestError.Unknown;
+
+    // HttpContent wraps the IOException a copy fails with, so it is unwrapped to read as the stream path's does. An
+    // exception that says more than its inner one is the transport's own and is kept.
+    private static async Task CopyAsync(HttpContent content, BoundedBody body, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await content.CopyToAsync(body, cancellationToken).ConfigureAwait(false);
+        }
+        catch (HttpRequestException exception) when (exception.StatusCode is null && exception.InnerException is IOException failure && exception.HttpRequestError == ErrorOf(failure))
+        {
+            throw failure;
+        }
+    }
+
+    private static async Task ReadStreamAsync(HttpContent content, BoundedBody body, CancellationToken cancellationToken)
+    {
         Stream stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         await using (stream.ConfigureAwait(false))
         {
-            var buffer = new ArrayBufferWriter<byte>();
             while (true)
             {
-                int wanted = (int)Math.Min(16 * 1024, limit + 1 - buffer.WrittenCount);
-                int read;
-                try
-                {
-                    read = await stream.ReadAsync(buffer.GetMemory(wanted)[..wanted], cancellationToken).ConfigureAwait(false);
-                }
-                catch (IOException exception) when (!cancellationToken.IsCancellationRequested)
-                {
-                    // A body that fails mid-read is a transport failure, reported as HttpClient reports it when it buffers.
-                    // Cancellation and timeout keep their own paths.
-                    HttpRequestError error = exception is HttpIOException http ? http.HttpRequestError : HttpRequestError.Unknown;
-                    throw new HttpRequestException(error, "The response body could not be read.", exception);
-                }
-
+                int read = await stream.ReadAsync(body.GetMemory(), cancellationToken).ConfigureAwait(false);
                 if (read == 0)
                 {
-                    return buffer.WrittenSpan.ToArray();
+                    return;
                 }
 
-                buffer.Advance(read);
-                if (buffer.WrittenCount > limit)
-                {
-                    return null;
-                }
+                body.Advance(read);
             }
+        }
+    }
+
+    // A transport may ignore the token it is given, so a stalled read is not waited for past cancellation. One that does
+    // observe the token ends within the grace period and keeps its own outcome. A content that blocks before it returns its
+    // task, or a Dispose that waits for the read, is not covered: only a caller's own handler can supply one. An abandoned read ends when the response is
+    // disposed, if it ever does; its failure is observed because nobody else will.
+    private static async Task EndOrAbandonAsync(Task read, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await read.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            if (await Task.WhenAny(read, Task.Delay(AbandonAfter, CancellationToken.None)).ConfigureAwait(false) == read)
+            {
+                await read.ConfigureAwait(false);
+            }
+
+            _ = read.ContinueWith(
+                static task => _ = task.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            throw;
         }
     }
 

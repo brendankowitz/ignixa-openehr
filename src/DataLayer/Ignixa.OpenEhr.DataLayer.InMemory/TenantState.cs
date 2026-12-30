@@ -269,14 +269,6 @@ internal sealed class TenantState
         }
     }
 
-    public IReadOnlyList<TemplateRecord> ListTemplates()
-    {
-        lock (_gate)
-        {
-            return _templates.Values.Select(t => t.Record).OrderBy(t => t.TemplateId, StringComparer.Ordinal).ToArray();
-        }
-    }
-
     // The records are immutable and shared, so a summary references the stored strings and copies no OPT body.
     public IReadOnlyList<TemplateSummary> ListTemplateSummaries()
     {

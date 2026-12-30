@@ -15,8 +15,9 @@ using Microsoft.Data.SqlClient;
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 
 /// <summary>
-/// Runs AQL over one tenant's node index and numeric facts. One read-only statement reads tenant data;
-/// an eligible numeric count may first check database and session metadata on the same connection.
+/// Runs AQL over one tenant's node index and numeric facts. One read-only statement reads all the tenant data of an
+/// answer. An eligible numeric count first checks database and session metadata on the same connection, then runs a
+/// read-only batch, whose answer is still wholly that of one of its statements.
 /// </summary>
 /// <remarks>
 /// The query is compiled before any connection is resolved, so an unsupported query, an empty window or an

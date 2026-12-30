@@ -1,11 +1,4 @@
 outcome: accepted
-issues: [1]
-  [0]: OperationalTemplateIssue
-    Code: "unaddressable-children"
-    LineNumber: 382
-    LinePosition: 5
-    Message: "'children' (ELEMENT at0005) outside any C_ATTRIBUTE in object at0001 is not addressable by path and was dropped"
-    NodeId: "at0005"
-    Severity: OperationalTemplateIssueSeverity.Warning
+issues: [0]
 default-values: [0]
-model: sha256 1fdba7737c89427798391c6177dbb0452d929780109353f664417150d443c090 (926 lines)
+model: sha256 ad2308498c0c590ce0d3bbd21edba25fb0e9d03839bde87e3886582d481e2b1a (946 lines)

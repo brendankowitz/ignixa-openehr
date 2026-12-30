@@ -122,45 +122,23 @@ public class CorpusTests
     }
 
     [Fact]
-    public void GivenComplexObjectWithChildrenOutsideAnAttribute_WhenParsing_ThenTheStrayChildrenAreSkipped()
+    public void GivenItemSingleWhoseElementIsOutsideAnAttribute_WhenParsing_ThenItConstrainsItsItem()
     {
         // clinical_content_validation (a valid fixture) nests an ELEMENT (at0005, line 382) directly in an
-        // ITEM_SINGLE, with no C_ATTRIBUTE naming the RM attribute it constrains; it is not addressable by path.
+        // ITEM_SINGLE, with no C_ATTRIBUTE; the item is the only attribute it can constrain.
         var template = Fixtures.Parse("valid_templates/validation/clinical_content_validation.opt");
 
-        var single = template
-            .FindByPath("/content[openEHR-EHR-EVALUATION.validation_evaliation_test.v0]/data[at0001]")
+        var item = template
+            .FindByPath("/content[openEHR-EHR-EVALUATION.validation_evaliation_test.v0]/data[at0001]/item[at0005]")
             .ShouldHaveSingleItem();
 
-        single.RmTypeName.ShouldBe("ITEM_SINGLE");
-        single.Children.ShouldBeEmpty();
-    }
-
-    [Fact]
-    public void GivenComplexObjectWithChildrenOutsideAnAttribute_WhenParsing_ThenAPositionedWarningReportsTheDroppedChildren()
-    {
-        var template = Fixtures.Parse("valid_templates/validation/clinical_content_validation.opt");
-
-        var issue = template.Issues.ShouldHaveSingleItem();
-
-        issue.Severity.ShouldBe(OperationalTemplateIssueSeverity.Warning);
-        issue.Code.ShouldBe("unaddressable-children");
-        issue.LineNumber.ShouldBe(382);
-        issue.LinePosition.ShouldBe(5); // three tabs, then '<'; the position is the element name's.
-        issue.NodeId.ShouldBe("at0005");
-        issue.Message.ShouldContain("ELEMENT at0005");
-        issue.Message.ShouldContain("at0001");
+        item.RmTypeName.ShouldBe("ELEMENT");
     }
 
     [Theory]
     [MemberData(nameof(Fixtures.ValidNames), MemberType = typeof(Fixtures))]
-    public void GivenValidCnfTemplateWithoutStrayChildren_WhenParsing_ThenThereAreNoIssues(string name)
+    public void GivenValidCnfTemplate_WhenParsing_ThenThereAreNoIssues(string name)
     {
-        if (name == "valid_templates/validation/clinical_content_validation.opt")
-        {
-            return;
-        }
-
         Fixtures.Parse(name).Issues.ShouldBeEmpty();
     }
 

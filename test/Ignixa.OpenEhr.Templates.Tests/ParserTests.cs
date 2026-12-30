@@ -395,6 +395,43 @@ public class ParserTests
         template.Issues[0].LinePosition.ShouldBeLessThan(template.Issues[1].LinePosition);
     }
 
+    [Fact]
+    public void GivenItemSingleWithItsOneElementOutsideAnAttribute_WhenParsing_ThenItIsTheMandatoryItemWithoutAWarning()
+    {
+        var template = Fixtures.ParseXml(Template(definitionContent: Attribute("content", ComplexObject("ITEM_SINGLE", "at0001", StrayElement("at0009")))));
+
+        template.Issues.ShouldBeEmpty();
+        var item = template.FindByPath("/content[at0001]").ShouldHaveSingleItem().Children.ShouldHaveSingleItem();
+        item.RmAttributeName.ShouldBe("item");
+        item.Existence.ShouldBe(new Interval<int>(1, true, 1, true));
+        item.IsMultiple.ShouldBeFalse();
+        item.Children.ShouldHaveSingleItem().NodeId.ShouldBe("at0009");
+    }
+
+    // Anything but the lone ELEMENT of an ITEM_SINGLE without attributes could constrain more than one thing.
+    [Theory]
+    [InlineData("two elements", "at0009", "at0010")]
+    [InlineData("beside an item attribute", "at0009")]
+    [InlineData("beside another attribute", "at0009")]
+    [InlineData("not an element", "at0009")]
+    [InlineData("in an item tree", "at0009")]
+    public void GivenAChildOutsideAnAttributeThatIsNotCertainlyAnItem_WhenParsing_ThenItIsStillDroppedWithAWarning(string shape, params string[] dropped)
+    {
+        var owner = shape switch
+        {
+            "two elements" => ComplexObject("ITEM_SINGLE", "at0001", StrayElement("at0009") + StrayElement("at0010")),
+            "beside an item attribute" => ComplexObject("ITEM_SINGLE", "at0001", StrayElement("at0009") + Attribute("item", ComplexObject("ELEMENT", "at0002"))),
+            "beside another attribute" => ComplexObject("ITEM_SINGLE", "at0001", StrayElement("at0009") + Attribute("name", ComplexObject("DV_TEXT", ""))),
+            "not an element" => ComplexObject("ITEM_SINGLE", "at0001", ComplexObject("CLUSTER", "at0009")),
+            _ => ComplexObject("ITEM_TREE", "at0001", StrayElement("at0009")),
+        };
+
+        var template = Fixtures.ParseXml(Template(definitionContent: Attribute("content", owner)));
+
+        template.Issues.Select(i => (i.Code, i.NodeId)).ShouldBe(dropped.Select(id => ("unaddressable-children", (string?)id)));
+        template.FindByPath("/content[at0001]/item[at0009]").ShouldBeEmpty();
+    }
+
     [Theory]
     [InlineData("<rm_type_name>ELEMENT</rm_type_name><node_id>at0009</node_id>", "missing required element 'occurrences'")]
     [InlineData("<rm_type_name>ELEMENT</rm_type_name><occurrences><lower>x</lower></occurrences><node_id>at0009</node_id>", "missing required element 'lower_unbounded'")]

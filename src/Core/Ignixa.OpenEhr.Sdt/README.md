@@ -1008,7 +1008,7 @@ reads with (see Terminology rows).
 
 `Examples/TemplateExampleCorpusTests` generates the example of all 39 templates of the corpus (the 32 CNF
 `valid_templates` OPTs, the two openFHIR fixtures and the five authored templates that generate a web template), with
-an operator's rows in the corpus languages: **35 are generated, 4 refused**. Every generated example has no
+an operator's rows in the corpus languages: **36 are generated, 3 refused**. Every generated example has no
 `RmValidator` or `TemplateValidator` finding against its source OPT, no warning and no `uid`, and reads back to the same
 canonical composition from its FLAT and STRUCTURED writes and through canonical JSON and XML. The refusals are pinned:
 
@@ -1016,7 +1016,6 @@ canonical composition from its FLAT and STRUCTURED writes and through canonical 
 |---|---|---|
 | `removed_optional_elements/minimal_action_removed_language.opt` | `missing-required` | It declares no language and its terms carry none, so no composition name can be derived. |
 | `validation/cardinality_of_section.opt` | `unsatisfiable-constraint` | The content admits one member, but its sections require at least 1, 1, 3 and 3. |
-| `validation/clinical_content_validation.opt` | `unsupported-template` | A constraint outside any attribute, which the validator reports against every composition. |
 | `openfhir/KDS_Laborbericht.opt` | `unsatisfiable-constraint` | The observation's mandatory history has one event, which requires a coded text naming a FHIR value set with no listed code; without that event the history has no member. (Its optional `other_context` is left out.) |
 
 The two remaining authored templates are invalid and have no web template, so their example is refused at that stage,
