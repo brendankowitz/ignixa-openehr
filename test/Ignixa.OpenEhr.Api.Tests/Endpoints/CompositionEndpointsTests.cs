@@ -711,6 +711,33 @@ public sealed class CompositionEndpointsTests
     }
 
     [Fact]
+    public async Task GivenAContentUidOfAnotherObjectAndABranchIfMatch_WhenUpdated_Then400WithBothErrorsAndNothingIsCommitted()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        string first = await client.CreateCompositionAsync(ehrId, Compositions.Evaluation);
+        string composition = $"{Base}/ehr/{ehrId}/composition/{ObjectIdOf(first)}";
+        string otherUid = $"{Guid.NewGuid():D}::ignixa-openehr::1";
+        string body = Compositions.EvaluationRevised.Replace(
+            "\"_type\": \"COMPOSITION\",",
+            $"\"_type\": \"COMPOSITION\", \"uid\": {{\"_type\": \"OBJECT_VERSION_ID\", \"value\": \"{otherUid}\"}},",
+            StringComparison.Ordinal);
+        body.ShouldContain(otherUid);
+
+        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Put, composition, body, Header("If-Match", $"\"{first}.1.1\""));
+
+        (await response.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldBe(
+        [
+            "preceding_version_uid is a branch version; only trunk versions exist.",
+            "COMPOSITION.uid does not name the versioned object being updated.",
+        ]);
+        response.Headers.ETag.ShouldBeNull();
+        using HttpResponseMessage latest = await client.SendJsonAsync(HttpMethod.Get, composition);
+        latest.ETagUid().ShouldBe(first);
+    }
+
+    [Fact]
     public async Task GivenACompositionThatBreaksAnRmRule_WhenUpdated_Then422()
     {
         await using OpenEhrFactory factory = Factory();
@@ -998,6 +1025,27 @@ public sealed class CompositionEndpointsTests
         body.RootElement.GetProperty("commit_audit").GetProperty("time_committed").GetProperty("value").GetString().ShouldBe(SecondCommit);
         (await before.ShouldBeOpenEhrErrorAsync(404)).ShouldBe("The composition has no version at the given time.");
         (await otherObject.ShouldBeOpenEhrErrorAsync(404)).ShouldBe("The composition has no version with this uid.");
+    }
+
+    // A branch uid is well formed, so it is 404 (no branch is ever stored) rather than the 400 of a malformed one, and it
+    // never falls back to the trunk version it branches from.
+    [Theory]
+    [InlineData("composition/{0}")]
+    [InlineData("versioned_composition/{1}/version/{0}")]
+    public async Task GivenABranchOfAStoredVersion_WhenReadByVersionUid_Then404AndTheTrunkVersionIsNotAnswered(string path)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        string trunk = await client.CreateCompositionAsync(ehrId, Compositions.Evaluation);
+        string Url(string versionUid) => $"{Base}/ehr/{ehrId}/{string.Format(CultureInfo.InvariantCulture, path, versionUid, ObjectIdOf(trunk))}";
+
+        using HttpResponseMessage branch = await client.SendJsonAsync(HttpMethod.Get, Url($"{trunk}.1.1"));
+        using HttpResponseMessage stored = await client.SendJsonAsync(HttpMethod.Get, Url(trunk));
+
+        (await branch.ShouldBeOpenEhrErrorAsync(404)).ShouldBe("The composition has no version with this uid.");
+        branch.Headers.ETag.ShouldBeNull();
+        stored.ETagUid().ShouldBe(trunk);
     }
 
     public static TheoryData<string, string, string> VersionedCompositionReads
