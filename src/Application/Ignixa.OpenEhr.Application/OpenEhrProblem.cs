@@ -32,7 +32,7 @@ namespace Ignixa.OpenEhr.Application;
 /// failed-receipts listing (<c>ListFailedFhirReceiptsQuery</c>) and the FHIR sync job's run
 /// (<c>RunFhirSyncCommand</c>); the last two are not rows here (their outcomes are in the README's FHIR sync sections),
 /// and no other request returns it (the template upload never does, whatever the storage). Only the AQL endpoints (ad-hoc
-/// and stored) return <see cref="ServiceUnavailable"/>.
+/// and stored) return <see cref="ServiceUnavailable"/> and <see cref="QueryTimeout"/>.
 /// The composition and contribution writes, and FHIR <c>$commit</c>, validate each COMPOSITION against its template
 /// outside the store's transaction and state the revisions they validated against; a template replaced or deleted
 /// between the check and the commit makes the commit check again, once for the composition and contribution routes
@@ -465,7 +465,8 @@ namespace Ignixa.OpenEhr.Application;
 /// <see cref="AqlUnsupported"/>: 400 for a construct or value the store cannot execute.
 /// <see cref="EhrNotFound"/> (an <c>ehr_id</c> given that is not an EHR of the tenant): 404. <see cref="NotSupported"/>
 /// (the store does not execute AQL at all, as the in-memory store): 501. <see cref="ServiceUnavailable"/> (the store
-/// refused to admit the query now, or stopped it at its time limit): 503. The AQL guardrails
+/// refused to admit the query now): 503. <see cref="QueryTimeout"/> (the store stopped the query at its time limit): 408.
+/// The AQL guardrails
 /// (<see cref="Queries.AqlGuardrailOptions.MaxFetch"/>, <see cref="Queries.AqlGuardrailOptions.MaxLimit"/>) add
 /// <see cref="Invalid"/> 400 for a <c>fetch</c> or a <c>LIMIT</c> above the configured maximum, with a fixed sentence that
 /// states the maximum.
@@ -505,7 +506,7 @@ namespace Ignixa.OpenEhr.Application;
 /// port: 501, before the input is read; or, as for the ad-hoc query, it does not execute AQL at all: 501).
 /// <see cref="Invalid"/> (a name or a version that is not valid: 400; then every <see cref="Invalid"/> of the ad-hoc query
 /// above, since the stored text is run by the ad-hoc handler). <see cref="NotFound"/> (the tenant has no stored query with
-/// the name and a matching version): 404. <see cref="EhrNotFound"/>, <see cref="ServiceUnavailable"/> and
+/// the name and a matching version): 404. <see cref="EhrNotFound"/>, <see cref="ServiceUnavailable"/>, <see cref="QueryTimeout"/> and
 /// <see cref="AqlUnsupported"/> as for the ad-hoc query.
 /// </description>
 /// </item>
@@ -712,9 +713,16 @@ public abstract record OpenEhrProblem
 
     /// <summary>
     /// The server cannot serve the request now for a transient reason, such as the AQL endpoints when the store refuses
-    /// to admit another query or stops one at its time limit; the same request may succeed later. HTTP 503 on every endpoint.
+    /// to admit another query; the same request may succeed later. HTTP 503 on every endpoint.
     /// </summary>
     public sealed record ServiceUnavailable(string Message) : OpenEhrProblem;
+
+    /// <summary>
+    /// The store stopped an AQL query at its time limit. HTTP 408, as ITS-REST defines for a query that exceeds the
+    /// server's execution time. Unlike <see cref="ServiceUnavailable"/> it does not invite a prompt retry: the same query
+    /// would probably spend the whole limit again.
+    /// </summary>
+    public sealed record QueryTimeout(string Message) : OpenEhrProblem;
 
     /// <summary>
     /// The executor refused this query, not AQL execution as a whole. HTTP 400 with one fixed error per

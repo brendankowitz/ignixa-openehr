@@ -473,6 +473,7 @@ a parameter name or a value; a 400's reason is an item in `errors`, under the me
 | 406 | `Accept` excludes JSON. |
 | 413 | The `POST` body is over `OpenEhr:Api:MaxJsonBodyBytes`. |
 | 415 | The `POST` body is not `application/json`. |
+| 408 | The query ran past `CommandTimeout`: `The server stopped the AQL query at its time limit; narrow the query, or retry later.` There is no `Retry-After`. |
 | 501 | The store executes no AQL (`InMemory`). |
 | 503 | The executor did not admit the query in time: `The server cannot run the query now; retry later.`, with `Retry-After: 1`. |
 
@@ -556,12 +557,13 @@ enforces them independently; they are not cluster-wide.
 
 The executor refuses an over-limit result rather than truncating it. The 400 `errors` item for a result above
 `MaxRows` or `MaxResultBytes` is `The result of the AQL query is above this server's row or size limit; select fewer or smaller values, or page with a smaller LIMIT or fetch.`
-For an unsupported query or a shape budget refusal it is `The AQL query uses a construct, value or result size this server cannot execute.`
-The SQL Server executor can expose `unsupportedFeature` for a refused operation on a whole object or structured
-value, including `ORDER BY` when a mixed composition path yields a structured value. It omits the field for
-result limits and other refusals that do not name a public feature.
-The field names the feature, not any part of the query. A query the command timeout stops is answered with the
-generic 500, not the spec's 408.
+For an unsupported query it is one fixed sentence per kind of construct, such as `The AQL query uses a path or variable that this server does not support.`
+A shape budget refusal is `The AQL query is too complex for this server; use fewer values, paths, containments or nested function calls.`
+The [Application reference](/ignixa-openehr/reference/application/) lists every sentence.
+The SQL Server executor also exposes `unsupportedFeature` for a feature it does not support at all, such as
+`PathComparison`, and for a refused operation on a whole object or structured value, including `ORDER BY` when a mixed
+composition path yields a structured value. It omits the field for result limits and other refusals that do not name a
+public feature. The field names the feature, not any part of the query. A query the command timeout stops is answered 408.
 
 ### SQL workload isolation
 
@@ -627,4 +629,4 @@ gives the reasons.
 | Contributions | `signature` and non-empty `attestations` are 400. Only on a version whose `_type` is `ORIGINAL_VERSION`, its `uid` and `contribution` are accepted: they must be a well-formed `OBJECT_VERSION_ID` and `OBJECT_REF` (else 400), and are then ignored, since the server assigns both and never stores or echoes the client's values. Elsewhere they are 400, as unknown attributes. The ORIGINAL_VERSION-only `other_input_version_uids` is 400. A version without `change_type` is 400; other missing required audit fields take the defaults. |
 | EHR_STATUS update | A new status whose `subject` another EHR of the tenant already has is 409 (`The EHR_STATUS subject already has an EHR.`, no `ETag`, nothing committed), although the spec's `ehr_status_update` lists only 200, 204, 400, 404 and 412. |
 | Deleted versions | A deleted ORIGINAL_VERSION omits `data`, which the spec's schema lists as required. |
-| AQL | `ehr_id` is not a `POST` body attribute (use the query parameter or the `openehr-ehr-id` header). `GET` parameter values are strings, and `q`, `offset`, `fetch` and `ehr_id` cannot be parameter names. `GET` keys are checked for duplicates and reserved names case-insensitively, but a key binds only the AQL parameter whose name matches it exactly, case included. The query `200` has no `ETag`. A query stopped by the command timeout is 500, not 408. |
+| AQL | `ehr_id` is not a `POST` body attribute (use the query parameter or the `openehr-ehr-id` header). `GET` parameter values are strings, and `q`, `offset`, `fetch` and `ehr_id` cannot be parameter names. `GET` keys are checked for duplicates and reserved names case-insensitively, but a key binds only the AQL parameter whose name matches it exactly, case included. The query `200` has no `ETag`. |

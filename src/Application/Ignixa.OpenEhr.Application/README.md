@@ -90,7 +90,7 @@ a delete carries no content.
 | Executor `NotSupported`, scope `Query`, otherwise | `AqlUnsupported`, with the `ReasonCode`, and the feature when `IsFeaturePublic` | 400 | one sentence per reason code, see "Refused constructs" |
 | Executor `NotSupported`, scope `Store` (the in-memory store) | `NotSupported` | 501 | `This server's storage does not execute AQL queries.` |
 | Executor `Busy` (admission refused) | `ServiceUnavailable` | 503 | `The server cannot run the query now; retry later.` |
-| Executor `TimedOut` (stopped at the store's time limit) | `ServiceUnavailable` | 503 | `The server stopped the AQL query at its time limit; narrow the query, or retry later.` |
+| Executor `TimedOut` (stopped at the store's time limit) | `QueryTimeout` | 408 | `The server stopped the AQL query at its time limit; narrow the query, or retry later.` |
 
 Every text is fixed. None quotes the query, a parameter name or value, the parser's issue message, the executor's
 `NotSupported` reason or the tenant: all of these can carry submitted values, so they are never surfaced.

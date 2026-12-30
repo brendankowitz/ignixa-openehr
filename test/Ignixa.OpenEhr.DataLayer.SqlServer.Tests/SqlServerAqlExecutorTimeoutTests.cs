@@ -54,6 +54,33 @@ public sealed class SqlServerAqlExecutorTimeoutTests(SqlServerTestDatabases data
         failure.Number.ShouldNotBe(-2);
     }
 
+    [SqlServerFact]
+    [Trait("Category", "Integration")]
+    public async Task GivenABlockedStatement_WhenItsConnectionIsLost_ThenTheSqlErrorPropagates()
+    {
+        (string database, _) = await CreateStoreAsync(databases);
+        var executor = new SqlServerAqlExecutor(_ => database);
+        await using SqlConnection blocker = await BlockAsync(database);
+
+        Task<AqlExecutionResult> running = RunAsync(executor, Names, CancellationToken.None);
+        await KillTheSessionBlockedByAsync(blocker, database);
+
+        SqlException failure = await Should.ThrowAsync<SqlException>(() => running);
+        failure.Number.ShouldNotBe(-2);
+    }
+
+    [SqlServerFact]
+    [Trait("Category", "Integration")]
+    public async Task GivenADatabaseWithoutTheSchema_WhenExecuting_ThenTheSqlErrorPropagates()
+    {
+        string master = new SqlConnectionStringBuilder((await CreateStoreAsync(databases)).Item1) { InitialCatalog = "master" }.ConnectionString;
+
+        SqlException failure = await Should.ThrowAsync<SqlException>(
+            () => RunAsync(new SqlServerAqlExecutor(_ => master), Names, CancellationToken.None));
+
+        failure.Number.ShouldBe(208);
+    }
+
     [Fact]
     public async Task GivenAServerThatNeverCompletesTheLogin_WhenExecuting_ThenTheConnectionTimeoutPropagates()
     {
@@ -71,6 +98,27 @@ public sealed class SqlServerAqlExecutorTimeoutTests(SqlServerTestDatabases data
 
     private static Task<AqlExecutionResult> RunAsync(SqlServerAqlExecutor executor, string aql, CancellationToken cancellationToken) =>
         executor.ExecuteAsync(new TenantId(1), Parse(aql), new Dictionary<string, object?>(), null, null, cancellationToken);
+
+    private static async Task KillTheSessionBlockedByAsync(SqlConnection blocker, string database)
+    {
+        // Not on the blocker's own connection: KILL is refused inside its transaction.
+        await using var connection = new SqlConnection(database);
+        await connection.OpenAsync();
+        await using SqlCommand kill = connection.CreateCommand();
+        kill.Parameters.AddWithValue("@blocker", blocker.ServerProcessId);
+        kill.CommandText = """
+            DECLARE @victim int, @statement nvarchar(20), @tries int = 0;
+            WHILE @victim IS NULL AND @tries < 100
+            BEGIN
+                SELECT @victim = session_id FROM sys.dm_exec_requests WHERE blocking_session_id = @blocker;
+                SET @tries += 1;
+                IF @victim IS NULL WAITFOR DELAY '00:00:00.100';
+            END;
+            SET @statement = CONCAT(N'KILL ', @victim);
+            EXEC (@statement);
+            """;
+        await kill.ExecuteNonQueryAsync();
+    }
 
     /// <summary>Holds a schema modification lock on the EHR table, which blocks readers whatever their isolation, until disposed.</summary>
     private static async Task<SqlConnection> BlockAsync(string database)

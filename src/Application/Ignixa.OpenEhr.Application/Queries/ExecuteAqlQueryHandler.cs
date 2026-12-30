@@ -94,7 +94,7 @@ public sealed class ExecuteAqlQueryHandler(
             AqlExecutionResult.NotSupported notSupported => throw new InvalidOperationException(
                 $"The AQL executor returned an undefined NotSupported scope ({(int)notSupported.Scope})."),
             AqlExecutionResult.Busy => new OpenEhrProblem.ServiceUnavailable(StoreBusy),
-            AqlExecutionResult.TimedOut => new OpenEhrProblem.ServiceUnavailable(QueryTimedOut),
+            AqlExecutionResult.TimedOut => new OpenEhrProblem.QueryTimeout(QueryTimedOut),
             _ => throw new UnreachableException(),
         };
     }

@@ -442,16 +442,30 @@ public sealed class QueryEndpointsTests
         response.Headers.RetryAfter!.ToString().ShouldBe("1");
     }
 
-    [Fact]
-    public async Task GivenTheStoreStoppedTheQueryAtItsTimeLimit_WhenGet_Then503WithRetryAfter()
+    [Theory]
+    [InlineData("GET", false)]
+    [InlineData("POST", false)]
+    [InlineData("GET", true)]
+    [InlineData("POST", true)]
+    public async Task GivenTheStoreStoppedTheQueryAtItsTimeLimit_WhenExecutedByAnyRoute_Then408WithoutRetryAfter(string method, bool stored)
     {
         await using OpenEhrFactory factory = Enabled(new FakeAqlExecutor(new AqlExecutionResult.TimedOut()));
         using HttpClient client = factory.CreateClient();
+        if (stored)
+        {
+            using var query = new StringContent(Query, Encoding.UTF8, "text/plain");
+            using HttpResponseMessage put = await client.PutAsync("/openehr/v1/definition/query/org.example::slow/1.0.0", query);
+            put.StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
 
-        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, $"/openehr/v1/query/aql?q={EncodedQuery}");
+        string path = "/openehr/v1/query/" + (stored ? "org.example::slow" : "aql");
+        using HttpResponseMessage response = method == "GET"
+            ? await client.SendJsonAsync(HttpMethod.Get, stored ? path : $"{path}?q={EncodedQuery}")
+            : await client.SendJsonAsync(HttpMethod.Post, path, stored ? """{"offset":0,"fetch":5,"query_parameters":{}}""" : $$"""{"q":"{{Query}}"}""");
 
-        (await response.ShouldBeOpenEhrErrorAsync(503)).ShouldBe("The server stopped the AQL query at its time limit; narrow the query, or retry later.");
-        response.Headers.RetryAfter!.ToString().ShouldBe("1");
+        (await response.ShouldBeOpenEhrErrorAsync(408)).ShouldBe("The server stopped the AQL query at its time limit; narrow the query, or retry later.");
+        response.Headers.RetryAfter.ShouldBeNull();
+        response.Headers.CacheControl!.NoStore.ShouldBeTrue();
     }
 
     [Fact]
