@@ -181,6 +181,20 @@ public sealed class ResponseBodyLimitTests
     }
 
     [Fact]
+    public async Task GivenStreamContentThatBuffersItsReadStreamOverLimit_WhenReading_ThenThrowsBodyTooLargeWithoutBufferingIt()
+    {
+        var body = new GeneratedStream(1024 * 1024);
+        var content = new BufferingStreamContent(body);
+        var handler = new FakeHttpMessageHandler().RespondWith(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content }));
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => Client(handler).ListTemplatesAsync());
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.BodyTooLarge);
+        content.Buffered.ShouldBeFalse();
+        body.BytesRead.ShouldBeLessThan(1024 * 1024);
+    }
+
+    [Fact]
     public async Task GivenContentWithoutAStreamExactlyAtLimit_WhenReading_ThenSucceeds()
     {
         byte[] json = Encoding.UTF8.GetBytes("[" + new string(' ', Limit - 2) + "]");

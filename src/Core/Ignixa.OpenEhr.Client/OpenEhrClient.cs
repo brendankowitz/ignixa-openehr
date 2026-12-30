@@ -1135,10 +1135,10 @@ public sealed class OpenEhrClient(
         using var body = new BoundedBody(limit);
         try
         {
-            // Only a StreamContent is known to hand out its stream. HttpContent gives any other content that has none a
-            // buffer of its whole body, without a limit, so those are copied into the bounded body instead.
+            // Only StreamContent itself is known to hand out its stream. Any other content, a subclass of it included, may
+            // buffer its whole body to make one, without a limit, so those are copied into the bounded body instead.
             await EndOrAbandonAsync(
-                content is StreamContent ? ReadStreamAsync(content, body, cancellationToken) : CopyAsync(content, body, cancellationToken),
+                content.GetType() == typeof(StreamContent) ? ReadStreamAsync(content, body, cancellationToken) : CopyAsync(content, body, cancellationToken),
                 cancellationToken).ConfigureAwait(false);
         }
         catch (BodyLimitException)
