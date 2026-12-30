@@ -1173,7 +1173,7 @@ public sealed class OpenEhrClient(
         {
             await content.CopyToAsync(body, cancellationToken).ConfigureAwait(false);
         }
-        catch (HttpRequestException exception) when (exception.InnerException is IOException failure && exception.HttpRequestError == ErrorOf(failure))
+        catch (HttpRequestException exception) when (exception.StatusCode is null && exception.InnerException is IOException failure && exception.HttpRequestError == ErrorOf(failure))
         {
             throw failure;
         }

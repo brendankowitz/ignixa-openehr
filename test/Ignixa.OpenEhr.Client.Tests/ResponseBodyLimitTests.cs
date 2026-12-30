@@ -135,13 +135,17 @@ public sealed class ResponseBodyLimitTests
         body.BytesRead.ShouldBe(100);
     }
 
-    // A transport that already classified its failure keeps its own exception, whichever way the body is read.
+    // A transport that already classified its failure, by an error or a status, keeps its own exception, whichever way the
+    // body is read.
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task GivenTheBodyFailsWithAClassifiedHttpRequestException_WhenReading_ThenItPropagatesUnchanged(bool stream)
+    [InlineData(true, HttpRequestError.ConnectionError, null)]
+    [InlineData(false, HttpRequestError.ConnectionError, null)]
+    [InlineData(true, HttpRequestError.ResponseEnded, HttpStatusCode.BadGateway)]
+    [InlineData(false, HttpRequestError.ResponseEnded, HttpStatusCode.BadGateway)]
+    public async Task GivenTheBodyFailsWithAClassifiedHttpRequestException_WhenReading_ThenItPropagatesUnchanged(bool stream, HttpRequestError error, HttpStatusCode? status)
     {
-        var failure = new HttpRequestException(HttpRequestError.ConnectionError, "connection lost", new IOException("socket"));
+        IOException inner = status is null ? new IOException("socket") : new HttpIOException(error, "socket");
+        var failure = new HttpRequestException(error, "connection lost", inner, status);
         var handler = new FakeHttpMessageHandler().RespondWith(_ => Task.FromResult(stream
             ? Response(HttpStatusCode.OK, new GeneratedStream(1, (byte)'[', failAtEnd: failure))
             : new HttpResponseMessage(HttpStatusCode.OK) { Content = new GeneratedContent([(byte)'['], failAtEnd: failure) }));
