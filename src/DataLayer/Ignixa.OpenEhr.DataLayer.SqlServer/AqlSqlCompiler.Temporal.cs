@@ -39,7 +39,15 @@ internal sealed partial class AqlSqlCompiler
             AqlTextOwners.Time => TimeOrder(ref state, reference, text),
             _ => DurationOrder(ref state, reference, text),
         };
-        return order is null ? null : $"({order}) {Symbol(op)} 0";
+        string rmType = owner switch
+        {
+            AqlTextOwners.Date => "DV_DATE",
+            AqlTextOwners.Time => "DV_TIME",
+            _ => "DV_DURATION",
+        };
+
+        // The type is tested outside the subquery too, so that SQL Server does not run it for the rows of another type.
+        return order is null ? null : $"CASE WHEN {reference.T} = {JsonString} AND {reference.R} = N'{rmType}' THEN ({order}) END {Symbol(op)} 0";
     }
 
     private static string OtherTypeRefusal(AqlTextOwners owner) => owner switch
