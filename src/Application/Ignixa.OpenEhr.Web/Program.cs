@@ -68,6 +68,7 @@ builder.Services.AddHealthChecks()
     .AddCheck("self", () => HealthCheckResult.Healthy(), tags: ["live"]);
 
 WebApplication app = builder.Build();
+TraceRedaction.RequireOn(app.Configuration);
 
 // Validates every ValidateOnStart option now. Left to RunAsync, a failure there disposes the host, and
 // WebApplicationFactory, which starts the built host on its own thread while this entry point runs on, can then fail

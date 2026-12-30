@@ -103,10 +103,11 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   exports logs, metrics and traces over OTLP, and nothing else. Exported logs go through the redacting factory above.
   On traces, ASP.NET Core instrumentation (OpenTelemetry.Instrumentation.AspNetCore 1.21.0) records `url.path` and
   `url.query` with every query value replaced by `Redacted` (`?subject_id=Redacted&subject_namespace=Redacted`);
-  parameter names are kept, including AQL parameter names, which the client chooses. Setting
-  `OTEL_DOTNET_EXPERIMENTAL_ASPNETCORE_DISABLE_URL_QUERY_REDACTION` to `true` disables that redaction; the
-  instrumentation reads it through the host configuration, so an environment variable, an `appsettings` key or a
-  command-line argument of that name would all do it. Operators must not set it.
+  parameter names are kept, including AQL parameter names, which the client chooses. The
+  host refuses to start with a setting that turns redaction off, wherever the configuration gets it from
+  (`TraceRedaction`): `OTEL_DOTNET_EXPERIMENTAL_ASPNETCORE_DISABLE_URL_QUERY_REDACTION` for requests it serves, and
+  `OTEL_DOTNET_EXPERIMENTAL_HTTPCLIENT_DISABLE_URL_QUERY_REDACTION` and .NET's own
+  `DOTNET_SYSTEM_NET_HTTP_DISABLEURIREDACTION` for requests it sends.
 - Logging a database failure: SqlClient's messages can name the server, the database and the login (`Login failed for
   user '...'`), and an exception wrapping one often repeats its message. A request whose failure has a `DbException`
   anywhere in its chain (inner and aggregated exceptions included) is answered with the generic 500 and logged at Error
