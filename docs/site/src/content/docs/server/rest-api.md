@@ -526,26 +526,37 @@ for ordering. Comparisons, `LIKE`, `MATCHES`, scalar functions and `MIN`, `MAX`,
 known to hold structured values. Use supported scalar paths such as `c/context/start_time/value` or a
 composition quantity's `/magnitude`.
 
-### Date-times in AQL
+### Dates, times and durations in AQL
 
 A string compared with a DV_DATE_TIME is compared as an instant, not as text, whether it is a literal, a `GET` or
 `POST` parameter, a parameter of a stored query or a `MATCHES` item. `2026-01-01T12:00:00+02:00` therefore equals a stored
 `2026-01-01T10:00:00Z`. Give a date, a time with seconds and an offset; compact forms, a comma fraction and short offsets
 such as `+02` are accepted. In a `GET` query string, encode `+` as `%2B`.
 
-On a path that can hold several types, such as `value/value` of an ELEMENT, each row is compared by its own type: a
-DV_DATE_TIME by instant and a DV_TEXT by its characters. A date-time matches no DV_DATE, DV_TIME or DV_DURATION.
-`NOW()` and `CURRENT_DATE_TIME()` are instants, so they match only a DV_DATE_TIME. On a path
-that can only hold a DV_DATE_TIME, a string that is not an exact instant (no offset, no seconds, an impossible date, or a
-nonzero digit past the seventh fractional one) is refused with 400.
+A DV_DATE, DV_TIME or DV_DURATION is compared by value too:
+
+- **Dates:** `2026-01-01` equals `20260101`. A partial date such as `2026-01` compares only with dates outside its month; it
+  neither equals nor precedes `2026-01-01`.
+- **Times:** two times with offsets compare as instants of the same day, so `12:00:00+02:00` equals `10:00:00Z`. A time with
+  an offset does not match one without.
+- **Durations:** compared by their seconds, with the averages openEHR defines: 365.24 days a year and 30.42 days a month.
+  `PT60M` equals `PT1H`, but `P12M` (365.04 days) is shorter than `P1Y`. Use one unit, such as months, where that matters.
+
+On a path that can hold several types, such as `value/value` of an ELEMENT, each row is compared by its own type, and a
+DV_TEXT by its characters. A string that names no value of the row's type does not match it, whatever the operator. On a path
+that can only hold one of these types, such a string is refused with 400: for a DV_DATE_TIME, that includes one with no
+offset or no seconds, an impossible date, and a nonzero digit past the seventh fractional one.
+`NOW()` and `CURRENT_DATE_TIME()` are instants, so they match only a DV_DATE_TIME.
 
 The stored value matters too. A stored DV_DATE_TIME without an offset or without seconds matches no date-time, so its row is
-left out without an error. One with a comma fraction, in compact form or with a short offset (`+02`) refuses the whole
-query with 400 when a comparison reads it, because the server does not yet compare those stored spellings exactly. One in a
-superseded or deleted version, or in an EHR that is not queryable, does not affect the query.
+left out without an error. A stored DV_DATE_TIME or DV_TIME with a comma fraction, in compact form or with a short offset
+(`+02`) refuses the whole query with 400 when a comparison reads it, because the server does not yet compare those stored
+spellings exactly. One in a superseded or deleted version, or in an EHR that is not queryable, does not affect the query.
 
-Previously, a string parameter was compared with a DV_DATE_TIME as text, which returned wrong rows when offsets or
-fractions differed, and a date-time literal never matched a DV_TEXT. Clients that relied on either now get other rows, or a 400 for the stored spellings above.
+Previously, a string parameter was compared with these values as text, which returned wrong rows when spellings, offsets or
+precisions differed (`P10D` came before `P9D`). A date-time literal never matched a DV_TEXT, and date-only and time-only
+literals were refused. Clients that relied on any of this now get other rows, or a 400
+for the stored spellings above.
 
 ### AQL limits
 

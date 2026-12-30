@@ -52,17 +52,26 @@ A complete offset-bearing value that cannot be converted exactly by the SQL exec
 
 Short numeric offsets (`±hh` and `±hhmm`) count as offsets, not as missing offsets. Complete values with those spellings, such as `2026-01-01T10:00:00+02` and `20260101T100000+0200`, return `NotSupported` for chronological operations; incomplete hour and hour-minute forms still match no instant comparison.
 
-A string operand (a literal, a string parameter or a `MATCHES` item) compares with each row by the type stored there. A literal and a parameter with the same text give the same rows, except for the date-only and time-only literals below:
+A string operand (a literal, a string parameter or a `MATCHES` item) compares with each row by the type stored there. A literal and a parameter with the same text give the same rows:
 
-| Stored value | Operand is an exact instant | Operand is a date-time but no exact instant | Operand is other text |
-| --- | --- | --- | --- |
-| `DV_DATE_TIME` | by instant | no match | no match |
-| Text, such as `DV_TEXT` | by characters | by characters | by characters |
-| `DV_DATE`, `DV_TIME`, `DV_DURATION` | no match | no match | by characters |
+| Stored value | Operand names a value of that type | Any other operand |
+| --- | --- | --- |
+| `DV_DATE_TIME` | by instant, if the operand is an exact one | no match |
+| `DV_DATE` | by day; see below for partial dates | no match |
+| `DV_TIME` | by time of day; see below for partial times and offsets | no match |
+| `DV_DURATION` | by its seconds | no match |
+| Text, such as `DV_TEXT` | by characters | by characters |
 
 `NOW()` and `CURRENT_DATE_TIME()` compared with a path are instants, not text: they compare with a `DV_DATE_TIME` and match no other value.
 
-An exact instant is a date, a time with seconds and an offset, in any openEHR ISO 8601 spelling: extended or compact, a dot or comma fraction, and `Z`, `±hh`, `±hhmm` or `±hh:mm`. Fractional digits and leap seconds follow the rules for stored values above. "No match" makes every operator false, `!=` included, so a `NOT` around the comparison is true. A string that looks like a date-time but is not valid, such as an impossible date (`2026-02-30T10:00:00Z`), `T24:00:00Z` or an offset beyond `±14:00`, is "other text". On a path that can only hold a `DV_DATE_TIME`, such as `c/context/start_time/value`, an operand that is not an exact instant returns `NotSupported` instead. The other spellings are accepted only in operands; a stored value in one of them is still refused. Date-only and time-only literals in extended form (`'2026-01-01'`, `'10:00:00'`) return `NotSupported` on every path. The same text in a parameter, or a compact literal such as `'20260101'`, is "other text" in the table: it compares by characters with everything but a `DV_DATE_TIME`, which it does not match, and returns `NotSupported` on a path that can only hold a `DV_DATE_TIME`.
+"No match" makes every operator false, `!=` included, so a `NOT` around the comparison is true. On a path that can only hold one of the four types, such as `c/context/start_time/value` or `INTERVAL_EVENT.width/value`, an operand that names no value of that type returns `NotSupported` instead.
+
+- **Instants.** An exact instant is a date, a time with seconds and an offset, in any openEHR ISO 8601 spelling: extended or compact, a dot or comma fraction, and `Z`, `±hh`, `±hhmm` or `±hh:mm`. Fractional digits and leap seconds follow the rules for stored values above. A string that looks like a date-time but is not valid, such as an impossible date (`2026-02-30T10:00:00Z`), `T24:00:00Z` or an offset beyond `±14:00`, names no value.
+- **Dates.** `2026-01-01` equals `20260101`. A partial date names its whole month or year. Two dates of different precision compare only when one lies outside the other: `2025` is before `2026-01-01`, but `2026-01` neither equals nor precedes `2026-01-01`, so they do not match.
+- **Times.** Two times without an offset compare as written. Two with an offset compare as instants of the same day, without wrapping: `12:00:00+02:00` equals `10:00:00Z`, and `01:00:00+02:00` is before `10:00:00Z` and does not equal `23:00:00Z`. openEHR does not define this case; it is our reading. A time with an offset does not match one without. A time without seconds names its whole minute or hour, and compares as a partial date does.
+- **Durations.** They compare by the seconds of the openEHR `to_seconds`, in exact decimal arithmetic. The RM ([vendored BMM](../../../vendor/openehr-bmm/)) says: "Where non-definite elements such as year and month … are included, the corresponding 'average' durations from `Time_definitions` are used to compute the result": 365.24 days a year and 30.42 days a month. So `PT60M` equals `PT1H` and `P9D` is before `P10D`, but **`P12M` (365.04 days) is shorter than `P1Y`** and `P1M` is between `P30D` and `P31D`.
+
+An operand may use any of these spellings. A stored value is read more strictly, and one that cannot be read exactly refuses the query with `NotSupported` rather than being skipped: a `DV_DATE_TIME` or `DV_TIME` with a decimal comma, a short offset or no separators, a nonzero digit past the seventh fractional one, and any text that is no value of its type. A stored compact `DV_DATE` is read. A stored value is only read when the operand names a value of its type. `ORDER BY`, `MIN` and `MAX` over `DV_DATE`, `DV_TIME` and `DV_DURATION` are still refused.
 
 Numeric comparisons use exact decimals with magnitude below `10^20` and no nonzero digits after the 18th fractional place; stored exponential notation is unsupported. Returned numeric scalars, including extrema, must also fit the materializer's 28-significant-digit limit. An unsupported scalar encountered during evaluation can fail the query as a whole with `NotSupported`. Only a value the query may see can do that: one in a superseded or deleted version, or in an EHR that is not queryable, never does, unless the query reads all versions or picks versions by other metadata than their uid. A visible one can, even in a row that another condition, or the `CONTAINS` of the query, excludes (F256).
 

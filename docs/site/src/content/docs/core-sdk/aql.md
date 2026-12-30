@@ -144,7 +144,7 @@ it refuses as `NotSupported` (answered 400 by the server) include
 unknown attributes, traversal of a multivalued attribute without a predicate, independent repeated projection branches,
 and ordering of partial dates, times and durations. Text
 comparisons and ordering are ordinal; `DV_DATE_TIME` values with an offset order chronologically, and compare
-by instant with a string literal or parameter. Numbers compare as
+by instant with a string literal or parameter. `DV_DATE`, `DV_TIME` and `DV_DURATION` compare with one by value. Numbers compare as
 exact decimals within fixed bounds. Before compiling, it checks static shape budgets (containment nodes, joins, projected
 paths, predicate terms); after, it caps the rows and bytes returned and never truncates a result. The limits and their
 defaults are on the [REST API](/ignixa-openehr/server/rest-api/#aql-limits) page; the full semantics are in the
