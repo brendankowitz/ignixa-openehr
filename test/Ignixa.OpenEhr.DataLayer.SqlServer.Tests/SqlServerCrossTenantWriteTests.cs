@@ -325,6 +325,8 @@ public sealed partial class SqlServerCrossTenantWriteTests(SqlServerTestDatabase
     // seeking the tenant. Unlike the plan cache, the query store is the database's own and keeps all.
     private static async Task<List<(string Name, string Text, string[] Unscoped)>> StatementsAsync(string database)
     {
+        // It records plans in the background; the flush returns when it holds those of all statements that have run.
+        await TestSql.ExecuteAsync(database, "EXEC sys.sp_query_store_flush_db;");
         IReadOnlyList<string> plans = await TestSql.StringsAsync(
             database,
             """
