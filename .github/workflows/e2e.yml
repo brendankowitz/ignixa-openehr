@@ -86,14 +86,15 @@ jobs:
 
       - name: E2E tests
         id: tests
-        # After 10 minutes without progress the hang collector names the running test, writes the report and fails the
-        # step. The step's own limit is a backstop, far below the job's, so that the container logs are still printed.
+        # After 5 minutes without progress the hang collector names the running test, writes the report and fails the
+        # step. The step's own limit is a backstop, far below the job's, so that the container logs are still printed. It
+        # leaves room for the collector when a hang starts in about the first 9 minutes; the tests take under a minute.
         timeout-minutes: 15
         run: >
           dotnet test test/Ignixa.OpenEhr.E2ETests/Ignixa.OpenEhr.E2ETests.csproj
           --configuration Release --no-build --filter Category=E2E
           --results-directory "$RUNNER_TEMP/e2e" --logger "trx;LogFileName=e2e.trx"
-          --blame-hang-timeout 10m --blame-hang-dump-type none
+          --blame-hang-timeout 5m --blame-hang-dump-type none
 
       # The tests skip themselves when a server cannot be reached, and a run whose tests are all skipped exits zero.
       # Here the whole stack is up, so a skipped test is a failure. MINIMUM_TESTS catches tests that are no longer
