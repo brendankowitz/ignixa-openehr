@@ -23,10 +23,17 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 /// </remarks>
 internal static class AqlBenchmarkPlan
 {
-    private const string ShowplanColumn = "Microsoft SQL Server 2005 XML Showplan";
+    internal const string ShowplanColumn = "Microsoft SQL Server 2005 XML Showplan";
     private const string NodeTable = "[Node]";
     private const int DatabaseInTransition = 952;
     internal const int MaxLastPlanAttempts = 5;
+
+    /// <summary>The text of one statement <c>s</c> of the batch <c>t.text</c>. An end offset of -1 stands for the end of the batch.</summary>
+    internal const string StatementText = """
+        SUBSTRING(t.text, s.statement_start_offset / 2 + 1,
+            (CASE s.statement_end_offset WHEN -1 THEN DATALENGTH(t.text) ELSE s.statement_end_offset END - s.statement_start_offset) / 2 + 1)
+        """;
+
     private static readonly TimeSpan LastPlanRetryDelay = TimeSpan.FromSeconds(1);
     private static readonly XNamespace Plan = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
 
@@ -36,7 +43,7 @@ internal static class AqlBenchmarkPlan
         // A fresh database, one worker, one exact statement. Fail closed on eviction/recompile or stale evidence.
         // The text of a cached trigger is read from its own database, which another test may be dropping. So this database's
         // plans are set aside first, by an attribute that is read without opening it, in a statement of its own.
-        const string Sql = """
+        const string Sql = $"""
             DECLARE @mine TABLE (sql_handle varbinary(64), plan_handle varbinary(64), statement_start_offset int, statement_end_offset int,
                 execution_count bigint, last_execution_time datetime, last_logical_reads bigint, last_spills bigint);
             INSERT INTO @mine
@@ -46,7 +53,7 @@ internal static class AqlBenchmarkPlan
             WHERE a.attribute = N'dbid' AND CONVERT(int, a.value) = DB_ID();
 
             SELECT s.execution_count, s.last_logical_reads, s.last_spills, CONVERT(nvarchar(max), p.query_plan),
-                SUBSTRING(t.text, s.statement_start_offset / 2 + 1, (s.statement_end_offset - s.statement_start_offset) / 2 + 1), s.last_execution_time
+                {StatementText}, s.last_execution_time
             FROM @mine s
             CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t
             CROSS APPLY sys.dm_exec_query_plan_stats(s.plan_handle) p
@@ -94,25 +101,30 @@ internal static class AqlBenchmarkPlan
         }
     }
 
+    /// <summary>Whether any of a batch's actual plans ran OPENJSON, as the JSON fallback of a population count does.</summary>
+    internal static bool RanOpenJson(IEnumerable<string> plans) =>
+        Executions(Counters([.. plans.Select(XDocument.Parse)], IsOpenJson)) > 0;
+
+    private static bool IsOpenJson(XElement o) => ((string?)o.Attribute("Table"))?.Contains("OPENJSON", StringComparison.OrdinalIgnoreCase) == true;
+
+    private static XElement[] Counters(XDocument[] documents, Func<XElement, bool> matches) =>
+    [
+        .. documents.SelectMany(d => d.Descendants(Plan + "Object")).Where(matches).Select(o => o.Ancestors(Plan + "RelOp").First())
+            .SelectMany(op => op.Elements(Plan + "RunTimeInformation").Elements(Plan + "RunTimeCountersPerThread")),
+    ];
+
+    private static long Executions(XElement[] counters) => counters.Sum(t => (long)t.Attribute("ActualExecutions")!);
+
     private static string IndexedProof(params XDocument[] documents)
     {
-        XElement[] objects = [.. documents.SelectMany(d => d.Descendants(Plan + "Object"))];
-        XElement[] Counters(Func<XElement, bool> matches) =>
-        [
-            .. objects.Where(matches).Select(o => o.Ancestors(Plan + "RelOp").First())
-                .SelectMany(op => op.Elements(Plan + "RunTimeInformation").Elements(Plan + "RunTimeCountersPerThread")),
-        ];
-
-        static long Executions(XElement[] counters) => counters.Sum(t => (long)t.Attribute("ActualExecutions")!);
-
         // The fallback is a statement of its own, so when it did not run its operators have no counters or no plan at all.
-        if (Executions(Counters(o => (string?)o.Attribute("Table") == NodeTable)) != 0
-            || Executions(Counters(o => ((string?)o.Attribute("Table"))?.Contains("OPENJSON", StringComparison.OrdinalIgnoreCase) == true)) != 0)
+        if (Executions(Counters(documents, o => (string?)o.Attribute("Table") == NodeTable)) != 0
+            || Executions(Counters(documents, IsOpenJson)) != 0)
         {
             throw new InvalidOperationException("The indexed execution ran the JSON fallback.");
         }
 
-        XElement[] facts = Counters(o => (string?)o.Attribute("Alias") == "[f]" && (string?)o.Attribute("Table") == "[NumericFact]");
+        XElement[] facts = Counters(documents, o => (string?)o.Attribute("Alias") == "[f]" && (string?)o.Attribute("Table") == "[NumericFact]");
         Executions(facts).ShouldBeGreaterThan(0);
         XElement[] active = [.. facts.Where(t => (long)t.Attribute("ActualExecutions")! > 0)];
         string Cost(string key, bool maximum = false)
@@ -189,6 +201,10 @@ internal static class AqlBenchmarkPlan
         if (compiled.JsonControl is not null)
         {
             lines.Add("  " + IndexedProof([.. plans.Select(XDocument.Parse)]));
+        }
+        else
+        {
+            lines.Add("  OPENJSON executed: " + (RanOpenJson(plans) ? "yes" : "no"));
         }
 
         return lines;
