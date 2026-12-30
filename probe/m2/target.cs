@@ -7,7 +7,9 @@
 //   dotnet run probe/m2/target.cs -- "<name>=<FHIR base URL>" ["<name>=<FHIR base URL>" ...]
 // It writes synthetic resources with new random ids. It prints one Markdown row per check and one column per server.
 // It records what a server does and does not judge it. Exit code 1: at least one check could not be observed, because a
-// request failed, a server answered 5xx outside a race, or a write that only prepares the check was refused.
+// request failed, a server answered 5xx, or a write that only prepares the check was refused.
+// Exception: in the row "20 races", a 5xx to one of the two racing requests is counted in the table and does not fail the
+// job, so a green job does not mean "no 5xx". A connection failure or a timeout fails that row as well.
 
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -148,13 +150,13 @@ const string Foreign = "https://foreign.example.org";
     {
         string id = NewId();
         Answer first = await s.MustPut(Basic(id, "one", "a0"));
-        Answer[] answers = await Task.WhenAll(Enumerable.Range(1, 20).Select(i => s.Put(Basic(id, "p" + i, "p" + i), ifMatch: first.IfMatch, race: true)));
+        Answer[] answers = await Task.WhenAll(Enumerable.Range(1, 20).Select(i => s.Put(Basic(id, "p" + i, "p" + i), ifMatch: first.IfMatch)));
         return $"{Statuses(answers)}; versions {(await s.History($"Basic/{id}/_history")).Count}";
     }),
     ("20 parallel creates of one id, no precondition", async s =>
     {
         string id = NewId();
-        Answer[] answers = await Task.WhenAll(Enumerable.Range(1, 20).Select(i => s.Put(Basic(id, "p" + i, "p" + i), race: true)));
+        Answer[] answers = await Task.WhenAll(Enumerable.Range(1, 20).Select(i => s.Put(Basic(id, "p" + i, "p" + i))));
         return $"{Statuses(answers)}; versions {(await s.History($"Basic/{id}/_history")).Count}";
     }),
 
@@ -164,7 +166,7 @@ const string Foreign = "https://foreign.example.org";
         (string one, string other) = (NewId(), NewId());
         Answer first = await s.CreateIfNoneExist(one);
         Answer second = await s.CreateIfNoneExist(one);
-        Answer[] parallel = await Task.WhenAll(Enumerable.Range(1, 20).Select(_ => s.CreateIfNoneExist(other, race: true)));
+        Answer[] parallel = await Task.WhenAll(Enumerable.Range(1, 20).Select(_ => s.CreateIfNoneExist(other)));
         JsonNode? found = (await s.MustGet("Basic?_count=100&identifier=" + Uri.EscapeDataString("urn:example:attempt|" + other))).Json;
         return $"{first.Status}, then {second.Status}; parallel: {Statuses(parallel)}, resources found {found?["entry"]?.AsArray().Count ?? 0}";
     }),
@@ -199,20 +201,29 @@ const string Foreign = "https://foreign.example.org";
     ("20 races: foreign PUT with If-Match against a conditional DELETE by _lastUpdated", async s =>
     {
         int kept = 0, refused = 0, lost = 0;
-        List<Answer> errors = [];
+        List<Answer> putErrors = [], deleteErrors = [];
+        List<string> afterErrors = [];
         for (int i = 0; i < 20; i++)
         {
             string id = NewId();
             Answer first = await s.MustPut(Basic(id, "one", "a1"));
-            Task<Answer> delete = s.Delete($"Basic?_id={id}&{ByLastUpdated(first.Json)}", race: true);
-            Answer put = await s.Put(Basic(id, "foreign", null), ifMatch: first.IfMatch, race: true);
-            errors.AddRange(new[] { put, await delete }.Where(answer => answer.Status >= 500));
-            bool exists = (await s.Get("Basic/" + id)).Status == 200;
-            _ = put.Status >= 300 ? refused++ : exists ? kept++ : lost++;
+            Answer[] raced = await Task.WhenAll(
+                s.Put(Basic(id, "foreign", null), ifMatch: first.IfMatch, race: true),
+                s.Delete($"Basic?_id={id}&{ByLastUpdated(first.Json)}", race: true));
+            (Answer put, Answer delete) = (raced[0], raced[1]);
+            string state = await s.State(id);
+            _ = put.Status >= 300 ? refused++ : state.StartsWith("now", StringComparison.Ordinal) ? kept++ : lost++;
+            putErrors.AddRange(new[] { put }.Where(IsServerError));
+            deleteErrors.AddRange(new[] { delete }.Where(IsServerError));
+            if (IsServerError(put) || IsServerError(delete))
+            {
+                afterErrors.Add($"PUT {put.Status}, DELETE {delete.Status}: {state}");
+            }
         }
 
-        return $"foreign write kept {kept}, not accepted {refused}, accepted and then deleted {lost}"
-            + (errors.Count == 0 ? string.Empty : $"; 5xx answers {errors.Count}, first: {StatusAndReason(errors[0])}");
+        return $"foreign write kept {kept}, not accepted {refused}, accepted and then deleted {lost}; "
+            + $"PUT: {ServerErrors(putErrors)}; DELETE: {ServerErrors(deleteErrors)}"
+            + (afterErrors.Count == 0 ? string.Empty : $"; state after each: {string.Join(", ", afterErrors)}");
     }),
 
     // Deletes, history and references.
@@ -358,6 +369,11 @@ static string Outcome(Answer transaction) =>
         ? $"{transaction.Status}, entries {string.Join(", ", entries.Select(e => (string?)e?["response"]?["status"]))}"
         : StatusAndReason(transaction);
 
+static bool IsServerError(Answer answer) => answer.Status >= 500;
+
+static string ServerErrors(List<Answer> errors) =>
+    errors.Count == 0 ? "server error 0" : $"server error {errors.Count} (first: {StatusAndReason(errors[0])})";
+
 // A refusal is a result here, so its reason belongs in the table.
 static string StatusAndReason(Answer answer) => answer.Status < 400 ? $"{answer.Status}" : $"{answer.Status} ({answer.Start})";
 
@@ -397,7 +413,7 @@ internal sealed class Server(string name, string baseUrl)
         Send(HttpMethod.Delete, path, ifMatch: ifMatch, race: race);
 
     /// <summary>A create with a server-assigned id, which the server should skip when the identifier exists already.</summary>
-    public Task<Answer> CreateIfNoneExist(string identifier, bool race = false) => Send(
+    public Task<Answer> CreateIfNoneExist(string identifier) => Send(
         HttpMethod.Post,
         "Basic",
         new JsonObject
@@ -406,8 +422,7 @@ internal sealed class Server(string name, string baseUrl)
             ["identifier"] = new JsonArray(new JsonObject { ["system"] = "urn:example:attempt", ["value"] = identifier }),
             ["code"] = new JsonObject { ["text"] = "one" },
         },
-        ifNoneExist: "identifier=urn:example:attempt|" + identifier,
-        race: race);
+        ifNoneExist: "identifier=urn:example:attempt|" + identifier);
 
     public Task<Answer> Transaction(params JsonNode[] entries) => Send(
         HttpMethod.Post,
@@ -452,7 +467,7 @@ internal sealed class Server(string name, string baseUrl)
     private static Answer Must(Answer answer, string what) =>
         answer.Status is >= 200 and < 300 ? answer : throw new InvalidOperationException($"{what} answered {answer.Status}: {answer.Start}");
 
-    /// <param name="race">The request races others on purpose, so a 5xx is part of the result and is counted, not thrown.</param>
+    /// <param name="race">Only for the race row: a 5xx is part of its result and is counted, not thrown.</param>
     private async Task<Answer> Send(
         HttpMethod method,
         string path,
