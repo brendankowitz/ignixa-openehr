@@ -25,6 +25,12 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 [Trait("Category", "Benchmark")]
 public sealed class SqlServerAqlBenchmarkTests(SqlServerTestDatabases databases, ITestOutputHelper output) : IClassFixture<SqlServerTestDatabases>
 {
+    /// <summary>
+    /// Names a database this test creates if absent, loads at the current schema, resumes after an interruption and never drops.
+    /// Unset, the test bulk-loads schema 4 into a throwaway database and times its upgrade.
+    /// </summary>
+    private const string PersistentDatabaseVariable = "IGNIXA_OPENEHR_BENCHMARK_DATABASE";
+
     private const int ScopedWarmups = 100;
     private const int ScopedSamples = 300;
     private const double ScopedTargetMilliseconds = 200;
@@ -71,8 +77,9 @@ public sealed class SqlServerAqlBenchmarkTests(SqlServerTestDatabases databases,
         var report = new AqlBenchmarkReport(Environment.GetEnvironmentVariable(AqlBenchmarkReport.OutputFileVariable));
         try
         {
-            AqlBenchmarkDataset dataset = await AqlBenchmarkDataset.CreateAsync(databases, report.Note, cancellationToken,
-                seed: AqlBenchmarkSeed.FromEnvironment());
+            AqlBenchmarkDataset dataset = Environment.GetEnvironmentVariable(PersistentDatabaseVariable) is { Length: > 0 } name
+                ? await AqlBenchmarkDataset.ResumeCurrentAsync(databases, await SqlServerTestDatabases.OpenPersistentAsync(name, cancellationToken), report.Note, cancellationToken)
+                : await AqlBenchmarkDataset.CreateAsync(databases, report.Note, cancellationToken, seed: AqlBenchmarkSeed.FromEnvironment());
             report.Note("server: " + await dataset.DescribeServerAsync(cancellationToken));
             await VerifyFixtureAsync(dataset, report, cancellationToken);
 

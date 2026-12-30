@@ -105,6 +105,37 @@ public sealed class AqlBenchmarkFixtureTests(SqlServerTestDatabases databases, I
     }
 
     [SqlServerFact]
+    public async Task GivenInterruptedCurrentSchemaLoad_WhenResuming_ThenEveryRowMatchesTheUpgradedLoad()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await AqlBenchmarkDataset.ResumeCurrentAsync(databases, database, output.WriteLine, CancellationToken.None, ehrs: 1);
+        AqlBenchmarkDataset resumed = await AqlBenchmarkDataset.ResumeCurrentAsync(databases, database, output.WriteLine, CancellationToken.None, ehrs: 3);
+        AqlBenchmarkDataset upgraded = await AqlBenchmarkDataset.CreateAsync(databases, output.WriteLine, CancellationToken.None, ehrs: 3);
+        await SchemaDeployer.DeployAsync(upgraded.Database, CancellationToken.None);
+
+        (await resumed.CountAsync(CancellationToken.None)).ShouldBe(new AqlBenchmarkDataset.Counts(3, 30, 3, 330));
+        string path = "/content[" + BloodPressure + "]/" + ItemPath("at0004");
+        (await resumed.CountFactsAsync(path, CancellationToken.None)).ShouldBe(new AqlBenchmarkDataset.FactCounts(30, 120, 0, 120, 60, 23, 19));
+
+        // Path ids are database-local, so facts compare by path text. Audits and the EHR_STATUS uid come from separate templates.
+        string other = new SqlConnectionStringBuilder(upgraded.Database).InitialCatalog;
+        (string Name, string Select, int Rows)[] tables =
+        [
+            ("NumericFact", "SELECT f.EhrId, f.ObjectUid, f.TrunkVersion, f.AnchorOrdinal, f.LeafOrdinal, f.ExactValue, p.Path, p.PathHash FROM {0}.dbo.NumericFact f JOIN {0}.dbo.NumericPath p ON p.TenantId = f.TenantId AND p.PathId = f.PathId", 120),
+            ("Node", "SELECT EhrId, ObjectUid, TrunkVersion, Ordinal, ParentOrdinal, AncestorPath, ArchetypeNodeId, RmType, ArchetypePath, JsonFragment FROM {0}.dbo.Node", 330),
+            ("CompositionTemplateReference", "SELECT EhrId, ObjectUid, TrunkVersion, TemplateId FROM {0}.dbo.CompositionTemplateReference", 30),
+            ("ObjectVersion", "SELECT EhrId, ObjectUid, TrunkVersion, VersionUid, ContributionUid, IsLatest, NumericFactsComplete, DataJson FROM {0}.dbo.ObjectVersion", 33),
+        ];
+        foreach ((string name, string select, int rows) in tables)
+        {
+            string mine = select.Replace("{0}.", string.Empty, StringComparison.Ordinal);
+            string theirs = select.Replace("{0}", "[" + other + "]", StringComparison.Ordinal);
+            (await TestSql.ScalarAsync<int>(database, $"SELECT COUNT(*) FROM ({mine} INTERSECT {theirs}) AS same;")).ShouldBe(rows, name);
+            (await TestSql.ScalarAsync<int>(database, $"SELECT COUNT(*) FROM dbo.{name};")).ShouldBe(rows, name);
+        }
+    }
+
+    [SqlServerFact]
     public async Task GivenWritesDisabled_WhenCommitting_ThenNodesPersistWithoutFactsOrCoverage()
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);

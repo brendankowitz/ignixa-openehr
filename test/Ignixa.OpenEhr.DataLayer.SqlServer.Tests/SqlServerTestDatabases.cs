@@ -46,6 +46,20 @@ public sealed class SqlServerTestDatabases : IAsyncLifetime
         return ForDatabase(serverConnection, name);
     }
 
+    /// <summary>Returns a connection string for the database <paramref name="name"/>, creating it if absent. Disposal never drops it.</summary>
+    internal static async Task<string> OpenPersistentAsync(string name, CancellationToken cancellationToken)
+    {
+        await ExecuteOnServerAsync(
+            SqlServerTestConnection.Required,
+            """
+            DECLARE @sql nvarchar(max) = N'CREATE DATABASE ' + QUOTENAME(@name) + N';';
+            IF DB_ID(@name) IS NULL EXEC sys.sp_executesql @sql;
+            """,
+            name,
+            cancellationToken);
+        return ForDatabase(SqlServerTestConnection.Required, name);
+    }
+
     internal Task<string> RestoreSeedAsync(AqlBenchmarkSeed seed, CancellationToken cancellationToken) =>
         RestoreAsync(name => seed.RestoreAsync(name, cancellationToken));
 
