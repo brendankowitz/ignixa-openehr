@@ -24,6 +24,8 @@ codegen/             Ignixa.OpenEhr.Rm.Generator (BMM -> C# into Generated/, com
 test/                Ignixa.OpenEhr.<Project>.Tests, Ignixa.OpenEhr.E2ETests, the repo guards, and
                      test/conformance (the non-.NET openEHR CNF Robot runner; it has no csproj)
 vendor/<source>/     third-party specs, schemas and fixtures (see "Vendored sources")
+probe/m2/            file-based C# programs that observe FHIR servers and the IPS validator for M2 (m2-probe.yml runs them;
+                     not in All.slnx, not product code)
 deploy/              docker compose reference deployment: Ignixa FHIR, SQL Server, Ignixa openEHR server
 docs/adr, docs/guides
 ```

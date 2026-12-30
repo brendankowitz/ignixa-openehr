@@ -1,0 +1,102 @@
+name: M2 probe
+
+# Observes what the FHIR bridge (ADR 2613, M2) can rely on: how the pinned Ignixa FHIR image and HAPI treat its writes, and
+# what Ignixa.Validation catches with the published IPS package. The tables are in the job summary and in the log.
+# A result nobody likes is still a result: the job fails only when a check could not be observed.
+# Pull requests can come from forks, whose code this builds and runs, so keep the trigger pull_request (never
+# pull_request_target) and the token read-only. It needs no repository secrets and no registry login, and all data is synthetic.
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - .github/workflows/m2-probe.yml
+      - probe/m2/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m2-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    name: M2 probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSE_FILE: deploy/compose.yaml
+      COMPOSE_ENV_FILES: deploy/.env
+      # HAPI FHIR 9.0.0.
+      HAPI_IMAGE: hapiproject/hapi@sha256:08afec00897a5813b165ff2e8b03ca075986493518bd7a279b9f7c0b89de152f
+      IPS_PACKAGE: hl7.fhir.uv.ips/2.0.0
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      # The value goes only into deploy/.env. It is masked because the servers' logs are printed when the job fails.
+      - name: Generate the stack's password
+        shell: bash
+        run: |
+          umask 077
+          password="Aa1-$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          sed -e "s|^MSSQL_SA_PASSWORD=.*|MSSQL_SA_PASSWORD=$password|" deploy/.env.example > deploy/.env
+
+      # HAPI drops meta.source unless store_meta_source_information is set. The stack is started without --wait, which would
+      # also wait for the net service: it is healthy only while the openEHR server answers too, and that is not started here.
+      - name: Start the FHIR servers
+        shell: bash
+        run: |
+          docker run --detach --name hapi --publish 127.0.0.1:18090:8080 \
+            --env hapi.fhir.store_meta_source_information=SOURCE_URI "$HAPI_IMAGE"
+          docker compose up --detach fhir
+          for url in http://127.0.0.1:18081/tenant/1/metadata http://127.0.0.1:18090/fhir/metadata; do
+            timeout 600 bash -c 'until curl --fail --silent --output /dev/null "$1"; do sleep 3; done' wait "$url" \
+              || { echo "::error::$url did not answer in 10 minutes."; exit 1; }
+          done
+
+      - name: Probe the write targets
+        shell: bash
+        run: |
+          {
+            echo "## FHIR write targets"
+            echo
+            dotnet run probe/m2/target.cs -- "Ignixa FHIR=http://127.0.0.1:18081/tenant/1" "HAPI=http://127.0.0.1:18090/fhir"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The package is downloaded for this run only and is not stored anywhere. Its hash is printed so that a run can be repeated.
+      - name: Probe the IPS package
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/ips.tgz" "https://packages.fhir.org/$IPS_PACKAGE"
+          {
+            echo "## IPS package with Ignixa.Validation"
+            echo
+            echo "SHA-256 of the package: $(sha256sum "$RUNNER_TEMP/ips.tgz" | cut -d ' ' -f 1)"
+            echo
+            dotnet run probe/m2/ips.cs -- "$RUNNER_TEMP/ips.tgz"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Show container state and logs
+        if: failure()
+        run: |
+          docker compose ps --all
+          docker compose logs --no-color --tail 300 config-check sqlserver db-init net fhir
+          docker logs --tail 300 hapi
+
+      - name: Remove the servers
+        if: always()
+        run: |
+          docker rm --force hapi || true
+          docker compose down --volumes
