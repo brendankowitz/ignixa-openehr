@@ -106,8 +106,8 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   parameter names are kept, including AQL parameter names, which the client chooses. The
   host refuses to start with `OTEL_DOTNET_EXPERIMENTAL_ASPNETCORE_DISABLE_URL_QUERY_REDACTION` or
   `OTEL_DOTNET_EXPERIMENTAL_HTTPCLIENT_DISABLE_URL_QUERY_REDACTION` set to `true` in its configuration (`TraceRedaction`).
-  For requests it sends, it also forces the redaction of .NET's HTTP client on, so the environment variable
-  `DOTNET_SYSTEM_NET_HTTP_DISABLEURIREDACTION` has no effect.
+  For requests it sends, its `runtimeconfig.json` also keeps the redaction of .NET's HTTP client on, so the environment
+  variable `DOTNET_SYSTEM_NET_HTTP_DISABLEURIREDACTION` has no effect.
 - Logging a database failure: SqlClient's messages can name the server, the database and the login (`Login failed for
   user '...'`), and an exception wrapping one often repeats its message. A request whose failure has a `DbException`
   anywhere in its chain (inner and aggregated exceptions included) is answered with the generic 500 and logged at Error

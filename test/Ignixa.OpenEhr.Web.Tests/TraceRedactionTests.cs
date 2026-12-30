@@ -34,17 +34,17 @@ public sealed class TraceRedactionTests
         ((int)response.StatusCode).ShouldBe(200);
     }
 
-    // StartupHook runs in the child process, with the variable set before the host starts.
+    // The child process is the server with the runtime configuration it ships with. StartupHook sends the request before
+    // the entry point runs, because .NET reads the setting once, at the process's first request.
     [Fact]
     public async Task GivenTheVariableThatTurnsOffTheHttpClientsRedaction_WhenARequestIsSent_ThenItsSpanCarriesNoQueryValue()
     {
-        string assembly = typeof(TraceRedactionTests).Assembly.Location;
-        var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet", [assembly])
+        var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet", [typeof(Program).Assembly.Location])
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        start.Environment["DOTNET_STARTUP_HOOKS"] = assembly;
+        start.Environment["DOTNET_STARTUP_HOOKS"] = typeof(StartupHook).Assembly.Location;
         start.Environment["DOTNET_SYSTEM_NET_HTTP_DISABLEURIREDACTION"] = "true";
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
 

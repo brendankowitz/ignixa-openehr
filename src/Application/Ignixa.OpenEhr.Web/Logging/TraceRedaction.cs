@@ -8,7 +8,7 @@ namespace Ignixa.OpenEhr.Web.Logging;
 /// <summary>
 /// Keeps query values out of traces. OpenTelemetry's server and client instrumentation redact them by default, and each
 /// has a setting that turns that off. Query strings here carry patient data, so the host refuses to start with one of
-/// them on. Program.cs forces the redaction of .NET's own HTTP client, which does not read the configuration.
+/// them on. The project file keeps the redaction of .NET's own HTTP client on, which does not read the configuration.
 /// </summary>
 internal static class TraceRedaction
 {
