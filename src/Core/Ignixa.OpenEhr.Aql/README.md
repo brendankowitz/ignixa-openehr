@@ -189,6 +189,21 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
 - Arithmetic operators (`+ - * /`) in expressions
 - `TIMEWINDOW`, which AQL 1.1 removed
 
+### Parsed but refused by the SQL Server executor
+
+This package does not execute queries. `SqlServerAqlExecutor` answers `NotSupported` for these constructs, although they parse; the in-memory data layer executes no AQL at all. The main limits are:
+
+- An aggregate beside a non-aggregate path column (implicit grouping)
+- Remote terminology expansion (`TERMINOLOGY(...)` and URIs in `MATCHES`)
+- Whole `EHR`, `VERSION` and `VERSIONED_OBJECT` projections, and a repeated attribute selected whole
+- Independent repeated projection branches, and multivalued traversal without a predicate
+- Class predicates on `EHR_STATUS`, scalar paths inside its `other_details`, and predicates on `FOLDER` or `CONTAINS` below it
+- `ORDER BY`, `MIN` and `MAX` over `DV_DATE`, `DV_TIME`, `DV_DURATION` and partial `DV_DATE_TIME` values, and a date-only literal compared with a date-time
+- Numbers in comparisons with a magnitude of `10^20` or more, or with nonzero digits after the 18th decimal place, and an `AVG` whose exact mean needs more than 18 decimal places
+- `DISTINCT`, `ORDER BY`, comparisons and value aggregates over whole objects
+
+The exact rules are in the SQL Server data layer README: [AQL execution](../../DataLayer/Ignixa.OpenEhr.DataLayer.SqlServer/README.md#aql-execution) and [Whole objects](../../DataLayer/Ignixa.OpenEhr.DataLayer.SqlServer/README.md#whole-objects).
+
 ## Architecture
 
 `AqlParser.Parse` checks for null and the length limit, then runs three stages:

@@ -488,7 +488,7 @@
       "title": "STRUCTURED fixture contains relative link targets and needs participation terminology",
       "category": "upstream-defect",
       "reason": "The fixture supplies target1 and target2 as LINK.target values. RM requires DV_EHR_URI, whose Scheme_valid invariant is scheme.is_equal (Ehr_scheme). Without terminology the input first returns 422 unresolved-term for four bare participation mode displays. With only the English participation mode rows 217 signing (face-to-face), 203 teleconference, 196 recorded video and 215 interactive written note, the same request returns 422 for the two non-absolute target values. With those same rows and only those targets corrected to absolute ehr:// URIs in a supplementary copy, POST returns 201 and canonical GET returns 200 with all four code/display pairs.",
-      "reference": "https://specifications.openehr.org/releases/RM/Release-1.1.0/common.html#_link_class; https://specifications.openehr.org/releases/RM/Release-1.1.0/data_types.html#_dv_ehr_uri_class; https://specifications.openehr.org/releases/TERM/latest/SupportTerminology.html",
+      "reference": "https://specifications.openehr.org/releases/RM/Release-1.1.0/common.html#_link_class; https://specifications.openehr.org/releases/RM/Release-1.1.0/data_types.html#_dv_ehr_uri_class; https://specifications.openehr.org/releases/TERM/Release-2.4.0/SupportTerminology.html#_vocabularies",
       "approval": "approved",
       "tests": [
         "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-persistent.robot::Alternative flow 1 create new persistent COMPOSITION STRUCTURED"
@@ -575,7 +575,7 @@
       "title": "Post-delete assertion derives a version UID from a weak ETag as if it were strong",
       "category": "upstream-defect",
       "reason": "With the fixture corrected, DELETE returns 204. The follow-up GET contains an encoded quote in its version UID because upstream extracts it from the weak ETag with offsets for a strong tag. The server rejects the malformed UID. ITS-REST requires the W/ indicator.",
-      "reference": "https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/overview.html#_versioning",
+      "reference": "https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/overview.html#tag/Requests_and_responses/HTTP-headers/ETag-and-Last-Modified",
       "approval": "approved",
       "tests": [
         "I_EHR_COMPOSITION/delete_composition/I_EHR_COMPOSITION.delete_composition-event.robot::Main flow delete event COMPOSITION"
