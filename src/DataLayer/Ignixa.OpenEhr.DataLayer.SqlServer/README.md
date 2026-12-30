@@ -22,6 +22,14 @@ uniquely named test databases. Stop the container after the run with
 
 The store checks optional subject and source-association expectations under the tenant write lock, before applying any changes. For an existing EHR, the latest stored EHR_STATUS determines the subject; for a new EHR, the initial status does. A committed receipt takes precedence over an association conflict, so replaying a receipt remains idempotent. A FOLDER creation is refused under the same lock when the EHR already has a directory, including one that was logically deleted.
 
+## Commits of several tenants at once
+
+The writes of one tenant run one after another; those of different tenants run at the same time. A write must therefore read rows of its own tenant only. SQL Server prefers to scan a table while it is almost empty, foreign key checks included and also with `READ_COMMITTED_SNAPSHOT` on, and a scan waits for the uncommitted rows of other tenants. Two tenants that wait for each other deadlock: one commit is rolled back whole, and its client gets a 500.
+
+The statements that SQL Server would scan for carry a hint that makes them seek the tenant. `SqlServerCrossTenantWriteTests` reads the plan of every write on a new database and fails when one does not, so a new statement may need a hint too.
+
+The hints on ingestion name the indexes `IX_IngestionReceipt_Key` and `IX_IngestionAssociation_Key`. Do not drop, disable or rename them: SQL Server would refuse the statements, and every ingestion would fail.
+
 ## AQL execution
 
 `SqlServerAqlExecutor` implements the Domain `IAqlExecutor` port. It queries only the given tenant's currently queryable EHRs. Ordinary composition containment reads latest live compositions; `VERSION` and `VERSIONED_OBJECT` support historical access, with `ALL_VERSIONS` selecting across revisions. Named containment binds node occurrences; anonymous containment and `OR` qualify the parent without adding rows. Variables declared inside an `OR` cannot be used outside it. Without a contained class, both cover every stored kind, directories included: `VERSION` returns and counts one row per version its selector matches, a directory's deletion among them, while `VERSIONED_OBJECT` returns and counts one row per object, so a directory is one row however many versions it has, even after a logical delete. `FOLDER` directly under `EHR` or `VERSION` returns the directory; predicates on it and `CONTAINS` below it are refused.

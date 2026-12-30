@@ -97,7 +97,8 @@ public sealed partial class SqlServerOpenEhrStore
         """;
 
     // A contribution belongs to one EHR, so an EHR takes all of its own. A composition takes those of its versions; one
-    // that also holds another object's version is trimmed: it keeps that version, and the version its ordinal.
+    // that also holds another object's version is trimmed: it keeps that version, and the version its ordinal. Without the
+    // hint SQL Server may look for that version by scanning those of every tenant.
     private const string StagePurgeContributionsSql =
         """
         IF @compositionUid IS NULL
@@ -110,7 +111,7 @@ public sealed partial class SqlServerOpenEhrStore
             SELECT touched.ContributionUid,
                 CASE WHEN EXISTS (
                     SELECT 1
-                    FROM dbo.ObjectVersion AS other
+                    FROM dbo.ObjectVersion AS other WITH (FORCESEEK)
                     WHERE other.TenantId = @tenantId AND other.EhrId = @ehrId
                         AND other.ContributionUid = touched.ContributionUid AND other.ObjectUid <> @compositionUid)
                 THEN 0 ELSE 1 END

@@ -68,6 +68,8 @@ internal static class SqlCompositionNodeIndex
     // One statement for the whole tree: a single round trip and one cached plan whatever the node count. The
     // self-referencing FK_Node_Parent is checked when the statement completes, so a parent and its children
     // inserted together are valid regardless of row order. OPENJSON needs database compatibility level 130+.
+    // On a new database SQL Server would check FK_Node_ObjectVersion by scanning every tenant's versions, and two tenants
+    // that commit at once would deadlock. The hint gives the plan it chooses by itself once there are a few versions.
     private const string InsertSql =
         """
         INSERT INTO dbo.Node
@@ -81,7 +83,8 @@ internal static class SqlCompositionNodeIndex
             ArchetypeNodeId nvarchar(max) 'strict $.n',
             RmType nvarchar(max) 'strict $.t',
             ArchetypePath nvarchar(max) 'strict $.ap',
-            JsonFragment nvarchar(max) 'strict $.f') AS n;
+            JsonFragment nvarchar(max) 'strict $.f') AS n
+        OPTION (LOOP JOIN);
         """;
 
     // Duplicate property names are refused: a name has one value, so a document whose nodes and numeric facts could

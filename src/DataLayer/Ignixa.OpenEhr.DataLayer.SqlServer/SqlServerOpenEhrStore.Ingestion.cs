@@ -37,16 +37,25 @@ public sealed partial class SqlServerOpenEhrStore : IIngestionCheckpointStore, I
             AND VersionId = CAST(@versionId AS nvarchar(max)) AND DATALENGTH(VersionId) = DATALENGTH(@versionId)
         """;
 
+    // Without these hints SQL Server scans the whole table while it is small, and so waits for other tenants, or deadlocks
+    // with one that commits at the same time.
+    private const string SeekReceiptKey =
+        "WITH (FORCESEEK (IX_IngestionReceipt_Key (TenantId, SourceEndpointHash, ResourceTypeHash, LogicalIdHash)))";
+
+    private const string SeekAssociationKey =
+        "WITH (FORCESEEK (IX_IngestionAssociation_Key (TenantId, SourceEndpointHash, ResourceTypeHash, LogicalIdHash)))";
+
     private const string SelectReceiptSql =
         $"""
         SELECT ReceiptKey, State, Attempts, LastError, ContributionUid
-        FROM dbo.IngestionReceipt
+        FROM dbo.IngestionReceipt {SeekReceiptKey}
         WHERE TenantId = @tenantId AND {ReceiptKeyMatches};
         """;
 
     private const string DeleteUnsettledReceiptSql =
         $"""
-        DELETE FROM dbo.IngestionReceipt
+        DELETE r
+        FROM dbo.IngestionReceipt AS r {SeekReceiptKey}
         WHERE TenantId = @tenantId AND {ReceiptKeyMatches} AND State <> @committed;
         """;
 
@@ -94,11 +103,11 @@ public sealed partial class SqlServerOpenEhrStore : IIngestionCheckpointStore, I
         """;
 
     private const string SelectAssociationSql =
-        """
+        $"""
         SELECT EhrId, VersionedObjectUid
-        FROM dbo.IngestionAssociation
-        WHERE TenantId = @tenantId AND
-        """ + " " + ResourceKeyMatches + ";";
+        FROM dbo.IngestionAssociation {SeekAssociationKey}
+        WHERE TenantId = @tenantId AND {ResourceKeyMatches};
+        """;
 
     private const string SelectCheckpointSql =
         """

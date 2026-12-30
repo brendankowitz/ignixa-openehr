@@ -1,0 +1,274 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Domain.Purge;
+using Ignixa.OpenEhr.Domain.Storage;
+using Microsoft.Data.SqlClient;
+using TestRm = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestRm;
+using TestWrites = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestWrites;
+
+namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
+
+/// <summary>
+/// A write reads the rows of its own tenant only, also on a new database, where SQL Server prefers to scan a table that is
+/// almost empty. A scan waits for the uncommitted rows of other tenants, and two tenants that wait for each other deadlock.
+/// </summary>
+[Trait("Category", "Integration")]
+public sealed partial class SqlServerCrossTenantWriteTests(SqlServerTestDatabases databases) : IClassFixture<SqlServerTestDatabases>
+{
+    private static readonly XNamespace Plan = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(10);
+    private static readonly TenantId Tenant = PurgeTestDatabase.Tenant;
+    private static readonly TenantId OtherTenant = PurgeTestDatabase.OtherTenant;
+
+    public enum Rows
+    {
+        Versions,
+        Associations,
+        Receipts,
+    }
+
+    [SqlServerTheory]
+    [InlineData(Rows.Versions, false)]
+    [InlineData(Rows.Versions, true)]
+    [InlineData(Rows.Associations, false)]
+    [InlineData(Rows.Associations, true)]
+    [InlineData(Rows.Receipts, false)]
+    [InlineData(Rows.Receipts, true)]
+    public async Task GivenANewDatabaseWhereAnotherTenantHasUncommittedRows_WhenCommitting_ThenItDoesNotWait(Rows held, bool rowVersioning)
+    {
+        PurgeTestDatabase database = await PurgeTestDatabase.CreateAsync(databases);
+        await SetRowVersioningAsync(database, rowVersioning);
+
+        // The key of the tenant that holds its rows comes first, so a scan in key order for the other cannot stop before them.
+        await database.NewEhrAsync(Tenant);
+        Guid ehrId = await database.NewEhrAsync(OtherTenant);
+        SourceVersionKey source = TestWrites.SourceVersion();
+
+        // The first tenant has a row in the table, and no statement under test has a plan yet.
+        await TestSql.ExecuteAsync(database.Database, held switch
+        {
+            Rows.Versions => "SELECT 1;",
+            Rows.Associations =>
+                """
+                INSERT INTO dbo.IngestionAssociation (TenantId, SourceEndpoint, ResourceType, LogicalId, EhrId, VersionedObjectUid)
+                SELECT 1, N'https://fhir.example', N'Observation', N'other', EhrId, ObjectUid FROM dbo.VersionedObject WHERE TenantId = 1;
+                """,
+            _ =>
+                """
+                INSERT INTO dbo.IngestionReceipt (TenantId, SourceEndpoint, ResourceType, LogicalId, VersionId, State, Attempts)
+                VALUES (1, N'https://fhir.example', N'Observation', N'other', N'1', 3, 1);
+                """,
+        });
+        await using var connection = new SqlConnection(database.Database);
+        await connection.OpenAsync();
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        await using (SqlCommand hold = connection.CreateCommand())
+        {
+            hold.Transaction = transaction;
+            hold.CommandText =
+                """
+                IF @held = 0 UPDATE dbo.ObjectVersion SET LifecycleState = LifecycleState + N'x' WHERE TenantId = 1;
+                IF @held = 1 UPDATE dbo.IngestionAssociation SET VersionedObjectUid = VersionedObjectUid WHERE TenantId = 1;
+                IF @held = 2 UPDATE dbo.IngestionReceipt SET Attempts = Attempts + 1 WHERE TenantId = 1;
+                """;
+            hold.Parameters.AddWithValue("@held", (int)held);
+            (await hold.ExecuteNonQueryAsync()).ShouldBe(1);
+        }
+
+        var composition = Guid.NewGuid();
+        Task commit = held switch
+        {
+            Rows.Versions => database.CommitAsync(OtherTenant, TestWrites.CreateComposition(ehrId, composition, TestRm.At(1))),
+            Rows.Associations => database.CommitAsync(
+                OtherTenant, TestWrites.CreateComposition(ehrId, composition, TestRm.At(1)), TestWrites.Ingestion(source, ehrId, composition)),
+            _ => IngestErasedSourceAsync(database, OtherTenant, ehrId, source),
+        };
+        await commit.WaitAsync(Deadline);
+
+        (await TestSql.ScalarAsync<int>(
+            database.Database,
+            "SELECT COUNT(*) FROM sys.dm_tran_session_transactions WHERE session_id = @session;",
+            ("@session", connection.ServerProcessId))).ShouldBe(1, "the first tenant must still have been holding its rows");
+    }
+
+    /// <summary>
+    /// The plans of all the statements that writes run on a new database: none may read a table without seeking the tenant.
+    /// Foreign key checks are part of the plan, so they are covered too.
+    /// </summary>
+    [SqlServerTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenANewDatabase_WhenEveryKindOfWriteRuns_ThenEachStatementSeeksTheTenantInEveryTableItReads(bool rowVersioning)
+    {
+        PurgeTestDatabase database = await PurgeTestDatabase.CreateAsync(databases);
+        await SetRowVersioningAsync(database, rowVersioning);
+
+        await TestSql.ExecuteAsync(
+            database.Database, "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE, QUERY_CAPTURE_MODE = ALL);");
+
+        // Which statements SQL Server would scan for depends on how few rows there are, so some run before there are any.
+        SourceVersionKey erased = TestWrites.SourceVersion("obs-9");
+        (await database.Store.GetAssociationAsync(Tenant, erased.Resource, CancellationToken.None)).ShouldBeNull();
+        await IngestErasedSourceAsync(database, Tenant, await database.NewEhrAsync(Tenant), erased);
+
+        PurgeSeed ids = await database.SeedEhrAsync(Tenant);
+        await database.SeedSurvivorsAsync(ids);
+        await database.CommitAsync(Tenant, TestWrites.UpdateFolder(ids.EhrId, ids.DirectoryUid, 2, TestRm.At(6)));
+        await database.CommitAsync(Tenant, TestWrites.DeleteFolder(ids.EhrId, ids.DirectoryUid, 3, TestRm.At(7)));
+        SourceVersionKey failing = TestWrites.SourceVersion("obs-10");
+        await database.Store.RecordFailureAsync(Tenant, failing, "transient", 5, CancellationToken.None);
+        await database.Store.RecordFailureAsync(Tenant, failing, "transient", 5, CancellationToken.None);
+        await database.IngestCompositionAsync(Tenant, ids.EhrId, failing, associate: true);
+        (await database.PurgeAsync(PurgeTarget.Composition(ids.EhrId, ids.CompositionUid))).ShouldBeOfType<PurgeResult.Purged>();
+        (await database.PurgeAsync(PurgeTarget.Ehr(ids.EhrId))).ShouldBeOfType<PurgeResult.Purged>();
+
+        List<(string Target, string[] Unscoped)> statements = await StatementsAsync(database.Database);
+
+        // Were a plan missing, the check below would pass without having looked at it.
+        statements.Select(statement => statement.Target).Distinct().Order(StringComparer.Ordinal).ShouldBe(
+        [
+            "DELETE CompositionTemplateReference", "DELETE Contribution", "DELETE ContributionSource", "DELETE Ehr",
+            "DELETE IngestionAssociation", "DELETE IngestionReceipt", "DELETE ItemTag", "DELETE Node", "DELETE NumericFact",
+            "DELETE ObjectVersion", "DELETE SubjectLink", "DELETE VersionedObject",
+            "INSERT #PurgeAssociation", "INSERT #PurgeContribution", "INSERT #PurgeObject", "INSERT #PurgeReceipt",
+            "INSERT #PurgeSource", "INSERT @keyIds", "INSERT @paths",
+            "INSERT CompositionTemplateReference", "INSERT Contribution", "INSERT ContributionSource", "INSERT Ehr",
+            "INSERT IngestionAssociation", "INSERT IngestionCheckpoint", "INSERT IngestionReceipt", "INSERT ItemTag", "INSERT Node",
+            "INSERT NumericFact", "INSERT NumericPath", "INSERT ObjectVersion", "INSERT PurgeDigest", "INSERT PurgeTombstone",
+            "INSERT PurgedObject", "INSERT StoredQuery", "INSERT SubjectLink", "INSERT Template", "INSERT VersionedObject",
+            "SELECT",
+            "UPDATE #PurgeSource", "UPDATE @paths", "UPDATE Ehr", "UPDATE IngestionAssociation", "UPDATE IngestionCheckpoint", "UPDATE IngestionReceipt",
+            "UPDATE ObjectVersion",
+        ]);
+        statements.Where(statement => statement.Unscoped.Length > 0)
+            .Select(statement => $"{statement.Target}: {string.Join(", ", statement.Unscoped)}").Distinct().ShouldBeEmpty();
+    }
+
+    // The statements of an ingest name these indexes, so SQL Server refuses them when one is missing, disabled or keyed otherwise.
+    [SqlServerTheory]
+    [InlineData(0)]
+    [InlineData(4)]
+    [InlineData(8)]
+    public async Task GivenAnyUpgradePath_WhenIngestingOnTheLatestVersion_ThenTheNamedIndexesAreAsTheStatementsNeedThem(int from)
+    {
+        PurgeTestDatabase database = await PurgeTestDatabase.CreateAsync(databases);
+        if (from != 0)
+        {
+            await (from == 8 ? SchemaReverts.ToVersionEightAsync(database.Database) : SchemaReverts.ToVersionFourAsync(database.Database));
+            await SchemaDeployer.DeployAsync(database.Database, CancellationToken.None);
+        }
+
+        (await TestSql.StringsAsync(
+            database.Database,
+            """
+            SELECT CONCAT(i.name COLLATE DATABASE_DEFAULT, N'|', CONVERT(int, i.is_disabled), CONVERT(int, i.is_hypothetical), N'|',
+                (SELECT STRING_AGG(COL_NAME(ic.object_id, ic.column_id) COLLATE DATABASE_DEFAULT, N',') WITHIN GROUP (ORDER BY ic.key_ordinal)
+                 FROM sys.index_columns AS ic WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.key_ordinal > 0),
+                N'|', i.filter_definition COLLATE DATABASE_DEFAULT)
+            FROM sys.indexes AS i
+            WHERE i.name IN (N'IX_IngestionAssociation_Key', N'IX_IngestionReceipt_Key')
+            ORDER BY 1;
+            """)).ShouldBe(
+        [
+            "IX_IngestionAssociation_Key|00|TenantId,SourceEndpointHash,ResourceTypeHash,LogicalIdHash|",
+            "IX_IngestionReceipt_Key|00|TenantId,SourceEndpointHash,ResourceTypeHash,LogicalIdHash,VersionIdHash|",
+        ]);
+
+        Guid ehrId = await database.NewEhrAsync(Tenant);
+        SourceVersionKey source = TestWrites.SourceVersion();
+        Guid composition = await database.IngestCompositionAsync(Tenant, ehrId, source, associate: true);
+        (await database.Store.GetAssociationAsync(Tenant, source.Resource, CancellationToken.None))
+            .ShouldBe(new SourceAssociation(source.Resource, ehrId, composition));
+    }
+
+    private static Task SetRowVersioningAsync(PurgeTestDatabase database, bool on) =>
+        TestSql.ExecuteAsync(
+            database.Database,
+            $"ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT {(on ? "ON" : "OFF")} WITH ROLLBACK IMMEDIATE;");
+
+    // Erases a source, then ingests it again after a failure: the refusal deletes the failure's receipt.
+    private static async Task IngestErasedSourceAsync(
+        PurgeTestDatabase database, TenantId tenantId, Guid ehrId, SourceVersionKey source)
+    {
+        Guid erased = await database.IngestCompositionAsync(tenantId, ehrId, source, associate: false);
+        (await database.PurgeAsync(PurgeTarget.Composition(ehrId, erased), tenantId)).ShouldBeOfType<PurgeResult.Purged>();
+        await TestSql.ExecuteAsync(
+            database.Database,
+            """
+            INSERT INTO dbo.IngestionReceipt (TenantId, SourceEndpoint, ResourceType, LogicalId, VersionId, State, Attempts)
+            VALUES (@tenant, @endpoint, @type, @id, @version, 3, 1);
+            """,
+            ("@tenant", tenantId.Value), ("@endpoint", source.Resource.SourceEndpoint), ("@type", source.Resource.ResourceType),
+            ("@id", source.Resource.LogicalId), ("@version", source.VersionId));
+
+        (await database.Store.CommitAsync(
+            tenantId, TestWrites.CreateComposition(ehrId, Guid.NewGuid(), TestRm.At(2)), TestWrites.Ingestion(source), CancellationToken.None))
+            .ShouldBeOfType<CommitResult.SourcePurged>();
+        (await database.Store.GetReceiptAsync(tenantId, source, CancellationToken.None)).ShouldBeNull();
+    }
+
+    // Every plan of the statements that ran, those of triggers included, by what the statement changes, with the
+    // tables it reads without seeking the tenant. Unlike the plan cache, the query store is the database's own and keeps all.
+    private static async Task<List<(string Target, string[] Unscoped)>> StatementsAsync(string database)
+    {
+        IReadOnlyList<string> plans = await TestSql.StringsAsync(
+            database,
+            """
+            SELECT p.query_plan
+            FROM sys.query_store_plan AS p
+            JOIN sys.query_store_query AS q ON q.query_id = p.query_id
+            WHERE q.is_internal_query = 0;
+            """);
+        return
+        [
+            .. from plan in plans
+               from statement in XDocument.Parse(plan).Descendants(Plan + "StmtSimple")
+               let target = TargetOf(statement)
+               where target is not null
+               select (target, UnscopedReads(statement)),
+        ];
+    }
+
+    private static string? TargetOf(XElement statement)
+    {
+        string? type = (string?)statement.Attribute("StatementType");
+        if (type is "SELECT")
+        {
+            return type;
+        }
+
+        XElement? changed = statement.Descendants()
+            .Where(e => e.Name == Plan + "Update" || e.Name == Plan + "SimpleUpdate" || e.Name == Plan + "ScalarInsert")
+            .Elements(Plan + "Object")
+            .FirstOrDefault();
+        return type is "INSERT" or "UPDATE" or "DELETE" && changed is not null ? $"{type} {TableOf(changed)}" : null;
+    }
+
+    private static string[] UnscopedReads(XElement statement) =>
+    [
+        .. statement.Descendants()
+            .Where(e => e.Name == Plan + "IndexScan" || e.Name == Plan + "TableScan")
+            .Where(e => e.Element(Plan + "Object") is { } table && IsStoreTable(table) && !SeeksTenant(e))
+            .Select(e => TableOf(e.Element(Plan + "Object")!))
+            .Distinct(),
+    ];
+
+    private static bool SeeksTenant(XElement access) =>
+        access.Descendants(Plan + "SeekPredicateNew").Descendants(Plan + "RangeColumns").Elements(Plan + "ColumnReference")
+            .Any(column => (string?)column.Attribute("Column") == "TenantId");
+
+    private static bool IsStoreTable(XElement table) =>
+        (string?)table.Attribute("Schema") == "[dbo]" && !TableOf(table).StartsWith("#", StringComparison.Ordinal);
+
+    private static string TableOf(XElement table) => Brackets().Replace((string)table.Attribute("Table")!, string.Empty);
+
+    [GeneratedRegex(@"[\[\]]")]
+    private static partial Regex Brackets();
+}

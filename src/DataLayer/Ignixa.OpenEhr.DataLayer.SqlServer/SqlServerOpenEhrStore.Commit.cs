@@ -136,8 +136,9 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesSubjectLinkIdentity
 
     private const string UpsertAssociationSql =
         $"""
-        UPDATE dbo.IngestionAssociation
+        UPDATE a
         SET EhrId = @ehrId, VersionedObjectUid = @versionedObjectUid
+        FROM dbo.IngestionAssociation AS a {SeekAssociationKey}
         WHERE TenantId = @tenantId AND {ResourceKeyMatches};
         IF @@ROWCOUNT = 0
             INSERT INTO dbo.IngestionAssociation (TenantId, SourceEndpoint, ResourceType, LogicalId, EhrId, VersionedObjectUid)
