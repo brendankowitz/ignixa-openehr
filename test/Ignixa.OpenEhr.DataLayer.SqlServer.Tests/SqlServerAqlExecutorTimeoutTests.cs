@@ -17,6 +17,8 @@ public sealed class SqlServerAqlExecutorTimeoutTests(SqlServerTestDatabases data
 {
     private const string Names = "SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c";
 
+    private const string WholeObjects = "SELECT c FROM EHR e CONTAINS COMPOSITION c";
+
     // The numeric population shape, which reads the session's settings before its statement.
     private const string Population = "SELECT COUNT(*) FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o[" + BloodPressure
         + "] WHERE o/data[at0001]/events[at0006]/data[at0003]/items[at0004]/value/magnitude >= 140";
@@ -69,6 +71,59 @@ public sealed class SqlServerAqlExecutorTimeoutTests(SqlServerTestDatabases data
         failure.Number.ShouldNotBe(-2);
     }
 
+    // A name of 400 KB, of which the client gets well under half, so the reads stop inside the text or object column.
+    [SqlServerTheory]
+    [InlineData(Names)]
+    [InlineData(WholeObjects)]
+    [Trait("Category", "Integration")]
+    public async Task GivenAColumnThatStopsArrivingPartway_WhenTheCommandTimeoutPasses_ThenItTimedOut(string aql)
+    {
+        await using StallingSqlProxy proxy = await StallInsideAColumnAsync();
+        var executor = new SqlServerAqlExecutor(_ => proxy.ConnectionString, new SqlServerAqlOptions { CommandTimeout = TimeSpan.FromSeconds(2) });
+
+        AqlExecutionResult result = await RunAsync(executor, aql, CancellationToken.None);
+
+        proxy.Stalled.IsCompleted.ShouldBeTrue();
+        result.ShouldBeOfType<AqlExecutionResult.TimedOut>();
+    }
+
+    [SqlServerTheory]
+    [InlineData(Names)]
+    [InlineData(WholeObjects)]
+    [Trait("Category", "Integration")]
+    public async Task GivenAColumnThatStopsArrivingPartway_WhenTheCallerCancels_ThenItIsACancellationNotATimeout(string aql)
+    {
+        await using StallingSqlProxy proxy = await StallInsideAColumnAsync();
+        var executor = new SqlServerAqlExecutor(_ => proxy.ConnectionString, new SqlServerAqlOptions { CommandTimeout = TimeSpan.FromSeconds(3) });
+        using var cancellation = new CancellationTokenSource();
+
+        Task<AqlExecutionResult> running = RunAsync(executor, aql, cancellation.Token);
+        await proxy.Stalled.WaitAsync(TimeSpan.FromSeconds(30));
+        await Task.Delay(200);
+        await cancellation.CancelAsync();
+
+        // SqlClient notices the token only once the pending read ends, which here is the command timeout.
+        await Should.ThrowAsync<OperationCanceledException>(() => running);
+    }
+
+    [SqlServerTheory]
+    [InlineData(Names)]
+    [InlineData(WholeObjects)]
+    [Trait("Category", "Integration")]
+    public async Task GivenAColumnThatStopsArrivingPartway_WhenTheConnectionIsLost_ThenTheSqlErrorPropagates(string aql)
+    {
+        await using StallingSqlProxy proxy = await StallInsideAColumnAsync();
+        var executor = new SqlServerAqlExecutor(_ => proxy.ConnectionString);
+
+        Task<AqlExecutionResult> running = RunAsync(executor, aql, CancellationToken.None);
+        await proxy.Stalled.WaitAsync(TimeSpan.FromSeconds(30));
+        await Task.Delay(200);
+        proxy.Disconnect();
+
+        SqlException failure = await Should.ThrowAsync<SqlException>(() => running);
+        failure.Number.ShouldNotBe(-2);
+    }
+
     [SqlServerFact]
     [Trait("Category", "Integration")]
     public async Task GivenADatabaseWithoutTheSchema_WhenExecuting_ThenTheSqlErrorPropagates()
@@ -98,6 +153,13 @@ public sealed class SqlServerAqlExecutorTimeoutTests(SqlServerTestDatabases data
 
     private static Task<AqlExecutionResult> RunAsync(SqlServerAqlExecutor executor, string aql, CancellationToken cancellationToken) =>
         executor.ExecuteAsync(new TenantId(1), Parse(aql), new Dictionary<string, object?>(), null, null, cancellationToken);
+
+    private async Task<StallingSqlProxy> StallInsideAColumnAsync()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(store, new TenantId(1), Composition(new string('n', 200_000)));
+        return new StallingSqlProxy(database, bytesBeforeStall: 100_000);
+    }
 
     private static async Task KillTheSessionBlockedByAsync(SqlConnection blocker, string database)
     {

@@ -5,6 +5,7 @@
 
 using System.Data;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.ExceptionServices;
 using Ignixa.OpenEhr.Aql.Ast;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Aql;
@@ -176,10 +177,16 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
                     .ConfigureAwait(false);
                 return new AqlExecutionResult.Rows(compiled.Columns, rows);
             }
-            catch
+            catch (Exception ex)
             {
                 // Closing a reader drains what is left of the result; an abandoned read must not pull it all in.
                 command.Cancel();
+                if (ex is IOException { InnerException: SqlException columnFailure })
+                {
+                    // A column's text reader wraps the SQL error that ends it; the handlers below must see the error itself.
+                    ExceptionDispatchInfo.Throw(columnFailure);
+                }
+
                 throw;
             }
         }
