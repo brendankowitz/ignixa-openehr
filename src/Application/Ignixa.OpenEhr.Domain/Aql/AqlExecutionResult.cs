@@ -33,7 +33,8 @@ public abstract record AqlExecutionResult
 
     /// <summary>
     /// The store cannot execute the query; <paramref name="Reason"/> says why, for diagnostics. The reason may quote the
-    /// query or its parameter values, so it is not meant for the caller; <see cref="Scope"/> says what is refused.
+    /// query or its parameter values, so it is not meant for the caller; <see cref="Scope"/> says what is refused, and
+    /// <see cref="ReasonCode"/> why in terms the caller may be told.
     /// </summary>
     public sealed record NotSupported(string Reason) : AqlExecutionResult
     {
@@ -42,6 +43,12 @@ public abstract record AqlExecutionResult
         /// whole (<see cref="AqlNotSupportedScope.Store"/>).
         /// </summary>
         public AqlNotSupportedScope Scope { get; init; } = AqlNotSupportedScope.Query;
+
+        /// <summary>
+        /// Gets the kind of construct or value refused, which the caller may be told;
+        /// <see cref="AqlUnsupportedReason.Unspecified"/> by default.
+        /// </summary>
+        public AqlUnsupportedReason ReasonCode { get; init; }
 
         /// <summary>
         /// Gets the feature the refusal is about, or <see langword="null"/> when it is not about a feature: either the first
@@ -69,4 +76,11 @@ public abstract record AqlExecutionResult
     /// reported with fixed text (the Api answers 503).
     /// </summary>
     public sealed record Busy : AqlExecutionResult;
+
+    /// <summary>
+    /// The store stopped the query because it ran past the store's configured time limit; no rows are returned. A narrower
+    /// query may finish, and the same query may on a less loaded store. Like <see cref="Busy"/> it carries nothing derived
+    /// from the caller, so it can be reported with fixed text (the Api answers 408).
+    /// </summary>
+    public sealed record TimedOut : AqlExecutionResult;
 }

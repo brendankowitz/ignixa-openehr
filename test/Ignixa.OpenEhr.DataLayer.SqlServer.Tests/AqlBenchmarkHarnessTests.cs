@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Domain.Aql;
+
 namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 
 public sealed class AqlBenchmarkHarnessTests
@@ -58,6 +60,26 @@ public sealed class AqlBenchmarkHarnessTests
 
         verified.ShouldBe([0, 1, 2, 3]);
         series.IsComplete.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(2, false)]
+    public async Task GivenTheExecutorReportsItsTimeLimit_WhenMeasuring_ThenTheSeriesEndsAsATimeoutAndNothingIsVerified(int timedOut, bool isWarmup)
+    {
+        var report = new AqlBenchmarkReport();
+        AqlBenchmarkSeries series = report.Add(new AqlBenchmarkSeries("indexed", 2000, 1, 3));
+        List<int> verified = [];
+        await series.RunAsync(
+            i => Task.FromResult<AqlExecutionResult>(i == timedOut ? new AqlExecutionResult.TimedOut() : new AqlExecutionResult.Rows([], [])),
+            (i, _) => verified.Add(i));
+
+        verified.ShouldBe(Enumerable.Range(0, timedOut));
+        AqlBenchmarkSeries.TimeoutInfo timeout = series.Timeout.ShouldNotBeNull();
+        (timeout.Execution, timeout.IsWarmup).ShouldBe((timedOut + 1, isWarmup));
+        series.IsComplete.ShouldBeFalse();
+        series.P95Milliseconds.ShouldBeNull();
+        report.ToText().ShouldContain($"TIMEOUT (not a measured latency): execution {timedOut + 1} ");
     }
 
     [Fact]

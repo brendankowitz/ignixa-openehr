@@ -247,17 +247,13 @@ public sealed class SqlServerAqlBenchmarkTests(SqlServerTestDatabases databases,
     private static async Task VerifyVisibleCompositionsAsync(SqlServerAqlExecutor executor, AqlBenchmarkReport report, CancellationToken cancellationToken)
     {
         long start = Stopwatch.GetTimestamp();
-        AqlExecutionResult result;
-        try
-        {
-            result = await executor.ExecuteAsync(Tenant, Parse(VisibleCompositionsAql), NoParameters, null, null, cancellationToken);
-        }
-        catch (SqlException ex) when (ex.Number == -2)
+        AqlExecutionResult result = await executor.ExecuteAsync(Tenant, Parse(VisibleCompositionsAql), NoParameters, null, null, cancellationToken);
+        if (result is AqlExecutionResult.TimedOut)
         {
             report.Note(string.Create(
                 CultureInfo.InvariantCulture,
                 $"visibility check (not a target): {VisibleCompositionsAql} TIMED OUT after {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0} ms (command timeout {CommandTimeout.TotalSeconds:F0} s); the AQL visibility count was not verified, the relational counts above were"));
-            throw;
+            throw new TimeoutException("The visibility check hit the command timeout.");
         }
 
         report.Note(string.Create(

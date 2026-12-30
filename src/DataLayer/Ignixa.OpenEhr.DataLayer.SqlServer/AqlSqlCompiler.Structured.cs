@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Aql.Ast;
+using Ignixa.OpenEhr.Domain.Aql;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 
@@ -42,7 +43,7 @@ internal sealed partial class AqlSqlCompiler
     /// matched to the RM: the rest of the path and the other operand hold text the caller wrote.
     /// </summary>
     private static AqlNotSupportedException StructuredValue(string attribute, AqlFeature feature) =>
-        new($"'{attribute}' is a structured value, which {feature} does not support; use a scalar path inside it, such as /value or /magnitude.", feature)
+        new(AqlUnsupportedReason.StructuredValue, $"'{attribute}' is a structured value, which {feature} does not support; use a scalar path inside it, such as /value or /magnitude.", feature)
         {
             IsFeaturePublic = true,
         };

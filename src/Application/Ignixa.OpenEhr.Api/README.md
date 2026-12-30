@@ -117,6 +117,10 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   `IDatabaseErrorDescriber`; without one the Api logs `DbException.ErrorCode`). Once the response has started, the
   same line says `after the response started` and the request is aborted; after a client abort the request is aborted
   as for any failure then (see below). The schema deployment logs its failures with the same description (`ExceptionDescription`).
+- Logging an AQL query stopped at the store's time limit (`CommandTimeout`): it is answered 408, not as a failure, so the
+  query endpoints log it themselves, once per query, at Warning (category `Ignixa.OpenEhr.Api.Endpoints.QueryEndpoints`):
+  `The store stopped an AQL query at its time limit; trace id <id>.` The line never holds the
+  query, its name, its parameters, the EHR id or SQL text.
 - Logging any other unexpected exception: its message and its inner exceptions' messages can carry file-system paths
   and request data, and a provider given the exception renders them all, with source file names when symbols are
   deployed. It is answered with its fixed 500 and logged at Error as `Unhandled exception; trace id <id>. Exception
@@ -953,14 +957,19 @@ ALTER RESOURCE GOVERNOR RECONFIGURE;
   fetch and query_parameters.` and `The request body has an attribute more than once.`
 - **Answers.** 200 with the RESULT_SET; 400 (the request; a query that does not parse, named only by line and column:
   `The AQL query is not valid (line L, column C).`; `ehr_id` on a query it does not apply to; a query the store cannot
-  execute: `The AQL query uses a construct, value or result size this server cannot execute.`, never the store's
-  reason. That refusal adds `unsupportedFeature` to the error object, containing only the name of a defined
-  `AqlFeature`, when the executor marks it as public. SQL Server does this when it refuses an operation on a whole
+  execute: one fixed sentence per kind of construct, such as `The AQL query uses a path or variable that this server does
+  not support.`, never the store's reason; "Refused constructs" in the
+  [Application README](../Ignixa.OpenEhr.Application/README.md) lists them. That refusal adds `unsupportedFeature` to the
+  error object, containing only the name of a defined `AqlFeature`, when the executor marks it as public. SQL Server does
+  this for a feature it does not support at all, such as `PathComparison`, and when it refuses an operation on a whole
   object or structured value, such as `OrderBy` for `ORDER BY c` or `ORDER BY c/context`. For other refusals the field
   is omitted. A result above the store's row or byte limit
   has its own sentence, see [AQL limits](#aql-limits)); 404 the `ehr_id` EHR; 406 an `Accept` without JSON;
   413 and 415 (`POST`); 501 the store executes no AQL;
-  503 the store did not admit the query now (`The server cannot run the query now; retry later.`, `Retry-After: 1`).
+  408 the store stopped the query at the command timeout (`The server stopped the AQL query at its time limit; narrow the query, or retry later.`), without a
+  `Retry-After`, because the same query would spend its whole time limit again;
+  503 the store did not admit the query now (`The server cannot run the query now; retry later.`), with
+  `Retry-After: 1`.
   Every request carries the route's tenant to Medino (`ExecuteAqlQuery`).
 - **`Cache-Control: no-store`** on every answer of both endpoints, the RESULT_SET and every error alike, whichever
   component writes it: the handler, the content negotiation filter (406, 415), authorization (401, 403, the unknown
@@ -993,7 +1002,7 @@ the Api owns added at the end of `meta`:
   echoes the query text, and `_href` (GET only) the query string with every parameter name and value. Both go only to
   the authenticated caller who sent them, in the answer to that same request. Nowhere else is a request value echoed,
   apart from the route's tenant number in the 404 `Tenant N was not found.`: every other error response (400, 404, 406,
-  413, 415, 501, 503) is fixed text (a parse error adds only its line and column) that never quotes the query, a
+  408, 413, 415, 501, 503) is fixed text (a parse error adds only its line and column) that never quotes the query, a
   parameter name or a value.
 
 ### Stored queries
@@ -1306,10 +1315,11 @@ and what its response set allows: `IfMatchUpdate`, `DirectDelete`, `Unprocessabl
 | `Unprocessable` | 422, `errors[]` from the problem (bounded, below); 400 with the same message and `errors[]` (`UnprocessableAsBadRequest`) on `POST /ehr`, `PUT /ehr/{ehr_id}`, `PUT /ehr/{ehr_id}/ehr_status`, `POST /ehr/{ehr_id}/contribution`, and directory POST/PUT |
 | `NotSupported` | 501 |
 | `ServiceUnavailable` | 503 with `Retry-After: 1` (a short fixed back-off: the store refuses only after a brief admission wait) |
-| `AqlUnsupported` | 400, fixed `errors[]` item; `unsupportedFeature` only for a defined feature the executor marks as public, such as a refused whole-object or structured operation in SQL Server |
+| `QueryTimeout` | 408, no `Retry-After` |
+| `AqlUnsupported` | 400, one fixed `errors[]` item per reason code; `unsupportedFeature` only for a defined feature the executor marks as public, such as one SQL Server does not support at all, or a refused whole-object or structured operation |
 
-Messages are fixed per kind, except `NotFound`, `AlreadyExists`, `VersionConflict`, `NotLatest`, `NotSupported` and
-`ServiceUnavailable`, whose handler messages never quote client values. An `Unprocessable` answered 400 keeps its own
+Messages are fixed per kind, except `NotFound`, `AlreadyExists`, `VersionConflict`, `NotLatest`, `NotSupported`,
+`ServiceUnavailable` and `QueryTimeout`, whose handler messages never quote client values. An `Unprocessable` answered 400 keeps its own
 message (`The request content is not acceptable openEHR content.`), so a client can still tell a content error from a
 request error (`The request is not valid.`). Each error is a `DV_CODED_TEXT` in the `local` terminology coded with the status.
 `errors[]` is bounded whatever the request: at most the first 100 errors, and at most 64 KiB of their UTF-8 text, are
@@ -1441,8 +1451,7 @@ parses client XML answers the client's errors itself (template upload: the Appli
   exactly (ordinal, case-sensitive), on `GET` and in `POST`'s `query_parameters` alike, so `?P=1` does not bind `$p`
   and, with the SQL Server store, a query that uses `$p` is then refused as not executable (400).
 - The query `200` carries no `ETag` (the spec's `200_Query` describes one identifying the RESULT_SET; results are not
-  cached or addressable). A query the SQL command timeout stops is not the spec's `408`: the executor reports no
-  timeout outcome, so it is the generic 500 (follow-up in the data layer).
+  cached or addressable).
 - `PUT /ehr/{ehr_id}/ehr_status`: a new status whose `subject` another EHR of the tenant already has is 409
   (`The EHR_STATUS subject already has an EHR.`, no `ETag`, nothing committed), although `ehr_status_update` in
   `ehr-validation.openapi.yaml` (specifications-ITS-REST `9d25ea78`) lists 200, 204, 400, 404 and 412 only. The request

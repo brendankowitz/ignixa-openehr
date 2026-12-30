@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Globalization;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Aql;
 using static Ignixa.OpenEhr.DataLayer.SqlServer.Tests.AqlTestData;
@@ -84,7 +85,9 @@ public sealed class SqlServerAqlExecutorNumberTests(SqlServerTestDatabases datab
             "SELECT MIN(" + Systolic + ")" + FromBp,
         })
         {
-            (await QueryAsync(database, aql)).ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("exactly");
+            var refusal = (await QueryAsync(database, aql)).ShouldBeOfType<AqlExecutionResult.NotSupported>();
+            refusal.Reason.ShouldContain("exactly");
+            refusal.ReasonCode.ShouldBe(AqlUnsupportedReason.StoredValue, aql);
         }
     }
 
@@ -125,6 +128,46 @@ public sealed class SqlServerAqlExecutorNumberTests(SqlServerTestDatabases datab
         RowsOf(await QueryAsync(database, "SELECT MIN(" + Systolic + "), MAX(" + Systolic + ")" + FromBp)).ShouldBe([[2m, 10m]]);
     }
 
+    [SqlServerTheory]
+    [InlineData("1 1.0 1.00 1e0 10e-1 0.1E+1 0.01e+02", 1)]
+    [InlineData("0 -0 0.0 0e5 -0.00E-7", 1)]
+    [InlineData("-1 1 -1.0", 2)]
+    [InlineData("1 10 100 1e2 1E1", 3)]
+    [InlineData("0.00001 1E-05 1e-5", 1)]
+    [InlineData("0.1234567890123456 0.1234567890123457 0.12345678901234560", 2)]
+    [InlineData("100000000000000000000 1e20 100000000000000000001", 2)]
+    public async Task GivenStoredNumbersInSeveralSpellings_WhenMakingThemDistinct_ThenEachValueIsKeptOnce(string lexemes, int values)
+    {
+        string database = await SeedSpellingsAsync(lexemes.Split(' '));
+
+        IReadOnlyList<IReadOnlyList<object?>> rows = RowsOf(await QueryAsync(database, "SELECT DISTINCT " + Systolic + FromBp));
+
+        rows.Count.ShouldBe(values);
+        rows.Select(row => row[0]).ShouldBeUnique();
+        RowsOf(await QueryAsync(database, "SELECT COUNT(DISTINCT " + Systolic + "), COUNT(" + Systolic + ")" + FromBp))
+            .ShouldBe([[(long)values, (long)lexemes.Split(' ').Length]]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenStoredNumbersInSeveralSpellings_WhenOrderingOrPagingDistinctValues_ThenEachValueTakesOnePlace()
+    {
+        string database = await SeedSpellingsAsync("10", "2.0", "2", "10.00", "-3");
+        string distinct = "SELECT DISTINCT " + Systolic + FromBp + " ORDER BY " + Systolic;
+
+        RowsOf(await QueryAsync(database, distinct)).ShouldBe([[-3m], [2m], [10m]]);
+        RowsOf(await QueryAsync(database, distinct + " LIMIT 1 OFFSET 2")).ShouldBe([[10m]]);
+        RowsOf(await QueryAsync(database, "SELECT DISTINCT 'k', " + Systolic + ", c/category/value" + FromBp + " ORDER BY " + Systolic + " DESC"))
+            .Select(row => row[1]).ShouldBe([10m, 2m, -3m]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenNumbersOutsideTheExactDomain_WhenCountingDistinctValues_ThenTheyAreStillKeyedByValue()
+    {
+        string database = await SeedSpellingsAsync("1e30", "10E+29", "1000000000000000000000000000000", "1e31", "1e-40", "0.1e-39");
+
+        RowsOf(await QueryAsync(database, "SELECT COUNT(DISTINCT " + Systolic + ")" + FromBp)).ShouldBe([[3L]]);
+    }
+
     private static string Names(string comparison) => "SELECT c/name/value" + FromBp + " WHERE " + Systolic + " " + comparison + " ORDER BY c/name/value";
 
     private async Task<string> SeedAsync(params (string Name, double Systolic)[] compositions)
@@ -134,6 +177,20 @@ public sealed class SqlServerAqlExecutorNumberTests(SqlServerTestDatabases datab
             store,
             new TenantId(1),
             [.. compositions.Select(c => Composition(c.Name, BloodPressureObservation(("2026-01-01T10:00:00Z", c.Systolic, null))))]);
+        return database;
+    }
+
+    /// <summary>Stores one systolic per entry of <paramref name="lexemes"/>, spelled as given: the store itself writes one spelling per value.</summary>
+    private async Task<string> SeedSpellingsAsync(params string[] lexemes)
+    {
+        string database = await SeedAsync([.. lexemes.Select((_, i) => ("c" + i, 700001d + i))]);
+        for (int i = 0; i < lexemes.Length; i++)
+        {
+            string stored = (700001 + i).ToString(CultureInfo.InvariantCulture);
+            await TestSql.ExecuteAsync(
+                database, $"UPDATE dbo.Node SET JsonFragment = REPLACE(JsonFragment, N'\"magnitude\":{stored}', N'\"magnitude\":{lexemes[i]}');");
+        }
+
         return database;
     }
 }

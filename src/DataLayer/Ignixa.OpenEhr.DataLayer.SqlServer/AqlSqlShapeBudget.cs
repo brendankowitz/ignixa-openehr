@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Aql.Ast;
+using Ignixa.OpenEhr.Domain.Aql;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 
@@ -152,6 +153,7 @@ internal sealed class AqlSqlShapeBudget(SqlServerAqlOptions options)
                 {
                     case AqlFunctionCall { Function: AqlFunction.ConcatWs, Arguments: [AqlFunctionCall, ..] }:
                         throw new AqlNotSupportedException(
+                            AqlUnsupportedReason.Function,
                             "A CONCAT_WS separator must be a literal, a parameter or a path, not a function call: it is repeated "
                             + "between every pair of values. Pass the separator as a parameter instead.");
                     case AqlFunctionCall call:
@@ -255,5 +257,5 @@ internal sealed class AqlSqlShapeBudget(SqlServerAqlOptions options)
     }
 
     private static AqlNotSupportedException Exceeded(string budget) =>
-        new($"The AQL query exceeds the SQL shape budget for {budget}.");
+        new(AqlUnsupportedReason.Complexity, $"The AQL query exceeds the SQL shape budget for {budget}.");
 }

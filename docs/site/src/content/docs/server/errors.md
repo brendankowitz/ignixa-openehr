@@ -60,6 +60,7 @@ The Application answers with an `OpenEhrProblem`, and `OpenEhrProblemResults` ma
 | `Unprocessable` | 422, with `errors` (an RM or template validation failure); 400 with the same message and `errors` on `POST /ehr`, `PUT /ehr/{ehr_id}`, `PUT /ehr/{ehr_id}/ehr_status` and `POST /ehr/{ehr_id}/contribution`, whose spec response sets list 400 but no 422 |
 | `NotSupported` | 501 |
 | `ServiceUnavailable` | 503 with `Retry-After: 1` |
+| `QueryTimeout` (an AQL query stopped at the command timeout) | 408, no `Retry-After` |
 
 The FHIR Connect routes and the FHIR sync failed-receipts listing map problems with no endpoint context, so
 `Unprocessable` is always 422 on the FHIR Connect routes; see
@@ -79,13 +80,14 @@ The FHIR Connect routes and the FHIR sync failed-receipts listing map problems w
 | 406 | `The requested media type is not supported; this resource produces ....` | Content negotiation: no acceptable media type. |
 | 409 | `The EHR is not modifiable, so its compositions cannot be changed.` | A write to an EHR whose status is not modifiable. |
 | 404, 409, 412 | The handler's fixed message | A missing resource, a conflict or a stale `If-Match`. |
+| 408 | `The server stopped the AQL query at its time limit; narrow the query, or retry later.` | An AQL query the SQL command timeout stopped. No `Retry-After`. |
 | 413 | `Payload Too Large` | A JSON body over `OpenEhr:Api:MaxJsonBodyBytes`, or a FHIR Connect body over `OpenEhr:Api:MaxFhirConnectBodyBytes`. |
 | 413 | `The template is larger than the N bytes this server accepts.` | A template upload over `OpenEhr:Api:MaxTemplateUploadBytes` (N). |
 | 415 | `The request content type is not supported; this resource consumes ....` | Content negotiation: unsupported request content type. |
 | 415 | `This resource accepts no request body.` | A request body sent to an endpoint that takes none: the reads, `DELETE` composition, the FHIR Connect reload and the FHIR sync failed-receipts listing. |
 | 415 | `The request content type names a FHIR version this server does not accept; only FHIR R4 (fhirVersion 4.0) is accepted.` | A FHIR Connect request whose `fhirVersion` is not R4. |
 | 422, 400 | `The request content is not acceptable openEHR content.` | An `Unprocessable` problem (the findings are in `errors`); 400 on the four endpoints named under [Problem mapping](#problem-mapping), so a content error can still be told from a request error. |
-| 500 | `An unexpected error occurred. Trace id: <id>` | An unhandled exception, including a database failure. |
+| 500 | `An unexpected error occurred. Trace id: <id>` | An unhandled exception, including a database failure other than an AQL command timeout. |
 | 500 | `A stored template could not be read. Trace id: <id>` | A stored template that no longer parses or cannot be encoded. |
 | 501 | `This server's storage does not execute AQL queries.` | An AQL query against the in-memory store. |
 | 501 | `This server's storage cannot commit FHIR sources safely.` | Every `$commit` when a replacement store's unit of work does not declare `IEnforcesSubjectLinkIdentity`, including one that declares only `IEnforcesCommitPreconditions`, which it extends (both shipped stores declare it); after endpoint transport checks and request-body reading, this is the first check in the Application handler, before any storage reads or writes. |
@@ -111,6 +113,9 @@ The outermost middleware (`OpenEhrExceptionMiddleware`) handles exceptions as fo
 - **A database failure** (a `DbException` anywhere in the exception chain) answers the same 500, but is logged as one
   fixed line with the exception types and the SQL Server error numbers only, because database messages can name the
   server, the database or the login.
+- **An AQL query stopped at the command timeout** is not an exception: it answers 408. The query endpoints log it once, at
+  Warning, as `The store stopped an AQL query at its time limit; trace id <id>.` The line holds nothing of the
+  query, its parameters or the EHR.
 - **A stored template** that no longer parses, or that no encoding can write, answers 500
   `A stored template could not be read. Trace id: <id>` and is logged the same way as an unhandled exception; the body
   never carries the reason, which would quote the OPT.
@@ -141,10 +146,3 @@ to write is tagged with the write failure's type.
 
 The [Api reference](/ignixa-openehr/reference/api/#configuration) has the exact log lines and the
 [error body](/ignixa-openehr/reference/api/#error-body) summary.
-
-## Deviations from ADR 2612
-
-- ADR 2612 (decision 7) says an AQL query outside the supported subset is rejected with a 400 that names the
-  construct. The server answers a 400 with one fixed sentence instead, because the parser's and executor's messages can
-  quote identifiers, literals and parameter values from the query.
-- A query stopped by the SQL command timeout is the generic 500, not 408.

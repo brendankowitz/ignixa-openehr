@@ -5,6 +5,7 @@
 
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using Ignixa.OpenEhr.Domain.Aql;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
@@ -30,19 +31,24 @@ internal sealed class AqlRmPathType
     // Some owner declares the attribute as a primitive: accuracy is a Real on DV_QUANTITY, a DV_DURATION on DV_DATE.
     private readonly bool _mayBePrimitive;
 
-    private AqlRmPathType(ImmutableArray<RmTypeInfo> types, bool isOpen, bool mayBePrimitive = false)
+    private AqlRmPathType(ImmutableArray<RmTypeInfo> types, bool isOpen, bool mayBePrimitive = false, bool mayBeNumber = false)
     {
         _types = types;
         IsOpen = isOpen;
         _mayBePrimitive = mayBePrimitive;
+        MayBeNumber = isOpen || mayBeNumber;
     }
-
-    private static AqlRmPathType Terminal { get; } = new([], isOpen: false);
 
     private static AqlRmPathType Open { get; } = new([], isOpen: true);
 
     /// <summary>True when nothing is known about the value, so nothing about it is refused.</summary>
     public bool IsOpen { get; }
+
+    /// <summary>
+    /// True unless the RM rules a stored JSON number out: some owner declares the attribute as a primitive that is not text
+    /// or a boolean, or nothing is known about it.
+    /// </summary>
+    public bool MayBeNumber { get; }
 
     /// <summary>True when the value can be a LOCATABLE, that is, a node with its own row.</summary>
     public bool HasLocatable => _types.Any(t => t.Conforms("LOCATABLE"));
@@ -93,13 +99,13 @@ internal sealed class AqlRmPathType
 
         if (_types.IsEmpty)
         {
-            throw new AqlNotSupportedException($"'{attribute}' is not an attribute: the step before it is a primitive value, which has no attributes.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Path, $"'{attribute}' is not an attribute: the step before it is a primitive value, which has no attributes.");
         }
 
         RmAttributeInfo[] owned = [.. _types.Select(t => t.FindAttribute(attribute)).OfType<RmAttributeInfo>()];
         if (owned.Length == 0)
         {
-            throw new AqlNotSupportedException($"'{attribute}' is not an attribute of {Describe(_types)} or of any concrete type that can take their place.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Path, $"'{attribute}' is not an attribute of {Describe(_types)} or of any concrete type that can take their place.");
         }
 
         bool multiple = owned.Any(a => a.IsContainer);
@@ -107,6 +113,7 @@ internal sealed class AqlRmPathType
         ImmutableArray<RmTypeInfo>.Builder reached = ImmutableArray.CreateBuilder<RmTypeInfo>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         bool mayBePrimitive = false;
+        bool mayBeNumber = false;
         foreach (RmAttributeInfo owner in owned)
         {
             // The declared name keeps its generic arguments: DV_INTERVAL<DV_DATE_TIME> is that closure, whose bounds are
@@ -120,6 +127,7 @@ internal sealed class AqlRmPathType
             if (!RmTypeRegistry.TryGet(declared, out RmTypeInfo? info))
             {
                 mayBePrimitive = true;
+                mayBeNumber |= declared is not ("String" or "Boolean" or "Character" or "Uri");
                 continue;
             }
 
@@ -134,12 +142,12 @@ internal sealed class AqlRmPathType
 
         if (!predicated)
         {
-            return (reached.Count == 0 ? Terminal : new AqlRmPathType(reached.ToImmutable(), isOpen: false, mayBePrimitive), multiple, mayMultiply);
+            return (new AqlRmPathType(reached.ToImmutable(), isOpen: false, mayBePrimitive, mayBeNumber), multiple, mayMultiply);
         }
 
         ImmutableArray<RmTypeInfo> locatable = [.. reached.Where(t => t.Conforms("LOCATABLE"))];
         return locatable.IsEmpty
-            ? throw new AqlNotSupportedException($"'{attribute}' is of type {(reached.Count == 0 ? "a primitive" : Describe(reached))}, which has no archetype node id to put a predicate on.")
+            ? throw new AqlNotSupportedException(AqlUnsupportedReason.Predicate, $"'{attribute}' is of type {(reached.Count == 0 ? "a primitive" : Describe(reached))}, which has no archetype node id to put a predicate on.")
             : (new AqlRmPathType(locatable, isOpen: false), multiple, mayMultiply);
     }
 
