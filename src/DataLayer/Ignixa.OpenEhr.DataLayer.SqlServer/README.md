@@ -102,6 +102,8 @@ The compiled SQL is one batch. Its first statement checks that the session reads
 
 The counting statement is compiled for each execution, because a plan made for a small tenant is slow for a large one, and it names the index `IX_ObjectVersion_LatestLive` (schema 5). Do not drop, disable or rename that index: SQL Server would refuse the statement and every population count of this shape would fail, without falling back to the JSON query.
 
+ADR 2613 asks for a p95 under 2 s on 8 cores and names no SQL Server edition. This form has no final benchmark figure yet, and no claim is made for Standard edition: in first samples over 1,000,000 compositions on a 4-vCPU Developer edition server with the features that Standard edition lacks switched off, it was around the target and may miss it (F252).
+
 The count takes each matching `(tenant, EHR, object, trunk version, observation ordinal)` once, including observations below SECTIONs, only on latest live versions with a queryable latest EHR_STATUS. Any latest live COMPOSITION in the tenant whose `NumericFactsTrusted` is 0, a path listed twice, or any unsupported marker for the requested tenant/path, even alongside a match or in history, routes the whole count through the JSON evaluator. That evaluator, not the marker, decides refusal.
 
 `ObjectVersion.NumericFactsTrusted` (schema 9) says whether a version stops a count from facts, so the query does not read the tenant's Nodes:
