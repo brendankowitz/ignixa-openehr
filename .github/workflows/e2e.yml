@@ -71,13 +71,17 @@ jobs:
           --results-directory "$RUNNER_TEMP/e2e" --logger "trx;LogFileName=e2e.trx"
 
       # The tests skip themselves when a server cannot be reached, and a run whose tests are all skipped exits zero.
-      # Here the whole stack is up, so a skipped test is a failure.
+      # Here the whole stack is up, so a skipped test is a failure. MINIMUM_TESTS catches tests that are no longer
+      # selected (a lost Category trait, a changed filter): raise it when E2E tests are added.
       - name: Require every E2E test to have passed
         if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
         shell: bash
+        env:
+          MINIMUM_TESTS: '60'
         run: |
           python3 - "$RUNNER_TEMP/e2e/e2e.trx" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
           import collections
+          import os
           import sys
           import xml.etree.ElementTree as ET
           from pathlib import Path
@@ -109,7 +113,10 @@ jobs:
           if other:
               print("\nNot passed (NotExecuted means skipped):\n")
               print("\n".join(f"- {line}" for line in other))
-          if other or not total:
+          minimum = int(os.environ["MINIMUM_TESTS"])
+          if total.total() < minimum:
+              sys.exit(f"Only {total.total()} E2E tests were selected; at least {minimum} are expected.")
+          if other:
               sys.exit("Every E2E test must run and pass.")
           PY
 
