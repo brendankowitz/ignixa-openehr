@@ -1,0 +1,8 @@
+<Project>
+  <!-- The repository's versions, plus the packages only the probe uses. No product project gets these. -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Packages.props', '$(MSBuildThisFileDirectory)../'))" />
+  <ItemGroup>
+    <PackageVersion Include="Ignixa.PackageManagement" Version="0.6.108" />
+    <PackageVersion Include="Ignixa.Validation" Version="0.6.108" />
+  </ItemGroup>
+</Project>
