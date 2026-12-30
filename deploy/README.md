@@ -299,9 +299,9 @@ The E2E tests check HTTP statuses and subsequent reads, not physical row removal
 in [`SqlServerPurgeHostTests`](../test/Ignixa.OpenEhr.Web.Tests/ClientRoundTrip/SqlServerPurgeHostTests.cs), added in
 [#125](https://github.com/brendankowitz/ignixa-openehr/pull/125), verify row removal and the purge audit tombstone.
 
-CI runs all of them in [`e2e.yml`](../.github/workflows/e2e.yml), on every push to `main` and on manual start (not on
-pull requests). It starts this stack with the purge overlay, using a password and a purge key generated for the run, and
-fails if any E2E test is skipped.
+CI runs all of them in [`e2e.yml`](../.github/workflows/e2e.yml), on every push to `main`, on manual start, and on
+pull requests that change `deploy/`, the E2E tests or the workflow itself. It starts this stack with the purge overlay,
+using a password and a purge key generated for the run, and fails if any E2E test is skipped.
 
 ## Purge overlay
 

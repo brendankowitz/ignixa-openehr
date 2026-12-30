@@ -1,10 +1,18 @@
 name: E2E
 
 # Runs every Category=E2E test against the reference stack in deploy/ (SQL Server, the Ignixa FHIR server, the openEHR
-# server) with the purge overlay (a second openEHR server and a mock OIDC issuer). Not run on pull requests: it takes a
-# full stack. Needs no repository secrets and no registry login: every image is public, and the stack's password and
-# purge key are generated for this run.
+# server) with the purge overlay (a second openEHR server and a mock OIDC issuer). It takes a full stack, so only pull
+# requests that change the stack, these tests or this workflow run it. Those include pull requests from forks, whose code
+# it builds and runs, so keep the trigger pull_request (never pull_request_target) and the token read-only. It needs no
+# repository secrets and no registry login: every image is public, and the stack's password and purge key are generated
+# for this run.
 on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - .github/workflows/e2e.yml
+      - deploy/**
+      - test/Ignixa.OpenEhr.E2ETests/**
   workflow_dispatch:
   push:
     branches: [ main ]
@@ -14,7 +22,7 @@ permissions:
 
 concurrency:
   group: e2e-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   e2e:
