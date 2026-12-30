@@ -20,7 +20,7 @@ internal static partial class SubjectLiteral
     internal static bool TryIdentify(string text, out Match? conditional)
     {
         conditional = null;
-        if (text.StartsWith('#'))
+        if (text.StartsWith('#', StringComparison.Ordinal))
         {
             return IsId(text.AsSpan(1));
         }
@@ -65,13 +65,13 @@ internal static partial class SubjectLiteral
         FhirSubjectIdentity? local = null;
         foreach (var key in keys)
         {
-            var slash = key.LastIndexOf('/');
+            var slash = key.LastIndexOf('/', StringComparison.Ordinal);
             if (slash < 1 || !IsId(key.AsSpan(slash + 1)))
             {
                 continue;
             }
 
-            var start = key.LastIndexOf('/', slash - 1) + 1;
+            var start = key.LastIndexOf('/', slash - 1, StringComparison.Ordinal) + 1;
             if (key.AsSpan(start, slash - start) is not "Patient")
             {
                 continue;

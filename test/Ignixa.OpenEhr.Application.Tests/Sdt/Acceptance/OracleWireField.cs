@@ -39,7 +39,7 @@ public sealed partial record OracleWireField(string Key, string? Text)
             case JsonObject obj when key is null || !key.EndsWith("|raw", StringComparison.Ordinal):
                 foreach ((string name, JsonNode? value) in obj)
                 {
-                    string child = key is null ? name : name.StartsWith('|') ? key + name : key + "/" + name;
+                    string child = key is null ? name : name.StartsWith('|', StringComparison.Ordinal) ? key + name : key + "/" + name;
                     Collect(value, Unindexed(child), fields);
                 }
 

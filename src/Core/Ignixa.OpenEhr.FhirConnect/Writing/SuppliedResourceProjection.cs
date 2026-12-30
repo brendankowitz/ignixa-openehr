@@ -92,7 +92,7 @@ internal sealed class SuppliedResourceProjection(FhirWriteOrigin origin, ICollec
                 return true;
             }
 
-            var metadata = key.StartsWith('_');
+            var metadata = key.StartsWith('_', StringComparison.Ordinal);
             var name = metadata ? key[1..] : key;
             if (R4Schema.ElementForJsonKey(definition!, name) is not { } field || (metadata && !R4Schema.IsPrimitive(field.Type)))
             {

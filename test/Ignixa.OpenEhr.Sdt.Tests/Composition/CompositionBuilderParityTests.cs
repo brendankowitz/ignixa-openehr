@@ -296,7 +296,7 @@ public partial class CompositionBuilderParityTests(ITestOutputHelper output)
             bool hinted = false;
             foreach (BuildIssue issue in result.Issues)
             {
-                if (MissingMandatory().Match(issue.Message) is { Success: true } missing && issue.Path.LastIndexOf('/') is var slash and > 0)
+                if (MissingMandatory().Match(issue.Message) is { Success: true } missing && issue.Path.LastIndexOf('/', StringComparison.Ordinal) is var slash and > 0)
                 {
                     string owner = issue.Path[..slash];
                     if (missing.Groups["attribute"].Value == "ism_transition"

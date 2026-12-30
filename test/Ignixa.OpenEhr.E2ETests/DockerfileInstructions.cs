@@ -46,7 +46,7 @@ internal static partial class DockerfileInstructions
                 throw new NotSupportedException(EscapeDirectiveNotSupported);
             }
 
-            if (trimmed.Length == 0 || trimmed.StartsWith('#'))
+            if (trimmed.Length == 0 || trimmed.StartsWith('#', StringComparison.Ordinal))
             {
                 continue;
             }

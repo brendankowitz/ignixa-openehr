@@ -102,7 +102,7 @@ docs/adr, docs/guides
 ```
 
 **Build conventions copied from ignixa-fhir**
-- **SDK and build settings.** .NET 10, with `global.json` rolling forward on the latest feature band. `Directory.Build.props` treats warnings as errors, sets analyzers to `latest-All`, and enables reproducible builds.
+- **SDK and build settings.** .NET 11 (.NET 10 until 2026-12-30), with `global.json` rolling forward on the latest feature band. `Directory.Build.props` treats warnings as errors, sets analyzers to `latest-All`, and enables reproducible builds.
 - **Packages.** Central package management through `Directory.Packages.props`.
 - **Tests.** xUnit, Shouldly and NSubstitute. Test names follow `GivenContext_WhenAction_ThenResult`.
 - **Code style.** File-scoped namespaces, one type per file, and `_camelCase` private fields.
@@ -289,7 +289,7 @@ docs/adr, docs/guides
 The owning author may refine names and add members. A semantic change needs a new contract revision from the coordinator.
 
 **C-REPO@2 (repository conventions)**
-- **Projects.** Namespaces are `Ignixa.OpenEhr.*` and the target framework is `net10.0`.
+- **Projects.** Namespaces are `Ignixa.OpenEhr.*` and the target framework is `net11.0` (`net10.0` until 2026-12-30).
 - **Packages.** `Directory.Packages.props` pre-declares the planned packages. New versions are added by the scaffold owner on request.
 - **Solution.** `All.slnx` belongs to the scaffold owner. New projects are added through a change request.
 - **Tests.** Each library has `test/Ignixa.OpenEhr.<Lib>.Tests`. Tests use xUnit, Shouldly and NSubstitute, and follow the `GivenContext_WhenAction_ThenResult` naming.

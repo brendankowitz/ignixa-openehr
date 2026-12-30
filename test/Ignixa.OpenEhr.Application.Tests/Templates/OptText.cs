@@ -47,7 +47,7 @@ public static class OptText
     {
         int at = xml.IndexOf(text, StringComparison.Ordinal);
         at.ShouldBeGreaterThanOrEqualTo(0);
-        int lineStart = at == 0 ? 0 : xml.LastIndexOf('\n', at - 1) + 1;
+        int lineStart = at == 0 ? 0 : xml.LastIndexOf('\n', at - 1, StringComparison.Ordinal) + 1;
         return (xml.AsSpan(0, at).Count('\n') + 1, at - lineStart + 1);
     }
 

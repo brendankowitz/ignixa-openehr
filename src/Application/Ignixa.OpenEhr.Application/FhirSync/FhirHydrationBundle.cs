@@ -407,7 +407,7 @@ internal static class FhirHydrationBundle
         {
             version = null;
             string target = text;
-            int slash = text.LastIndexOf('/');
+            int slash = text.LastIndexOf('/', StringComparison.Ordinal);
             if (slash > 0 && text.AsSpan(0, slash).EndsWith(History, StringComparison.Ordinal))
             {
                 version = text[(slash + 1)..];

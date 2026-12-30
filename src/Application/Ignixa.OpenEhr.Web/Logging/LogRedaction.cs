@@ -8,7 +8,7 @@ namespace Ignixa.OpenEhr.Web.Logging;
 /// <summary>
 /// The redaction of one framework log category whose events can carry request data from the URI, which for this server
 /// is patient and query data (<c>GET /ehr?subject_id=</c>, <c>/query/aql</c>'s <c>q</c>, parameters and <c>ehr_id</c>).
-/// Categories are matched by name, as the framework creates their loggers (ASP.NET Core 10).
+/// Categories are matched by name, as the framework creates their loggers (ASP.NET Core 11).
 /// </summary>
 internal sealed class LogRedaction
 {

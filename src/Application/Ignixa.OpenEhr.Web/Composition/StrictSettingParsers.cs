@@ -58,7 +58,7 @@ internal static partial class StrictSettingParsers
     {
         value = default;
         return text is not null
-            && !text.EndsWith('.')
+            && !text.EndsWith('.', StringComparison.Ordinal)
             && TimeSpan.TryParseExact(text, DurationFormats, CultureInfo.InvariantCulture, out value);
     }
 

@@ -22,7 +22,7 @@ You need:
 - Docker Desktop, or Docker Engine with the Compose v2 plugin (`docker compose`).
 - About 4 GB of memory available to Docker: SQL Server needs roughly 2 to 3 GB.
 - A clone of this repository. Run every command from its root.
-- Optional: the .NET 10 SDK (`global.json`) for the client example (step 8) and the E2E tests (step 10), and Python 3.12
+- Optional: the .NET 11 SDK (`global.json`) for the client example (step 8) and the E2E tests (step 10), and Python 3.12
   for the conformance runner (step 11).
 
 The `curl` commands below work in PowerShell and in bash. In Windows PowerShell and PowerShell 7 write `curl.exe`

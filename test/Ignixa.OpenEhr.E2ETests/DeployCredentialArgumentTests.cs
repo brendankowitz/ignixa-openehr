@@ -173,7 +173,7 @@ public sealed partial class DeployCredentialArgumentTests
             string[] lines = File.ReadAllLines(path);
             for (int i = 0; i < lines.Length; i++)
             {
-                if (!lines[i].TrimStart().StartsWith('#'))
+                if (!lines[i].TrimStart().StartsWith('#', StringComparison.Ordinal))
                 {
                     yield return (Path.GetRelativePath(deploy, path), i + 1, lines[i]);
                 }

@@ -21,7 +21,7 @@ internal sealed record FhirPathSpec(FhirAnchor Anchor, IReadOnlyList<PathStep> S
         }
 
         var start = 0;
-        if (text.StartsWith('$'))
+        if (text.StartsWith('$', StringComparison.Ordinal))
         {
             var dot = text.IndexOf('.', StringComparison.Ordinal);
             var variable = text.AsSpan(0, dot < 0 ? text.Length : dot);

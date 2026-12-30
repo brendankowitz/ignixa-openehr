@@ -196,7 +196,7 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
                 continue;
             }
 
-            var isSibling = key.StartsWith('_');
+            var isSibling = key.StartsWith('_', StringComparison.Ordinal);
             var wireKey = isSibling ? key[1..] : key;
             if (resourceRoot && wireKey == "contained" && R4Schema.Element(definition, "contained") is null)
             {
@@ -544,7 +544,7 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
     private static string ResourceSlot(string viewPath)
     {
         var slot = viewPath.EndsWith(".resource", StringComparison.Ordinal) ? viewPath[..^".resource".Length] : viewPath;
-        var index = slot.EndsWith(']') ? slot.LastIndexOf('[') : -1;
+        var index = slot.EndsWith(']', StringComparison.Ordinal) ? slot.LastIndexOf('[', StringComparison.Ordinal) : -1;
         return index < 0 ? slot : slot[..index];
     }
 

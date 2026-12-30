@@ -198,7 +198,7 @@ public sealed class CreateFormattedCompositionHandlerTests
 
         // The marker becomes a lone continuation byte, or (at the end of a value) a lead byte its string ends after.
         int marker = Array.IndexOf(utf8, (byte)'~');
-        utf8[marker] = value.EndsWith('~') ? (byte)0xC3 : (byte)0x80;
+        utf8[marker] = value.EndsWith('~', StringComparison.Ordinal) ? (byte)0xC3 : (byte)0x80;
         int commits = _fixture.App.UnitOfWork.Commits.Count;
 
         OpenEhrResult<FormattedCompositionView> result = await CreateAsync(

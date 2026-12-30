@@ -24,7 +24,7 @@ internal static class ForwardTargetPath
     public static Site StartOf(MappingSpec spec)
     {
         var definition = spec.FhirStructureDefinition;
-        var type = definition?[(definition.LastIndexOf('/') + 1)..];
+        var type = definition?[(definition.LastIndexOf('/', StringComparison.Ordinal) + 1)..];
         return type == "Bundle" ? Site.Collection
             : type is not null && R4Schema.IsConcreteResource(type) ? Site.Resource
             : Site.Root;

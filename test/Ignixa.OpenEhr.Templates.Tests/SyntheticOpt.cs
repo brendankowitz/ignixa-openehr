@@ -44,7 +44,7 @@ internal static class SyntheticOpt
     /// </summary>
     public static (int Line, int Position) ElementPosition(string xml, int index)
     {
-        var lineStart = xml.LastIndexOf('\n', index) + 1;
+        var lineStart = xml.LastIndexOf('\n', index, StringComparison.Ordinal) + 1;
         return (xml[..index].Count(c => c == '\n') + 1, index - lineStart + 2);
     }
 

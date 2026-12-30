@@ -16,7 +16,7 @@ The design and its rationale are in [ADR 2612](docs/adr/adr-2612-ignixa-openehr-
 
 ## Build and test
 
-Requires the .NET SDK selected by [`global.json`](global.json) (10.0.401 or a later feature band).
+Requires the .NET SDK selected by [`global.json`](global.json) (11.0.101 or a later feature band).
 
 ```bash
 dotnet restore All.slnx

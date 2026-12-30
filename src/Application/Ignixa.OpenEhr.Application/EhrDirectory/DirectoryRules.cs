@@ -126,8 +126,8 @@ internal sealed class DirectoryRules
     {
         ArgumentNullException.ThrowIfNull(root);
         string relative = path ?? string.Empty;
-        relative = relative.StartsWith('/') ? relative[1..] : relative;
-        relative = relative.EndsWith('/') ? relative[..^1] : relative;
+        relative = relative.StartsWith('/', StringComparison.Ordinal) ? relative[1..] : relative;
+        relative = relative.EndsWith('/', StringComparison.Ordinal) ? relative[..^1] : relative;
         if (relative.Length == 0)
         {
             return root;

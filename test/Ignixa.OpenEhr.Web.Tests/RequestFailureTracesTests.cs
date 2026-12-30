@@ -6,6 +6,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using System.Globalization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using OpenTelemetry;
@@ -17,8 +18,8 @@ namespace Ignixa.OpenEhr.Web.Tests;
 // activity, as a processor added to that pipeline receives it when it ends, and hosting's request duration. For a failure
 // the Api's exception middleware handles, both name the failure's type as error.type, whether it answered 500 or aborted
 // the request after the response started (where neither hosting nor OpenTelemetry adds one of its own: no exception
-// leaves the pipeline and the status is 200). For a 5xx answered without a failure, OpenTelemetry adds the status, which
-// it does only when error.type is absent, so the middleware's type is never replaced.
+// leaves the pipeline and the status is 200). For a 5xx answered without a failure, the status is added, only when
+// error.type is absent. Hosting's own activity tags (.NET 11), which would replace the middleware's type, are off.
 public sealed class RequestFailureTracesTests
 {
     private const string ErrorType = "error.type";
@@ -89,6 +90,29 @@ public sealed class RequestFailureTracesTests
         Activity activity = await activities.SingleAsync(traceId);
         activity.GetTagItem(ErrorType).ShouldBe("501");
         (await durations.SingleAsync()).Where(tag => tag.Key == ErrorType).Select(tag => tag.Value).ShouldBe(["501"]);
+    }
+
+    // Query strings carry patient and query data. Hosting can tag the activity too (.NET 11, unless Program.cs's switch
+    // stops it), so every tag is checked, whoever wrote it.
+    [Fact]
+    public async Task GivenPatientDataInTheQueryString_WhenTheRequestEnds_ThenNoTagOfTheActivityCarriesIt()
+    {
+        using var activities = new ActivityRecorder();
+        await using WebFactory factory = new WebFactory()
+            .WithServices(services => services.ConfigureOpenTelemetryTracerProvider(tracing => tracing.AddProcessor(activities)));
+        using HttpClient client = factory.CreateClient();
+        ActivityTraceId traceId = ActivityTraceId.CreateRandom();
+        using HttpRequestMessage request = Traced(HttpMethod.Get, "/openehr/v1/ehr?subject_id=Zq7Subject&subject_namespace=Zq7Namespace", traceId);
+
+        using HttpResponseMessage response = await client.SendAsync(request);
+
+        Activity activity = await activities.SingleAsync(traceId);
+        activity.GetTagItem("url.path").ShouldBe("/openehr/v1/ehr");
+        activity.GetTagItem("url.query").ShouldBe("?subject_id=Redacted&subject_namespace=Redacted");
+        activity.DisplayName.ShouldNotContain("Zq7");
+        activity.TagObjects
+            .Where(tag => Convert.ToString(tag.Value, CultureInfo.InvariantCulture)!.Contains("Zq7", StringComparison.Ordinal))
+            .ShouldBeEmpty();
     }
 
     // The request continues the given trace (W3C traceparent), so its server activity is told apart from those of other

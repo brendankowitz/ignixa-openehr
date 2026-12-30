@@ -6,11 +6,11 @@
 #   docker build -f deploy/Dockerfile -t ignixa-openehr:local .
 # The ignore rules for this build are in deploy/Dockerfile.dockerignore (BuildKit reads <Dockerfile>.dockerignore).
 #
-# Base images are pinned by tag (the 10.0 floating tag, which follows the latest .NET 10 servicing release), not by
+# Base images are pinned by tag (the 11.0 floating tag, which follows the latest .NET 11 servicing release), not by
 # digest, so a rebuild picks up runtime security patches. Pin a digest in your own pipeline if you need bit-for-bit
 # reproducible bases.
 
-ARG DOTNET_TAG=10.0
+ARG DOTNET_TAG=11.0
 
 # ---- build ------------------------------------------------------------------------------------------------------
 FROM mcr.microsoft.com/dotnet/sdk:${DOTNET_TAG} AS build

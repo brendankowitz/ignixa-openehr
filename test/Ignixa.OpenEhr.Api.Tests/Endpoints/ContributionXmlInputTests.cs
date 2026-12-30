@@ -382,7 +382,7 @@ public sealed class ContributionXmlInputTests
         string xml = Contributions.Xml(body).Replace(
             "the envelope", "a]]&gt;b&#xD;c<![CDATA[&<\"]]]]>\t'&#34;&amp;&lt;&#x10000;\r\nd", StringComparison.Ordinal);
         int nodeId = xml.IndexOf("archetype_node_id=\"", StringComparison.Ordinal) + "archetype_node_id=\"".Length;
-        int nodeIdEnd = xml.IndexOf('"', nodeId);
+        int nodeIdEnd = xml.IndexOf('"', nodeId, StringComparison.Ordinal);
         string archetypeNodeId = xml[nodeId..nodeIdEnd];
         xml = string.Concat(
             xml.AsSpan(0, nodeId - "archetype_node_id=\"".Length),

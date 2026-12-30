@@ -177,7 +177,7 @@ internal sealed partial class ToFhirRun
     {
         if (entry.Value is null)
         {
-            var path = entry.Path.StartsWith('$') ? entry.Path : inner.FhirRoot.PathText + "." + entry.Path;
+            var path = entry.Path.StartsWith('$', StringComparison.Ordinal) ? entry.Path : inner.FhirRoot.PathText + "." + entry.Path;
             Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, mapping.Name, item.Location, $"manual item '{item.Name}' gives no value for '{entry.Path}', so nothing is written", path, match.Path.Text);
             return;
         }

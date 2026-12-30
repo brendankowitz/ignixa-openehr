@@ -34,7 +34,7 @@ sync job themselves are under [Operations](/ignixa-openehr/fhir-integration/oper
 
 ## Without Docker
 
-With the .NET 10 SDK, build and test from the repository root (the filter skips the tests that need SQL Server, containers
+With the .NET 11 SDK, build and test from the repository root (the filter skips the tests that need SQL Server, containers
 or a running stack):
 
 ```shell

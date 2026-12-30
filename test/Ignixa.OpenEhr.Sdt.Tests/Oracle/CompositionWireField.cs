@@ -41,7 +41,7 @@ internal sealed partial record CompositionWireField(string Key, JsonNode? Value)
             case JsonObject obj when key is null || !key.EndsWith("|raw", StringComparison.Ordinal):
                 foreach (var (name, value) in obj)
                 {
-                    string child = key is null ? name : name.StartsWith('|') ? key + name : key + "/" + name;
+                    string child = key is null ? name : name.StartsWith('|', StringComparison.Ordinal) ? key + name : key + "/" + name;
                     Collect(value, Unindexed(child), fields);
                 }
 

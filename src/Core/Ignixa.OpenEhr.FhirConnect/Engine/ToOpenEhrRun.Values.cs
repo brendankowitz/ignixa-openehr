@@ -477,7 +477,7 @@ internal sealed partial class ToOpenEhrRun
     private static string ManualMember(string path)
     {
         var member = path;
-        if (member.StartsWith('$'))
+        if (member.StartsWith('$', StringComparison.Ordinal))
         {
             var end = member.IndexOf('/', StringComparison.Ordinal);
             var variable = end < 0 ? member : member[..end];

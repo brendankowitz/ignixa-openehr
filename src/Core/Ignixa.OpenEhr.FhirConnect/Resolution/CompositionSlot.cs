@@ -19,6 +19,6 @@ internal static class CompositionSlot
     {
         // openEHR-EHR-COMPOSITION.report.v1: the RM type is the last '-' part before the first '.'.
         var head = archetypeId?.Split('.')[0];
-        return head is not null && head[(head.LastIndexOf('-') + 1)..] == "COMPOSITION";
+        return head is not null && head[(head.LastIndexOf('-', StringComparison.Ordinal) + 1)..] == "COMPOSITION";
     }
 }

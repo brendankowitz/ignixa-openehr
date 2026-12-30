@@ -30,7 +30,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
     {
         if (reference["reference"] is JsonValue value && value.TryGetValue<string>(out var text))
         {
-            if (text.StartsWith('#'))
+            if (text.StartsWith('#', StringComparison.Ordinal))
             {
                 if (source?.Root.TryChargeReference(origin, "Reference.reference") != false)
                 {
@@ -78,7 +78,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
                 return; // A preceding field may have registered an embedded Bundle in the shared graph.
             }
 
-            var metadata = key.StartsWith('_');
+            var metadata = key.StartsWith('_', StringComparison.Ordinal);
             if (R4Schema.ElementForJsonKey(definition, metadata ? key[1..] : key) is not { } field)
             {
                 continue;
@@ -646,7 +646,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
         var valueWellFormed = true;
         foreach (var (key, value) in extension)
         {
-            var metadata = key.StartsWith('_');
+            var metadata = key.StartsWith('_', StringComparison.Ordinal);
             var name = metadata ? key[1..] : key;
             if (!name.StartsWith("value", StringComparison.Ordinal)
                 || R4Schema.ElementForJsonKey("Extension", name) is not { Element.Name: "value" } field)
@@ -688,7 +688,7 @@ internal sealed class LocalReferenceIntegrity(ICollection<FhirConnectIssue> issu
 
     private static bool IsExtensionValue(string key, JsonNode? value)
     {
-        var metadata = key.StartsWith('_');
+        var metadata = key.StartsWith('_', StringComparison.Ordinal);
         var name = metadata ? key[1..] : key;
         if (!name.StartsWith("value", StringComparison.Ordinal)
             || R4Schema.ElementForJsonKey("Extension", name) is not { Element.Name: "value" } field)

@@ -143,7 +143,7 @@ public static partial class FhirIntegrationOptionsValidator
     private static string CanonicalForm(string url)
     {
         string canonical = new Uri(url, UriKind.Absolute).AbsoluteUri;
-        return canonical.EndsWith('/') ? canonical[..^1] : canonical;
+        return canonical.EndsWith('/', StringComparison.Ordinal) ? canonical[..^1] : canonical;
     }
 
     // The REST-base grammar of an absolute reference the engine accepts as a subject's identity, replicated from
@@ -189,7 +189,7 @@ public static partial class FhirIntegrationOptionsValidator
 
         int separator = label.IndexOf('|', StringComparison.Ordinal);
         return separator >= 0
-            && label.IndexOf('|', separator + 1) < 0
+            && label.IndexOf('|', separator + 1, StringComparison.Ordinal) < 0
             && IsUnpaddedText(label.AsSpan(0, separator))
             && IsUnpaddedText(label.AsSpan(separator + 1));
     }

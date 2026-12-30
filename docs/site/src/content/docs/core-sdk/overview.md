@@ -4,7 +4,7 @@ description: The reusable Ignixa.OpenEhr libraries for openEHR and FHIR integrat
 ---
 
 The Core SDK is a set of reusable .NET libraries under `src/Core`. The server is built on them, but they depend on
-nothing in the server and can be used on their own. All target `net10.0`. Each library's README is published as a
+nothing in the server and can be used on their own. All target `net11.0`. Each library's README is published as a
 [reference page](/ignixa-openehr/reference/); the pages here summarize them.
 
 :::note[Not yet published]

@@ -40,7 +40,7 @@ internal static class SourcePath
     /// <summary>Returns the parent of <paramref name="path"/>, or the empty string for a root.</summary>
     public static string Parent(string path)
     {
-        var dot = path.LastIndexOf('.');
+        var dot = path.LastIndexOf('.', StringComparison.Ordinal);
         return dot < 0 ? string.Empty : path[..dot];
     }
 }

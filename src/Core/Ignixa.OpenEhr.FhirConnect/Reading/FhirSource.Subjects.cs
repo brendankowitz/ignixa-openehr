@@ -368,7 +368,7 @@ internal sealed partial class FhirSource
                 // One literal in one lookup scope (the one the reference index caches by) always names the same thing, so
                 // it is looked up once however many subjects repeat it: a single patient named thousands of times does not
                 // spend the call's reference resolutions. Distinct literals are each looked up.
-                var key = (text.StartsWith('#') ? (object?)resource : resource.Namespace, resource.ServiceBase, resource.SubjectOrigin.Unusable, resource.IncompleteOrigin, text);
+                var key = (text.StartsWith('#', StringComparison.Ordinal) ? (object?)resource : resource.Namespace, resource.ServiceBase, resource.SubjectOrigin.Unusable, resource.IncompleteOrigin, text);
                 if (!_literals.TryGetValue(key, out var named))
                 {
                     if (LiteralFacts(resource, text) is not { } built)
@@ -416,7 +416,7 @@ internal sealed partial class FhirSource
         {
             // Do not let URI normalization turn an unidentifiable written name into a hit or global identity.
             if (!SubjectLiteral.TryIdentify(text, out var conditional)
-                || (resource.SubjectOrigin.Unusable && conditional is null && !text.StartsWith('#') && !UriIdentity.HasScheme(text)))
+                || (resource.SubjectOrigin.Unusable && conditional is null && !text.StartsWith('#', StringComparison.Ordinal) && !UriIdentity.HasScheme(text)))
             {
                 return (null, true, 0);
             }
@@ -471,7 +471,7 @@ internal sealed partial class FhirSource
             // could describe a different resource. Local references have no Bundle index key.
             var added = lookup.BundleAlias is { } alias ? Add(facts, "text:" + NamespaceOf(resource), alias)
                 : lookup.UriKey is { } uriKey ? Add(facts, "uri", uriKey)
-                : text.StartsWith('#') && AddLocal(facts, resource, text);
+                : text.StartsWith('#', StringComparison.Ordinal) && AddLocal(facts, resource, text);
             if (!added)
             {
                 return null;
@@ -493,7 +493,7 @@ internal sealed partial class FhirSource
         }
         private bool AddOpaque(HashSet<int> facts, SourceResource origin, string text)
         {
-            if (text.StartsWith('#'))
+            if (text.StartsWith('#', StringComparison.Ordinal))
             {
                 return AddLocal(facts, origin, text);
             }

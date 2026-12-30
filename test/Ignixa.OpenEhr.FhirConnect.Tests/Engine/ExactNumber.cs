@@ -16,7 +16,7 @@ internal readonly record struct ExactNumber(bool Negative, string Digits, BigInt
 {
     public static ExactNumber Parse(string text)
     {
-        var negative = text.StartsWith('-');
+        var negative = text.StartsWith('-', StringComparison.Ordinal);
         var unsigned = negative ? text[1..] : text;
         var exponentAt = unsigned.IndexOfAny(['e', 'E']);
         var mantissa = exponentAt < 0 ? unsigned : unsigned[..exponentAt];

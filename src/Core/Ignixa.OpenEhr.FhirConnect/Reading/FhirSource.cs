@@ -475,7 +475,7 @@ internal sealed partial class FhirSource
             }
 
             // A missing fullUrl permits Bundle-local lookup; an incomplete one is not evidence of absence.
-            if (reference.Owner.IncompleteOrigin && !text.StartsWith('#') && !UriIdentity.HasScheme(text))
+            if (reference.Owner.IncompleteOrigin && !text.StartsWith('#', StringComparison.Ordinal) && !UriIdentity.HasScheme(text))
             {
                 RejectResolution(DiagnosticPath(reference), origin);
                 return null;
@@ -609,7 +609,7 @@ internal sealed partial class FhirSource
         }
 
         var (paths, protecting) = _protectedPaths ??= ProtectedPaths(Protection);
-        var last = location.LastIndexOf('.');
+        var last = location.LastIndexOf('.', StringComparison.Ordinal);
         var sibling = last < 0 ? null : string.Concat(location.AsSpan(0, last + 1), "_", location.AsSpan(last + 1));
         foreach (var prefix in (string?[])[location, location + ".", location + "[", sibling, sibling + ".", sibling + "["])
         {
@@ -846,7 +846,7 @@ internal sealed partial class FhirSource
     private ReferenceLookup? Locate(SourceResource origin, string text, bool chargeNewSubjectLookup)
     {
         // A local reference depends on the origin itself (a bare # is its container only from a contained resource).
-        var key = (text.StartsWith('#') ? (object?)origin : origin.Namespace, origin.ServiceBase, text);
+        var key = (text.StartsWith('#', StringComparison.Ordinal) ? (object?)origin : origin.Namespace, origin.ServiceBase, text);
         if (!_lookups.TryGetValue(key, out var lookup))
         {
             // Subject evidence also distinguishes strict from opaque origins. If those verdicts consult the
@@ -868,7 +868,7 @@ internal sealed partial class FhirSource
 
     private static ReferenceLookup Lookup(SourceResource origin, string text)
     {
-        if (text.StartsWith('#'))
+        if (text.StartsWith('#', StringComparison.Ordinal))
         {
             var container = origin.Container ?? origin;
             if (text.Length == 1)

@@ -55,7 +55,7 @@ internal static class RestJson
 
     // The parser has already limited the rest of the text to a valid date-time, so only the tail needs looking at.
     private static bool HasExplicitOffset(string text)
-        => text.EndsWith('Z') || text.EndsWith('z') || (text.Length >= 6 && (text[^6] is '+' or '-') && text[^3] == ':');
+        => text.EndsWith('Z', StringComparison.Ordinal) || text.EndsWith('z', StringComparison.Ordinal) || (text.Length >= 6 && (text[^6] is '+' or '-') && text[^3] == ':');
 
     /// <summary>
     /// The value of a JSON string token. The reader accepts escapes that decode to invalid Unicode (an unpaired surrogate),

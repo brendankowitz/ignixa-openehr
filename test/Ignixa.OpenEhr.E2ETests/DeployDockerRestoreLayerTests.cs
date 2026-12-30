@@ -24,7 +24,7 @@ public sealed class DeployDockerRestoreLayerTests
         string[] copiedBeforeRestore = [.. instructions.Take(restore)];
 
         string[] missing = [.. Closure(WebProject)
-            .Select(project => $"COPY {project} {project[..(project.LastIndexOf('/') + 1)]}")
+            .Select(project => $"COPY {project} {project[..(project.LastIndexOf('/', StringComparison.Ordinal) + 1)]}")
             .Where(copy => !copiedBeforeRestore.Contains(copy, StringComparer.Ordinal))];
 
         missing.ShouldBeEmpty("each project the Web project builds needs its project file copied before the restore");

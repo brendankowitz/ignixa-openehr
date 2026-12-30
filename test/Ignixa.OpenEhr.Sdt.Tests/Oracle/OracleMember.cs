@@ -73,7 +73,7 @@ internal sealed partial class OracleMember : IEquatable<OracleMember>
         var position = 0;
         foreach (Match match in PatternToken().Matches(pattern))
         {
-            if (match.Index != position || (match.Value.StartsWith('.') && tokens.Count == 0))
+            if (match.Index != position || (match.Value.StartsWith('.', StringComparison.Ordinal) && tokens.Count == 0))
             {
                 break;
             }

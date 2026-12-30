@@ -153,7 +153,7 @@ internal static class RegistryEmitter
         var castValue = propertyType switch
         {
             "object?" => "v",
-            _ when propertyType.EndsWith('?') => $"({propertyType})v",
+            _ when propertyType.EndsWith('?', StringComparison.Ordinal) => $"({propertyType})v",
             _ => $"({propertyType})v!",
         };
 
@@ -169,7 +169,7 @@ internal static class RegistryEmitter
             + $"elementClrType: typeof({elementType}), "
             + $"containerType: {(container is null ? "null" : $"\"{container.Container}\"")}, "
             + $"isMandatory: {Literal(attribute.IsMandatory)}, "
-            + $"acceptsNull: {Literal(propertyType.EndsWith('?'))}, "
+            + $"acceptsNull: {Literal(propertyType.EndsWith('?', StringComparison.Ordinal))}, "
             + $"cardinalityLower: {Literal(attribute.Cardinality?.Lower)}, cardinalityUpper: {Literal(attribute.Cardinality?.Upper)}, "
             + $"getter: static o => (({ownerClrType})o).{attribute.ClrName}, "
             + $"setter: static (o, v) => (({ownerClrType})o).{attribute.ClrName} = {castValue}{createContainer})";

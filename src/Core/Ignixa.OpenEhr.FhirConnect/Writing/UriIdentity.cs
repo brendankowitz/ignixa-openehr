@@ -88,7 +88,7 @@ internal static class UriIdentity
             return "urn:" + (nid > 0 ? AsciiLower(rest[..nid]) + rest[nid..] : AsciiLower(rest));
         }
 
-        if (scheme == "file" && rest.StartsWith('/') && !rest.StartsWith("//", StringComparison.Ordinal))
+        if (scheme == "file" && rest.StartsWith('/', StringComparison.Ordinal) && !rest.StartsWith("//", StringComparison.Ordinal))
         {
             rest = "//" + rest;
         }
@@ -104,7 +104,7 @@ internal static class UriIdentity
         var end = rest.IndexOfAny(['?', '#']);
         var hierarchy = end < 0 ? rest : rest[..end];
         var tail = end < 0 ? string.Empty : rest[end..];
-        return scheme + ":" + authority + (hierarchy.StartsWith('/') ? WithoutDotSegments(hierarchy) : hierarchy) + tail;
+        return scheme + ":" + authority + (hierarchy.StartsWith('/', StringComparison.Ordinal) ? WithoutDotSegments(hierarchy) : hierarchy) + tail;
     }
 
     /// <summary>
@@ -131,7 +131,7 @@ internal static class UriIdentity
                 case '/' or '?' or '#':
                     return i;
                 case '[' when closable && IsHostStart(rest, i, 2):
-                    var close = rest.IndexOf(']', i);
+                    var close = rest.IndexOf(']', i, StringComparison.Ordinal);
                     _authorityScanSteps += (close < 0 ? rest.Length : close) - i;
                     closable = close >= 0;
                     i = close < 0 ? i : close;
@@ -205,12 +205,12 @@ internal static class UriIdentity
     {
         // The userinfo ends at the last "@" before a bracketed host; text inside the brackets is the host's.
         var bracket = Enumerable.Range(0, authority.Length).FirstOrDefault(i => authority[i] == '[' && IsHostStart(authority, i, 0), -1);
-        var at = (bracket < 0 ? authority : authority[..bracket]).LastIndexOf('@');
+        var at = (bracket < 0 ? authority : authority[..bracket]).LastIndexOf('@', StringComparison.Ordinal);
         var userinfo = authority[..(at + 1)];
         var hostAndPort = authority[(at + 1)..];
         string host, port;
         var close = hostAndPort.IndexOf(']', StringComparison.Ordinal);
-        if (hostAndPort.StartsWith('[') && close > 0)
+        if (hostAndPort.StartsWith('[', StringComparison.Ordinal) && close > 0)
         {
             // Only a plain IPv6 literal takes the RFC 5952 form: IPAddress would also drop a zone id.
             var literal = hostAndPort.AsSpan(1, close - 1);
@@ -220,7 +220,7 @@ internal static class UriIdentity
         }
         else
         {
-            var colon = hostAndPort.LastIndexOf(':');
+            var colon = hostAndPort.LastIndexOf(':', StringComparison.Ordinal);
             host = AsciiLower(colon < 0 ? hostAndPort : hostAndPort[..colon]);
             port = colon < 0 ? string.Empty : hostAndPort[colon..];
         }

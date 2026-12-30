@@ -108,7 +108,7 @@ internal sealed partial class ToOpenEhrRun
     /// </summary>
     private string? StartType(EffectiveModel model)
     {
-        var type = model.Spec.FhirStructureDefinition is { } definition ? definition[(definition.LastIndexOf('/') + 1)..] : null;
+        var type = model.Spec.FhirStructureDefinition is { } definition ? definition[(definition.LastIndexOf('/', StringComparison.Ordinal) + 1)..] : null;
         if (type is not null && R4Schema.IsConcreteResource(type))
         {
             return type;
