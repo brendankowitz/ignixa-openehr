@@ -52,7 +52,9 @@ A complete offset-bearing value that cannot be converted exactly by the SQL exec
 
 Short numeric offsets (`±hh` and `±hhmm`) count as offsets, not as missing offsets. Complete values with those spellings, such as `2026-01-01T10:00:00+02` and `20260101T100000+0200`, return `NotSupported` for chronological operations; incomplete hour and hour-minute forms still match no instant comparison.
 
-Numeric comparisons use exact decimals with magnitude below `10^20` and no nonzero digits after the 18th fractional place; stored exponential notation is unsupported. Returned numeric scalars, including extrema, must also fit the materializer's 28-significant-digit limit. An unsupported scalar encountered during evaluation can fail the query as a whole with `NotSupported`.
+Numeric comparisons use exact decimals with magnitude below `10^20` and no nonzero digits after the 18th fractional place; stored exponential notation is unsupported. Returned numeric scalars, including extrema, must also fit the materializer's 28-significant-digit limit. An unsupported scalar encountered during evaluation can fail the query as a whole with `NotSupported`. Only a value the query may see can do that: one in a superseded or deleted version, or in an EHR that is not queryable, never does. A visible one can, even in a row that another condition excludes (F256).
+
+The visibility check runs before the value is read, so rows that fail the test are checked too. Medians on SQL Server 2022 with generated blood pressure data, answered from the JSON: over 100,000 compositions a row query with `LIMIT 5` went from 3.2 to 4.1 s and `SUM` without a condition from 5.2 to 6.1 s; over 10,000 both changed by 6 % or less. `COUNT` queries take up to 11 % longer at 10,000 and less time than before at 100,000. For one EHR, `MAX` and `ORDER BY` take about 0.5 ms longer, and `COUNT` and row queries are faster.
 
 `DISTINCT` and `COUNT(DISTINCT ...)` identify a number by its value, not its stored spelling: `1`, `1.0` and `1e0` are one value. The comparison is exact at any precision and in exponential notation, so it does not refuse the numbers that comparisons do; a returned number still has to fit the materializer's limit.
 
@@ -117,7 +119,7 @@ ADR 2613 asks for a p95 under 2 s on 8 cores and names no SQL Server edition. Ov
 - **Concurrency.** A broad count uses every core and reserves about 0.5 GB. Four at once had a p95 of 5.2 s, so limit how many run at once.
 - **This shape only.** Answered from JSON, this same count took about 100 s here, past the default 30 s command timeout. Every other population query uses JSON too; the only other one timed, a count of all compositions, took 99,668 ms, measured at schema 8.
 
-The count takes each matching `(tenant, EHR, object, trunk version, observation ordinal)` once, including observations below SECTIONs, only on latest live versions with a queryable latest EHR_STATUS. Any latest live COMPOSITION in the tenant whose `NumericFactsTrusted` is 0, a path listed twice, or any unsupported marker for the requested tenant/path, even alongside a match or in history, routes the whole count through the JSON evaluator. That evaluator, not the marker, decides refusal, and it can refuse a number that is not exact as `decimal(38, 18)` (F255).
+The count takes each matching `(tenant, EHR, object, trunk version, observation ordinal)` once, including observations below SECTIONs, only on latest live versions with a queryable latest EHR_STATUS. Any latest live COMPOSITION in the tenant whose `NumericFactsTrusted` is 0, a path listed twice, or any unsupported marker for the requested tenant/path, even alongside a match or in history, routes the whole count through the JSON evaluator. That evaluator, not the marker, decides refusal, and it can refuse a visible number that is not exact as `decimal(38, 18)` (F256).
 
 `ObjectVersion.NumericFactsTrusted` (schema 9) says whether a version stops a count from facts, so the query does not read the tenant's Nodes:
 
@@ -129,7 +131,7 @@ The count takes each matching `(tenant, EHR, object, trunk version, observation 
 
 A root that does not match COMPOSITION, a nested COMPOSITION or a space-padded OBSERVATION (SQL equality ignores trailing spaces, the extractor does not) breaks that shape. Superseded and deleted versions are never counted, so they do not select JSON either.
 
-`Ehr.IsQueryable` (schema 9) holds what `JSON_VALUE(DataJson, '$.is_queryable') = 'true'` gives for the EHR's latest EHR_STATUS. The trigger `dbo.TR_ObjectVersion_IsQueryable` keeps it in the transaction that stores the status version. Only this query reads it; every other query reads the document. Two writes bypass the trigger, and whoever makes one must set `IsQueryable` too: a bulk copy without the fire-triggers option, and a direct `UPDATE` of a stored EHR_STATUS. The store does neither.
+`Ehr.IsQueryable` (schema 9) holds what `JSON_VALUE(DataJson, '$.is_queryable') = 'true'` gives for the EHR's latest EHR_STATUS. The trigger `dbo.TR_ObjectVersion_IsQueryable` keeps it in the transaction that stores the status version. This query reads it in place of the document. Every other query reads the document, and also reads this column before it evaluates anything that can refuse a value, so a wrong 0 hides the EHR's rows from such a query. Two writes bypass the trigger, and whoever makes one must set `IsQueryable` too: a bulk copy without the fire-triggers option, and a direct `UPDATE` of a stored EHR_STATUS. The store does neither.
 
 ### Aggregation and limits
 
