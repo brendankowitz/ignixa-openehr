@@ -68,9 +68,9 @@ an index and a trigger. It needs no new grants.
 1. Schedule a maintenance window, stop every pre-`0009` binary, and take a verified backup. Apply the schema before
    starting the new binaries; their commits write the new columns. The migration reads all stored nodes and
    blocks every read and write of `dbo.Ehr` and `dbo.ObjectVersion` until the deployment commits.
-2. If it fails with error 50103, an EHR_STATUS is not valid JSON. The message gives the number of such documents and
-   names the tenant, EHR, object and version of the first; with more than one, another may be the one that stopped the
-   migration. The deployment has rolled back; repair every such document and deploy again.
+2. If it fails with error 50103, the latest EHR_STATUS of an EHR is not valid JSON. The message gives the number of such
+   documents and names the tenant, EHR, object and version of the first; with more than one, another may be the one that
+   stopped the migration. The deployment has rolled back; repair every such document and deploy again.
 3. Check `/health/ready` before restoring traffic.
 4. If a pre-`0009` binary ran on the upgraded database, as in a rolling upgrade, stop the last one and then run the
    [repair statement](/ignixa-openehr/reference/sqlserver/#schema-first-upgrade-and-rollback) as the last step. The new

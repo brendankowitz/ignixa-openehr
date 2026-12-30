@@ -7,6 +7,7 @@ using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Purge;
+using Ignixa.OpenEhr.Domain.Queries;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Domain.Tags;
 using Ignixa.OpenEhr.Rm;
@@ -166,12 +167,9 @@ internal sealed class PurgeTestDatabase
     {
         (await Store.AddAsync(
             Tenant, new(TestRm.TemplateId, TestRm.TemplateOptXml(), null, null, TestRm.At(0)), CancellationToken.None)).ShouldBeTrue();
-        await TestSql.ExecuteAsync(
-            Database,
-            """
-            INSERT INTO dbo.StoredQuery (TenantId, QualifiedName, Major, Minor, Patch, QueryType, Q, Saved)
-            VALUES (1, N'org.example::kept', 1, 0, 0, N'AQL', N'SELECT e FROM EHR e', SYSUTCDATETIME());
-            """);
+        var query = new StoredQueryRecord(
+            QualifiedQueryName.Parse("org.example::kept"), new QueryVersion(1, 0, 0), "AQL", "SELECT e FROM EHR e", TestRm.At(0));
+        (await ((IStoredQueryStore)Store).AddAsync(Tenant, query, CancellationToken.None)).ShouldBeTrue();
         Guid ehrId = await NewEhrAsync(Tenant, new SubjectKey(TestWrites.SourceEndpoint, "patient-7"));
         var composition = Guid.NewGuid();
         ContributionWrite kept = TestWrites.Contribution(
