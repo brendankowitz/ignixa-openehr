@@ -71,12 +71,27 @@ an index and a trigger. It needs no new grants.
 2. If it fails with error 50103, an EHR_STATUS is not valid JSON. The message gives the number of such documents and
    names the tenant, EHR, object and version of the first; with more than one, another may be the one that stopped the
    migration. The deployment has rolled back; repair every such document and deploy again.
-3. If a pre-`0009` binary has written to the upgraded database, answers stay correct, but population counts are slow for
-   the tenants it wrote compositions for. Stop the old binary, then run the
-   [repair statement](/ignixa-openehr/reference/sqlserver/#schema-first-upgrade-and-rollback) once. The new service can
-   run meanwhile: if the two deadlock, SQL Server ends the statement's current batch, which it then repeats, and not a
-   commit.
-4. Check `/health/ready` before restoring traffic.
+3. Check `/health/ready` before restoring traffic.
+4. If a pre-`0009` binary ran on the upgraded database, as in a rolling upgrade, stop the last one and then run the
+   [repair statement](/ignixa-openehr/reference/sqlserver/#schema-first-upgrade-and-rollback) as the last step. The new
+   service can run meanwhile: if the two deadlock, SQL Server ends the statement's current batch, which it then repeats,
+   and not a commit.
+
+:::caution[One composition from an old binary slows a whole tenant]
+Until the repair, answers stay correct, but a single live composition that a pre-`0009` binary wrote moves every numeric
+population count of its tenant from about 1 s to about 100 s, at 1,000,000 compositions. The default `CommandTimeout` of
+30 s stops such a query first, and the client gets a 408. To see which tenants are affected, and whether the repair
+helped, count their untrusted compositions; the result is normally empty:
+
+```sql
+SELECT v.TenantId, COUNT_BIG(*) AS UntrustedCompositions
+FROM dbo.ObjectVersion AS v
+JOIN dbo.VersionedObject AS o ON o.TenantId = v.TenantId AND o.EhrId = v.EhrId AND o.ObjectUid = v.ObjectUid
+WHERE v.IsLatest = 1 AND v.DataJson IS NOT NULL AND v.NumericFactsTrusted = 0 AND o.Kind = 1
+GROUP BY v.TenantId
+ORDER BY v.TenantId;
+```
+:::
 
 ## Operate purge keys
 

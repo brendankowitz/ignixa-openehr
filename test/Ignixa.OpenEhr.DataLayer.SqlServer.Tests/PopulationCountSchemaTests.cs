@@ -412,6 +412,8 @@ public sealed class PopulationCountSchemaTests(SqlServerTestDatabases databases)
             """,
             ("@root", broken[0]), ("@nested", broken[1]), ("@padded", broken[2]), ("@incomplete", broken[3]));
         string repair = RepairStatement();
+        string untrusted = ReadmeSql("count-untrusted-versions");
+        (await TenantCountsAsync(database, untrusted)).ShouldBe([(1, 6L), (2, 1L)]);
 
         // sqlcmd's default, under which a change of a filtered index is refused.
         await TestSql.ExecuteAsync(database, "SET QUOTED_IDENTIFIER OFF; EXEC sys.sp_executesql @repair;", ("@repair", repair));
@@ -427,6 +429,8 @@ public sealed class PopulationCountSchemaTests(SqlServerTestDatabases databases)
             database,
             "SELECT COUNT(*) FROM dbo.ObjectVersion AS v JOIN dbo.VersionedObject AS o ON o.ObjectUid = v.ObjectUid WHERE o.Kind <> 1 AND v.NumericFactsTrusted = 0;"))
             .ShouldBe(0);
+
+        (await TenantCountsAsync(database, untrusted)).ShouldBe([(1, 4L)]);
 
         await TestSql.ExecuteAsync(database, repair);
 
@@ -455,6 +459,60 @@ public sealed class PopulationCountSchemaTests(SqlServerTestDatabases databases)
             database, "SELECT COUNT(*) FROM dbo.ObjectVersion WHERE NumericFactsTrusted = 1 AND LifecycleState = N'553';")).ShouldBe(2);
     }
 
+    // The repair reads versions in key order: the first one, which starts its snapshot, then the second one, where it waits
+    // for the writer, and then the update that the writer has committed by now and that must not be trusted. Read as of
+    // the snapshot, the update has no node yet, so none that speaks against it.
+    [SqlServerTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenAnUpdateThatCommitsWhileTheRepairWaits_WhenItHasTheWrongShape_ThenItStaysUntrusted(bool rowVersioning)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await TestSql.ExecuteAsync(
+            database, $"ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT {(rowVersioning ? "ON" : "OFF")} WITH ROLLBACK IMMEDIATE;");
+        var ehr = Guid.NewGuid();
+        await NewEhrAsync(store, Tenant, ehr);
+        var first = new Guid("00000000-0000-0000-0000-000000000001");
+        var held = new Guid("00000000-0000-0000-0000-000000000002");
+        var updated = new Guid("00000000-0000-0000-0000-000000000003");
+        foreach (Guid uid in (Guid[])[first, held, updated])
+        {
+            await CommitAsync(store, Tenant, ehr, uid, Reading("reading", 150));
+        }
+
+        await TestSql.ExecuteAsync(
+            database,
+            "UPDATE dbo.ObjectVersion SET NumericFactsTrusted = 0 WHERE NumericFactsComplete = 1 AND ObjectUid <> @updated;",
+            ("@updated", updated));
+        await using SqlConnection writer = await OpenAsync(database);
+        await RunAsync(
+            writer,
+            $"""
+            BEGIN TRANSACTION;
+            UPDATE dbo.ObjectVersion SET LifecycleState = N'553' WHERE ObjectUid = '{held}';
+            UPDATE dbo.ObjectVersion SET IsLatest = 0 WHERE ObjectUid = '{updated}';
+            INSERT INTO dbo.ObjectVersion (TenantId, EhrId, ObjectUid, TrunkVersion, VersionUid, ContributionUid, ContributionOrdinal,
+                                           AuditJson, LifecycleState, TimeCommitted, DataJson, IsLatest, NumericFactsComplete, NumericFactsTrusted)
+            SELECT TenantId, EhrId, ObjectUid, 2, CONVERT(nvarchar(36), NEWID()), ContributionUid, ContributionOrdinal + 1,
+                   AuditJson, LifecycleState, TimeCommitted, DataJson, 1, 1, 0
+            FROM dbo.ObjectVersion WHERE ObjectUid = '{updated}';
+            INSERT INTO dbo.Node (TenantId, EhrId, ObjectUid, TrunkVersion, Ordinal, ParentOrdinal, AncestorPath, ArchetypeNodeId, RmType, ArchetypePath, JsonFragment)
+            SELECT TenantId, EhrId, ObjectUid, 2, Ordinal, ParentOrdinal, AncestorPath, ArchetypeNodeId,
+                   CASE WHEN Ordinal = 1 THEN N'COMPOSITION' ELSE RmType END, ArchetypePath, JsonFragment
+            FROM dbo.Node WHERE ObjectUid = '{updated}';
+            """);
+
+        Task repair = TestSql.ExecuteAsync(database, RepairStatement());
+        await WaitUntilBlockedByAsync(database, writer);
+        await RunAsync(writer, "COMMIT;");
+        await repair;
+
+        (await TestSql.StringsAsync(
+            database,
+            "SELECT CONCAT(RIGHT(ObjectUid, 1), N' v', TrunkVersion, N' trusted ', NumericFactsTrusted) FROM dbo.ObjectVersion WHERE NumericFactsComplete = 1 ORDER BY 1;"))
+            .ShouldBe(["1 v1 trusted 1", "2 v1 trusted 1", "3 v1 trusted 1", "3 v2 trusted 0"]);
+    }
+
     // The migration and the README cannot share the writer's constant, so they are held to it here.
     [Fact]
     public void GivenTheShapeTest_WhenReadingTheMigrationAndTheRepairStatement_ThenBothHoldItExactly()
@@ -465,17 +523,32 @@ public sealed class PopulationCountSchemaTests(SqlServerTestDatabases databases)
         Collapse(RepairStatement()).ShouldContain(Collapse(SqlNumericPathIndex.AnomalousShape("shape")));
     }
 
+    [Fact]
+    public void GivenTheQueryForUntrustedCompositions_WhenReadingTheOperationsPage_ThenItIsTheOneOfTheReadme()
+    {
+        string page = File.ReadAllText(Path.Combine(
+            DataLayerDirectory(), "..", "..", "..", "docs", "site", "src", "content", "docs", "server", "sql-server-operations.md"));
+
+        Collapse(page).ShouldContain(Collapse(ReadmeSql("count-untrusted-versions")));
+    }
+
     private static string Collapse(string sql) => string.Concat(sql.Where(c => !char.IsWhiteSpace(c)));
 
-    private static string RepairStatement()
+    private static string RepairStatement() => ReadmeSql("repair-untrusted-versions");
+
+    // The SQL block that follows the named comment in the README.
+    private static string ReadmeSql(string name)
     {
         string readme = File.ReadAllText(Path.Combine(DataLayerDirectory(), "README.md")).ReplaceLineEndings("\n");
-        const string Start = "<!-- repair-untrusted-versions -->\n```sql\n";
-        int start = readme.IndexOf(Start, StringComparison.Ordinal);
+        string opening = $"<!-- {name} -->\n```sql\n";
+        int start = readme.IndexOf(opening, StringComparison.Ordinal);
         start.ShouldBeGreaterThan(0);
-        start += Start.Length;
+        start += opening.Length;
         return readme[start..readme.IndexOf("```", start, StringComparison.Ordinal)];
     }
+
+    private static Task<IReadOnlyList<(int Tenant, long Count)>> TenantCountsAsync(string database, string sql) =>
+        TestSql.QueryAsync(database, sql, reader => (reader.GetInt32(0), reader.GetInt64(1)));
 
     private static string DataLayerDirectory()
     {

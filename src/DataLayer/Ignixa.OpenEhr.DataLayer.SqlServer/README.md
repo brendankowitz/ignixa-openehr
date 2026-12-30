@@ -343,7 +343,23 @@ Migration `0009` (`PopulationCount`) adds `dbo.ObjectVersion.NumericFactsTrusted
 
 An EHR_STATUS that is not valid JSON fails the deployment (error 50103), which rolls back whole. The message gives the number of such documents and the tenant, EHR, object and version of the first, never the content. SQL Server can read some documents it does not call valid, so with more than one, the named one need not be the one that stopped the migration: repair them all and deploy again.
 
-**Older binaries on version 9.** A version 8 binary still runs on this schema and its answers, and those of the new binary, stay right: the trigger covers its EHR_STATUS writes, and the compositions it writes keep the default 0, so the new binary answers that tenant's population counts from the JSON, slowly, for as long as one of them is a latest version. After the last old binary has stopped, run this statement once to check them. It can run while the service does. Commits and the statement can deadlock; SQL Server then ends the statement's current batch, not the commit, and the loop goes on. Running it again changes nothing. With `sqlcmd`, add `-b` so that an error sets the exit code.
+**Older binaries on version 9.** A version 8 binary still runs on this schema and its answers, and those of the new binary, stay right: the trigger covers its EHR_STATUS writes, and the compositions it writes keep the default 0, so the new binary answers that tenant's population counts from the JSON for as long as one of them is a latest version.
+
+**A single such composition slows every numeric population count of its tenant**, from about 1 s to about 100 s in a tenant of 1,000,000 compositions. The default command timeout of 30 s ends such a query first, and the client gets a 408. This query lists the affected tenants, normally none:
+
+<!-- count-untrusted-versions -->
+```sql
+SELECT v.TenantId, COUNT_BIG(*) AS UntrustedCompositions
+FROM dbo.ObjectVersion AS v
+JOIN dbo.VersionedObject AS o ON o.TenantId = v.TenantId AND o.EhrId = v.EhrId AND o.ObjectUid = v.ObjectUid
+WHERE v.IsLatest = 1 AND v.DataJson IS NOT NULL AND v.NumericFactsTrusted = 0 AND o.Kind = 1
+GROUP BY v.TenantId
+ORDER BY v.TenantId;
+```
+
+**Make the following statement the last step of every rolling upgrade**, once the last old binary has stopped. It checks the compositions and marks the sound ones; run the query again afterwards. What it still lists has a shape or facts that no write through the API can leave, and needs investigation.
+
+The statement can run while the service does. Commits and the statement can deadlock; SQL Server then ends the statement's current batch, not the commit, and the loop goes on. Keep the lock hint: with `READ_COMMITTED_SNAPSHOT` on, the statement would otherwise see a composition committed while it waits, but not its nodes, and mark it unchecked. Running it again changes nothing. With `sqlcmd`, add `-b` so that an error sets the exit code.
 
 <!-- repair-untrusted-versions -->
 ```sql
@@ -358,7 +374,7 @@ BEGIN
         JOIN dbo.VersionedObject AS o ON o.TenantId = v.TenantId AND o.EhrId = v.EhrId AND o.ObjectUid = v.ObjectUid
         WHERE v.IsLatest = 1 AND v.DataJson IS NOT NULL AND v.NumericFactsTrusted = 0
             AND (o.Kind <> 1 OR (v.NumericFactsComplete = 1 AND NOT EXISTS (
-                SELECT 1 FROM dbo.Node AS shape
+                SELECT 1 FROM dbo.Node AS shape WITH (READCOMMITTEDLOCK)
                 WHERE shape.TenantId = v.TenantId AND shape.EhrId = v.EhrId AND shape.ObjectUid = v.ObjectUid AND shape.TrunkVersion = v.TrunkVersion
                     AND ((shape.Ordinal = 0 AND shape.RmType <> N'COMPOSITION')
                         OR (shape.Ordinal <> 0 AND shape.RmType = N'COMPOSITION')
