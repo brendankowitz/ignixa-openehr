@@ -959,7 +959,9 @@ ALTER RESOURCE GOVERNOR RECONFIGURE;
   is omitted. A result above the store's row or byte limit
   has its own sentence, see [AQL limits](#aql-limits)); 404 the `ehr_id` EHR; 406 an `Accept` without JSON;
   413 and 415 (`POST`); 501 the store executes no AQL;
-  503 the store did not admit the query now (`The server cannot run the query now; retry later.`, `Retry-After: 1`).
+  503 the store did not admit the query now (`The server cannot run the query now; retry later.`), or stopped it at the
+  command timeout (`The server stopped the AQL query at its time limit; narrow the query, or retry later.`), both with
+  `Retry-After: 1`.
   Every request carries the route's tenant to Medino (`ExecuteAqlQuery`).
 - **`Cache-Control: no-store`** on every answer of both endpoints, the RESULT_SET and every error alike, whichever
   component writes it: the handler, the content negotiation filter (406, 415), authorization (401, 403, the unknown
@@ -1304,7 +1306,7 @@ and what its response set allows: `IfMatchUpdate`, `DirectDelete`, `Unprocessabl
 | `Invalid` | 400, `errors[]` from the problem (bounded, below) |
 | `Unprocessable` | 422, `errors[]` from the problem (bounded, below); 400 with the same message and `errors[]` (`UnprocessableAsBadRequest`) on `POST /ehr`, `PUT /ehr/{ehr_id}`, `PUT /ehr/{ehr_id}/ehr_status`, `POST /ehr/{ehr_id}/contribution`, and directory POST/PUT |
 | `NotSupported` | 501 |
-| `ServiceUnavailable` | 503 with `Retry-After: 1` (a short fixed back-off: the store refuses only after a brief admission wait) |
+| `ServiceUnavailable` | 503 with `Retry-After: 1` (a short fixed back-off: the store refuses only after a brief admission wait; an AQL query stopped at its time limit has the same header) |
 | `AqlUnsupported` | 400, fixed `errors[]` item; `unsupportedFeature` only for a defined feature the executor marks as public, such as a refused whole-object or structured operation in SQL Server |
 
 Messages are fixed per kind, except `NotFound`, `AlreadyExists`, `VersionConflict`, `NotLatest`, `NotSupported` and
@@ -1440,8 +1442,8 @@ parses client XML answers the client's errors itself (template upload: the Appli
   exactly (ordinal, case-sensitive), on `GET` and in `POST`'s `query_parameters` alike, so `?P=1` does not bind `$p`
   and, with the SQL Server store, a query that uses `$p` is then refused as not executable (400).
 - The query `200` carries no `ETag` (the spec's `200_Query` describes one identifying the RESULT_SET; results are not
-  cached or addressable). A query the SQL command timeout stops is not the spec's `408`: the executor reports no
-  timeout outcome, so it is the generic 500 (follow-up in the data layer).
+  cached or addressable). A query the SQL command timeout stops is 503 with its own sentence, not the spec's
+  `408`, which would tell a client that its request was slow to arrive.
 - `PUT /ehr/{ehr_id}/ehr_status`: a new status whose `subject` another EHR of the tenant already has is 409
   (`The EHR_STATUS subject already has an EHR.`, no `ETag`, nothing committed), although `ehr_status_update` in
   `ehr-validation.openapi.yaml` (specifications-ITS-REST `9d25ea78`) lists 200, 204, 400, 404 and 412 only. The request

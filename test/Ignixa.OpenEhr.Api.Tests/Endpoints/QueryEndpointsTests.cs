@@ -398,6 +398,18 @@ public sealed class QueryEndpointsTests
     }
 
     [Fact]
+    public async Task GivenTheStoreStoppedTheQueryAtItsTimeLimit_WhenGet_Then503WithRetryAfter()
+    {
+        await using OpenEhrFactory factory = Enabled(new FakeAqlExecutor(new AqlExecutionResult.TimedOut()));
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, $"/openehr/v1/query/aql?q={EncodedQuery}");
+
+        (await response.ShouldBeOpenEhrErrorAsync(503)).ShouldBe("The server stopped the AQL query at its time limit; narrow the query, or retry later.");
+        response.Headers.RetryAfter!.ToString().ShouldBe("1");
+    }
+
+    [Fact]
     public async Task GivenAStoreThatExecutesNoAql_WhenGet_Then501()
     {
         await using OpenEhrFactory factory = Enabled(

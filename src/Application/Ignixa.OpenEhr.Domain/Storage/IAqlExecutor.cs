@@ -17,7 +17,8 @@ public interface IAqlExecutor
     /// <see cref="AqlExecutionResult.NotSupported"/>, not thrown, with <see cref="AqlNotSupportedScope.Query"/> when the
     /// query, its values or its result size are refused and <see cref="AqlNotSupportedScope.Store"/> when the store
     /// executes no AQL at all. A query the store declines to admit now, for a
-    /// transient capacity reason, is reported as <see cref="AqlExecutionResult.Busy"/>, not thrown.
+    /// transient capacity reason, is reported as <see cref="AqlExecutionResult.Busy"/>, and one it stops at its own
+    /// time limit as <see cref="AqlExecutionResult.TimedOut"/>; neither is thrown.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     Task<AqlExecutionResult> ExecuteAsync(

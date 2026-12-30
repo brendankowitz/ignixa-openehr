@@ -177,6 +177,19 @@ public sealed class ExecuteAqlQueryHandlerTests
     }
 
     [Fact]
+    public async Task GivenAQueryTheStoreStoppedAtItsTimeLimit_WhenExecuting_ThenServiceUnavailableWithItsOwnFixedSentence()
+    {
+        _executor
+            .ExecuteAsync(default, default!, default!, default, default, default)
+            .ReturnsForAnyArgs(new AqlExecutionResult.TimedOut());
+
+        OpenEhrResult<AqlResultSet> result = await ExecuteAsync("SELECT e/ehr_id/value FROM EHR e");
+
+        result.Problem.ShouldBe(new OpenEhrProblem.ServiceUnavailable(
+            "The server stopped the AQL query at its time limit; narrow the query, or retry later."));
+    }
+
+    [Fact]
     public async Task GivenANotSupportedResultWithAnUndefinedScope_WhenExecuting_ThenItThrows()
     {
         _executor

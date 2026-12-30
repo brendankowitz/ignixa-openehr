@@ -464,7 +464,7 @@ namespace Ignixa.OpenEhr.Application;
 /// <see cref="AqlUnsupported"/>: 400 for a construct or value the store cannot execute.
 /// <see cref="EhrNotFound"/> (an <c>ehr_id</c> given that is not an EHR of the tenant): 404. <see cref="NotSupported"/>
 /// (the store does not execute AQL at all, as the in-memory store): 501. <see cref="ServiceUnavailable"/> (the store
-/// refused to admit the query now; retry later): 503. The AQL guardrails
+/// refused to admit the query now, or stopped it at its time limit): 503. The AQL guardrails
 /// (<see cref="Queries.AqlGuardrailOptions.MaxFetch"/>, <see cref="Queries.AqlGuardrailOptions.MaxLimit"/>) add
 /// <see cref="Invalid"/> 400 for a <c>fetch</c> or a <c>LIMIT</c> above the configured maximum, with a fixed sentence that
 /// states the maximum.
@@ -711,7 +711,7 @@ public abstract record OpenEhrProblem
 
     /// <summary>
     /// The server cannot serve the request now for a transient reason, such as the AQL endpoints when the store refuses
-    /// to admit another query; the same request may succeed later. HTTP 503 on every endpoint.
+    /// to admit another query or stops one at its time limit; the same request may succeed later. HTTP 503 on every endpoint.
     /// </summary>
     public sealed record ServiceUnavailable(string Message) : OpenEhrProblem;
 

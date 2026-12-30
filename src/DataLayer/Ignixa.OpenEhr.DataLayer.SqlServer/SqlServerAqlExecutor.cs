@@ -25,13 +25,17 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// (see <see cref="AqlUnsupportedValue"/>), a statement SQL Server reports as too complex to evaluate (error 8632, see
 /// <see cref="DescribeQueryLimit"/>), or a result larger than <see cref="SqlServerAqlOptions"/> allows, is
 /// reported as <see cref="AqlExecutionResult.NotSupported"/>. An admission timeout is reported as
-/// <see cref="AqlExecutionResult.Busy"/>. A stored value that is not what the statement promises is an
+/// <see cref="AqlExecutionResult.Busy"/>, and a statement stopped by <see cref="SqlServerAqlOptions.CommandTimeout"/> as
+/// <see cref="AqlExecutionResult.TimedOut"/>; a timeout while connecting propagates like any other SQL error. A stored value that is not what the statement promises is an
 /// <see cref="InvalidDataException"/> and returns no rows. Each thread-safe executor instance shares its admission limits across callers.
 /// </remarks>
 public sealed class SqlServerAqlExecutor : IAqlExecutor
 {
     // SQL Server's "expression services limit has been reached": the optimizer expanded the statement past what it evaluates.
     private const int ExpressionServicesLimit = 8632;
+
+    // SqlClient's own number for a timeout, whether of a command or of a login.
+    private const int ClientTimeout = -2;
 
     private readonly Func<TenantId, string> _connectionStringResolver;
     private readonly SqlServerAqlOptions _options;
@@ -140,10 +144,12 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
             return new AqlExecutionResult.Rows(compiled.Columns, []);
         }
 
+        bool connected = false;
         try
         {
             await using var connection = new SqlConnection(_connectionStringResolver(tenantId));
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            connected = true;
             await using SqlCommand command = connection.CreateCommand();
             command.CommandTimeout = _options.CommandTimeoutSeconds;
             if (compiled.JsonControl is { } json)
@@ -187,6 +193,12 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
         catch (SqlException ex) when (DescribeQueryLimit(ex.Number) is { } tooComplex)
         {
             return new AqlExecutionResult.NotSupported(tooComplex);
+        }
+        catch (SqlException ex) when (connected && ex.Number == ClientTimeout)
+        {
+            // The exception's text can name the server, so only the fact of the timeout is kept.
+            cancellationToken.ThrowIfCancellationRequested();
+            return new AqlExecutionResult.TimedOut();
         }
     }
 

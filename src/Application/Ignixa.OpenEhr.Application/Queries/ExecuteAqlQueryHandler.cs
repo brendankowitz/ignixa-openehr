@@ -36,6 +36,7 @@ public sealed class ExecuteAqlQueryHandler(
     private const string ResultAboveLimit =
         "The result of the AQL query is above this server's row or size limit; select fewer or smaller values, or page with a smaller LIMIT or fetch.";
     private const string StoreBusy = "The server cannot run the query now; retry later.";
+    private const string QueryTimedOut = "The server stopped the AQL query at its time limit; narrow the query, or retry later.";
 
     private readonly IAqlExecutor _aql = aql ?? throw new ArgumentNullException(nameof(aql));
     private readonly IEhrStore _ehrs = ehrs ?? throw new ArgumentNullException(nameof(ehrs));
@@ -93,6 +94,7 @@ public sealed class ExecuteAqlQueryHandler(
             AqlExecutionResult.NotSupported notSupported => throw new InvalidOperationException(
                 $"The AQL executor returned an undefined NotSupported scope ({(int)notSupported.Scope})."),
             AqlExecutionResult.Busy => new OpenEhrProblem.ServiceUnavailable(StoreBusy),
+            AqlExecutionResult.TimedOut => new OpenEhrProblem.ServiceUnavailable(QueryTimedOut),
             _ => throw new UnreachableException(),
         };
     }

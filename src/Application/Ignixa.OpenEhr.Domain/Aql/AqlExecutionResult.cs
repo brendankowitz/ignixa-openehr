@@ -69,4 +69,11 @@ public abstract record AqlExecutionResult
     /// reported with fixed text (the Api answers 503).
     /// </summary>
     public sealed record Busy : AqlExecutionResult;
+
+    /// <summary>
+    /// The store stopped the query because it ran past the store's configured time limit; no rows are returned. A narrower
+    /// query may finish, and the same query may on a less loaded store. Like <see cref="Busy"/> it carries nothing derived
+    /// from the caller, so it can be reported with fixed text (the Api answers 503).
+    /// </summary>
+    public sealed record TimedOut : AqlExecutionResult;
 }

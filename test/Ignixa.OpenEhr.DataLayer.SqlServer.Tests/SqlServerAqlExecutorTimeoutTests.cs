@@ -1,0 +1,86 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Net;
+using System.Net.Sockets;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Aql;
+using Microsoft.Data.SqlClient;
+using static Ignixa.OpenEhr.DataLayer.SqlServer.Tests.AqlTestData;
+
+namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
+
+/// <summary>A statement the command timeout stops is an outcome of its own; any other failure to answer still propagates.</summary>
+public sealed class SqlServerAqlExecutorTimeoutTests(SqlServerTestDatabases databases) : IClassFixture<SqlServerTestDatabases>
+{
+    private const string Names = "SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c";
+
+    // The numeric population shape, which reads the session's settings before its statement.
+    private const string Population = "SELECT COUNT(*) FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o[" + BloodPressure
+        + "] WHERE o/data[at0001]/events[at0006]/data[at0003]/items[at0004]/value/magnitude >= 140";
+
+    [SqlServerTheory]
+    [InlineData(Names)]
+    [InlineData(Population)]
+    [Trait("Category", "Integration")]
+    public async Task GivenAStatementBlockedPastTheCommandTimeout_WhenExecuting_ThenItTimedOutAndTheNextQueryRuns(string aql)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(store, new TenantId(1), Composition("a", BloodPressureObservation(("2026-01-01T10:00:00Z", 150, null))));
+        var executor = new SqlServerAqlExecutor(_ => database, new SqlServerAqlOptions { CommandTimeout = TimeSpan.FromSeconds(1), MaxConcurrentQueries = 1, MaxConcurrentQueriesPerTenant = 1 });
+
+        await using (SqlConnection blocker = await BlockAsync(database))
+        {
+            (await RunAsync(executor, aql, CancellationToken.None)).ShouldBeOfType<AqlExecutionResult.TimedOut>();
+        }
+
+        RowsOf(await RunAsync(executor, aql, CancellationToken.None)).Count.ShouldBe(1);
+    }
+
+    [SqlServerFact]
+    [Trait("Category", "Integration")]
+    public async Task GivenABlockedStatement_WhenTheCallerCancels_ThenItIsACancellationNotATimeout()
+    {
+        (string database, _) = await CreateStoreAsync(databases);
+        var executor = new SqlServerAqlExecutor(_ => database);
+        await using SqlConnection blocker = await BlockAsync(database);
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+
+        // SqlClient reports a cancelled command as a SqlException of its own.
+        SqlException failure = await Should.ThrowAsync<SqlException>(() => RunAsync(executor, Names, cancellation.Token));
+
+        failure.Number.ShouldNotBe(-2);
+    }
+
+    [Fact]
+    public async Task GivenAServerThatNeverCompletesTheLogin_WhenExecuting_ThenTheConnectionTimeoutPropagates()
+    {
+        // Accepts the connection and says nothing, so SqlClient reports the same error number as for a command timeout.
+        using var silent = new TcpListener(IPAddress.Loopback, 0);
+        silent.Start();
+        int port = ((IPEndPoint)silent.LocalEndpoint).Port;
+        var executor = new SqlServerAqlExecutor(
+            _ => $"Server=127.0.0.1,{port};User ID=x;Password=x;Encrypt=False;Connect Timeout=1;ConnectRetryCount=0;Pooling=False");
+
+        SqlException failure = await Should.ThrowAsync<SqlException>(() => RunAsync(executor, Names, CancellationToken.None));
+
+        failure.Number.ShouldBe(-2);
+    }
+
+    private static Task<AqlExecutionResult> RunAsync(SqlServerAqlExecutor executor, string aql, CancellationToken cancellationToken) =>
+        executor.ExecuteAsync(new TenantId(1), Parse(aql), new Dictionary<string, object?>(), null, null, cancellationToken);
+
+    /// <summary>Holds a schema modification lock on the EHR table, which blocks readers whatever their isolation, until disposed.</summary>
+    private static async Task<SqlConnection> BlockAsync(string database)
+    {
+        // Unpooled, so disposing it ends the session and rolls the transaction back at once.
+        var connection = new SqlConnection(new SqlConnectionStringBuilder(database) { Pooling = false }.ConnectionString);
+        await connection.OpenAsync();
+        await using SqlCommand command = connection.CreateCommand();
+        command.CommandText = "BEGIN TRANSACTION; ALTER TABLE dbo.Ehr SET (LOCK_ESCALATION = TABLE);";
+        await command.ExecuteNonQueryAsync();
+        return connection;
+    }
+}
