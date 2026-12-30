@@ -62,7 +62,7 @@ const string Foreign = "https://foreign.example.org";
         await s.MustPut(Basic(id, "one", "a1"));
         await s.MustPut(Basic(id, "foreign", null));
         JsonObject none = Basic(id, "none", null);
-        none["meta"]!.AsObject().Remove("source");
+        none.Remove("meta");
         await s.MustPut(none);
         return string.Join("; ", (await s.History($"Basic/{id}/_history")).Select(e => $"v{Version(e["resource"])}: {Source(e["resource"])}"));
     }),
@@ -127,7 +127,7 @@ const string Foreign = "https://foreign.example.org";
         Answer first = await s.MustPut(Basic(id, "one", "a1"));
         await s.MustPut(Basic(id, "two", "a2"));
         Answer delete = await s.Delete("Basic/" + id, first.IfMatch);
-        return $"DELETE {delete.Status}; {await s.State(id)}";
+        return $"DELETE {delete.Status}; {await s.State(id)}; history: {Entries(await s.History($"Basic/{id}/_history"))}";
     }),
     ("DELETE with the current If-Match", async s =>
     {
@@ -156,6 +156,61 @@ const string Foreign = "https://foreign.example.org";
         string id = NewId();
         Answer[] answers = await Task.WhenAll(Enumerable.Range(1, 20).Select(i => s.Put(Basic(id, "p" + i, "p" + i))));
         return $"{Statuses(answers)}; versions {(await s.History($"Basic/{id}/_history")).Count}";
+    }),
+
+    // Possible replacements for the create precondition and the guarded DELETE.
+    ("POST with If-None-Exist on one identifier: twice, then 20 in parallel on another", async s =>
+    {
+        (string one, string other) = (NewId(), NewId());
+        Answer first = await s.CreateIfNoneExist(one);
+        Answer second = await s.CreateIfNoneExist(one);
+        Answer[] parallel = await Task.WhenAll(Enumerable.Range(1, 20).Select(_ => s.CreateIfNoneExist(other)));
+        JsonNode? found = (await s.MustGet("Basic?identifier=" + Uri.EscapeDataString("urn:example:attempt|" + other))).Json;
+        return $"{first.Status}, then {second.Status}; parallel: {Statuses(parallel)}, resources found {found?["entry"]?.AsArray().Count ?? 0}";
+    }),
+    ("Transaction: PUT with ifNoneMatch * on an existing id", async s =>
+    {
+        string id = NewId();
+        await s.MustPut(Basic(id, "one", "a1"));
+        Answer transaction = await s.Transaction(Request("PUT", "Basic/" + id, Basic(id, "two", "a2"), "ifNoneMatch", "*"));
+        return $"{Outcome(transaction)}; {await s.State(id)}";
+    }),
+    ("Transaction: DELETE with a stale ifMatch", async s =>
+    {
+        string id = NewId();
+        Answer first = await s.MustPut(Basic(id, "one", "a1"));
+        await s.MustPut(Basic(id, "foreign", null));
+        Answer transaction = await s.Transaction(Request("DELETE", "Basic/" + id, null, "ifMatch", first.IfMatch));
+        return $"{Outcome(transaction)}; {await s.State(id)}";
+    }),
+    ("Transaction: PUT with a stale ifMatch, together with a create", async s =>
+    {
+        (string id, string created) = (NewId(), NewId());
+        Answer first = await s.MustPut(Basic(id, "one", "a1"));
+        await s.MustPut(Basic(id, "foreign", null));
+        Answer transaction = await s.Transaction(
+            Request("PUT", "Basic/" + created, Basic(created, "new", "a2")),
+            Request("PUT", "Basic/" + id, Basic(id, "late", "a2"), "ifMatch", first.IfMatch));
+        return $"{Outcome(transaction)}; {await s.State(id)}; the create: {await s.State(created)}";
+    }),
+    ("Conditional DELETE by _id and identifier: after a foreign write, then without one", s => ConditionalDelete(s, _ => "identifier=" + Uri.EscapeDataString("urn:example:attempt|a1"))),
+    ("Conditional DELETE by _id and _source: after a foreign write, then without one", s => ConditionalDelete(s, _ => "_source=" + Uri.EscapeDataString(Own))),
+    ("Conditional DELETE by _id and _lastUpdated: after a foreign write, then without one", s => ConditionalDelete(s, ByLastUpdated)),
+    ("20 races: foreign PUT with If-Match against a conditional DELETE by _lastUpdated", async s =>
+    {
+        int kept = 0, refused = 0, lost = 0;
+        for (int i = 0; i < 20; i++)
+        {
+            string id = NewId();
+            Answer first = await s.MustPut(Basic(id, "one", "a1"));
+            Task<Answer> delete = s.Delete($"Basic?_id={id}&{ByLastUpdated(first.Json)}");
+            Answer put = await s.Put(Basic(id, "foreign", null), ifMatch: first.IfMatch);
+            await delete;
+            bool exists = (await s.Get("Basic/" + id)).Status == 200;
+            _ = put.Status >= 300 ? refused++ : exists ? kept++ : lost++;
+        }
+
+        return $"foreign write kept {kept}, refused {refused}, accepted and then deleted {lost}";
     }),
 
     // Deletes, history and references.
@@ -256,6 +311,54 @@ static JsonObject OnlyIn(string metaPlace, JsonObject basic)
     return basic;
 }
 
+static async Task<string> ConditionalDelete(Server s, Func<JsonNode?, string> criterion)
+{
+    List<string> seen = [];
+    foreach (bool foreignWrite in new[] { true, false })
+    {
+        string id = NewId();
+        Answer first = await s.MustPut(Basic(id, "one", "a1"));
+        if (foreignWrite)
+        {
+            await s.MustPut(Basic(id, "foreign", null));
+        }
+
+        Answer delete = await s.Delete($"Basic?_id={id}&{criterion(first.Json)}");
+        seen.Add($"DELETE {StatusAndReason(delete)}, {await s.State(id)}");
+    }
+
+    return string.Join("; ", seen);
+}
+
+// The time of the version we wrote: a later write changes it, so it can stand in for the version.
+static string ByLastUpdated(JsonNode? r) =>
+    "_lastUpdated=" + Uri.EscapeDataString((string?)r?["meta"]?["lastUpdated"] ?? throw new InvalidOperationException("the answer has no meta.lastUpdated"));
+
+static JsonObject Request(string method, string url, JsonObject? resource, string? precondition = null, string? value = null)
+{
+    var request = new JsonObject { ["method"] = method, ["url"] = url };
+    if (precondition is not null)
+    {
+        request[precondition] = value;
+    }
+
+    var entry = new JsonObject { ["request"] = request };
+    if (resource is not null)
+    {
+        entry["resource"] = resource;
+    }
+
+    return entry;
+}
+
+static string Outcome(Answer transaction) =>
+    transaction.Json?["entry"] is JsonArray entries
+        ? $"{transaction.Status}, entries {string.Join(", ", entries.Select(e => (string?)e?["response"]?["status"]))}"
+        : StatusAndReason(transaction);
+
+// A refusal is a result here, so its reason belongs in the table.
+static string StatusAndReason(Answer answer) => answer.Status < 400 ? $"{answer.Status}" : $"{answer.Status} ({answer.Start})";
+
 static string Markers(JsonNode? r) =>
     $"extension {List(r?["meta"]?["extension"], "valueString")}, tag [{Tags(r)}], identifier {List(r?["identifier"], "value")}";
 static string Tags(JsonNode? r) => string.Join("+", Values(r?["meta"]?["tag"], "code"));
@@ -268,9 +371,12 @@ static string YesNo(bool value) => value ? "yes" : "no";
 static string Statuses(IEnumerable<Answer> answers) => string.Join(", ", answers.CountBy(a => a.Status).OrderBy(g => g.Key).Select(g => $"{g.Value} x {g.Key}"));
 static string Entries(IEnumerable<JsonNode> entries) => string.Join(", ", entries.Select(e => $"{e["request"]?["method"]} v{(string?)e["resource"]?["meta"]?["versionId"] ?? (string?)e["response"]?["etag"] ?? "?"}"));
 
-internal sealed record Answer(int Status, string? ETag, JsonNode? Json)
+internal sealed record Answer(int Status, string? ETag, JsonNode? Json, string Body)
 {
     public string IfMatch => ETag ?? throw new InvalidOperationException("the server returned no ETag");
+
+    /// <summary>The start of the body, which holds the reason of a refusal. All data here is synthetic.</summary>
+    public string Start => Body[..Math.Min(Body.Length, 300)];
 }
 
 internal sealed class Server(string name, string baseUrl)
@@ -286,6 +392,23 @@ internal sealed class Server(string name, string baseUrl)
         Send(HttpMethod.Put, $"{resource["resourceType"]}/{resource["id"]}", resource, ifMatch, ifNoneMatch);
 
     public Task<Answer> Delete(string path, string? ifMatch = null) => Send(HttpMethod.Delete, path, ifMatch: ifMatch);
+
+    /// <summary>A create with a server-assigned id, which the server should skip when the identifier exists already.</summary>
+    public Task<Answer> CreateIfNoneExist(string identifier) => Send(
+        HttpMethod.Post,
+        "Basic",
+        new JsonObject
+        {
+            ["resourceType"] = "Basic",
+            ["identifier"] = new JsonArray(new JsonObject { ["system"] = "urn:example:attempt", ["value"] = identifier }),
+            ["code"] = new JsonObject { ["text"] = "one" },
+        },
+        ifNoneExist: "identifier=urn:example:attempt|" + identifier);
+
+    public Task<Answer> Transaction(params JsonNode[] entries) => Send(
+        HttpMethod.Post,
+        string.Empty,
+        new JsonObject { ["resourceType"] = "Bundle", ["type"] = "transaction", ["entry"] = new JsonArray(entries) });
 
     public async Task<Answer> MustGet(string path) => Must(await Get(path), "GET " + path);
 
@@ -323,11 +446,12 @@ internal sealed class Server(string name, string baseUrl)
     }
 
     private static Answer Must(Answer answer, string what) =>
-        answer.Status is >= 200 and < 300 ? answer : throw new InvalidOperationException($"{what} answered {answer.Status}");
+        answer.Status is >= 200 and < 300 ? answer : throw new InvalidOperationException($"{what} answered {answer.Status}: {answer.Start}");
 
-    private async Task<Answer> Send(HttpMethod method, string path, JsonNode? body = null, string? ifMatch = null, string? ifNoneMatch = null)
+    private async Task<Answer> Send(HttpMethod method, string path, JsonNode? body = null, string? ifMatch = null, string? ifNoneMatch = null, string? ifNoneExist = null)
     {
-        using var request = new HttpRequestMessage(method, new Uri(_base, path));
+        // The FHIR base itself is posted to without a trailing slash.
+        using var request = new HttpRequestMessage(method, path.Length == 0 ? new Uri(_base.AbsoluteUri.TrimEnd('/')) : new Uri(_base, path));
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/fhir+json"));
         request.Headers.Add("Prefer", "return=representation");
         if (ifMatch is not null)
@@ -340,6 +464,11 @@ internal sealed class Server(string name, string baseUrl)
             request.Headers.Add("If-None-Match", ifNoneMatch);
         }
 
+        if (ifNoneExist is not null)
+        {
+            request.Headers.Add("If-None-Exist", ifNoneExist);
+        }
+
         if (body is not null)
         {
             request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/fhir+json");
@@ -348,11 +477,8 @@ internal sealed class Server(string name, string baseUrl)
         using HttpResponseMessage response = await Http.SendAsync(request);
         string text = await response.Content.ReadAsStringAsync();
         int status = (int)response.StatusCode;
-        if (status >= 500)
-        {
-            throw new InvalidOperationException($"{method} answered {status}: {text[..Math.Min(text.Length, 200)]}");
-        }
-
-        return new Answer(status, response.Headers.ETag?.ToString(), text.Length == 0 ? null : JsonNode.Parse(text));
+        bool json = response.Content.Headers.ContentType?.MediaType?.EndsWith("json", StringComparison.Ordinal) == true;
+        var answer = new Answer(status, response.Headers.ETag?.ToString(), json && text.Length > 0 ? JsonNode.Parse(text) : null, text);
+        return status < 500 ? answer : throw new InvalidOperationException($"{method} answered {status}: {answer.Start}");
     }
 }
