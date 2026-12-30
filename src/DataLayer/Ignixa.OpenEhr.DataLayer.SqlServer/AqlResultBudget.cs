@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Domain.Aql;
+
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 
 /// <summary>
@@ -30,6 +32,7 @@ internal sealed class AqlResultBudget(long cap)
 
     /// <summary>Creates the refusal for a result above the cap.</summary>
     public AqlNotSupportedException Exceeded() => new(
+        AqlUnsupportedReason.Unspecified,
         $"The result is larger than {cap} bytes, the configured limit. Select fewer or smaller values, or page with LIMIT.")
     {
         IsResultLimit = true,

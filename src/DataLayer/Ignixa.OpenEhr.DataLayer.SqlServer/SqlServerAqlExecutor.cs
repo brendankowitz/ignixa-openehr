@@ -133,6 +133,7 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
             cancellationToken.ThrowIfCancellationRequested();
             return new AqlExecutionResult.NotSupported(ex.Message)
             {
+                ReasonCode = ex.ReasonCode,
                 Feature = ex.Feature,
                 IsFeaturePublic = ex.IsFeaturePublic,
             };
@@ -184,7 +185,7 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
         }
         catch (AqlNotSupportedException ex)
         {
-            return new AqlExecutionResult.NotSupported(ex.Message) { IsResultLimit = ex.IsResultLimit };
+            return new AqlExecutionResult.NotSupported(ex.Message) { ReasonCode = ex.ReasonCode, IsResultLimit = ex.IsResultLimit };
         }
         catch (SqlException ex) when (AqlUnsupportedValue.TryGetRefusal(ex, out AqlExecutionResult.NotSupported? refusal))
         {
@@ -192,7 +193,7 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
         }
         catch (SqlException ex) when (DescribeQueryLimit(ex.Number) is { } tooComplex)
         {
-            return new AqlExecutionResult.NotSupported(tooComplex);
+            return new AqlExecutionResult.NotSupported(tooComplex) { ReasonCode = AqlUnsupportedReason.Complexity };
         }
         catch (SqlException ex) when (connected && ex.Number == ClientTimeout)
         {

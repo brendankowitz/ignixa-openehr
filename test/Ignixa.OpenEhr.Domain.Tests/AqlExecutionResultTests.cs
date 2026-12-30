@@ -93,6 +93,7 @@ public sealed class AqlExecutionResultTests
         var notSupported = new AqlExecutionResult.NotSupported("x") { Feature = Ignixa.OpenEhr.Aql.Ast.AqlFeature.OrderBy };
 
         notSupported.IsFeaturePublic.ShouldBeFalse();
+        notSupported.ReasonCode.ShouldBe(AqlUnsupportedReason.Unspecified);
         notSupported.IsResultLimit.ShouldBeFalse();
     }
 

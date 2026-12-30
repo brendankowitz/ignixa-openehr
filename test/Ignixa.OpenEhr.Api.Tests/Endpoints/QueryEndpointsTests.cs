@@ -365,6 +365,51 @@ public sealed class QueryEndpointsTests
             isPublic ? RefusalJson[..^1] + ""","unsupportedFeature":"OrderBy"}""" : RefusalJson);
     }
 
+    // One literal sentence per reason code; the code list must stay complete, so a new one fails here until it has a sentence.
+    public static TheoryData<AqlUnsupportedReason, string> ReasonSentences => new()
+    {
+        { AqlUnsupportedReason.Unspecified, "The AQL query uses a construct, value or result size this server cannot execute." },
+        { AqlUnsupportedReason.Feature, "The AQL query uses a language feature this server does not support." },
+        { AqlUnsupportedReason.Containment, "The AQL query uses a class expression, containment or version selector in FROM that this server does not support." },
+        { AqlUnsupportedReason.Predicate, "The AQL query uses a predicate that this server does not support where it stands." },
+        { AqlUnsupportedReason.Path, "The AQL query uses a path or variable that this server does not support." },
+        { AqlUnsupportedReason.RepeatedPath, "The AQL query uses a repeated attribute, or a path that can reach several values, where this server supports only a single value." },
+        { AqlUnsupportedReason.StructuredValue, "The AQL query uses a whole object or structured value in a place where this server supports only scalar values; use a scalar path inside it." },
+        { AqlUnsupportedReason.Comparison, "The AQL query uses a comparison that this server does not support for these operands." },
+        { AqlUnsupportedReason.Value, "The AQL query uses a literal or parameter value that is missing, null or not one this server can compare exactly." },
+        { AqlUnsupportedReason.LikePattern, "The AQL query uses LIKE with a pattern or operand that this server does not support." },
+        { AqlUnsupportedReason.Function, "The AQL query uses a function with an argument that this server does not support." },
+        { AqlUnsupportedReason.Aggregate, "The AQL query uses an aggregate function with values or other columns that this server does not support." },
+        { AqlUnsupportedReason.Ordering, "The AQL query uses ORDER BY or TOP in a way that this server does not support." },
+        { AqlUnsupportedReason.Negation, "The AQL query combines NOT with another condition on the same repeated element, which is ambiguous; negate the whole conjunction instead." },
+        { AqlUnsupportedReason.Complexity, "The AQL query is too complex for this server; use fewer values, paths, containments or nested function calls." },
+        { AqlUnsupportedReason.StoredValue, "The AQL query reaches a stored value that this server cannot compare, order or return exactly." },
+        { AqlUnsupportedReason.Calculation, "The AQL query calculates a result that is undefined or that this server cannot return exactly." },
+        { (AqlUnsupportedReason)999, "The AQL query uses a construct, value or result size this server cannot execute." },
+    };
+
+    [Theory]
+    [MemberData(nameof(ReasonSentences))]
+    public async Task GivenTheStoreRefusesAQueryForAReason_WhenGet_ThenTheFixedSentenceOfItsCodeIsAnswered(AqlUnsupportedReason reason, string sentence)
+    {
+        await using OpenEhrFactory factory = Enabled(new FakeAqlExecutor(new AqlExecutionResult.NotSupported("Zq7Secret") { ReasonCode = reason }));
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, $"/openehr/v1/query/aql?q={EncodedQuery}");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).ShouldBe(
+            RefusalJson.Replace("The AQL query uses a construct, value or result size this server cannot execute.", sentence, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void GivenTheReasonCodes_WhenComparedWithTheSentences_ThenEachCodeHasItsOwn()
+    {
+        AqlUnsupportedReason[] listed = [.. ReasonSentences.Select(row => (AqlUnsupportedReason)((object[])row)[0]).Where(Enum.IsDefined)];
+
+        listed.ShouldBe(Enum.GetValues<AqlUnsupportedReason>());
+    }
+
     [Theory]
     [InlineData(AqlFeature.SelectDistinct, "SelectDistinct")]
     [InlineData(AqlFeature.EhrIdPath, "EhrIdPath")]

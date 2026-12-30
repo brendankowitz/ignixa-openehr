@@ -31,7 +31,7 @@ namespace Ignixa.OpenEhr.Api.Errors;
 /// <item><term>Unprocessable</term><description>422, or 400 for <see cref="OpenEhrProblemContext.UnprocessableAsBadRequest"/> (an endpoint whose ITS-REST response set lists no 422); either way the same fixed message and <c>errors[]</c> from the problem (bounded, see below).</description></item>
 /// <item><term>NotSupported</term><description>501, the handler's message.</description></item>
 /// <item><term>ServiceUnavailable</term><description>503, the handler's message, <c>Retry-After: 1</c>.</description></item>
-/// <item><term>AqlUnsupported</term><description>400, fixed message and error, optional defined <c>unsupportedFeature</c> name.</description></item>
+/// <item><term>AqlUnsupported</term><description>400, fixed message, one fixed error per reason code, optional defined <c>unsupportedFeature</c> name.</description></item>
 /// </list>
 /// The handlers' messages and errors never quote client values (the Application contract), so they are written as they
 /// are. Each error becomes a <c>DV_CODED_TEXT</c> in the <c>local</c> terminology whose code is the status. At most the
@@ -101,7 +101,7 @@ public static class OpenEhrProblemResults
             OpenEhrProblem.ServiceUnavailable unavailable =>
                 Error(StatusCodes.Status503ServiceUnavailable, unavailable.Message, retryAfterSeconds: RetryAfterSeconds),
             OpenEhrProblem.AqlUnsupported unsupported => Error(
-                StatusCodes.Status400BadRequest, InvalidMessage, [OpenEhrProblem.AqlUnsupported.Error], unsupportedFeature: unsupported.Feature),
+                StatusCodes.Status400BadRequest, InvalidMessage, [unsupported.Detail], unsupportedFeature: unsupported.Feature),
             OpenEhrProblem.NotAcceptable => Error(StatusCodes.Status406NotAcceptable, OpenEhrErrors.GenericMessage(StatusCodes.Status406NotAcceptable)),
             _ => throw new ArgumentOutOfRangeException(nameof(problem), problem.GetType().Name, "The Api does not map this kind of problem."),
         };

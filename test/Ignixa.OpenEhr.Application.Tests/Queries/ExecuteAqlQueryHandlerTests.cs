@@ -140,6 +140,18 @@ public sealed class ExecuteAqlQueryHandlerTests
     }
 
     [Fact]
+    public async Task GivenARefusalWithAReasonCode_WhenExecuting_ThenTheCodeIsKeptWithoutTheReason()
+    {
+        _executor
+            .ExecuteAsync(default, default!, default!, default, default, default)
+            .ReturnsForAnyArgs(new AqlExecutionResult.NotSupported(Marker) { ReasonCode = AqlUnsupportedReason.Containment });
+
+        OpenEhrResult<AqlResultSet> result = await ExecuteAsync("SELECT e/ehr_id/value FROM EHR e");
+
+        result.Problem.ShouldBe(new OpenEhrProblem.AqlUnsupported(Feature: null, AqlUnsupportedReason.Containment));
+    }
+
+    [Fact]
     public async Task GivenAResultAboveTheStoresLimit_WhenExecuting_ThenInvalidWithTheFixedLimitSentence()
     {
         _executor

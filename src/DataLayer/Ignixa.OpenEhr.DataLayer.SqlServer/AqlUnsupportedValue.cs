@@ -113,9 +113,18 @@ internal static class AqlUnsupportedValue
         }
 
         // Only this code belongs to one feature: the others are raised by comparisons, sorts and functions alike.
+        AqlUnsupportedReason reasonCode = ReasonCodeOf(code);
         refusal = code == StructuredOrder
-            ? new AqlExecutionResult.NotSupported(reason) { Feature = AqlFeature.OrderBy, IsFeaturePublic = true }
-            : new AqlExecutionResult.NotSupported(reason);
+            ? new AqlExecutionResult.NotSupported(reason) { ReasonCode = reasonCode, Feature = AqlFeature.OrderBy, IsFeaturePublic = true }
+            : new AqlExecutionResult.NotSupported(reason) { ReasonCode = reasonCode };
         return true;
     }
+
+    private static AqlUnsupportedReason ReasonCodeOf(string code) => code switch
+    {
+        StructuredOrder => AqlUnsupportedReason.StructuredValue,
+        DivisionByZero or NumberRange => AqlUnsupportedReason.Calculation,
+        SubstringArgument or SearchLength => AqlUnsupportedReason.Function,
+        _ => AqlUnsupportedReason.StoredValue,
+    };
 }

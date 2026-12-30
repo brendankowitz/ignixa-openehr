@@ -66,6 +66,7 @@ internal static class AqlResultMaterializer
             if (rowsAreCapped && rows.Count >= rowCap)
             {
                 throw new AqlNotSupportedException(
+                    AqlUnsupportedReason.Unspecified,
                     $"The result has more than {rowCap} rows, the configured limit. Add a LIMIT or a fetch no larger than {rowCap}, and page through the rest.")
                 {
                     IsResultLimit = true,
@@ -257,7 +258,7 @@ internal static class AqlResultMaterializer
     private static decimal ParseNumber(string text) =>
         AqlExactNumber.TryParse(text, out decimal value)
             ? Normalize(value)
-            : throw new AqlNotSupportedException("A stored number cannot be returned exactly within the supported decimal range and precision.");
+            : throw new AqlNotSupportedException(AqlUnsupportedReason.StoredValue, "A stored number cannot be returned exactly within the supported decimal range and precision.");
 
     private static decimal Normalize(decimal value) => value / 1.0000000000000000000000000000m;
 
@@ -303,12 +304,13 @@ internal static class AqlResultMaterializer
         if (others > 0)
         {
             throw new AqlNotSupportedException(
+                AqlUnsupportedReason.Aggregate,
                 $"{function} is only defined over numbers, over strings or over date-times; this path also has values of another type (objects, arrays or booleans).");
         }
 
         if ((numbers > 0 ? 1 : 0) + (strings > 0 ? 1 : 0) + (instants > 0 ? 1 : 0) > 1)
         {
-            throw new AqlNotSupportedException($"{function} is not defined over a path that mixes numbers, strings and date-times.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Aggregate, $"{function} is not defined over a path that mixes numbers, strings and date-times.");
         }
 
         if (numbers > 0)
@@ -339,6 +341,7 @@ internal static class AqlResultMaterializer
         if (others > 0)
         {
             throw new AqlNotSupportedException(
+                AqlUnsupportedReason.Aggregate,
                 $"{projection.Function} is only defined over numbers; this path also has values of another type (strings, date-times, booleans, objects or arrays).");
         }
 
@@ -354,6 +357,7 @@ internal static class AqlResultMaterializer
             if (!remainder.IsZero)
             {
                 throw new AqlNotSupportedException(
+                    AqlUnsupportedReason.Calculation,
                     $"{projection.Function} of these values is not supported: the exact mean has more than {TotalScale} decimal places, and it is never rounded.");
             }
         }
@@ -364,6 +368,7 @@ internal static class AqlResultMaterializer
         return AqlExactNumber.TryParse(text, out decimal value)
             ? Normalize(value)
             : throw new AqlNotSupportedException(
+                AqlUnsupportedReason.Calculation,
                 $"{projection.Function} of these values cannot be returned exactly: the result needs more than 28 significant digits.");
     }
 

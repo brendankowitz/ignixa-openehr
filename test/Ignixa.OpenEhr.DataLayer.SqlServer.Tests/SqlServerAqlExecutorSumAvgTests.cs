@@ -93,7 +93,9 @@ public sealed class SqlServerAqlExecutorSumAvgTests(SqlServerTestDatabases datab
 
         AqlExecutionResult result = await QueryAsync(database, $"SELECT AVG({Systolic})" + FromBp);
 
-        result.ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("AVG");
+        var refusal = result.ShouldBeOfType<AqlExecutionResult.NotSupported>();
+        refusal.Reason.ShouldContain("AVG");
+        refusal.ReasonCode.ShouldBe(AqlUnsupportedReason.Calculation);
     }
 
     [SqlServerFact]
@@ -119,7 +121,9 @@ public sealed class SqlServerAqlExecutorSumAvgTests(SqlServerTestDatabases datab
             "SELECT AVG(o/" + EventPath + "/time/value)" + FromBp,
         })
         {
-            (await QueryAsync(database, aql)).ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("only defined over numbers");
+            var refusal = (await QueryAsync(database, aql)).ShouldBeOfType<AqlExecutionResult.NotSupported>();
+            refusal.Reason.ShouldContain("only defined over numbers");
+            refusal.ReasonCode.ShouldBe(AqlUnsupportedReason.Aggregate, aql);
         }
 
         // A whole DV_QUANTITY is refused for being structured before any value is read.

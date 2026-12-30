@@ -99,6 +99,7 @@ public sealed class SqlServerAqlExecutorTemporalOrderingTests(SqlServerTestDatab
                 var refusal = (await QueryAsync(database, aql)).ShouldBeOfType<AqlExecutionResult.NotSupported>(aql);
                 refusal.Reason.ShouldContain("fractional-second precision");
                 refusal.Reason.ShouldNotContain(overprecision);
+                refusal.ReasonCode.ShouldBe(AqlUnsupportedReason.StoredValue);
             }
         }
     }
@@ -173,7 +174,9 @@ public sealed class SqlServerAqlExecutorTemporalOrderingTests(SqlServerTestDatab
             "SELECT MIN(" + NoteValue + ")" + FromNote,
         })
         {
-            (await QueryAsync(database, aql)).ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("DV_DATE");
+            var refusal = (await QueryAsync(database, aql)).ShouldBeOfType<AqlExecutionResult.NotSupported>();
+            refusal.Reason.ShouldContain("DV_DATE");
+            refusal.ReasonCode.ShouldBe(AqlUnsupportedReason.StoredValue);
         }
     }
 

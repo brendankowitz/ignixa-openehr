@@ -5,6 +5,7 @@
 
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using Ignixa.OpenEhr.Domain.Aql;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
@@ -98,13 +99,13 @@ internal sealed class AqlRmPathType
 
         if (_types.IsEmpty)
         {
-            throw new AqlNotSupportedException($"'{attribute}' is not an attribute: the step before it is a primitive value, which has no attributes.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Path, $"'{attribute}' is not an attribute: the step before it is a primitive value, which has no attributes.");
         }
 
         RmAttributeInfo[] owned = [.. _types.Select(t => t.FindAttribute(attribute)).OfType<RmAttributeInfo>()];
         if (owned.Length == 0)
         {
-            throw new AqlNotSupportedException($"'{attribute}' is not an attribute of {Describe(_types)} or of any concrete type that can take their place.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Path, $"'{attribute}' is not an attribute of {Describe(_types)} or of any concrete type that can take their place.");
         }
 
         bool multiple = owned.Any(a => a.IsContainer);
@@ -146,7 +147,7 @@ internal sealed class AqlRmPathType
 
         ImmutableArray<RmTypeInfo> locatable = [.. reached.Where(t => t.Conforms("LOCATABLE"))];
         return locatable.IsEmpty
-            ? throw new AqlNotSupportedException($"'{attribute}' is of type {(reached.Count == 0 ? "a primitive" : Describe(reached))}, which has no archetype node id to put a predicate on.")
+            ? throw new AqlNotSupportedException(AqlUnsupportedReason.Predicate, $"'{attribute}' is of type {(reached.Count == 0 ? "a primitive" : Describe(reached))}, which has no archetype node id to put a predicate on.")
             : (new AqlRmPathType(locatable, isOpen: false), multiple, mayMultiply);
     }
 

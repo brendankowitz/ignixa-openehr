@@ -166,7 +166,10 @@ internal sealed partial class AqlSqlCompiler
         cancellationToken.ThrowIfCancellationRequested();
         if (unsupported.Length > 0)
         {
-            throw new AqlNotSupportedException($"Unsupported SQL Server AQL features: {string.Join(", ", unsupported)}.", unsupported[0]);
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Feature, $"Unsupported SQL Server AQL features: {string.Join(", ", unsupported)}.", unsupported[0])
+            {
+                IsFeaturePublic = true,
+            };
         }
 
         new AqlSqlShapeBudget(options ?? new SqlServerAqlOptions()).Check(query, cancellationToken);
@@ -204,7 +207,7 @@ internal sealed partial class AqlSqlCompiler
         AqlComparisonOperator.GreaterThanOrEqual => ">=",
         AqlComparisonOperator.LessThan => "<",
         AqlComparisonOperator.LessThanOrEqual => "<=",
-        _ => throw new AqlNotSupportedException("The comparison operator is not supported."),
+        _ => throw new AqlNotSupportedException(AqlUnsupportedReason.Comparison, "The comparison operator is not supported."),
     };
 
     private LoweringState Bind(LoweringState state)
@@ -289,6 +292,7 @@ internal sealed partial class AqlSqlCompiler
         if (state.Variables.ContainsKey(name))
         {
             throw new AqlNotSupportedException(
+                AqlUnsupportedReason.Containment,
                 $"The variable '{name}' is declared more than once (names are case-insensitive); each containment variable needs a distinct name.");
         }
 
@@ -303,7 +307,7 @@ internal sealed partial class AqlSqlCompiler
     {
         if (x.EhrId is not null)
         {
-            throw new AqlNotSupportedException($"An ehr_id predicate is only supported on EHR, not on {x.RmType}.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Predicate, $"An ehr_id predicate is only supported on EHR, not on {x.RmType}.");
         }
 
         switch (x.RmType)
@@ -311,21 +315,21 @@ internal sealed partial class AqlSqlCompiler
             case "VERSIONED_OBJECT":
                 if (parent != VariableKind.Ehr)
                 {
-                    throw new AqlNotSupportedException("A VERSIONED_OBJECT may only be contained directly by EHR, not by another class expression.");
+                    throw new AqlNotSupportedException(AqlUnsupportedReason.Containment, "A VERSIONED_OBJECT may only be contained directly by EHR, not by another class expression.");
                 }
 
                 return x.ArchetypeId is null
                     ? (VariableKind.VersionedObject, null)
-                    : throw new AqlNotSupportedException("A VERSIONED_OBJECT has no archetype, so an archetype id predicate on it is not supported.");
+                    : throw new AqlNotSupportedException(AqlUnsupportedReason.Predicate, "A VERSIONED_OBJECT has no archetype, so an archetype id predicate on it is not supported.");
             case "VERSION":
                 if (parent is not (VariableKind.Ehr or VariableKind.VersionedObject))
                 {
-                    throw new AqlNotSupportedException("A VERSION may only be contained directly by EHR or VERSIONED_OBJECT, not by another class expression.");
+                    throw new AqlNotSupportedException(AqlUnsupportedReason.Containment, "A VERSION may only be contained directly by EHR or VERSIONED_OBJECT, not by another class expression.");
                 }
 
                 return x.ArchetypeId is null
                     ? (VariableKind.Version, null)
-                    : throw new AqlNotSupportedException("A VERSION has no archetype, so an archetype id predicate on it is not supported.");
+                    : throw new AqlNotSupportedException(AqlUnsupportedReason.Predicate, "A VERSION has no archetype, so an archetype id predicate on it is not supported.");
             case "EHR_STATUS":
                 return ValidateDocument(x, "An EHR_STATUS", VariableKind.EhrStatus, parent);
             case "FOLDER":
@@ -334,29 +338,30 @@ internal sealed partial class AqlSqlCompiler
 
         if (parent == VariableKind.VersionedObject)
         {
-            throw new AqlNotSupportedException($"A VERSIONED_OBJECT may only contain VERSION, not {x.RmType}.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Containment, $"A VERSIONED_OBJECT may only contain VERSION, not {x.RmType}.");
         }
 
         if (!RmTypeRegistry.TryGet(x.RmType, out RmTypeInfo? type))
         {
-            throw new AqlNotSupportedException($"The RM type {x.RmType} is not known.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Containment, $"The RM type {x.RmType} is not known.");
         }
 
         if (!type.Conforms("LOCATABLE"))
         {
-            throw new AqlNotSupportedException($"{x.RmType} is not stored as queryable nodes, so it cannot be contained.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Containment, $"{x.RmType} is not stored as queryable nodes, so it cannot be contained.");
         }
 
         // Here the family would include the EHR_STATUS and FOLDER, which have no node rows, and silently miss them.
         if (x.RmType == "LOCATABLE" && parent is VariableKind.Ehr or VariableKind.Version)
         {
             throw new AqlNotSupportedException(
+                AqlUnsupportedReason.Containment,
                 "LOCATABLE may not be contained directly by EHR or VERSION, because an EHR_STATUS or a FOLDER is not stored as queryable nodes; name a narrower type.");
         }
 
         if (x.RmType == "COMPOSITION" && parent is not (VariableKind.Ehr or VariableKind.Version))
         {
-            throw new AqlNotSupportedException("A COMPOSITION may only be contained directly by EHR or VERSION, not by another class expression.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Containment, "A COMPOSITION may only be contained directly by EHR or VERSION, not by another class expression.");
         }
 
         return (VariableKind.Node, type.IsAbstract
@@ -383,22 +388,22 @@ internal sealed partial class AqlSqlCompiler
     {
         if (parent is not (VariableKind.Ehr or VariableKind.Version))
         {
-            throw new AqlNotSupportedException($"{named} may only be contained directly by EHR or VERSION, not by another class expression.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Containment, $"{named} may only be contained directly by EHR or VERSION, not by another class expression.");
         }
 
         if (x.ArchetypeId is not null)
         {
-            throw new AqlNotSupportedException($"An archetype id predicate on {x.RmType} is not lowered to SQL.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Predicate, $"An archetype id predicate on {x.RmType} is not lowered to SQL.");
         }
 
         if (x.StandardPredicate is not null)
         {
-            throw new AqlNotSupportedException($"A predicate on {x.RmType} is not lowered to SQL; filter its scalars in WHERE instead.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Predicate, $"A predicate on {x.RmType} is not lowered to SQL; filter its scalars in WHERE instead.");
         }
 
         return x.Contains is null
             ? (kind, null)
-            : throw new AqlNotSupportedException($"{named} contains nothing stored as queryable nodes, so CONTAINS under it is not supported.");
+            : throw new AqlNotSupportedException(AqlUnsupportedReason.Containment, $"{named} contains nothing stored as queryable nodes, so CONTAINS under it is not supported.");
     }
 
     private IEnumerable<AqlContainment> Flatten(AqlContainment? containment)
@@ -490,6 +495,7 @@ internal sealed partial class AqlSqlCompiler
             if (bearing.Length > 1)
             {
                 throw new AqlNotSupportedException(
+                    AqlUnsupportedReason.Containment,
                     $"An anonymous {x.RmType} that contains several named variables is not supported: each variable would need its own {x.RmType} witness. Name the {x.RmType}.");
             }
 
@@ -641,7 +647,7 @@ internal sealed partial class AqlSqlCompiler
                     break;
                 default:
                     // A selector added to the AST later must not silently select every version (M1-F11).
-                    throw new AqlNotSupportedException($"The version selector {x.VersionSelector} on VERSION is not lowered to SQL.");
+                    throw new AqlNotSupportedException(AqlUnsupportedReason.Containment, $"The version selector {x.VersionSelector} on VERSION is not lowered to SQL.");
             }
         }
         else
@@ -695,7 +701,7 @@ internal sealed partial class AqlSqlCompiler
             AqlClassExpression x => ExistsClass(ref state, x, anchor, owner),
             AqlContainmentAnd and => "(" + string.Join(" AND ", Subtrees(ref state, and.Operands, anchor, owner)) + ")",
             AqlContainmentOr or => "(" + string.Join(" OR ", Subtrees(ref state, or.Operands, anchor, owner)) + ")",
-            _ => throw new AqlNotSupportedException("Unsupported containment."),
+            _ => throw new AqlNotSupportedException(AqlUnsupportedReason.Containment, "Unsupported containment."),
         };
     }
 
@@ -786,6 +792,7 @@ internal sealed partial class AqlSqlCompiler
             if (x.RmType != "COMPOSITION" || !predicate.Comparisons.All(c => IsPath(c.Path, "uid", "value")))
             {
                 throw new AqlNotSupportedException(
+                    AqlUnsupportedReason.Predicate,
                     $"The standard predicate on {x.RmType} is not lowered to SQL; only COMPOSITION[uid/value ...] is.");
             }
 
@@ -831,13 +838,13 @@ internal sealed partial class AqlSqlCompiler
             AqlNodeId id => id.Value,
             AqlParameter parameter => AqlScalar.FromParameter(parameter.Name, _arguments) is AqlScalar.TextValue text
                 ? text.Value
-                : throw new AqlNotSupportedException($"The {what} parameter ${parameter.Name} must be a string."),
-            _ => throw new AqlNotSupportedException($"The {what} must be an id or a parameter."),
+                : throw new AqlNotSupportedException(AqlUnsupportedReason.Value, $"The {what} parameter ${parameter.Name} must be a string."),
+            _ => throw new AqlNotSupportedException(AqlUnsupportedReason.Predicate, $"The {what} must be an id or a parameter."),
         };
 
         return SqlArchetypeNodeId.IsValid(value)
             ? value
-            : throw new AqlNotSupportedException($"The {what} is not a valid archetype node id.");
+            : throw new AqlNotSupportedException(AqlUnsupportedReason.Value, $"The {what} is not a valid archetype node id.");
     }
 
     // ----- EHR ------------------------------------------------------------------------------------------------
@@ -855,7 +862,7 @@ internal sealed partial class AqlSqlCompiler
         if (segments is not [("ehr_id", null), ("value", null)])
         {
             string first = segments.Count > 0 ? segments[0].Attribute : "(none)";
-            throw new AqlNotSupportedException($"The EHR attribute '{first}' is not supported; only ehr_id/value is.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Path, $"The EHR attribute '{first}' is not supported; only ehr_id/value is.");
         }
     }
 
@@ -863,7 +870,7 @@ internal sealed partial class AqlSqlCompiler
     {
         if (op is not (AqlComparisonOperator.Equal or AqlComparisonOperator.NotEqual))
         {
-            throw new AqlNotSupportedException(EhrIdSupport);
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Comparison, EhrIdSupport);
         }
 
         bool equal = op == AqlComparisonOperator.Equal;
@@ -880,7 +887,7 @@ internal sealed partial class AqlSqlCompiler
     {
         if (scalar is not AqlScalar.TextValue text)
         {
-            throw new AqlNotSupportedException(EhrIdSupport);
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Comparison, EhrIdSupport);
         }
 
         return Guid.TryParseExact(text.Value, "D", out Guid guid)
@@ -933,11 +940,13 @@ internal sealed partial class AqlSqlCompiler
             {
                 VariableKind.EhrStatus or VariableKind.Folder => new MetadataColumn(WholeDocument(alias)),
                 VariableKind.Ehr => throw new AqlNotSupportedException(
+                    AqlUnsupportedReason.StructuredValue,
                     "EHR object projection is not supported; select ehr_id/value or another EHR path.", AqlFeature.EhrMetadataPath)
                 {
                     IsFeaturePublic = true,
                 },
                 _ => throw new AqlNotSupportedException(
+                    AqlUnsupportedReason.StructuredValue,
                     $"The {what} variable {variable} cannot be selected as a whole; select a metadata path such as {variable}/uid/value.",
                     kind == VariableKind.Version ? AqlFeature.Version : AqlFeature.VersionedObject)
                 {
@@ -950,6 +959,7 @@ internal sealed partial class AqlSqlCompiler
         {
             // Names the attributes only: a predicate can hold a value from the query.
             throw new AqlNotSupportedException(
+                AqlUnsupportedReason.Predicate,
                 $"The {what} path {string.Join('/', path.Segments.Select(s => s.Attribute))} has a predicate, which is not supported on version metadata.");
         }
 
@@ -988,6 +998,7 @@ internal sealed partial class AqlSqlCompiler
                 });
             case VariableKind.Ehr:
                 throw new AqlNotSupportedException(
+                    AqlUnsupportedReason.Path,
                     $"The EHR path {path} is not lowered to SQL; only ehr_id, ehr_id/value, system_id, system_id/value, time_created, "
                     + "time_created/value and the EHR_STATUS paths under ehr_status are.");
             case VariableKind.Version when IsPath(path, "uid", "value"):
@@ -1002,6 +1013,7 @@ internal sealed partial class AqlSqlCompiler
                 return AuditValue(alias, path);
             case VariableKind.Version:
                 throw new AqlNotSupportedException(
+                    AqlUnsupportedReason.Path,
                     $"The VERSION path {path} is not lowered to SQL; only uid/value, preceding_version_uid/value, contribution/id/value, "
                     + "lifecycle_state/defining_code/code_string and commit_audit paths are.");
             case VariableKind.VersionedObject when IsPath(path, "uid", "value"):
@@ -1012,6 +1024,7 @@ internal sealed partial class AqlSqlCompiler
                 return Column(StoredInstant($"{alias}.TimeCreated"));
             default:
                 throw new AqlNotSupportedException(
+                    AqlUnsupportedReason.Path,
                     $"The {what} path {path} is not lowered to SQL; only uid/value, owner_id/id/value and time_created/value are.");
         }
     }
@@ -1025,6 +1038,7 @@ internal sealed partial class AqlSqlCompiler
         if (path.Segments.Length == 1)
         {
             throw new AqlNotSupportedException(
+                AqlUnsupportedReason.StructuredValue,
                 "The VERSION path commit_audit cannot be selected as a whole; select a value inside it such as commit_audit/time_committed/value.");
         }
 
@@ -1039,7 +1053,7 @@ internal sealed partial class AqlSqlCompiler
             (AqlRmPathType next, bool multiple, _) = current.Advance(attribute, predicated: false);
             if (multiple && i < path.Segments.Length - 1)
             {
-                throw new AqlNotSupportedException($"'{attribute}' in the VERSION path {path} holds several values, which version metadata paths do not lower.");
+                throw new AqlNotSupportedException(AqlUnsupportedReason.RepeatedPath, $"'{attribute}' in the VERSION path {path} holds several values, which version metadata paths do not lower.");
             }
 
             tail.Add(attribute);
@@ -1076,6 +1090,7 @@ internal sealed partial class AqlSqlCompiler
         return DocumentType("EHR_STATUS", attributes)?.Shape == ValueShape.Object
             ? new MetadataJson(row, $"{row}.DataJson", attributes, ValueShape.Object)
             : throw new AqlNotSupportedException(
+                AqlUnsupportedReason.Path,
                 $"The EHR_STATUS path {string.Join('/', attributes)} is not lowered to SQL; only RM objects reached through single-valued steps, uid/value, "
                 + string.Join(", ", StatusScalars.Select(scalar => string.Join('/', scalar))) + " are.");
     }
@@ -1091,6 +1106,7 @@ internal sealed partial class AqlSqlCompiler
         return DocumentType("FOLDER", attributes) is { } type
             ? new MetadataJson(row, $"{row}.DataJson", attributes, type.Shape, type.Structured) { MayBeNumber = type.MayBeNumber }
             : throw new AqlNotSupportedException(
+                AqlUnsupportedReason.Path,
                 $"The FOLDER path {string.Join('/', attributes)} is not lowered to SQL; only RM attributes reached through single-valued steps are.");
     }
 
@@ -1175,12 +1191,13 @@ internal sealed partial class AqlSqlCompiler
     {
         if (!state.Variables.TryGetValue(name, out Variable? variable))
         {
-            throw new AqlNotSupportedException($"The variable {name} is not declared in FROM.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Path, $"The variable {name} is not declared in FROM.");
         }
 
         if (variable.InsideOr)
         {
             throw new AqlNotSupportedException(
+                AqlUnsupportedReason.Path,
                 $"The variable {name} is declared inside an OR containment branch and cannot be referenced: an OR only qualifies its parent.");
         }
 
@@ -1243,7 +1260,7 @@ internal sealed partial class AqlSqlCompiler
                     // repeating ancestor (or FROM binding) would form a Cartesian product.
                     if (state.ProjectedRepeatedChildren.TryGetValue(repeatedParent, out string? child) && child != node)
                     {
-                        throw new AqlNotSupportedException($"Independent projected path fan-out from variable {path.Variable} is not supported.");
+                        throw new AqlNotSupportedException(AqlUnsupportedReason.RepeatedPath, $"Independent projected path fan-out from variable {path.Variable} is not supported.");
                     }
 
                     state = state with { ProjectedRepeatedChildren = state.ProjectedRepeatedChildren.SetItem(repeatedParent, node) };
@@ -1255,6 +1272,7 @@ internal sealed partial class AqlSqlCompiler
                 if (i < segments.Length - 1 && multiple)
                 {
                     throw new AqlNotSupportedException(
+                        AqlUnsupportedReason.RepeatedPath,
                         $"'{segment.Attribute}' holds several values; select one with an archetype node id predicate such as {segment.Attribute}[at0001], which names each occurrence.");
                 }
 
@@ -1263,6 +1281,7 @@ internal sealed partial class AqlSqlCompiler
                     if (next.IsOpen || next.HasLocatable)
                     {
                         throw new AqlNotSupportedException(
+                            AqlUnsupportedReason.RepeatedPath,
                             $"'{segment.Attribute}' is a locatable step followed by a predicated step; it needs its own archetype node id predicate.");
                     }
 
@@ -1351,7 +1370,8 @@ internal sealed partial class AqlSqlCompiler
     /// the feature when the value is or may be a whole object, but not for a repeated attribute, whose refusal is older.
     /// </summary>
     private static AqlNotSupportedException BareObject(AqlIdentifiedPath path, ValueShape shape, AqlFeature feature) =>
-        new($"{(path.Path is null ? "A whole variable" : $"'{path.Path.Segments[^1].Attribute}'")} is a bare object "
+        new(shape == ValueShape.Bare ? AqlUnsupportedReason.RepeatedPath : AqlUnsupportedReason.StructuredValue,
+            $"{(path.Path is null ? "A whole variable" : $"'{path.Path.Segments[^1].Attribute}'")} is a bare object "
             + "(a whole RM object, a value that may be one, or a repeated attribute), "
             + $"which {feature} does not support; use a scalar or data value path inside it.", feature)
         {
@@ -1363,6 +1383,7 @@ internal sealed partial class AqlSqlCompiler
         if (predicate.ArchetypeNodeId is null || predicate.NameValue is not null || predicate.Comparisons.Length > 0)
         {
             throw new AqlNotSupportedException(
+                AqlUnsupportedReason.Predicate,
                 $"The predicate on '{segment.Attribute}' is not supported; only a plain archetype node id predicate such as [at0001] is.");
         }
 
@@ -1527,8 +1548,8 @@ internal sealed partial class AqlSqlCompiler
     {
         AqlLiteral literal => AqlScalar.FromLiteral(literal),
         AqlParameter parameter => AqlScalar.FromParameter(parameter.Name, _arguments),
-        AqlIdentifiedPath => throw new AqlNotSupportedException("Comparing a path with another path is not supported; compare a path with a literal or a parameter."),
-        _ => throw new AqlNotSupportedException($"The operand {operand} is not supported."),
+        AqlIdentifiedPath => throw new AqlNotSupportedException(AqlUnsupportedReason.Comparison, "Comparing a path with another path is not supported; compare a path with a literal or a parameter."),
+        _ => throw new AqlNotSupportedException(AqlUnsupportedReason.Comparison, $"The operand {operand} is not supported."),
     };
 
     private string Condition(ref LoweringState state, AqlCondition condition)
@@ -1575,12 +1596,12 @@ internal sealed partial class AqlSqlCompiler
                 $"{reference.T} = 2 AND {ExactNumber(reference)} {Symbol(op)} {Decimal(ref state, number.Value)}",
             AqlScalar.BooleanValue boolean when op is AqlComparisonOperator.Equal or AqlComparisonOperator.NotEqual =>
                 $"{reference.T} = 3 AND {reference.V} {Symbol(op)} {Text(ref state, boolean.Value ? "true" : "false")}",
-            AqlScalar.BooleanValue => throw new AqlNotSupportedException("A boolean can only be compared with = or !=."),
+            AqlScalar.BooleanValue => throw new AqlNotSupportedException(AqlUnsupportedReason.Comparison, "A boolean can only be compared with = or !=."),
             AqlScalar.TextValue text => TextComparison(reference, op, Text(ref state, text.Value)),
             AqlScalar.InstantValue instant =>
                 $"(CASE WHEN {reference.T} = 1 AND {IsInstantType(reference)} THEN {ExactStoredInstant(reference.V)} END) "
                 + $"{Symbol(op)} {Instant(ref state, instant.Value)}",
-            _ => throw new AqlNotSupportedException("Unsupported comparison operand."),
+            _ => throw new AqlNotSupportedException(AqlUnsupportedReason.Comparison, "Unsupported comparison operand."),
         };
         return Flag(test);
     }
@@ -1605,7 +1626,7 @@ internal sealed partial class AqlSqlCompiler
     {
         if (IsEhrId(state, like.Left))
         {
-            throw new AqlNotSupportedException("LIKE on the EHR id is not supported.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.LikePattern, "LIKE on the EHR id is not supported.");
         }
 
         ValueRef reference = Compared(ref state, like.Left, AqlFeature.Like);
@@ -1613,7 +1634,7 @@ internal sealed partial class AqlSqlCompiler
         {
             AqlStringLiteral literal => literal.Value,
             AqlParameter parameter when AqlScalar.FromParameter(parameter.Name, _arguments) is AqlScalar.TextValue text => text.Value,
-            _ => throw new AqlNotSupportedException("A LIKE pattern must be a string literal or a string parameter."),
+            _ => throw new AqlNotSupportedException(AqlUnsupportedReason.LikePattern, "A LIKE pattern must be a string literal or a string parameter."),
         };
         CheckLikePatternLength(pattern.Length);
 
@@ -1646,7 +1667,7 @@ internal sealed partial class AqlSqlCompiler
     {
         if (codeUnits > MaxLikePatternCodeUnits)
         {
-            throw new AqlNotSupportedException($"A LIKE pattern must fit {MaxLikePatternCodeUnits} UTF-16 code units after translation.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.LikePattern, $"A LIKE pattern must fit {MaxLikePatternCodeUnits} UTF-16 code units after translation.");
         }
     }
 
@@ -1660,12 +1681,12 @@ internal sealed partial class AqlSqlCompiler
         bool backward = TopIsBackward();
         if (aggregate && columns.Any(c => c.Expression is AqlIdentifiedPath or AqlFunctionCall))
         {
-            throw new AqlNotSupportedException("Mixing an aggregate with a path or function column is not supported (there is no GROUP BY); select only aggregates and literals, or only paths, functions and literals.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Aggregate, "Mixing an aggregate with a path or function column is not supported (there is no GROUP BY); select only aggregates and literals, or only paths, functions and literals.");
         }
 
         if (aggregate && !_query.OrderBy.IsDefaultOrEmpty)
         {
-            throw new AqlNotSupportedException("ORDER BY cannot be combined with aggregate columns, which return one row.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Aggregate, "ORDER BY cannot be combined with aggregate columns, which return one row.");
         }
 
         var resultColumns = new List<AqlResultColumn>();
@@ -1781,7 +1802,7 @@ internal sealed partial class AqlSqlCompiler
                 if (index < 0)
                 {
                     Ordered(ref state, order.Path);
-                    throw new AqlNotSupportedException($"With DISTINCT, ORDER BY {order.Path} must be one of the selected paths.");
+                    throw new AqlNotSupportedException(AqlUnsupportedReason.Ordering, $"With DISTINCT, ORDER BY {order.Path} must be one of the selected paths.");
                 }
 
                 AddOrderKey(DistinctKey(index, order.Path), direction);
@@ -1904,11 +1925,12 @@ internal sealed partial class AqlSqlCompiler
                 return false;
             case AqlTopDirection.Backward when _query.OrderBy.IsDefaultOrEmpty:
                 throw new AqlNotSupportedException(
+                    AqlUnsupportedReason.Ordering,
                     "TOP BACKWARD needs ORDER BY: without an order there are no last rows to take.");
             case AqlTopDirection.Backward:
                 return true;
             default:
-                throw new AqlNotSupportedException($"The TOP direction {direction} is not supported.");
+                throw new AqlNotSupportedException(AqlUnsupportedReason.Ordering, $"The TOP direction {direction} is not supported.");
         }
     }
 
@@ -1963,6 +1985,7 @@ internal sealed partial class AqlSqlCompiler
         if (path.Predicate is not null)
         {
             throw new AqlNotSupportedException(
+                AqlUnsupportedReason.Predicate,
                 $"A predicate on the variable {path.Variable} is not supported; put supported root constraints in the FROM class expression.");
         }
     }
@@ -1978,7 +2001,7 @@ internal sealed partial class AqlSqlCompiler
         AqlAggregateFunction.Max => Extreme(ref state, function.Argument!, "MAX", AqlFeature.Max, select),
         AqlAggregateFunction.Sum => Total(ref state, function.Argument!, AqlProjectionKind.Sum, "SUM", AqlFeature.Sum, select),
         AqlAggregateFunction.Avg => Total(ref state, function.Argument!, AqlProjectionKind.Average, "AVG", AqlFeature.Avg, select),
-        _ => throw new AqlNotSupportedException($"The aggregate function {function.Function} is not supported."),
+        _ => throw new AqlNotSupportedException(AqlUnsupportedReason.Aggregate, $"The aggregate function {function.Function} is not supported."),
     };
 
     private AqlProjection Count(ref LoweringState state, AqlAggregate function, List<string> select)
@@ -2009,7 +2032,7 @@ internal sealed partial class AqlSqlCompiler
         if (target.Shape != ValueShape.Scalar)
         {
             AqlNotSupportedException refusal = BareObject(argument, target.Shape, feature);
-            throw new AqlNotSupportedException($"{name} of a bare object is not supported. " + refusal.Message, feature)
+            throw new AqlNotSupportedException(refusal.ReasonCode, $"{name} of a bare object is not supported. " + refusal.Message, feature)
             {
                 IsFeaturePublic = refusal.IsFeaturePublic,
             };
@@ -2022,7 +2045,7 @@ internal sealed partial class AqlSqlCompiler
 
         if (IsEhrId(state, argument))
         {
-            throw new AqlNotSupportedException($"{name} of the EHR is not supported; select a scalar path such as {argument.Variable}/ehr_id/value.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Aggregate, $"{name} of the EHR is not supported; select a scalar path such as {argument.Variable}/ehr_id/value.");
         }
 
         return target;
@@ -2105,7 +2128,7 @@ internal sealed partial class AqlSqlCompiler
     {
         if (state.Parameters.Count >= MaxParameters)
         {
-            throw new AqlNotSupportedException($"The query needs more than {MaxParameters} bound values.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Complexity, $"The query needs more than {MaxParameters} bound values.");
         }
 
         string name = "@p" + state.Parameters.Count.ToString(CultureInfo.InvariantCulture);

@@ -85,7 +85,9 @@ public sealed class SqlServerAqlExecutorNumberTests(SqlServerTestDatabases datab
             "SELECT MIN(" + Systolic + ")" + FromBp,
         })
         {
-            (await QueryAsync(database, aql)).ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("exactly");
+            var refusal = (await QueryAsync(database, aql)).ShouldBeOfType<AqlExecutionResult.NotSupported>();
+            refusal.Reason.ShouldContain("exactly");
+            refusal.ReasonCode.ShouldBe(AqlUnsupportedReason.StoredValue, aql);
         }
     }
 

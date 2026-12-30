@@ -90,7 +90,7 @@ public sealed class ExecuteAqlQueryHandler(
             AqlExecutionResult.NotSupported { Scope: AqlNotSupportedScope.Query, IsResultLimit: true } =>
                 new OpenEhrProblem.Invalid([ResultAboveLimit]),
             AqlExecutionResult.NotSupported { Scope: AqlNotSupportedScope.Query } refused =>
-                new OpenEhrProblem.AqlUnsupported(refused.IsFeaturePublic ? refused.Feature : null),
+                new OpenEhrProblem.AqlUnsupported(refused.IsFeaturePublic ? refused.Feature : null, refused.ReasonCode),
             AqlExecutionResult.NotSupported notSupported => throw new InvalidOperationException(
                 $"The AQL executor returned an undefined NotSupported scope ({(int)notSupported.Scope})."),
             AqlExecutionResult.Busy => new OpenEhrProblem.ServiceUnavailable(StoreBusy),

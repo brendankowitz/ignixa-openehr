@@ -87,7 +87,7 @@ a delete carries no content.
 | `ehr_id` with a FROM that is not an EHR, or names an EHR id | `Invalid` | 400 | `ehr_id applies only to a query whose FROM starts with an EHR that names no EHR id.` |
 | `ehr_id` is not an EHR of the tenant | `EhrNotFound` | 404 | (the Api's) |
 | Executor `NotSupported`, scope `Query`, `IsResultLimit` | `Invalid` | 400 | `The result of the AQL query is above this server's row or size limit; select fewer or smaller values, or page with a smaller LIMIT or fetch.` |
-| Executor `NotSupported`, scope `Query`, otherwise | `AqlUnsupported`, with the feature when `IsFeaturePublic` | 400 | `The AQL query uses a construct, value or result size this server cannot execute.` |
+| Executor `NotSupported`, scope `Query`, otherwise | `AqlUnsupported`, with the `ReasonCode`, and the feature when `IsFeaturePublic` | 400 | one sentence per reason code, see "Refused constructs" |
 | Executor `NotSupported`, scope `Store` (the in-memory store) | `NotSupported` | 501 | `This server's storage does not execute AQL queries.` |
 | Executor `Busy` (admission refused) | `ServiceUnavailable` | 503 | `The server cannot run the query now; retry later.` |
 | Executor `TimedOut` (stopped at the store's time limit) | `ServiceUnavailable` | 503 | `The server stopped the AQL query at its time limit; narrow the query, or retry later.` |
@@ -95,13 +95,36 @@ a delete carries no content.
 Every text is fixed. None quotes the query, a parameter name or value, the parser's issue message, the executor's
 `NotSupported` reason or the tenant: all of these can carry submitted values, so they are never surfaced.
 
-**Deviation from ADR 2612 §7.** The ADR says input outside the subset "is rejected with a 400 that names the construct".
-The handler answers a 400 with one fixed sentence instead, because the parser's messages and the executor's reasons can
-quote identifiers, literals and parameter values from the query. The one detail it can add is a typed `AqlFeature`, which
-the API emits as `unsupportedFeature`. The executor decides whether it may be named (`NotSupported.IsFeaturePublic`): the
-SQL Server executor allows it when a supported feature is applied to a whole object or structured value it cannot
-work on, such as `ORDER BY c` or `MAX(c/context/start_time)`. A feature it does not support at all stays in the
-diagnostics, and the field is omitted.
+**Refused constructs.** ADR 2612 §7 says input outside the subset "is rejected with a 400 that names the construct". The
+executor reports a member of the closed set `AqlUnsupportedReason` (`NotSupported.ReasonCode`), and
+`OpenEhrProblem.AqlUnsupported.Detail` maps it to one fixed sentence. The parser's messages and the executor's free-text
+reasons can quote identifiers, literals and parameter values from the query, so they are never used.
+
+| `AqlUnsupportedReason` | `errors[]` text |
+| --- | --- |
+| `Unspecified` | `The AQL query uses a construct, value or result size this server cannot execute.` |
+| `Feature` | `The AQL query uses a language feature this server does not support.` |
+| `Containment` | `The AQL query uses a class expression, containment or version selector in FROM that this server does not support.` |
+| `Predicate` | `The AQL query uses a predicate that this server does not support where it stands.` |
+| `Path` | `The AQL query uses a path or variable that this server does not support.` |
+| `RepeatedPath` | `The AQL query uses a repeated attribute, or a path that can reach several values, where this server supports only a single value.` |
+| `StructuredValue` | `The AQL query uses a whole object or structured value in a place where this server supports only scalar values; use a scalar path inside it.` |
+| `Comparison` | `The AQL query uses a comparison that this server does not support for these operands.` |
+| `Value` | `The AQL query uses a literal or parameter value that is missing, null or not one this server can compare exactly.` |
+| `LikePattern` | `The AQL query uses LIKE with a pattern or operand that this server does not support.` |
+| `Function` | `The AQL query uses a function with an argument that this server does not support.` |
+| `Aggregate` | `The AQL query uses an aggregate function with values or other columns that this server does not support.` |
+| `Ordering` | `The AQL query uses ORDER BY or TOP in a way that this server does not support.` |
+| `Negation` | `The AQL query combines NOT with another condition on the same repeated element, which is ambiguous; negate the whole conjunction instead.` |
+| `Complexity` | `The AQL query is too complex for this server; use fewer values, paths, containments or nested function calls.` |
+| `StoredValue` | `The AQL query reaches a stored value that this server cannot compare, order or return exactly.` |
+| `Calculation` | `The AQL query calculates a result that is undefined or that this server cannot return exactly.` |
+
+An executor that names no kind, or an undefined value, gets the `Unspecified` sentence. The API can add a typed
+`AqlFeature` as `unsupportedFeature`. The executor decides whether it may be named (`NotSupported.IsFeaturePublic`): the
+SQL Server executor allows it for a feature it does not support at all, such as `TerminologyFunction`, and for a supported
+feature applied to a whole object or structured value, such as `ORDER BY c` or `MAX(c/context/start_time)`. For any other
+refusal the field is omitted, because a supported feature's name alone would mislead.
 
 **Paging.** The query's own `LIMIT`/`OFFSET` select a window of rows; the REST `offset` and `fetch` slice that window
 (`offset` rows of the window are skipped, then at most `fetch` are returned). The executor does the slicing; the handler
