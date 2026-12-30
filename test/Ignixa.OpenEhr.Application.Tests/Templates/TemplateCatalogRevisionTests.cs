@@ -230,7 +230,7 @@ public sealed class TemplateCatalogRevisionTests
             return record;
         }
 
-        public Task<IReadOnlyList<TemplateRecord>> ListAsync(TenantId tenantId, CancellationToken cancellationToken) =>
-            inner.ListAsync(tenantId, cancellationToken);
+        public Task<IReadOnlyList<TemplateSummary>> ListSummariesAsync(TenantId tenantId, CancellationToken cancellationToken) =>
+            inner.ListSummariesAsync(tenantId, cancellationToken);
     }
 }

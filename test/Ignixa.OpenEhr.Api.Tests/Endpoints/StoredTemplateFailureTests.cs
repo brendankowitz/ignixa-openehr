@@ -66,7 +66,7 @@ public sealed class StoredTemplateFailureTests
         public Task<TemplateRecord?> GetAsync(TenantId tenantId, string templateId, CancellationToken cancellationToken) =>
             Task.FromResult<TemplateRecord?>(new TemplateRecord(templateId, optXml, concept: null, archetypeId: null, DateTimeOffset.UnixEpoch));
 
-        public Task<IReadOnlyList<TemplateRecord>> ListAsync(TenantId tenantId, CancellationToken cancellationToken) =>
+        public Task<IReadOnlyList<TemplateSummary>> ListSummariesAsync(TenantId tenantId, CancellationToken cancellationToken) =>
             throw new NotSupportedException("The test never lists templates.");
     }
 }

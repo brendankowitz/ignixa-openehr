@@ -76,6 +76,6 @@ public sealed class CountingTemplateStore(ITemplateStore inner) : ITemplateStore
         return await inner.GetAsync(tenantId, templateId, cancellationToken);
     }
 
-    public Task<IReadOnlyList<TemplateRecord>> ListAsync(TenantId tenantId, CancellationToken cancellationToken) =>
-        inner.ListAsync(tenantId, cancellationToken);
+    public Task<IReadOnlyList<TemplateSummary>> ListSummariesAsync(TenantId tenantId, CancellationToken cancellationToken) =>
+        inner.ListSummariesAsync(tenantId, cancellationToken);
 }

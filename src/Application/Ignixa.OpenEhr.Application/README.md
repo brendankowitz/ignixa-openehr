@@ -202,7 +202,7 @@ its problems are returned unchanged. The `AqlResultSet` carries the query's qual
 | No stored query of the tenant has that name and a matching version | `NotFound` | 404 | `The tenant has no stored query with this name and version.` |
 
 The texts are fixed and never quote a submitted value. Handlers find the port by a type check on the injected
-`ITemplateStore` (`templates as IStoredQueryStore`), as `ListTemplatesHandler` does for `ITemplateSummaryStore`: a store
+`ITemplateStore` (`templates as IStoredQueryStore`): a store
 implements `Ignixa.OpenEhr.Domain.IStoredQueryStore` once it subscribes to the DataLayer test support's opt-in
 `StoredQueryStoreContractTests`, and one without it answers 501 for every stored query operation (the in-memory store
 and the SQL Server store implement it; the SQL Server store needs the `DomainPorts` migration, final number `0006`,

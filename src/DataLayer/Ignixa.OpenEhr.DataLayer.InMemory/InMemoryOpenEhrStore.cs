@@ -171,10 +171,6 @@ public sealed class InMemoryOpenEhrStore :
             cancellationToken);
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<TemplateRecord>> ListAsync(TenantId tenantId, CancellationToken cancellationToken) =>
-        ReadList(tenantId, state => state.ListTemplates(), cancellationToken);
-
-    /// <inheritdoc />
     public Task<IReadOnlyList<TemplateSummary>> ListSummariesAsync(TenantId tenantId, CancellationToken cancellationToken) =>
         ReadList(tenantId, state => state.ListTemplateSummaries(), cancellationToken);
 

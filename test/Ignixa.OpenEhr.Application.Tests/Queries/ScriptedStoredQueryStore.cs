@@ -65,6 +65,6 @@ public sealed class ScriptedStoredQueryStore : ITemplateStore, IStoredQueryStore
     public Task<TemplateRecord?> GetAsync(TenantId tenantId, string templateId, CancellationToken cancellationToken) =>
         _inner.GetAsync(tenantId, templateId, cancellationToken);
 
-    public Task<IReadOnlyList<TemplateRecord>> ListAsync(TenantId tenantId, CancellationToken cancellationToken) =>
-        _inner.ListAsync(tenantId, cancellationToken);
+    public Task<IReadOnlyList<TemplateSummary>> ListSummariesAsync(TenantId tenantId, CancellationToken cancellationToken) =>
+        _inner.ListSummariesAsync(tenantId, cancellationToken);
 }
