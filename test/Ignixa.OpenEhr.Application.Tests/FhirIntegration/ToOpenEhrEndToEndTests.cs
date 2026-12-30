@@ -53,7 +53,7 @@ public sealed class ToOpenEhrEndToEndTests : IDisposable
             .ArchetypeDetails!.TemplateId!.Value.ShouldBe(BloodPressureTemplateId);
         parameters[2].GetProperty("resource").GetProperty("issue").GetArrayLength().ShouldBe(view.Issues.Count);
         parameters[3].GetProperty("valueBoolean").GetBoolean().ShouldBeTrue();
-        (await _harness.Store.ListAsync(Tenant, CancellationToken.None)).ShouldHaveSingleItem();
+        (await _harness.Store.ListSummariesAsync(Tenant, CancellationToken.None)).ShouldHaveSingleItem();
     }
 
     [Theory]

@@ -277,8 +277,7 @@ two. Deliberate category mutations fail at `/category/defining_code`. The unchan
 `cardinality_of_section__full` fixture has ten sections against an OPT whose `content` cardinality
 allows one.
 
-The matching `clinical_content_validation` pair produces one parser warning at `/`
-(`unaddressable-children`) and **eight additional findings**. Four are genuine `name/value` mismatches
+The matching `clinical_content_validation` pair produces no parser warning and **nine findings**. Four are genuine `name/value` mismatches
 against the OPT's closed `C_STRING` lists on the top-level
 `openEHR-EHR-EVALUATION.validation_evaliation_test` entries:
 
@@ -289,7 +288,8 @@ against the OPT's closed `C_STRING` lists on the top-level
 | `v1` | `Evaluation #4 with list structure` | `Validation evaliation test with list` |
 | `v3` | `Evaluation #5 test with table structure` | `Validation evaluation test with table` |
 
-The other four are not name mismatches: the `v3` OPT constrains `ITEM_TABLE.rotated`, which is not an
+The other five are not name mismatches: the `v0` OPT constrains its `ITEM_SINGLE` to the element
+`at0005` and the fixture holds `at0002` (`node-id`; see "Stray children"), the `v3` OPT constrains `ITEM_TABLE.rotated`, which is not an
 RM attribute (`unknown-attribute`), and the top-level instruction, action and observation have
 archetype node ids that differ from their respective OPT archetype ids (`node-id`).
 
@@ -517,8 +517,10 @@ Known tolerances and gaps:
 - **Stray children.** A `children` element placed directly inside a `C_COMPLEX_OBJECT` or
   `C_ARCHETYPE_ROOT`, without a `C_ATTRIBUTE`, names no RM attribute and so cannot be addressed by path.
   It is still parsed, so its syntax errors are thrown, but it is dropped from `Definition` and reported
-  in `Issues` as a warning. One CNF valid template has this: `clinical_content_validation.opt`,
-  line 382.
+  in `Issues` as a warning. The one exception is an `ITEM_SINGLE` that has a single such child, an `ELEMENT`,
+  and no `attributes`: `ITEM_SINGLE` has no other attribute that can hold an `ELEMENT`, so the child is read
+  as the constraint of its mandatory `item` (existence 1..1), enforced like any other, and not reported. One
+  CNF valid template has this: `clinical_content_validation.opt`, line 382.
 - **Skipped content.**
   - Template metadata (`description`, `annotations`, `view` and similar) is skipped.
   - Ontology `constraint_definitions`, `term_bindings` and `constraint_bindings` are skipped. Bindings

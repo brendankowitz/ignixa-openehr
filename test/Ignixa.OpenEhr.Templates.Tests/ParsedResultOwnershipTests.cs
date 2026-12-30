@@ -65,6 +65,8 @@ public class ParsedResultOwnershipTests
                 $"<ontology archetype_id=\"{SyntheticOpt.RootArchetypeId}\">{Terms("en")}</ontology>" +
                 $"<component_ontologies archetype_id=\"{SyntheticOpt.RootArchetypeId}\">{Terms("de")}</component_ontologies>")));
 
+        yield return ("synthetic parser warning", Fixtures.ParseXml(SyntheticOpt.Template(definitionContent: SyntheticOpt.StrayElement("at0009"))));
+
         static string Terms(string language) =>
             $"<term_definitions language=\"{language}\"><items code=\"at0000\"><items id=\"text\">T</items></items></term_definitions>";
     }

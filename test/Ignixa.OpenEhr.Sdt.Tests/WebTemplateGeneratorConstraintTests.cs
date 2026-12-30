@@ -128,7 +128,11 @@ public class WebTemplateGeneratorConstraintTests
     [Fact]
     public void GivenTemplateTheParserWarnedAbout_WhenGenerated_ThenTheParserWarningIsCopiedAtTheRootWithAFixedMessage()
     {
-        var parsed = OptFixtures.Load(OptFixtures.ClinicalContentValidation);
+        var parsed = OptFixtures.Parse(OptXml.Composition(OptXml.Root(
+            "CLUSTER",
+            OptXml.ClusterId,
+            OptXml.Complex("ELEMENT", "at0001"),
+            OptXml.Term("at0000", "Inline cluster"))));
         parsed.Issues.ShouldContain(issue => issue.Code == "unaddressable-children");
 
         var template = WebTemplateGenerator.Generate(parsed);

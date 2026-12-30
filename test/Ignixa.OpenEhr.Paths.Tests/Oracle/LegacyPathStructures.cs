@@ -2570,7 +2570,7 @@ internal static class LegacyPathStructures
         ("validation/cardinality_of_section.opt",
             "Sha256=0CFE97FE8739748EAFCED157B4B9E226E57C1ACEE9CAC0DAEF026AED0141CE1D Count=20"),
         ("validation/clinical_content_validation.opt",
-            "Sha256=FF988B7815FC3AE878903F54415E519434B1C531E8633B711F2D88064377B60C Count=52"),
+            "Sha256=F968658871356099889D21A509E324F43FD22E78DFFE176550B18BB95BF72633 Count=53"),
         ("validation/composition_evaluation_test.opt",
             "Sha256=E4FFCBFD8C2FE650FAA6C48EA1A7080785F6FA84E261F004B63546F42A9FD1B3 Count=102"),
         ("versioned/Test versioned v1.opt",

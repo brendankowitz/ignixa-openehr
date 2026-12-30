@@ -18,6 +18,12 @@ namespace Ignixa.OpenEhr.Client;
 /// </summary>
 internal static class XmlText
 {
+    /// <summary>
+    /// The most UTF-16 code units of a template the client validates before it uploads it: 50 Mi, the most the server's
+    /// template parser reads under any configuration, so a longer one could only be refused after it was sent.
+    /// </summary>
+    public const int MaxUploadCharacters = 50 * 1024 * 1024;
+
     /// <summary>A template body: decoded, and one well-formed document without a DTD.</summary>
     public static string Read(byte[] body, MediaTypeHeaderValue? contentType)
     {

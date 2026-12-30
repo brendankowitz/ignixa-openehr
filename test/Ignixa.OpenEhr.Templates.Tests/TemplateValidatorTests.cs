@@ -67,12 +67,12 @@ public class TemplateValidatorTests
     }
 
     [Fact]
-    public void GivenClinicalContentCnfPair_WhenValidating_ThenTheWarningAndEightMismatchesAreReported()
+    public void GivenClinicalContentCnfPair_WhenValidating_ThenItsNineMismatchesAreReported()
     {
         var template = Fixtures.Parse("valid_templates/validation/clinical_content_validation.opt");
 
         Validate(CnfComposition("clinical_content_validation__full"), template).ShouldBe([
-            ("/", "unaddressable-children"),
+            ("/content[openEHR-EHR-EVALUATION.validation_evaliation_test.v0]/data[at0001]/item[at0002]/archetype_node_id", "node-id"),
             ("/content[openEHR-EHR-EVALUATION.validation_evaliation_test.v0]/name/value", "primitive"),
             ("/content[openEHR-EHR-EVALUATION.validation_evaliation_test.v2]/name/value", "primitive"),
             ("/content[openEHR-EHR-EVALUATION.validation_evaliation_test.v1]/name/value", "primitive"),

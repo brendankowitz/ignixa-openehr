@@ -49,11 +49,8 @@ public abstract class TemplateLifecycleContractTests : OpenEhrStoreContractTestB
 
         result.ShouldBe(new TemplateChangeResult.Replaced(original));
         (await stores.Templates.GetAsync(Tenant1, Vitals, CancellationToken.None)).ShouldBe(replacement);
-        (await stores.Templates.ListAsync(Tenant1, CancellationToken.None)).ShouldBe([replacement]);
-        if (stores.TemplateSummaries is { } summaries)
-        {
-            (await summaries.ListSummariesAsync(Tenant1, CancellationToken.None)).ShouldBe([TemplateSummary.From(replacement)]);
-        }
+        (await stores.Templates.ListRecordsAsync(Tenant1, CancellationToken.None)).ShouldBe([replacement]);
+        (await stores.Templates.ListSummariesAsync(Tenant1, CancellationToken.None)).ShouldBe([TemplateSummary.From(replacement)]);
     }
 
     [Fact]
@@ -113,11 +110,8 @@ public abstract class TemplateLifecycleContractTests : OpenEhrStoreContractTestB
 
         result.ShouldBe(new TemplateChangeResult.Deleted(original));
         (await stores.Templates.GetAsync(Tenant1, Vitals, CancellationToken.None)).ShouldBeNull();
-        (await stores.Templates.ListAsync(Tenant1, CancellationToken.None)).ShouldBe([kept]);
-        if (stores.TemplateSummaries is { } summaries)
-        {
-            (await summaries.ListSummariesAsync(Tenant1, CancellationToken.None)).ShouldBe([TemplateSummary.From(kept)]);
-        }
+        (await stores.Templates.ListRecordsAsync(Tenant1, CancellationToken.None)).ShouldBe([kept]);
+        (await stores.Templates.ListSummariesAsync(Tenant1, CancellationToken.None)).ShouldBe([TemplateSummary.From(kept)]);
 
         TemplateRecord again = Template(Vitals, "<again/>");
         (await stores.Templates.AddAsync(Tenant1, again, CancellationToken.None)).ShouldBeTrue();
@@ -134,7 +128,7 @@ public abstract class TemplateLifecycleContractTests : OpenEhrStoreContractTestB
         (await lifecycle.DeleteAsync(Tenant1, Vitals, CancellationToken.None)).ShouldBe(new TemplateChangeResult.NotFound());
 
         (await stores.Templates.GetAsync(Tenant1, Vitals, CancellationToken.None)).ShouldBeNull();
-        (await stores.Templates.ListAsync(Tenant1, CancellationToken.None)).ShouldBeEmpty();
+        (await stores.Templates.ListSummariesAsync(Tenant1, CancellationToken.None)).ShouldBeEmpty();
     }
 
     [Fact]
@@ -249,7 +243,7 @@ public abstract class TemplateLifecycleContractTests : OpenEhrStoreContractTestB
         (await Lifecycle(stores).ReplaceAsync(Tenant1, Template(requested, "<new/>"), CancellationToken.None)).ShouldBe(new TemplateChangeResult.NotFound());
         (await Lifecycle(stores).DeleteAsync(Tenant1, requested, CancellationToken.None)).ShouldBe(new TemplateChangeResult.NotFound());
 
-        (await stores.Templates.ListAsync(Tenant1, CancellationToken.None)).ShouldBe([original]);
+        (await stores.Templates.ListRecordsAsync(Tenant1, CancellationToken.None)).ShouldBe([original]);
     }
 
     [Fact]
@@ -663,7 +657,7 @@ public abstract class TemplateLifecycleContractTests : OpenEhrStoreContractTestB
         var thrown = await Should.ThrowAsync<ArgumentException>(() => Lifecycle(stores).ProvisionAsync(Tenant1, Owner, templates, CancellationToken.None));
 
         thrown.ShouldNotBeOfType<ArgumentNullException>();
-        (await stores.Templates.ListAsync(Tenant1, CancellationToken.None)).ShouldBeEmpty();
+        (await stores.Templates.ListSummariesAsync(Tenant1, CancellationToken.None)).ShouldBeEmpty();
     }
 
     [Theory]
@@ -712,7 +706,7 @@ public abstract class TemplateLifecycleContractTests : OpenEhrStoreContractTestB
         var empty = await Should.ThrowAsync<ArgumentException>(() => lifecycle.ProvisionAsync(Tenant1, string.Empty, [vitals], CancellationToken.None));
         empty.ShouldNotBeOfType<ArgumentNullException>();
 
-        (await stores.Templates.ListAsync(Tenant1, CancellationToken.None)).ShouldBeEmpty();
+        (await stores.Templates.ListSummariesAsync(Tenant1, CancellationToken.None)).ShouldBeEmpty();
     }
 
     [Fact]

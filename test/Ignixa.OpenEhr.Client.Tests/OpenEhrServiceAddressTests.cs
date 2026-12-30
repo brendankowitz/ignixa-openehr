@@ -66,6 +66,10 @@ public sealed class OpenEhrServiceAddressTests
     [InlineData("https://ehr.example.org/tenant")]
     [InlineData("https://ehr.example.org/%74enant/1")]
     [InlineData("https://ehr.example.org/te%6Eant/1")]
+    [InlineData("https://ehr.example.org/tenant%2F1")]
+    [InlineData("https://ehr.example.org/tenant%2f1/")]
+    [InlineData("https://ehr.example.org/api%2FTenant/7")]
+    [InlineData("https://ehr.example.org/tenant%5C1")]
     public void GivenServerRootWithTenantSegment_WhenSingleTenant_ThenThrowsPointingToForTenantWithoutEchoingIt(string serverRoot)
     {
         ArgumentException exception = Should.Throw<ArgumentException>(() => OpenEhrServiceAddress.SingleTenant(new Uri(serverRoot)));
@@ -74,11 +78,13 @@ public sealed class OpenEhrServiceAddressTests
         exception.Message.ShouldContain(nameof(OpenEhrServiceAddress.ForTenant));
         exception.Message.ShouldNotContain("example.org");
         exception.Message.ShouldNotContain("/tenant/", Case.Insensitive);
+        exception.Message.ShouldNotContain("%");
     }
 
     [Theory]
     [InlineData("https://ehr.example.org/tenants/1", "https://ehr.example.org/tenants/1/openehr/v1/")]
     [InlineData("https://ehr.example.org/my-tenant/", "https://ehr.example.org/my-tenant/openehr/v1/")]
+    [InlineData("https://ehr.example.org/my%2Ftenants", "https://ehr.example.org/my%2Ftenants/openehr/v1/")]
     [InlineData("https://tenant.example.org/", "https://tenant.example.org/openehr/v1/")]
     public void GivenTenantOnlyAsPartOfALongerNameOrHost_WhenSingleTenant_ThenAccepts(string serverRoot, string expected)
     {

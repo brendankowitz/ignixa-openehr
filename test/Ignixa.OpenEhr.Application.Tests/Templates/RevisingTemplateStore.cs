@@ -37,6 +37,6 @@ public sealed class RevisingTemplateStore(ITemplateStore inner) : ITemplateStore
             : new TemplateRecord(stored.TemplateId, optXml, stored.Concept, stored.ArchetypeId, stored.CreatedTimestamp);
     }
 
-    public Task<IReadOnlyList<TemplateRecord>> ListAsync(TenantId tenantId, CancellationToken cancellationToken) =>
-        inner.ListAsync(tenantId, cancellationToken);
+    public Task<IReadOnlyList<TemplateSummary>> ListSummariesAsync(TenantId tenantId, CancellationToken cancellationToken) =>
+        inner.ListSummariesAsync(tenantId, cancellationToken);
 }

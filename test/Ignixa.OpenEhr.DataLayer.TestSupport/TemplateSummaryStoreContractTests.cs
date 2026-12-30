@@ -11,12 +11,8 @@ using TestRm = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestRm;
 namespace Ignixa.OpenEhr.DataLayer.TestSupport;
 
 /// <summary>
-/// Contract of the optional <see cref="ITemplateSummaryStore"/> port, which a store implements alongside
-/// <see cref="ITemplateStore"/>. A DataLayer subscribes (subclasses this suite) once its store implements the port, and
-/// every test then fails if it does not. A DataLayer whose store lacks the port does not subclass it, so it runs none of
-/// these tests rather than passing them vacuously: this repository uses xUnit 2, which has no runtime skip
-/// (<c>Assert.Skip</c> is xUnit 3), and an early return would be reported as a pass. The SQL Server store subscribes when
-/// it implements the port (F59).
+/// Contract of <see cref="ITemplateSummaryStore"/>, the listing every <see cref="ITemplateStore"/> has. Every DataLayer
+/// subclasses this suite beside <see cref="TemplateStoreContractTests"/>.
 /// </summary>
 public abstract class TemplateSummaryStoreContractTests : OpenEhrStoreContractTestBase
 {
@@ -37,7 +33,7 @@ public abstract class TemplateSummaryStoreContractTests : OpenEhrStoreContractTe
             (await stores.Templates.AddAsync(Tenant1, template, CancellationToken.None)).ShouldBeTrue();
         }
 
-        IReadOnlyList<TemplateSummary> summaries = await SummariesOf(stores).ListSummariesAsync(Tenant1, CancellationToken.None);
+        IReadOnlyList<TemplateSummary> summaries = await stores.Templates.ListSummariesAsync(Tenant1, CancellationToken.None);
 
         // Ordinal (UTF-16 code unit) order: "B" < "vitals" < "vitals " < "été" (U+00E9) < the surrogate pair (U+D83D ...).
         summaries.ShouldBe(
@@ -48,7 +44,7 @@ public abstract class TemplateSummaryStoreContractTests : OpenEhrStoreContractTe
             new TemplateSummary("\u00E9t\u00E9", null, "openEHR-EHR-COMPOSITION.summer.v1", TestRm.At(2)),
             new TemplateSummary("\U0001F600 vitals", "Smile", null, TestRm.At(5)),
         ]);
-        IReadOnlyList<TemplateRecord> records = await stores.Templates.ListAsync(Tenant1, CancellationToken.None);
+        IReadOnlyList<TemplateRecord> records = await stores.Templates.ListRecordsAsync(Tenant1, CancellationToken.None);
         summaries.ShouldBe([.. records.Select(TemplateSummary.From)]);
     }
 
@@ -56,7 +52,7 @@ public abstract class TemplateSummaryStoreContractTests : OpenEhrStoreContractTe
     public async Task GivenTemplatesWithTheSameIdInTwoTenants_WhenSummariesAreListed_ThenEachTenantSeesOnlyItsOwn()
     {
         OpenEhrStoreSet stores = await CreateStoresAsync();
-        ITemplateSummaryStore summaries = SummariesOf(stores);
+        ITemplateSummaryStore summaries = stores.Templates;
         await stores.Templates.AddAsync(Tenant1, new TemplateRecord("vitals", "<one/>", "One", null, TestRm.At(1)), CancellationToken.None);
 
         (await summaries.ListSummariesAsync(Tenant2, CancellationToken.None)).ShouldBeEmpty();
@@ -74,9 +70,6 @@ public abstract class TemplateSummaryStoreContractTests : OpenEhrStoreContractTe
         OpenEhrStoreSet stores = await CreateStoresAsync();
         TenantId none = default;
 
-        await Should.ThrowAsync<ArgumentException>(() => SummariesOf(stores).ListSummariesAsync(none, CancellationToken.None));
+        await Should.ThrowAsync<ArgumentException>(() => stores.Templates.ListSummariesAsync(none, CancellationToken.None));
     }
-
-    private static ITemplateSummaryStore SummariesOf(OpenEhrStoreSet stores) =>
-        stores.TemplateSummaries.ShouldNotBeNull("A DataLayer that runs this suite must implement ITemplateSummaryStore on its template store.");
 }

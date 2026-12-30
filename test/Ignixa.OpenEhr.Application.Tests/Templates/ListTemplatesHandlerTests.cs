@@ -11,8 +11,7 @@ using Ignixa.OpenEhr.Domain.Templates;
 namespace Ignixa.OpenEhr.Application.Tests.Templates;
 
 /// <summary>
-/// How <see cref="ListTemplatesHandler"/> reads the store: the metadata-only <see cref="ITemplateSummaryStore"/> listing
-/// when the template store implements it, else the full records, projected the same way.
+/// How <see cref="ListTemplatesHandler"/> reads the store: only the metadata listing, <see cref="ITemplateSummaryStore"/>.
 /// </summary>
 public sealed class ListTemplatesHandlerTests
 {
@@ -20,7 +19,7 @@ public sealed class ListTemplatesHandlerTests
     private static readonly DateTimeOffset Created = new(2026, 12, 11, 9, 30, 0, TimeSpan.Zero);
 
     [Fact]
-    public async Task GivenStoreWithTheSummaryPort_WhenListing_ThenTheViewsComeFromItsSummariesAndNoRecordIsListed()
+    public async Task GivenAStore_WhenListing_ThenTheViewsComeFromItsSummariesAndNoRecordIsRead()
     {
         var store = new SummaryListingTemplateStore(
         [
@@ -38,17 +37,15 @@ public sealed class ListTemplatesHandlerTests
             new TemplateView("vitals ", null, null, Created.AddMinutes(1)),
         ]);
         store.SummaryListings.ShouldBe([(Tenant, cancellation.Token)]);
-        store.RecordListings.ShouldBe(0);
     }
 
     [Fact]
-    public async Task GivenStoreWithoutTheSummaryPort_WhenListing_ThenItsRecordsAreListedAndProjectedInTheirOrder()
+    public async Task GivenADecoratedStore_WhenListing_ThenItsTemplatesAreListedInOrdinalOrderWithoutReadingARecord()
     {
         var inner = new InMemoryOpenEhrStore();
         await inner.AddAsync(Tenant, new TemplateRecord("vitals", "<plain/>", null, "openEHR-EHR-COMPOSITION.vitals.v1", Created), CancellationToken.None);
         await inner.AddAsync(Tenant, new TemplateRecord("B", "<upper/>", "Upper", null, Created.AddMinutes(1)), CancellationToken.None);
         var store = new CountingTemplateStore(inner);
-        store.ShouldNotBeAssignableTo<ITemplateSummaryStore>();
 
         OpenEhrResult<IReadOnlyList<TemplateView>> result =
             await new ListTemplatesHandler(store).HandleAsync(new ListTemplatesQuery(Tenant), CancellationToken.None);
@@ -58,5 +55,6 @@ public sealed class ListTemplatesHandlerTests
             new TemplateView("B", "Upper", null, Created.AddMinutes(1)),
             new TemplateView("vitals", null, "openEHR-EHR-COMPOSITION.vitals.v1", Created),
         ]);
+        store.Reads.ShouldBeEmpty();
     }
 }

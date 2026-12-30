@@ -20,8 +20,8 @@ public static class CnfFixtures
 
     public const int InvalidTemplateCount = 18;
 
-    /// <summary>The one valid CNF template the parser reads with a warning (children outside any C_ATTRIBUTE).</summary>
-    public const string TemplateWithWarning = "valid_templates/validation/clinical_content_validation.opt";
+    /// <summary>The one valid CNF template with children outside any C_ATTRIBUTE: the ELEMENT of an ITEM_SINGLE.</summary>
+    public const string TemplateWithItemOutsideAnAttribute = "valid_templates/validation/clinical_content_validation.opt";
 
     // Declared before the lists below, which read it while the type initializes.
     private static readonly string Root = Path.Combine(AppContext.BaseDirectory, "cnf");

@@ -39,8 +39,6 @@ public class TemplateExampleCorpusTests(ITestOutputHelper output)
             ("missing-required", "The template declares no language and its terms carry none, so no composition name can be derived."),
         ["cnf/valid_templates/validation/cardinality_of_section.opt"] =
             ("unsatisfiable-constraint", "The composition's content admits one member, but its sections require at least 1, 1, 3 and 3."),
-        ["cnf/valid_templates/validation/clinical_content_validation.opt"] =
-            ("unsupported-template", "The template has a constraint outside any attribute, which the validator reports against every composition."),
         ["openfhir/KDS_Laborbericht.opt"] =
             ("unsatisfiable-constraint", "The observation's mandatory history has one event, which requires a coded text naming a FHIR value set with no listed code; without that event the history has no member."),
     };
@@ -71,14 +69,14 @@ public class TemplateExampleCorpusTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void GivenTheCorpus_WhenEveryExampleIsGenerated_ThenThirtyFiveSucceedAndFourArePinnedRefusals()
+    public void GivenTheCorpus_WhenEveryExampleIsGenerated_ThenThirtySixSucceedAndThreeArePinnedRefusals()
     {
         var outcomes = CorpusFiles().Select(file => (File: file, Result: ExampleHarness.Generate(Template(file)))).ToList();
 
         string[] refused = [.. outcomes.Where(outcome => !outcome.Result.IsSuccess).Select(outcome => outcome.File)];
         output.WriteLine($"examples: {outcomes.Count - refused.Length} generated, {refused.Length} refused");
         refused.ShouldBe(Refusals.Keys.Order(StringComparer.Ordinal), ignoreOrder: true);
-        (outcomes.Count - refused.Length).ShouldBe(35);
+        (outcomes.Count - refused.Length).ShouldBe(36);
     }
 
     public static TheoryData<string> Corpus() => [.. CorpusFiles()];

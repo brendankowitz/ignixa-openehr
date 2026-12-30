@@ -58,7 +58,7 @@ public sealed class SqlServerOpenEhrStoreGuardTests
             () => store.ExistsAsync(none, Guid.NewGuid(), CancellationToken.None),
             () => store.AddAsync(none, template, CancellationToken.None),
             () => store.GetAsync(none, "t", CancellationToken.None),
-            () => store.ListAsync(none, CancellationToken.None),
+            () => store.ListSummariesAsync(none, CancellationToken.None),
             () => store.GetReceiptAsync(none, ReceiptKey, CancellationToken.None),
             () => store.RecordFailureAsync(none, ReceiptKey, "boom", 3, CancellationToken.None),
             () => store.GetAssociationAsync(none, ReceiptKey.Resource, CancellationToken.None),

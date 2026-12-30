@@ -74,7 +74,7 @@ public sealed class BootstrapFhirConnectHandlerTests : IDisposable
             EngineRegistered: true, TemplatesProvisioned: 0, TemplatesUnchanged: 1, MappingDocumentsLoaded: 3, MappableTemplates: 1, Warnings: 0));
         _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? second).ShouldBeTrue();
         second.ShouldNotBeSameAs(first);
-        (await _harness.Store.ListAsync(Tenant, CancellationToken.None)).ShouldHaveSingleItem();
+        (await _harness.Store.ListSummariesAsync(Tenant, CancellationToken.None)).ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -121,7 +121,7 @@ public sealed class BootstrapFhirConnectHandlerTests : IDisposable
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
             .ShouldBe(["The OPT file templates/a-broken.opt is refused: The template is not a valid OPT 1.4 document (line 1, position 24)."]);
-        (await _harness.Store.ListAsync(Tenant, CancellationToken.None)).ShouldBeEmpty();
+        (await _harness.Store.ListSummariesAsync(Tenant, CancellationToken.None)).ShouldBeEmpty();
         _harness.Registry.TryGet(Tenant, out _).ShouldBeFalse();
     }
 
@@ -164,7 +164,7 @@ public sealed class BootstrapFhirConnectHandlerTests : IDisposable
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
             .ShouldBe(["The OPT file templates/copy.opt has the template id of templates/Blood Pressure.opt with different text."]);
-        (await _harness.Store.ListAsync(Tenant, CancellationToken.None)).ShouldBeEmpty();
+        (await _harness.Store.ListSummariesAsync(Tenant, CancellationToken.None)).ShouldBeEmpty();
     }
 
     [Fact]
@@ -179,7 +179,7 @@ public sealed class BootstrapFhirConnectHandlerTests : IDisposable
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
             .ShouldBe(["The OPT file templates/z-slashed.opt is refused: The template id cannot be used as a single URL path segment."]);
-        (await _harness.Store.ListAsync(Tenant, CancellationToken.None)).ShouldBeEmpty();
+        (await _harness.Store.ListSummariesAsync(Tenant, CancellationToken.None)).ShouldBeEmpty();
         _harness.Registry.TryGet(Tenant, out _).ShouldBeFalse();
     }
 
@@ -389,7 +389,7 @@ public sealed class BootstrapFhirConnectHandlerTests : IDisposable
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
             .ShouldBe(["The FHIR integration bootstrap path is a link, which bootstrap does not follow."]);
-        (await harness.Store.ListAsync(Tenant, CancellationToken.None)).ShouldBeEmpty();
+        (await harness.Store.ListSummariesAsync(Tenant, CancellationToken.None)).ShouldBeEmpty();
         harness.Registry.TryGet(Tenant, out _).ShouldBeFalse();
     }
 
@@ -423,7 +423,7 @@ public sealed class BootstrapFhirConnectHandlerTests : IDisposable
 
         result.Problem.ShouldBe(new OpenEhrProblem.NotSupported("FHIR Connect is not configured for this tenant."));
         _harness.Registry.TryGet(Unconfigured, out _).ShouldBeFalse();
-        (await _harness.Store.ListAsync(Unconfigured, CancellationToken.None)).ShouldBeEmpty();
+        (await _harness.Store.ListSummariesAsync(Unconfigured, CancellationToken.None)).ShouldBeEmpty();
     }
 
     [Fact]
@@ -434,7 +434,7 @@ public sealed class BootstrapFhirConnectHandlerTests : IDisposable
         await Should.ThrowAsync<OperationCanceledException>(() =>
             _harness.Bootstrap.HandleAsync(new BootstrapFhirConnectCommand(Tenant), new CancellationToken(canceled: true)));
 
-        (await _harness.Store.ListAsync(Tenant, CancellationToken.None)).ShouldBeEmpty();
+        (await _harness.Store.ListSummariesAsync(Tenant, CancellationToken.None)).ShouldBeEmpty();
         _harness.Registry.TryGet(Tenant, out _).ShouldBeFalse();
     }
 
@@ -574,7 +574,7 @@ public sealed class BootstrapFhirConnectHandlerTests : IDisposable
             return record;
         }
 
-        public Task<IReadOnlyList<TemplateRecord>> ListAsync(TenantId tenantId, CancellationToken cancellationToken) =>
-            inner.ListAsync(tenantId, cancellationToken);
+        public Task<IReadOnlyList<TemplateSummary>> ListSummariesAsync(TenantId tenantId, CancellationToken cancellationToken) =>
+            inner.ListSummariesAsync(tenantId, cancellationToken);
     }
 }

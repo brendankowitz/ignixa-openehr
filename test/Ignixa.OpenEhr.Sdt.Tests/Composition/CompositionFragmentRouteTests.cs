@@ -109,7 +109,7 @@ public class CompositionFragmentRouteTests
         // The evaluation's data is constrained to at0001 with nothing below it, so the web template has no route into it.
         WebTemplate template = Template(OptFixtures.ClinicalContentValidation);
         Rm.Composition composition = Parse(Text("cnf-compositions/compositions/CANONICAL_JSON/clinical_content_validation__full.json"));
-        composition.Content = [composition.Content![1]];
+        composition.Content = [composition.Content![2]];
         string flat = WriteFlat(template, composition);
         Canonical(ReadFlat(template, flat).Accepted()).ShouldBe(Canonical(composition));
         ((Evaluation)composition.Content[0]).Data!.ArchetypeNodeId = "at9999";

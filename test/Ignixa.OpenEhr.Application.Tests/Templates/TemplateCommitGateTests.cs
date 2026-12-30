@@ -100,16 +100,31 @@ public sealed class TemplateCommitGateTests
         result.Value.Uid.TrunkVersion.ShouldBe(1);
     }
 
+    // The template (CNF valid) writes its ITEM_SINGLE's ELEMENT, at0005, outside any C_ATTRIBUTE. It is the item's
+    // constraint: a composition that meets it commits and one whose element is another node does not.
     [Fact]
-    public async Task GivenCompositionOfTheTemplateTheParserWarnedAbout_WhenCreatingIt_ThenTheWarningMakesItUnprocessable()
+    public async Task GivenCompositionMeetingTheTemplateWithAnItemOutsideAnAttribute_WhenCreatingIt_ThenItCommits()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
-        await ProvisionAsync(Tenant, CnfFixtures.TemplateWithWarning);
+        await ProvisionAsync(Tenant, CnfFixtures.TemplateWithItemOutsideAnAttribute);
 
-        OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, Load("canonical:clinical_content_validation__full"));
+        OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, SingleElementEvaluation("at0005"));
+
+        result.IsSuccess.ShouldBeTrue(result.IsSuccess ? null : string.Join(Environment.NewLine, ((OpenEhrProblem.Unprocessable)result.Problem).Errors));
+        result.Value.Uid.TrunkVersion.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GivenCompositionWithAnotherElementThanTheItemOutsideAnAttribute_WhenCreatingIt_ThenOnlyThatMakesItUnprocessable()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        await ProvisionAsync(Tenant, CnfFixtures.TemplateWithItemOutsideAnAttribute);
+
+        OpenEhrResult<VersionView> result = await CreateAsync(ehr.EhrId, SingleElementEvaluation("at0002"));
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors
-            .ShouldContain("/: OPT line 382, position 5: The template has a constraint outside any attribute, which is not applied. (unaddressable-children)");
+            .ShouldBe(["/content/data/item/archetype_node_id: The node id does not match the OPT constraint. (node-id)"]);
+        _app.UnitOfWork.Commits.Count.ShouldBe(1);
     }
 
     [Theory]
@@ -641,6 +656,21 @@ public sealed class TemplateCommitGateTests
     {
         string[] parts = fixture.Split(':');
         return parts[0] == "query" ? CnfFixtures.QueryComposition(parts[1]) : CnfFixtures.CanonicalComposition(parts[1]);
+    }
+
+    /// <summary>
+    /// The CNF composition of <see cref="CnfFixtures.TemplateWithItemOutsideAnAttribute"/> with only its single-element
+    /// evaluation, under the name the template requires, whose one element has the node id <paramref name="elementNodeId"/>.
+    /// </summary>
+    private static Composition SingleElementEvaluation(string elementNodeId)
+    {
+        Composition composition = Load("canonical:clinical_content_validation__full");
+        Evaluation evaluation = composition.Content!.OfType<Evaluation>()
+            .Single(entry => entry.ArchetypeNodeId == "openEHR-EHR-EVALUATION.validation_evaliation_test.v0");
+        evaluation.Name!.Value = "Validation evaluation wth single";
+        ((ItemSingle)evaluation.Data!).Item!.ArchetypeNodeId = elementNodeId;
+        composition.Content = [evaluation];
+        return composition;
     }
 
     private static AuditInput Audit(string changeType) => ApplicationHarness.ChangeType(changeType);
