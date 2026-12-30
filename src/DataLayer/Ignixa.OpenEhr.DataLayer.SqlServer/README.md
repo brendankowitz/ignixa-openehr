@@ -107,7 +107,7 @@ ADR 2613 asks for a p95 under 2 s on 8 cores and names no SQL Server edition. Ov
 - **Warm server.** After SQL Server starts, the first two counts can take 9 to 14 s.
 - **Standard edition is not tested.** With the features it lacks switched off, the p95 was 1,920.1 and 2,006.8 ms: around the target, and it may miss it (F252).
 - **Concurrency.** A broad count uses every core and reserves about 0.5 GB. Four at once had a p95 of 5.2 s, so limit how many run at once.
-- **This shape only.** Answered from JSON, this same count took about 100 s here, past the default 30 s command timeout. Every other population query uses JSON too; the only other one timed, a count of all compositions, took 99,668 ms.
+- **This shape only.** Answered from JSON, this same count took about 100 s here, past the default 30 s command timeout. Every other population query uses JSON too; the only other one timed, a count of all compositions, took 99,668 ms, measured at schema 8.
 
 The count takes each matching `(tenant, EHR, object, trunk version, observation ordinal)` once, including observations below SECTIONs, only on latest live versions with a queryable latest EHR_STATUS. Any latest live COMPOSITION in the tenant whose `NumericFactsTrusted` is 0, a path listed twice, or any unsupported marker for the requested tenant/path, even alongside a match or in history, routes the whole count through the JSON evaluator. That evaluator, not the marker, decides refusal, and it can refuse a number that is not exact as `decimal(38, 18)` (F255).
 
@@ -232,7 +232,7 @@ This measures the implementation from PR #165, not the hand-written statement [p
 | Population by the JSON path (control) | 1 | 5 + 20 | 78,669.3 | 90,019.3 | 113,622.8 | 114,832.1 | | |
 | Population by the JSON path (control) | 2 | 5 + 20 | 87,753.8 | 96,630.7 | 115,915.7 | 117,556.2 | | |
 
-The count did not spill and reserved about 480 MB. Only the numeric `COUNT` shape is covered. Every other population query still takes the JSON path; the only other one timed is the count of all compositions (99,668 ms).
+The count did not spill and reserved about 480 MB. Only the numeric `COUNT` shape is covered. Every other population query still takes the JSON path; the only other one timed is the count of all compositions (99,668 ms, measured at schema 8).
 
 **The first counts after a start are slow.** The first two warm-ups took 13,936.0 and 8,877.8 ms in run 1, and 13,604.7 and 10,562.8 ms in run 2. Warm-ups are not part of a p95, so the gate describes a warm server. Two later restarts of SQL Server, with a copy of the statement, separated the parts:
 
