@@ -97,6 +97,11 @@ internal sealed partial class AqlSqlCompiler
         // that grain stops the count (SqlNumericPathIndex.AnomalousShape). Ehr.IsQueryable is the latest EHR_STATUS's
         // is_queryable. The hash joins keep the optimizer from seeking the live version and the EHR of each hit, and
         // fix the join order: the live versions are the build side, whose size is known.
+        //
+        // RECOMPILE, because a plan compiled for a small tenant took 6.7 s on a tenant of 1,000,000 compositions. The index
+        // is named because on one restored database the optimizer read the live versions through the clustered key instead
+        // (1,048,448 reads, not 8,724); newer statistics did not help, and the cause is not known. The statement fails if
+        // that index is dropped, disabled or renamed, or if its filter no longer matches LatestLive.
         const string Paths = $"""
             dbo.NumericPath AS p
                 WHERE p.TenantId = @tenantId AND p.PathHash = HASHBYTES('SHA2_256', @numericPath)
@@ -123,7 +128,7 @@ internal sealed partial class AqlSqlCompiler
                 FROM dbo.Ehr AS {_ehr}
                 INNER HASH JOIN (
                     SELECT live.EhrId
-                    FROM dbo.ObjectVersion AS live
+                    FROM dbo.ObjectVersion AS live WITH (INDEX(IX_ObjectVersion_LatestLive))
                     INNER HASH JOIN (
                         SELECT DISTINCT f.TenantId, f.EhrId, f.ObjectUid, f.TrunkVersion, f.AnchorOrdinal
                         FROM dbo.NumericFact AS f
@@ -131,7 +136,7 @@ internal sealed partial class AqlSqlCompiler
                     ) AS hits ON {LatestLive(state, "live", "hits")}
                 ) AS counted ON counted.EhrId = {_ehr}.EhrId
                 WHERE {_ehr}.TenantId = @tenantId AND {_ehr}.IsQueryable = 1
-            ) END;
+            ) END OPTION (RECOMPILE);
             IF @count IS NOT NULL SELECT @count ELSE {json.Sql};
             """;
         return json with

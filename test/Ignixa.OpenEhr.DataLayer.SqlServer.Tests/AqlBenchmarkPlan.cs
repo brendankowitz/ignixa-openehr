@@ -38,15 +38,15 @@ internal static class AqlBenchmarkPlan
         // plans are set aside first, by an attribute that is read without opening it, in a statement of its own.
         const string Sql = """
             DECLARE @mine TABLE (sql_handle varbinary(64), plan_handle varbinary(64), statement_start_offset int, statement_end_offset int,
-                execution_count bigint, last_logical_reads bigint, last_spills bigint);
+                execution_count bigint, last_execution_time datetime, last_logical_reads bigint, last_spills bigint);
             INSERT INTO @mine
-            SELECT s.sql_handle, s.plan_handle, s.statement_start_offset, s.statement_end_offset, s.execution_count, s.last_logical_reads, s.last_spills
+            SELECT s.sql_handle, s.plan_handle, s.statement_start_offset, s.statement_end_offset, s.execution_count, s.last_execution_time, s.last_logical_reads, s.last_spills
             FROM sys.dm_exec_query_stats s
             CROSS APPLY sys.dm_exec_plan_attributes(s.plan_handle) a
             WHERE a.attribute = N'dbid' AND CONVERT(int, a.value) = DB_ID();
 
             SELECT s.execution_count, s.last_logical_reads, s.last_spills, CONVERT(nvarchar(max), p.query_plan),
-                SUBSTRING(t.text, s.statement_start_offset / 2 + 1, (s.statement_end_offset - s.statement_start_offset) / 2 + 1)
+                SUBSTRING(t.text, s.statement_start_offset / 2 + 1, (s.statement_end_offset - s.statement_start_offset) / 2 + 1), s.last_execution_time
             FROM @mine s
             CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t
             CROSS APPLY sys.dm_exec_query_plan_stats(s.plan_handle) p
@@ -54,7 +54,7 @@ internal static class AqlBenchmarkPlan
             """;
         // Only this read-only lookup is retried: the sampled executions and the assertions below must never be.
         (var rows, int retries) = await RetryDatabaseTransitionAsync(() => TestSql.QueryAsync(database, Sql,
-            r => (Executions: r.GetInt64(0), Reads: r.GetInt64(1), Spills: r.GetInt64(2), Xml: r.GetString(3), Statement: r.GetString(4)),
+            r => (Executions: r.GetInt64(0), Reads: r.GetInt64(1), Spills: r.GetInt64(2), Xml: r.GetString(3), Statement: r.GetString(4), Started: r.GetDateTime(5)),
             ("@sql", compiled.Sql)), LastPlanRetryDelay);
         // The batch has one row per statement that ran; the fallback's has the OPENJSON.
         if (rows.Any(r => r.Statement.Contains("OPENJSON", StringComparison.Ordinal)))
@@ -63,7 +63,12 @@ internal static class AqlBenchmarkPlan
         }
 
         var last = rows.Single(r => r.Statement.Contains("dbo.NumericFact", StringComparison.Ordinal));
-        last.Executions.ShouldBe((long)execution);
+        // The count is compiled for each execution, so its row always says one. The lookup of the path before it is not, so its
+        // row counts the executions, and a count that started no earlier than the last lookup is the last one's.
+        var lookup = rows.Single(r => r.Statement.StartsWith("DECLARE @path", StringComparison.Ordinal));
+        lookup.Executions.ShouldBe((long)execution);
+        last.Executions.ShouldBe(1L);
+        last.Started.ShouldBeGreaterThanOrEqualTo(lookup.Started);
         string proof = IndexedProof(XDocument.Parse(last.Xml));
         string transition = retries == 0 ? string.Empty : FormattableString.Invariant($" (last-plan read retried {retries}x after SQL error {DatabaseInTransition})");
         return FormattableString.Invariant($"  execution={execution} logical reads={last.Reads} spilled pages={last.Spills} {proof}{transition}");

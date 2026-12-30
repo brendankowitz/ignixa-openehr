@@ -52,7 +52,10 @@ public sealed class AqlSqlCompilerNumericPopulationTests
         count.ShouldContain("m.ExactValue IS NULL");
         count.ShouldContain("f.ExactValue >= ");
         count.ShouldContain("IsQueryable = 1");
-        count.ShouldEndWith("END");
+        count.ShouldEndWith("END OPTION (RECOMPILE)");
+        count.ShouldContain("FROM dbo.ObjectVersion AS live WITH (INDEX(IX_ObjectVersion_LatestLive))");
+        Regex.Count(sql, @"WITH \(INDEX\(").ShouldBe(1);
+        Regex.Count(sql, "RECOMPILE").ShouldBe(1);
         Regex.Matches(sql[..start], @"dbo\.\w+").Select(m => m.Value).ShouldBe(["dbo.NumericPath"]);
         sql[(start + count.Length)..].TrimStart(';', '\r', '\n').ShouldStartWith("IF @count IS NOT NULL SELECT @count ELSE SELECT COUNT_BIG(*)");
     }

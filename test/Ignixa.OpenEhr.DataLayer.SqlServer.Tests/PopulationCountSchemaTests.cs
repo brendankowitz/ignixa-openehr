@@ -120,6 +120,45 @@ public sealed class PopulationCountSchemaTests(SqlServerTestDatabases databases)
         (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.ObjectVersion WHERE NumericFactsTrusted = 1;")).ShouldBe(2);
     }
 
+    // The counting statement names this index, so SQL Server refuses it when the index is missing, disabled or filtered
+    // otherwise. A server only reaches the statement on the latest version, however the database came to it.
+    [SqlServerTheory]
+    [InlineData(0)]
+    [InlineData(4)]
+    [InlineData(8)]
+    public async Task GivenAnyUpgradePath_WhenCountingOnTheLatestVersion_ThenTheNamedIndexIsAsTheStatementNeedsIt(int from)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(store, Tenant, Reading("a", 150), Reading("b", 130));
+        if (from != 0)
+        {
+            await (from == 8 ? SchemaReverts.ToVersionEightAsync(database) : SchemaReverts.ToVersionFourAsync(database));
+            await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+        }
+
+        (await TestSql.StringsAsync(
+            database,
+            """
+            SELECT CONCAT(i.type_desc COLLATE DATABASE_DEFAULT, N'|', CONVERT(int, i.is_disabled), CONVERT(int, i.is_hypothetical), N'|',
+                (SELECT STRING_AGG(CONCAT(COL_NAME(ic.object_id, ic.column_id) COLLATE DATABASE_DEFAULT, N':', ic.is_descending_key, ic.is_included_column), N',')
+                    WITHIN GROUP (ORDER BY ic.index_column_id)
+                 FROM sys.index_columns AS ic WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id),
+                N'|', i.filter_definition COLLATE DATABASE_DEFAULT)
+            FROM sys.indexes AS i
+            WHERE i.object_id = OBJECT_ID(N'dbo.ObjectVersion') AND i.name = N'IX_ObjectVersion_LatestLive';
+            """)).ShouldBe(
+            ["NONCLUSTERED|00|TenantId:00,EhrId:00,ObjectUid:00,TrunkVersion:00|([IsLatest]=(1) AND [DataJson] IS NOT NULL)"]);
+
+        await TestSql.ExecuteAsync(database, "ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;");
+        string query = "SELECT COUNT(*) FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o[" + BloodPressure
+            + "] WHERE o/" + ItemPath("at0004") + "/value/magnitude >= 140";
+        RowsOf(await QueryAsync(database, query)).ShouldBe([[1L]]);
+        CompiledAqlQuery count = AqlSqlCompiler.Compile(Parse(query), new Dictionary<string, object?>(), 1, 0, 1001);
+        string evidence = string.Join('\n', await AqlBenchmarkPlan.DescribeAsync(database, count, "count", TimeSpan.FromSeconds(30), CancellationToken.None));
+        evidence.ShouldContain("JSON/OPENJSON executions=0");
+        evidence.ShouldContain("[IX_ObjectVersion_LatestLive]");
+    }
+
     // Each breaks one part of the shape test; the last pair of rows guard the values it must let through.
     [SqlServerTheory]
     [InlineData("UPDATE dbo.Node SET RmType = N'COM POSITION' WHERE Ordinal = 0;", true)]
