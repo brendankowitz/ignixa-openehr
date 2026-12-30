@@ -149,7 +149,7 @@ const string Foreign = "https://foreign.example.org";
     {
         string id = NewId();
         Answer first = await s.MustPut(Basic(id, "one", "a1"));
-        await s.MustDelete("Basic/" + id);
+        await s.MustDelete(id);
         Answer put = await s.Put(Basic(id, "late", "a2"), ifMatch: first.IfMatch);
         return $"PUT {put.Status}; {await s.State(id)}";
     }),
@@ -239,11 +239,11 @@ const string Foreign = "https://foreign.example.org";
     {
         string id = NewId();
         await s.MustPut(Basic(id, "one", "a1"));
-        Answer delete = await s.Delete("Basic/" + id);
-        Answer get = await s.Get("Basic/" + id);
+        Answer delete = await s.MustDelete(id);
+        string absent = await s.State(id);
         Answer again = await s.Delete("Basic/" + id);
         Answer put = await s.Put(Basic(id, "two", "a2"));
-        return $"DELETE {delete.Status}, GET {get.Status}, DELETE {again.Status}, PUT {put.Status}; history: {Entries(await s.History($"Basic/{id}/_history"))}";
+        return $"DELETE {delete.Status}, {absent}, DELETE {again.Status}, PUT {put.Status}; history: {Entries(await s.History($"Basic/{id}/_history"))}";
     }),
     ("Instance history: 25 versions, _count=10", async s =>
     {
@@ -262,7 +262,7 @@ const string Foreign = "https://foreign.example.org";
         string since = DateTimeOffset.UtcNow.AddSeconds(-1).ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture);
         string id = NewId();
         await s.MustPut(Basic(id, "one", "a1"));
-        await s.MustDelete("Basic/" + id);
+        await s.MustDelete(id);
         await Task.Delay(1500);
         List<JsonNode> mine = [.. (await s.History("_history?_since=" + Uri.EscapeDataString(since))).Where(e => e.ToJsonString().Contains(id, StringComparison.Ordinal))];
         return $"{mine.Count} of 2 entries: {Entries(mine)}";
@@ -449,7 +449,13 @@ internal sealed class Server(string name, string baseUrl)
         return second.IfMatch != first.IfMatch ? second : throw new InvalidOperationException("the preparing PUT made no newer version");
     }
 
-    public async Task MustDelete(string path) => Must(await Delete(path), "preparing DELETE");
+    /// <summary>A delete that has to take effect, because what follows is about a deleted resource.</summary>
+    public async Task<Answer> MustDelete(string id)
+    {
+        Answer delete = Must(await Delete("Basic/" + id), "preparing DELETE");
+        string state = await State(id);
+        return state.StartsWith("GET", StringComparison.Ordinal) ? delete : throw new InvalidOperationException($"the preparing DELETE left the resource: {state}");
+    }
 
     /// <summary>
     /// What a read returns now: whether a refused or accepted write really had that effect. Only 404 and 410 show absence.
