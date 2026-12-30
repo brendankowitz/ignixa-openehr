@@ -233,8 +233,10 @@ public sealed class SqlServerAqlBenchmarkTests(SqlServerTestDatabases databases,
     /// Proves the loaded rows are the intended fixture before any latency is trusted: counts, then the hypertensive count
     /// computed three independent ways (the C# formulas, a relational query over the loaded nodes, and later the AQL).
     /// </summary>
-    private static async Task VerifyFixtureAsync(AqlBenchmarkDataset dataset, AqlBenchmarkReport report, CancellationToken cancellationToken)
+    internal static async Task VerifyFixtureAsync(AqlBenchmarkDataset dataset, AqlBenchmarkReport report, CancellationToken cancellationToken)
     {
+        await AqlBenchmarkFixture.RequireRowsAsync(dataset.Database);
+        await AqlBenchmarkFixture.RequireTrustedAsync(dataset.Database);
         AqlBenchmarkDataset.Counts counts = await dataset.CountAsync(cancellationToken);
         report.Note(string.Create(CultureInfo.InvariantCulture, $"loaded rows: {counts}"));
         counts.ShouldBe(new AqlBenchmarkDataset.Counts(100_000, 1_000_000, 100_000, 11_000_000));

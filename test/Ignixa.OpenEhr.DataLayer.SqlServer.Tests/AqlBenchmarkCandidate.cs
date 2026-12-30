@@ -11,9 +11,33 @@ internal sealed record AqlBenchmarkCandidate(string Name, string Template, strin
     private const string CurrentPrefix = "CURRENT";
     private const string CurrentOption = "OPTION (RECOMPILE)";
 
-    /// <summary>The setup script's batches; a line holding only <c>GO</c> separates them, whatever the file's line endings.</summary>
-    public IReadOnlyList<string> SetupBatches =>
-        Setup?.ReplaceLineEndings("\n").Split("\nGO\n", StringSplitOptions.RemoveEmptyEntries) ?? [];
+    /// <summary>The setup script's batches; a line holding only <c>GO</c>, in any case, ends one. Empty batches are dropped.</summary>
+    public IReadOnlyList<string> SetupBatches
+    {
+        get
+        {
+            List<string> batches = [];
+            List<string> batch = [];
+            foreach (string line in (Setup ?? string.Empty).ReplaceLineEndings("\n").Split('\n').Append("GO"))
+            {
+                if (!line.Trim().Equals("GO", StringComparison.OrdinalIgnoreCase))
+                {
+                    batch.Add(line);
+                    continue;
+                }
+
+                string text = string.Join('\n', batch);
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    batches.Add(text);
+                }
+
+                batch.Clear();
+            }
+
+            return batches;
+        }
+    }
 
     /// <summary>
     /// Refuses candidates that cannot be timed one after another in one database: a setup stays in place, so an index or

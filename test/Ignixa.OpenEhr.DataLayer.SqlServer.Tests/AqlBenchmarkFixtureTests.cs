@@ -30,6 +30,23 @@ public sealed class AqlBenchmarkFixtureTests(SqlServerTestDatabases databases, I
     }
 
     [SqlServerFact]
+    public async Task GivenAChangedDatabase_WhenRequiringTheFixture_ThenItIsRefused()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        var ehr = Guid.NewGuid();
+        await NewEhrAsync(store, new TenantId(AqlBenchmarkModel.TenantId), ehr);
+        await CommitAsync(store, new TenantId(AqlBenchmarkModel.TenantId), ehr, Guid.NewGuid(), Composition("c", BloodPressureObservation(("2026-03-01T10:00:00Z", 120d, 80d))));
+        await AqlBenchmarkFixture.RequireTrustedAsync(database);
+        (await Should.ThrowAsync<InvalidOperationException>(() => AqlBenchmarkFixture.RequireRowsAsync(database))).Message.ShouldContain("(Ehr, 1)");
+
+        await TestSql.ExecuteAsync(database, "UPDATE v SET NumericFactsTrusted = 0 FROM dbo.ObjectVersion v JOIN dbo.VersionedObject o ON o.TenantId = v.TenantId AND o.EhrId = v.EhrId AND o.ObjectUid = v.ObjectUid WHERE o.Kind = 1;");
+        (await Should.ThrowAsync<InvalidOperationException>(() => AqlBenchmarkFixture.RequireTrustedAsync(database))).Message.ShouldStartWith("1 live compositions");
+
+        await AqlBenchmarkFixture.MarkSetupAsync(database);
+        (await Should.ThrowAsync<InvalidOperationException>(() => AqlBenchmarkFixture.RequireRowsAsync(database))).Message.ShouldStartWith("A candidate's setup");
+    }
+
+    [SqlServerFact]
     public async Task GivenActiveWrite_WhenSamplingFromAnotherConnection_ThenReportTheWritersTransaction()
     {
         string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);

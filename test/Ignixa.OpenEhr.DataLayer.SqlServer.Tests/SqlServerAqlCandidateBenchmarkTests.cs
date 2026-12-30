@@ -76,6 +76,8 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
                 {
                     CompiledAqlQuery current = Compile(comparison);
                     (string expected, string currentBranch) = await AnswerWithBranchAsync(database, current.Sql, current);
+                    // Otherwise the state would not compare what its name says.
+                    (currentBranch == "facts").ShouldBe(state == "clean", $"The current statement answered {state}, {comparison} from {currentBranch}.");
                     (string answer, string branch) = await AnswerWithBranchAsync(database, candidate.For(current, comparison), current);
                     answer.ShouldBe(expected, $"{candidate.Name}: {state}, {comparison}");
                     answers.Add($"{expected} (current from {currentBranch}, candidate from {branch})");
@@ -103,6 +105,7 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
         var report = new AqlBenchmarkReport(Environment.GetEnvironmentVariable(AqlBenchmarkReport.OutputFileVariable));
         AqlBenchmarkDataset dataset = await AqlBenchmarkDataset.ResumeCurrentAsync(
             databases, await SqlServerTestDatabases.OpenPersistentAsync(name, cancellationToken), report.Note, cancellationToken);
+        await SqlServerAqlBenchmarkTests.VerifyFixtureAsync(dataset, report, cancellationToken);
         const string Comparison = ">= 140";
         CompiledAqlQuery current = Compile(Comparison);
         foreach (AqlBenchmarkCandidate candidate in candidates)
@@ -146,6 +149,7 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
         var report = new AqlBenchmarkReport(Environment.GetEnvironmentVariable(AqlBenchmarkReport.OutputFileVariable));
         AqlBenchmarkDataset dataset = await AqlBenchmarkDataset.ResumeCurrentAsync(
             databases, await SqlServerTestDatabases.OpenPersistentAsync(name, cancellationToken), report.Note, cancellationToken);
+        await SqlServerAqlBenchmarkTests.VerifyFixtureAsync(dataset, report, cancellationToken);
         foreach (AqlBenchmarkCandidate candidate in Candidates().Where(c => c.Setup is not null))
         {
             await RunSetupAsync(dataset.Database, candidate);
@@ -173,6 +177,8 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
                 Path.ChangeExtension(path, ".setup") is { } setup && File.Exists(setup) ? File.ReadAllText(setup) : null)),
         ];
         candidates.ShouldNotBeEmpty();
+        Directory.GetFiles(directory, "*.setup").Select(Path.GetFileNameWithoutExtension).Except(candidates.Select(c => c.Name))
+            .ShouldBeEmpty("These setups have no statement beside them, so they would be skipped.");
         return candidates;
     }
 
@@ -229,6 +235,12 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
     [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Benchmark-only; the operator who opts in supplies the script.")]
     private static async Task RunSetupAsync(string database, AqlBenchmarkCandidate candidate)
     {
+        if (candidate.Setup is null)
+        {
+            return;
+        }
+
+        await AqlBenchmarkFixture.MarkSetupAsync(database);
         await using var connection = new SqlConnection(database);
         await connection.OpenAsync();
         foreach (string batch in candidate.SetupBatches)
@@ -291,7 +303,8 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
             reader.FieldCount.ShouldBe(1);
             string answer = Convert.ToString(reader.GetValue(0), CultureInfo.InvariantCulture)!;
             (await reader.ReadAsync()).ShouldBeFalse();
-            await reader.NextResultAsync();
+            // Reading on surfaces an error raised after the count.
+            (await reader.NextResultAsync()).ShouldBeFalse();
             return answer;
         }
         catch (SqlException ex) when (AqlUnsupportedValue.TryGetRefusal(ex, out AqlExecutionResult.NotSupported? refusal))
