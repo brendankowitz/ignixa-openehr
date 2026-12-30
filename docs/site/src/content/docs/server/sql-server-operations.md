@@ -84,6 +84,7 @@ population count of its tenant from about 1 s to about 100 s, at 1,000,000 compo
 helped, count their untrusted compositions; the result is normally empty:
 
 ```sql
+SET QUOTED_IDENTIFIER ON; -- sqlcmd turns it off, and the filtered index needs it
 SELECT v.TenantId, COUNT_BIG(*) AS UntrustedCompositions
 FROM dbo.ObjectVersion AS v
 JOIN dbo.VersionedObject AS o ON o.TenantId = v.TenantId AND o.EhrId = v.EhrId AND o.ObjectUid = v.ObjectUid

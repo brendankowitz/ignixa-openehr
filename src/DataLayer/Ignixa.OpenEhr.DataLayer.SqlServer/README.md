@@ -104,7 +104,7 @@ The counting statement is compiled for each execution, because a plan made for a
 
 ADR 2613 asks for a p95 under 2 s on 8 cores and names no SQL Server edition. This form has no final benchmark figure yet, and no claim is made for Standard edition: in first samples over 1,000,000 compositions on a 4-vCPU Developer edition server with the features that Standard edition lacks switched off, it was around the target and may miss it (F252).
 
-The count takes each matching `(tenant, EHR, object, trunk version, observation ordinal)` once, including observations below SECTIONs, only on latest live versions with a queryable latest EHR_STATUS. Any latest live COMPOSITION in the tenant whose `NumericFactsTrusted` is 0, a path listed twice, or any unsupported marker for the requested tenant/path, even alongside a match or in history, routes the whole count through the JSON evaluator. That evaluator, not the marker, decides refusal.
+The count takes each matching `(tenant, EHR, object, trunk version, observation ordinal)` once, including observations below SECTIONs, only on latest live versions with a queryable latest EHR_STATUS. Any latest live COMPOSITION in the tenant whose `NumericFactsTrusted` is 0, a path listed twice, or any unsupported marker for the requested tenant/path, even alongside a match or in history, routes the whole count through the JSON evaluator. That evaluator, not the marker, decides refusal, and it can refuse a number that is not exact as `decimal(38, 18)` (F255).
 
 `ObjectVersion.NumericFactsTrusted` (schema 9) says whether a version stops a count from facts, so the query does not read the tenant's Nodes:
 
@@ -349,6 +349,7 @@ An EHR_STATUS that is not valid JSON fails the deployment (error 50103), which r
 
 <!-- count-untrusted-versions -->
 ```sql
+SET QUOTED_IDENTIFIER ON; -- sqlcmd turns it off, and the filtered index needs it
 SELECT v.TenantId, COUNT_BIG(*) AS UntrustedCompositions
 FROM dbo.ObjectVersion AS v
 JOIN dbo.VersionedObject AS o ON o.TenantId = v.TenantId AND o.EhrId = v.EhrId AND o.ObjectUid = v.ObjectUid
@@ -357,9 +358,9 @@ GROUP BY v.TenantId
 ORDER BY v.TenantId;
 ```
 
-**Make the following statement the last step of every rolling upgrade**, once the last old binary has stopped. It checks the compositions and marks the sound ones; run the query again afterwards. What it still lists has a shape or facts that no write through the API can leave, and needs investigation.
+**If a version 8 binary ran on the upgraded database, as in a rolling upgrade, make the following statement the last step**, once the last such binary has stopped. It checks the compositions and marks the sound ones; run the query again afterwards. What it still lists has a shape or facts that no write through the API can leave, and needs investigation.
 
-The statement can run while the service does. Commits and the statement can deadlock; SQL Server then ends the statement's current batch, not the commit, and the loop goes on. Keep the lock hint: with `READ_COMMITTED_SNAPSHOT` on, the statement would otherwise see a composition committed while it waits, but not its nodes, and mark it unchecked. Running it again changes nothing. With `sqlcmd`, add `-b` so that an error sets the exit code.
+The statement can run while the service does. Commits and the statement can deadlock; SQL Server then ends the statement's current batch, not the commit, and the loop goes on. Keep the lock hint: with `READ_COMMITTED_SNAPSHOT` on, the statement would otherwise see a composition committed while it waits, but not its nodes, and trust it without having checked it. Running it again changes nothing. With `sqlcmd`, add `-b` so that an error sets the exit code.
 
 <!-- repair-untrusted-versions -->
 ```sql
