@@ -9,6 +9,7 @@ using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Purge;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Domain.Templates;
 using Microsoft.Data.SqlClient;
 using TestRm = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestRm;
 using TestWrites = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestWrites;
@@ -99,24 +100,32 @@ public sealed partial class SqlServerCrossTenantWriteTests(SqlServerTestDatabase
     }
 
     /// <summary>
-    /// The plans of all the statements that writes run on a new database: none may read a table without seeking the tenant.
-    /// Foreign key checks are part of the plan, so they are covered too.
+    /// Runs each kind of write through the store and reads the plans of its statements, conditions and triggers included:
+    /// none may read a table without seeking the tenant. Foreign key checks are part of a plan. A plan depends on the rows
+    /// and statistics there are when it is compiled, so this covers a new database and an emptied one, not every state.
     /// </summary>
     [SqlServerTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task GivenANewDatabase_WhenEveryKindOfWriteRuns_ThenEachStatementSeeksTheTenantInEveryTableItReads(bool rowVersioning)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task GivenADatabaseWithoutRows_WhenEveryKindOfWriteRuns_ThenEachStatementSeeksTheTenantInEveryTableItReads(
+        bool emptied, bool rowVersioning)
     {
         PurgeTestDatabase database = await PurgeTestDatabase.CreateAsync(databases);
         await SetRowVersioningAsync(database, rowVersioning);
+        if (emptied)
+        {
+            await FillAndEmptyAsync(database);
+        }
 
-        await TestSql.ExecuteAsync(
-            database.Database, "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE, QUERY_CAPTURE_MODE = ALL);");
+        await KeepPlansAsync(database);
 
         // Which statements SQL Server would scan for depends on how few rows there are, so some run before there are any.
         SourceVersionKey erased = TestWrites.SourceVersion("obs-9");
         (await database.Store.GetAssociationAsync(Tenant, erased.Resource, CancellationToken.None)).ShouldBeNull();
         await IngestErasedSourceAsync(database, Tenant, await database.NewEhrAsync(Tenant), erased);
+        await ChangeTemplatesAsync(database);
 
         PurgeSeed ids = await database.SeedEhrAsync(Tenant);
         await database.SeedSurvivorsAsync(ids);
@@ -129,26 +138,31 @@ public sealed partial class SqlServerCrossTenantWriteTests(SqlServerTestDatabase
         (await database.PurgeAsync(PurgeTarget.Composition(ids.EhrId, ids.CompositionUid))).ShouldBeOfType<PurgeResult.Purged>();
         (await database.PurgeAsync(PurgeTarget.Ehr(ids.EhrId))).ShouldBeOfType<PurgeResult.Purged>();
 
-        List<(string Target, string[] Unscoped)> statements = await StatementsAsync(database.Database);
+        List<(string Name, string[] Unscoped)> statements = await StatementsAsync(database.Database);
 
         // Were a plan missing, the check below would pass without having looked at it.
-        statements.Select(statement => statement.Target).Distinct().Order(StringComparer.Ordinal).ShouldBe(
+        statements.Select(statement => statement.Name).Distinct().Order(StringComparer.Ordinal).ShouldBe(
         [
             "DELETE CompositionTemplateReference", "DELETE Contribution", "DELETE ContributionSource", "DELETE Ehr",
             "DELETE IngestionAssociation", "DELETE IngestionReceipt", "DELETE ItemTag", "DELETE Node", "DELETE NumericFact",
-            "DELETE ObjectVersion", "DELETE SubjectLink", "DELETE VersionedObject",
+            "DELETE ObjectVersion", "DELETE SubjectLink", "DELETE Template", "DELETE TemplateProtection", "DELETE VersionedObject",
+            "IF Ehr, ObjectVersion", "IF StoredQuery",
             "INSERT #PurgeAssociation", "INSERT #PurgeContribution", "INSERT #PurgeObject", "INSERT #PurgeReceipt",
             "INSERT #PurgeSource", "INSERT @keyIds", "INSERT @paths",
             "INSERT CompositionTemplateReference", "INSERT Contribution", "INSERT ContributionSource", "INSERT Ehr",
             "INSERT IngestionAssociation", "INSERT IngestionCheckpoint", "INSERT IngestionReceipt", "INSERT ItemTag", "INSERT Node",
             "INSERT NumericFact", "INSERT NumericPath", "INSERT ObjectVersion", "INSERT PurgeDigest", "INSERT PurgeTombstone",
-            "INSERT PurgedObject", "INSERT StoredQuery", "INSERT SubjectLink", "INSERT Template", "INSERT VersionedObject",
-            "SELECT",
+            "INSERT PurgedObject", "INSERT StoredQuery", "INSERT SubjectLink", "INSERT Template", "INSERT TemplateProtection",
+            "INSERT VersionedObject",
+            "SELECT CompositionTemplateReference, TemplateProtection", "SELECT Contribution", "SELECT Ehr", "SELECT Ehr, ObjectVersion",
+            "SELECT Ehr, ObjectVersion, VersionedObject", "SELECT IngestionAssociation", "SELECT IngestionReceipt",
+            "SELECT ItemTag, ObjectVersion, SubjectLink", "SELECT ObjectVersion", "SELECT ObjectVersion, VersionedObject",
+            "SELECT PurgeDigest", "SELECT PurgeTombstone", "SELECT PurgedObject", "SELECT PurgedObject, VersionedObject",
+            "SELECT SubjectLink", "SELECT Template", "SELECT TemplateProtection", "SELECT VersionedObject",
             "UPDATE #PurgeSource", "UPDATE @paths", "UPDATE Ehr", "UPDATE IngestionAssociation", "UPDATE IngestionCheckpoint", "UPDATE IngestionReceipt",
-            "UPDATE ObjectVersion",
+            "UPDATE ObjectVersion", "UPDATE Template", "UPDATE TemplateAuthorityLease",
         ]);
-        statements.Where(statement => statement.Unscoped.Length > 0)
-            .Select(statement => $"{statement.Target}: {string.Join(", ", statement.Unscoped)}").Distinct().ShouldBeEmpty();
+        Unscoped(statements).ShouldBeEmpty();
     }
 
     // The statements of an ingest name these indexes, so SQL Server refuses them when one is missing, disabled or keyed otherwise.
@@ -193,6 +207,63 @@ public sealed partial class SqlServerCrossTenantWriteTests(SqlServerTestDatabase
             database.Database,
             $"ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT {(on ? "ON" : "OFF")} WITH ROLLBACK IMMEDIATE;");
 
+    // SQL Server keeps the statistics of a table that is empty again, and chooses other plans from them than on a new
+    // database. A restart, among others, makes it compile the plans anew.
+    private static async Task FillAndEmptyAsync(PurgeTestDatabase database)
+    {
+        for (int tenant = 10; tenant < 15; tenant++)
+        {
+            var other = new TenantId(tenant);
+            PurgeSeed ids = await database.SeedEhrAsync(other);
+            (await database.PurgeAsync(PurgeTarget.Composition(ids.EhrId, ids.CompositionUid), other)).ShouldBeOfType<PurgeResult.Purged>();
+            (await database.PurgeAsync(PurgeTarget.Ehr(ids.EhrId), other)).ShouldBeOfType<PurgeResult.Purged>();
+        }
+
+        (await TestSql.ScalarAsync<int>(database.Database, "SELECT COUNT(*) FROM dbo.Node;")).ShouldBe(0);
+        await TestSql.ExecuteAsync(database.Database, "ALTER DATABASE SCOPED CONFIGURATION CLEAR PROCEDURE_CACHE;");
+    }
+
+    // The query store misses the statements that run just after it is turned on, so this waits until it has kept one.
+    private static async Task KeepPlansAsync(PurgeTestDatabase database)
+    {
+        await TestSql.ExecuteAsync(
+            database.Database, "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE, QUERY_CAPTURE_MODE = ALL);");
+        using var deadline = new CancellationTokenSource(Deadline);
+        while (await TestSql.ScalarAsync<int>(database.Database, "SELECT COUNT(*) FROM sys.query_store_plan;") == 0)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(20), deadline.Token);
+        }
+    }
+
+    // Every change of a template and its protection, by a plain store and by one that a host's authority serializes.
+    private static async Task ChangeTemplatesAsync(PurgeTestDatabase database)
+    {
+        const string Owner = "fhir-connect";
+        const string PendingOwner = "fhir-connect:pending:";
+        var first = new TemplateRecord("plans", "<first/>", null, null, TestRm.At(0));
+        var second = new TemplateRecord("plans", "<second/>", null, null, TestRm.At(0));
+        var revisions = new Dictionary<string, TemplateRevision> { [first.TemplateId] = TemplateRevision.Of(second.OptXml) };
+        SqlServerOpenEhrStore store = database.Store;
+
+        (await store.AddAsync(Tenant, first, CancellationToken.None)).ShouldBeTrue();
+        (await store.ReplaceAsync(Tenant, second, CancellationToken.None)).ShouldBeOfType<TemplateChangeResult.Replaced>();
+        (await store.ProvisionAsync(Tenant, "provisioner", [second], CancellationToken.None)).Outcomes
+            .ShouldBe([TemplateProvisionOutcome.Existing]);
+        (await store.ProtectAsync(Tenant, Owner, revisions, CancellationToken.None)).ShouldBe(TemplateProtectionResult.Protected);
+
+        using (var authority = new SqlTemplateAuthority(database.Database, PendingOwner, Owner, CancellationToken.None))
+        {
+            var hosted = new SqlServerOpenEhrStore(
+                authority, static () => throw new InvalidOperationException("The release should succeed."));
+            (await authority.TryAcquireAsync(CancellationToken.None)).ShouldBeTrue();
+            await hosted.ReconcileTemplateProtectionAsync(new Dictionary<TenantId, bool> { [Tenant] = false }, CancellationToken.None);
+        }
+
+        (await store.ProtectAsync(Tenant, "provisioner", new Dictionary<string, TemplateRevision>(), CancellationToken.None))
+            .ShouldBe(TemplateProtectionResult.Protected);
+        (await store.DeleteAsync(Tenant, first.TemplateId, CancellationToken.None)).ShouldBeOfType<TemplateChangeResult.Deleted>();
+    }
+
     // Erases a source, then ingests it again after a failure: the refusal deletes the failure's receipt.
     private static async Task IngestErasedSourceAsync(
         PurgeTestDatabase database, TenantId tenantId, Guid ehrId, SourceVersionKey source)
@@ -214,9 +285,13 @@ public sealed partial class SqlServerCrossTenantWriteTests(SqlServerTestDatabase
         (await database.Store.GetReceiptAsync(tenantId, source, CancellationToken.None)).ShouldBeNull();
     }
 
-    // Every plan of the statements that ran, those of triggers included, by what the statement changes, with the
-    // tables it reads without seeking the tenant. Unlike the plan cache, the query store is the database's own and keeps all.
-    private static async Task<List<(string Target, string[] Unscoped)>> StatementsAsync(string database)
+    private static IEnumerable<string> Unscoped(List<(string Name, string[] Unscoped)> statements) =>
+        statements.Where(statement => statement.Unscoped.Length > 0)
+            .Select(statement => $"{statement.Name}: {string.Join(", ", statement.Unscoped)}").Distinct();
+
+    // Every plan of the statements that ran, those of conditions and triggers included, with the tables it reads without
+    // seeking the tenant. Unlike the plan cache, the query store is the database's own and keeps all.
+    private static async Task<List<(string Name, string[] Unscoped)>> StatementsAsync(string database)
     {
         IReadOnlyList<string> plans = await TestSql.StringsAsync(
             database,
@@ -229,26 +304,25 @@ public sealed partial class SqlServerCrossTenantWriteTests(SqlServerTestDatabase
         return
         [
             .. from plan in plans
-               from statement in XDocument.Parse(plan).Descendants(Plan + "StmtSimple")
-               let target = TargetOf(statement)
-               where target is not null
-               select (target, UnscopedReads(statement)),
+               from statement in XDocument.Parse(plan).Descendants()
+               where statement.Name == Plan + "StmtSimple" || statement.Name == Plan + "StmtCond"
+               let name = NameOf(statement)
+               where name is not null
+               select (name, UnscopedReads(statement)),
         ];
     }
 
-    private static string? TargetOf(XElement statement)
+    // A change by its table, anything else by all the tables it reads. Null for a statement that uses no table of the store.
+    private static string? NameOf(XElement statement)
     {
-        string? type = (string?)statement.Attribute("StatementType");
-        if (type is "SELECT")
-        {
-            return type;
-        }
-
-        XElement? changed = statement.Descendants()
-            .Where(e => e.Name == Plan + "Update" || e.Name == Plan + "SimpleUpdate" || e.Name == Plan + "ScalarInsert")
-            .Elements(Plan + "Object")
-            .FirstOrDefault();
-        return type is "INSERT" or "UPDATE" or "DELETE" && changed is not null ? $"{type} {TableOf(changed)}" : null;
+        string type = statement.Name == Plan + "StmtCond" ? "IF" : (string)statement.Attribute("StatementType")!;
+        IEnumerable<XElement> tables = type is "INSERT" or "UPDATE" or "DELETE"
+            ? statement.Descendants()
+                .Where(e => e.Name == Plan + "Update" || e.Name == Plan + "SimpleUpdate" || e.Name == Plan + "ScalarInsert")
+                .Elements(Plan + "Object").Take(1)
+            : statement.Descendants(Plan + "Object").Where(IsStoreTable);
+        string names = string.Join(", ", tables.Select(TableOf).Distinct().Order(StringComparer.Ordinal));
+        return names.Length == 0 ? null : $"{type} {names}";
     }
 
     private static string[] UnscopedReads(XElement statement) =>
@@ -264,8 +338,10 @@ public sealed partial class SqlServerCrossTenantWriteTests(SqlServerTestDatabase
         access.Descendants(Plan + "SeekPredicateNew").Descendants(Plan + "RangeColumns").Elements(Plan + "ColumnReference")
             .Any(column => (string?)column.Attribute("Column") == "TenantId");
 
+    // The lease has no tenant: only the one server that holds the template authority uses it.
     private static bool IsStoreTable(XElement table) =>
-        (string?)table.Attribute("Schema") == "[dbo]" && !TableOf(table).StartsWith("#", StringComparison.Ordinal);
+        (string?)table.Attribute("Schema") == "[dbo]" && TableOf(table) is var name
+            && !name.StartsWith("#", StringComparison.Ordinal) && name != "TemplateAuthorityLease";
 
     private static string TableOf(XElement table) => Brackets().Replace((string)table.Attribute("Table")!, string.Empty);
 

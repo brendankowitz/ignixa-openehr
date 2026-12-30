@@ -26,7 +26,7 @@ The store checks optional subject and source-association expectations under the 
 
 The writes of one tenant run one after another; those of different tenants run at the same time. A write must therefore read rows of its own tenant only. SQL Server prefers to scan a table while it is almost empty, foreign key checks included and also with `READ_COMMITTED_SNAPSHOT` on, and a scan waits for the uncommitted rows of other tenants. Two tenants that wait for each other deadlock: one commit is rolled back whole, and its client gets a 500.
 
-The statements that SQL Server would scan for carry a hint that makes them seek the tenant. `SqlServerCrossTenantWriteTests` reads the plan of every write on a new database and fails when one does not, so a new statement may need a hint too.
+The statements that SQL Server was seen to scan for carry hints that make them seek the tenant. `SqlServerCrossTenantWriteTests` runs each kind of write through the store, on a new database and on one that purges have emptied, and fails when the plan of a statement, a condition or a trigger does not seek the tenant. A new statement may need a hint too. SQL Server chooses a plan from the rows and statistics there are at that time, so the test does not prove it for every state of a database; nor does it run the schema migrations, or check the template authority's lease, which has no tenant.
 
 The hints on ingestion name the indexes `IX_IngestionReceipt_Key` and `IX_IngestionAssociation_Key`. Do not drop, disable or rename them: SQL Server would refuse the statements, and every ingestion would fail.
 

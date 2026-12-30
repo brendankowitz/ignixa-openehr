@@ -68,13 +68,16 @@ internal static class SqlCompositionNodeIndex
     // One statement for the whole tree: a single round trip and one cached plan whatever the node count. The
     // self-referencing FK_Node_Parent is checked when the statement completes, so a parent and its children
     // inserted together are valid regardless of row order. OPENJSON needs database compatibility level 130+.
-    // On a new database SQL Server would check FK_Node_ObjectVersion by scanning every tenant's versions, and two tenants
-    // that commit at once would deadlock. The hint gives the plan it chooses by itself once there are a few versions.
+    // SQL Server checks both foreign keys with joins of its own. While there are few rows it would scan the versions or the
+    // nodes of every tenant for them, and two tenants that commit at once would deadlock. LOOP JOIN alone does not prevent
+    // that: the inner side can still be a scan. The other two make it plan for a single row and the full cost of a scan, so
+    // that seeking the key is always cheaper, as in a physical delete. TOP (@all) limits nothing.
     private const string InsertSql =
         """
+        DECLARE @all bigint = 9223372036854775807;
         INSERT INTO dbo.Node
             (TenantId, EhrId, ObjectUid, TrunkVersion, Ordinal, ParentOrdinal, AncestorPath, ArchetypeNodeId, RmType, ArchetypePath, JsonFragment)
-        SELECT @tenantId, @ehrId, @objectUid, @trunkVersion,
+        SELECT TOP (@all) @tenantId, @ehrId, @objectUid, @trunkVersion,
                n.Ordinal, n.ParentOrdinal, n.AncestorPath, n.ArchetypeNodeId, n.RmType, n.ArchetypePath, n.JsonFragment
         FROM OPENJSON(@nodes) WITH (
             Ordinal int 'strict $.o',
@@ -84,7 +87,7 @@ internal static class SqlCompositionNodeIndex
             RmType nvarchar(max) 'strict $.t',
             ArchetypePath nvarchar(max) 'strict $.ap',
             JsonFragment nvarchar(max) 'strict $.f') AS n
-        OPTION (LOOP JOIN);
+        OPTION (LOOP JOIN, OPTIMIZE FOR (@all = 1), USE HINT ('DISABLE_OPTIMIZER_ROWGOAL'));
         """;
 
     // Duplicate property names are refused: a name has one value, so a document whose nodes and numeric facts could
