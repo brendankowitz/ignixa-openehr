@@ -43,7 +43,7 @@ public sealed class AqlSqlCompilerNumericPopulationTests
     {
         string sql = Compile(Count + From + Where).Sql;
         int start = sql.IndexOf("WITH paths AS", StringComparison.Ordinal);
-        string count = sql[start..sql.IndexOf(';', start)];
+        string count = sql[start..sql.IndexOf(";", start, StringComparison.Ordinal)];
 
         count.ShouldContain("SELECT @count = CASE WHEN @snapshot = 1");
         count.ShouldContain("v.NumericFactsTrusted = 0");
