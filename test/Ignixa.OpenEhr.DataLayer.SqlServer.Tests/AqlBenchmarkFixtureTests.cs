@@ -176,6 +176,18 @@ public sealed class AqlBenchmarkFixtureTests(SqlServerTestDatabases databases, I
     }
 
     [SqlServerFact]
+    public async Task GivenALoadInterruptedBeforeItsProgressRow_WhenResuming_ThenItStartsFromTheFirstComposition()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+        await TestSql.ExecuteAsync(database, AqlBenchmarkSql.PrepareCurrentLoad + " DELETE dbo.BenchmarkLoad;");
+
+        AqlBenchmarkDataset dataset = await AqlBenchmarkDataset.ResumeCurrentAsync(databases, database, output.WriteLine, CancellationToken.None, ehrs: 1);
+
+        (await dataset.CountAsync(CancellationToken.None)).ShouldBe(new AqlBenchmarkDataset.Counts(1, 10, 1, 110));
+    }
+
+    [SqlServerFact]
     public async Task GivenInterruptedCurrentSchemaLoad_WhenResuming_ThenEveryRowMatchesTheUpgradedLoad()
     {
         string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);

@@ -183,10 +183,10 @@ internal static class AqlBenchmarkSql
     /// <summary>The progress row of a resumable current-schema load: the first composition not yet loaded, and the load time so far.</summary>
     public const string PrepareCurrentLoad = """
         IF OBJECT_ID(N'dbo.BenchmarkLoad', N'U') IS NULL
-        BEGIN
             CREATE TABLE dbo.BenchmarkLoad (Id tinyint NOT NULL PRIMARY KEY CHECK (Id = 1), NextN bigint NOT NULL, ElapsedMs bigint NOT NULL);
+        -- Apart from the table, so a load that was interrupted between the two statements still resumes.
+        IF NOT EXISTS (SELECT 1 FROM dbo.BenchmarkLoad)
             INSERT dbo.BenchmarkLoad VALUES (1, 0, 0);
-        END;
         """;
 
     public const string LoadProgress = "SELECT NextN, ElapsedMs FROM dbo.BenchmarkLoad;";

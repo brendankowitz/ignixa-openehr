@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Aql;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Rm;
 using Microsoft.Data.SqlClient;
@@ -33,13 +34,15 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
     private const string Population = "SELECT COUNT(*) FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o[" + BloodPressure
         + "] WHERE o/" + EventPath + "/data[at0003]/items[at0004]/value/magnitude ";
 
+    private const string Refused = "refused: ";
+
     private static readonly TenantId Tenant = new(1);
     private static readonly string[] Comparisons = [">= 140", "> 150", "< 140", "<= 139", "= 150", "!= 140", ">= 1000"];
 
     [SqlServerBenchmarkFact]
     public async Task GivenEveryVisibilityAndFallbackCase_WhenComparing_ThenEachCandidateAnswersAsTheCurrentStatement()
     {
-        IReadOnlyList<Candidate> candidates = Candidates();
+        IReadOnlyList<AqlBenchmarkCandidate> candidates = Candidates();
         (string State, Func<string, SqlServerOpenEhrStore, Guid, Task> Arrange)[] states =
         [
             ("clean", (_, _, _) => Task.CompletedTask),
@@ -61,14 +64,12 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
 
         foreach ((string state, Func<string, SqlServerOpenEhrStore, Guid, Task> arrange) in states)
         {
-            (string database, SqlServerOpenEhrStore store, Guid ehr) = await VisibilityFixtureAsync();
-            await arrange(database, store, ehr);
-            foreach (Candidate candidate in candidates)
+            string? unchanged = null;
+            foreach (AqlBenchmarkCandidate candidate in candidates)
             {
-                if (candidate.Setup is { } setup)
-                {
-                    await RunSetupAsync(database, setup);
-                }
+                // A setup stays in place, so a candidate that has one gets a database of its own.
+                string database = candidate.Setup is null ? unchanged ??= await ArrangedAsync(arrange) : await ArrangedAsync(arrange);
+                await RunSetupAsync(database, candidate);
 
                 List<string> answers = [];
                 foreach (string comparison in Comparisons)
@@ -83,11 +84,20 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
                 output.WriteLine($"{candidate.Name}: {state}: same as current for {string.Join("; ", Comparisons.Zip(answers, (c, a) => $"{c} => {a}"))}");
             }
         }
+
+        async Task<string> ArrangedAsync(Func<string, SqlServerOpenEhrStore, Guid, Task> arrange)
+        {
+            (string database, SqlServerOpenEhrStore store, Guid ehr) = await VisibilityFixtureAsync();
+            await arrange(database, store, ehr);
+            return database;
+        }
     }
 
     [SqlServerBenchmarkFact]
     public async Task GivenOneMillionCompositions_WhenTimingEachCandidate_ThenTheReportHoldsEverySample()
     {
+        IReadOnlyList<AqlBenchmarkCandidate> candidates = Candidates();
+        AqlBenchmarkCandidate.RequireComparableTimings(candidates);
         CancellationToken cancellationToken = CancellationToken.None;
         string name = Environment.GetEnvironmentVariable(DatabaseVariable).ShouldNotBeNull();
         var report = new AqlBenchmarkReport(Environment.GetEnvironmentVariable(AqlBenchmarkReport.OutputFileVariable));
@@ -95,12 +105,12 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
             databases, await SqlServerTestDatabases.OpenPersistentAsync(name, cancellationToken), report.Note, cancellationToken);
         const string Comparison = ">= 140";
         CompiledAqlQuery current = Compile(Comparison);
-        foreach (Candidate candidate in Candidates())
+        foreach (AqlBenchmarkCandidate candidate in candidates)
         {
-            if (candidate.Setup is { } setup)
+            if (candidate.Setup is not null)
             {
                 long start = Stopwatch.GetTimestamp();
-                await RunSetupAsync(dataset.Database, setup);
+                await RunSetupAsync(dataset.Database, candidate);
                 report.Note(FormattableString.Invariant($"{candidate.Name}: setup took {Stopwatch.GetElapsedTime(start)}"));
             }
 
@@ -136,9 +146,9 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
         var report = new AqlBenchmarkReport(Environment.GetEnvironmentVariable(AqlBenchmarkReport.OutputFileVariable));
         AqlBenchmarkDataset dataset = await AqlBenchmarkDataset.ResumeCurrentAsync(
             databases, await SqlServerTestDatabases.OpenPersistentAsync(name, cancellationToken), report.Note, cancellationToken);
-        foreach (Candidate candidate in Candidates().Where(c => c.Setup is not null))
+        foreach (AqlBenchmarkCandidate candidate in Candidates().Where(c => c.Setup is not null))
         {
-            await RunSetupAsync(dataset.Database, candidate.Setup!);
+            await RunSetupAsync(dataset.Database, candidate);
             report.Note("setup applied: " + candidate.Name);
         }
 
@@ -153,12 +163,12 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
     // The writer marks a version with such nodes. Marking every version of the EHR is enough to select the fallback.
     private const string Untrusted = "UPDATE dbo.ObjectVersion SET NumericFactsTrusted = 0 WHERE TenantId = 1 AND EhrId = @ehr AND NumericFactsComplete = 1; ";
 
-    private static IReadOnlyList<Candidate> Candidates()
+    private static IReadOnlyList<AqlBenchmarkCandidate> Candidates()
     {
         string directory = Environment.GetEnvironmentVariable(DirectoryVariable).ShouldNotBeNull($"Set {DirectoryVariable}.");
-        Candidate[] candidates =
+        AqlBenchmarkCandidate[] candidates =
         [
-            .. Directory.GetFiles(directory, "*.sql").Order(StringComparer.Ordinal).Select(path => new Candidate(
+            .. Directory.GetFiles(directory, "*.sql").Order(StringComparer.Ordinal).Select(path => new AqlBenchmarkCandidate(
                 Path.GetFileNameWithoutExtension(path), File.ReadAllText(path),
                 Path.ChangeExtension(path, ".setup") is { } setup && File.Exists(setup) ? File.ReadAllText(setup) : null)),
         ];
@@ -217,11 +227,11 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
     }
 
     [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Benchmark-only; the operator who opts in supplies the script.")]
-    private static async Task RunSetupAsync(string database, string setup)
+    private static async Task RunSetupAsync(string database, AqlBenchmarkCandidate candidate)
     {
         await using var connection = new SqlConnection(database);
         await connection.OpenAsync();
-        foreach (string batch in setup.Split("\nGO\n", StringSplitOptions.RemoveEmptyEntries))
+        foreach (string batch in candidate.SetupBatches)
         {
             await using var command = new SqlCommand(batch, connection) { CommandTimeout = 3600 };
             await command.ExecuteNonQueryAsync();
@@ -233,7 +243,7 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
     private static async Task<(string Answer, string Branch)> AnswerWithBranchAsync(string database, string sql, CompiledAqlQuery compiled)
     {
         string answer = await AnswerAsync(database, sql, compiled);
-        if (answer.StartsWith("SQL error", StringComparison.Ordinal))
+        if (answer.StartsWith(Refused, StringComparison.Ordinal))
         {
             return (answer, "a refusal");
         }
@@ -265,8 +275,8 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
         return (answer, AqlBenchmarkPlan.RanOpenJson(plans) ? "JSON" : "facts");
     }
 
-    // The count, or the refusal (an SQL error, or the fallback's marker columns), so that both statements must refuse alike.
-    // A client timeout is no answer, so it propagates.
+    // The count, or the reason of the refusal the executor would report, so that both statements must refuse alike.
+    // A client timeout or any other SQL error is no answer, so it propagates.
     [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Benchmark-only; every value is a bound parameter.")]
     private static async Task<string> AnswerAsync(string database, string sql, CompiledAqlQuery compiled)
     {
@@ -284,30 +294,9 @@ public sealed class SqlServerAqlCandidateBenchmarkTests(SqlServerTestDatabases d
             await reader.NextResultAsync();
             return answer;
         }
-        catch (SqlException ex) when (ex.Number > 0)
+        catch (SqlException ex) when (AqlUnsupportedValue.TryGetRefusal(ex, out AqlExecutionResult.NotSupported? refusal))
         {
-            return FormattableString.Invariant($"SQL error {ex.Number}");
-        }
-    }
-
-    private sealed record Candidate(string Name, string Template, string? Setup)
-    {
-        private const string CurrentPrefix = "CURRENT";
-        private const string CurrentOption = "OPTION (RECOMPILE)";
-
-        public string For(CompiledAqlQuery current, string comparison)
-        {
-            if (Template.StartsWith(CurrentPrefix, StringComparison.Ordinal))
-            {
-                string[] parts = current.Sql.Split(CurrentOption);
-                parts.Length.ShouldBe(2);
-                return parts[0] + CurrentOption[..^1] + Template[CurrentPrefix.Length..].Trim() + ")" + parts[1];
-            }
-
-            string operand = AqlSqlCompiler.DecimalOperand(current.Parameters.Select(p => (p.ParameterName, p.SqlDbType))).ShouldNotBeNull();
-            string symbol = comparison.Split(' ')[0] is "!=" ? "<>" : comparison.Split(' ')[0];
-            return Template.Replace("{comparison}", symbol + " " + operand, StringComparison.Ordinal)
-                .Replace("{json}", current.JsonControl!.Sql, StringComparison.Ordinal);
+            return Refused + refusal.Reason;
         }
     }
 }
