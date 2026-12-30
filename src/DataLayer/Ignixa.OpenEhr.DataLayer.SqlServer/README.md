@@ -184,6 +184,86 @@ For a retry, use a **new** output file, mount the same directory read-only, and 
 
 **Writes.** Only `SqlServerOpenEhrStore.CommitAsync` is timed, with a prebuilt two-event composition and a separate pre-created EHR per call. Both arms use the test command recorder. In the control only, it replaces the exact numeric write batch in the scratch database with `RETURN;`, retaining extraction, payload and round trip. The delta isolates SQL maintenance, not all extraction cost. Outside timing the harness verifies commit success, 11 Nodes, four exact facts and complete coverage (control: zero facts and incomplete), and measures physical log bytes written via `sys.dm_io_virtual_file_stats`. These database-wide deltas include block rounding and possible background writes, not exact transaction record sizes. No reads are benchmarked after these commits.
 
+#### Schema 9 trial of PR #165, 2026-12-30: all three targets met at default settings
+
+This measures the implementation in PR #165 (`9d785046`), not the hand-written statement proposed above. Same machine, SQL Server and 1,000,000 live compositions as the schema 8 trial. For each run, a schema 8 backup was restored and upgraded by the real `Migrations/0009_PopulationCount.sql` through the deployer. That branch was merged with this benchmark harness in a local worktree only.
+
+**Gate: two separate harness runs, SQL Server's default settings, every sample kept (ms).**
+
+| Series | Run | Warm-up + samples | Min | Median | p95 | Max | Target | Result |
+|---|---|---|---|---|---|---|---|---|
+| Population | 1 | 20 + 100 | 783.4 | 850.9 | **1,008.8** | 1,130.5 | < 2,000 | Pass |
+| Population | 2 | 20 + 100 | 782.7 | 937.6 | **1,122.4** | 1,184.4 | < 2,000 | Pass |
+| EHR-scoped | 1 | 100 + 300 | 10.2 | 14.1 | **17.8** | 49.1 | < 200 | Pass |
+| EHR-scoped | 2 | 100 + 300 | 10.4 | 15.0 | **19.9** | 55.6 | < 200 | Pass |
+| Commit | 1 | 5 + 100 | 19.5 | 24.9 | **30.2** | 41.8 | < 200 | Pass |
+| Commit | 2 | 5 + 100 | 19.3 | 24.8 | **28.7** | 41.8 | < 200 | Pass |
+| Commit without fact writes (control) | 1 | 5 + 100 | 15.0 | 20.3 | 23.6 | 24.5 | | |
+| Commit without fact writes (control) | 2 | 5 + 100 | 13.9 | 18.5 | 21.2 | 28.6 | | |
+| Population by the JSON path (control) | 1 | 5 + 20 | 78,669.3 | 90,019.3 | 113,622.8 | 114,832.1 | | |
+| Population by the JSON path (control) | 2 | 5 + 20 | 87,753.8 | 96,630.7 | 115,915.7 | 117,556.2 | | |
+
+The count did not spill and reserved about 480 MB. Only the numeric `COUNT` shape is covered; every other population query still takes the JSON path, at the control's speed.
+
+**The first counts after a start are slow.** The first two warm-ups took 13,936.0 and 8,877.8 ms in run 1, and 13,604.7 and 10,562.8 ms in run 2. Warm-ups are not part of a p95, so the gate describes a warm server. Two later restarts of SQL Server, with a copy of the statement, separated the parts:
+
+| Restart | First count | Second | Third |
+|---|---|---|---|
+| 1 | 11,728 ms | 12,387 ms | 1,528 ms |
+| 2 | 3,837 ms | 1,110 ms | 1,041 ms |
+
+Neither disk nor compilation explains it. Compiling took about 40 ms, waits for data pages 364 ms on restart 1, and its slow second count read nothing from the data files. Emptying only the data cache gave 2,049 ms. On restart 2, the only one with full counters, the first count's extra time was mostly memory allocation: 6.4 s of system CPU time over four threads and 337,000 page faults, against 0.6 s and 37,000 for the second count. Why it sometimes takes over 10 s is not known. Expect a slow first count after a start.
+
+**Migration 0009** took 2 min 21.5 s and 2 min 28.9 s for the gate runs, and 3 min 18.5 s on a third restore. Each wrote 26,742,784 bytes of log and grew the data by 5,439,488 bytes. An earlier version, with the two tests joined by `OR`, took 8 min 57.3 s.
+
+**EHR writes**, 5 + 100 samples per run, ms. "Before" is main at schema 8, each run on its own restore. "After" is #165 at schema 9; both runs used the second gate run's database, which also held that run's benchmark commits. The differences are within the spread between runs.
+
+| Write | Before: median / p95, runs 1 and 2 | After: median / p95, runs 1 and 2 |
+|---|---|---|
+| EHR create | 21.4 / 28.4 and 18.5 / 24.5 | 18.0 / 21.1 and 17.6 / 21.4 |
+| EHR_STATUS update | 19.3 / 25.0 and 14.6 / 17.8 | 15.6 / 17.9 and 16.5 / 19.9 |
+
+**Several counts at once.** Four connections ran 25 counts each, timed inside SQL Server with a hand-written copy of #165's form. No count failed or timed out, and there were no `RESOURCE_SEMAPHORE` waits.
+
+| Settings | Min | Median | p95 | Max | Peak memory reserved |
+|---|---|---|---|---|---|
+| Default | 3,562.3 | 4,144.4 | 5,179.7 | 7,364.2 | 1,943,744 KB |
+| Standard-like (below) | 4,783.5 | 6,183.1 | 7,042.5 | 7,266.3 | 705,376 KB |
+
+A broad count uses every core and reserves about 0.5 GB at default settings, so limit how many run at once. More than four, or less memory than the 11,264 MB here, was not tested.
+
+**One untrusted composition moves the tenant to the slow path.** A live composition whose facts are not proved complete, such as one written by a server of an earlier release, makes every numeric population count of its tenant answer from JSON, which took about 100 s here. The answer stays right, but the default 30 s command timeout ends it first.
+
+**Selective counts and small tenants**, same method, 20 + 100 samples, median / p95 ms. Ten facts were edited, and a second tenant with 1,000 compositions was added, on a scratch copy.
+
+| Case | Default | Standard-like |
+|---|---|---|
+| Ten hits among 1,000,000 compositions | 307.1 / 409.9 | 666.1 / 783.9 |
+| Tenant with 1,000 compositions | 16.7 / 21.7 | 16.6 / 20.6 |
+
+**Standard edition was not tested, and nothing here is a claim about it.** All runs used Developer edition. "Standard-like" switches off, by query hints, features that [Microsoft lists as Enterprise only](https://learn.microsoft.com/sql/sql-server/editions-and-components-of-sql-server-2022): batch mode on rowstore, and row-mode memory grant, cardinality estimation and parallelism feedback. Read-ahead, advanced scanning and star join optimization are Enterprise only too and stayed on. On this machine the count then takes around 2 s, and **one of the two harness runs missed the target**:
+
+| Statement | Run | Samples | Median | p95 | Max |
+|---|---|---|---|---|---|
+| #165, harness | 1 | 100 | 1,705.6 | 1,920.1 | 2,625.7 |
+| #165, harness | 2 | 100 | 1,672.4 | **2,006.8** | 2,176.4 |
+| Copy of its form, inside SQL Server | 1 | 100 | 1,656.9 | 1,855.7 | 2,053.4 |
+| Copy of its form, inside SQL Server | invalid | 32 of 100 | 1,710.7 | 2,132.0 | 2,224.1 |
+
+The invalid run lost 68 samples to an output limit in the measuring script. It is listed because the 32 it kept are real.
+
+**What earlier forms showed** (p95, ms; 100 samples in the harness unless stated). "Plan reuse" is the broad count on the large tenant after the plan was compiled for the small one, 30 samples.
+
+| Form | Default | Standard-like | Plan reuse, Standard-like |
+|---|---|---|---|
+| `c0767e08`, #165's first version | 1,127.9 | 2,433.7 | not run |
+| Path id read into a variable first | 680.1 | 2,299.0 | not run |
+| Also with the live versions as the hash build side | 1,003.8 | 1,792.3 | **6,682.2** |
+
+- `c0767e08` also had p95 2,562.8 ms with only batch mode switched off.
+- `OPTION (RECOMPILE)` is there because of the plan reuse column. Compiling took 19 to 26 ms for the large tenant.
+- The index hint is there because of a plan change **seen once, not reproduced and not explained**. On one restored database SQL Server read the live versions through the clustered key instead of `IX_ObjectVersion_LatestLive`: 1,048,448 page reads instead of 8,724. The last form above then had p95 4,706.8 ms (30 samples) instead of 1,792.3. SQL text, SET options, statistics sampling and row estimates were the same in both plans. New statistics and deleting the second tenant did not help, naming the index did, and two later restores had the fast plan. Any query that relies on that index without naming it could change plan in the same way.
+
 #### Schema 8 trial, 2026-12-30: scoped and commit pass, population fails
 
 **Environment.** Release .NET 11.0.1, harness and compiler on main `69b5a78`. Dedicated SQL Server 2022 Developer 16.0.4335.5 container on Ubuntu 22.04.5, compatibility 160, SIMPLE recovery, RCSI verified ON, max server memory 11,264 MB. Intel Xeon 2.1 GHz with 4 vCPUs and 15.7 GiB RAM (SQL Server saw 12,870 MB); local disk at 927 MB/s write and 1.8 GB/s read, sequential. The test process shared the machine; nothing else ran.
