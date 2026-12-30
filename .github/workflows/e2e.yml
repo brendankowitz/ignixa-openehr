@@ -1,11 +1,10 @@
 name: E2E
 
 # Runs every Category=E2E test against the reference stack in deploy/ (SQL Server, the Ignixa FHIR server, the openEHR
-# server) with the purge overlay (a second openEHR server and a mock OIDC issuer). It takes a full stack, so only pull
-# requests that change the stack, these tests or this workflow run it. Those include pull requests from forks, whose code
-# it builds and runs, so keep the trigger pull_request (never pull_request_target) and the token read-only. It needs no
-# repository secrets and no registry login: every image is public, and the stack's password and purge key are generated
-# for this run.
+# server) with the purge overlay (a second openEHR server and a mock OIDC issuer). It runs on pull requests that change what
+# the job uses (see paths). Those include pull requests from forks, whose code it builds and runs, so keep the trigger
+# pull_request (never pull_request_target) and the token read-only. It needs no repository secrets and no registry login:
+# every image is public, and the stack's password and purge key are generated for this run.
 on:
   pull_request:
     branches: [ main ]
@@ -13,6 +12,18 @@ on:
       - .github/workflows/e2e.yml
       - deploy/**
       - test/Ignixa.OpenEhr.E2ETests/**
+      # The server image and the tests are built from these (deploy/Dockerfile, layers 1 and 2).
+      - src/**
+      - vendor/fhirconnect-spec/schemas/**
+      - global.json
+      - Directory.Build.props
+      - Directory.Packages.props
+      - stylecop.json
+      - .editorconfig
+      # The files the stack mounts, and the ones the tests send.
+      - vendor/openfhir-fixtures/**
+      - vendor/openehr-cnf-templates/valid_templates/nested/nested.opt
+      - vendor/openehr-cnf-compositions/compositions/CANONICAL_JSON/nested.en.v1__full_without_links.json
   workflow_dispatch:
   push:
     branches: [ main ]
@@ -20,8 +31,10 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels its older run. Each push to main has its own group: in a shared one, a third push
+# would replace the pending run of the second, which would then never be tested.
 concurrency:
-  group: e2e-${{ github.ref }}
+  group: e2e-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -73,6 +86,8 @@ jobs:
 
       - name: E2E tests
         id: tests
+        # Far below the job's limit, so that a hang fails here and the logs and the report are still kept.
+        timeout-minutes: 15
         run: >
           dotnet test test/Ignixa.OpenEhr.E2ETests/Ignixa.OpenEhr.E2ETests.csproj
           --configuration Release --no-build --filter Category=E2E
@@ -103,8 +118,9 @@ jobs:
               test.get("id"): test.find("{*}TestMethod").get("className").rsplit(".", 1)[-1]
               for test in root.iterfind("{*}TestDefinitions/{*}UnitTest")
           }
-          passed, total, other = collections.Counter(), collections.Counter(), []
+          passed, total, other, tests = collections.Counter(), collections.Counter(), [], set()
           for result in root.iterfind("{*}Results/{*}UnitTestResult"):
+              tests.add(result.get("testId"))
               name = classes[result.get("testId")]
               total[name] += 1
               if result.get("outcome") == "Passed":
@@ -122,8 +138,8 @@ jobs:
               print("\nNot passed (NotExecuted means skipped):\n")
               print("\n".join(f"- {line}" for line in other))
           minimum = int(os.environ["MINIMUM_TESTS"])
-          if total.total() < minimum:
-              sys.exit(f"Only {total.total()} E2E tests were selected; at least {minimum} are expected.")
+          if len(tests) < minimum:
+              sys.exit(f"Only {len(tests)} different E2E tests were selected; at least {minimum} are expected.")
           if other:
               sys.exit("Every E2E test must run and pass.")
           PY

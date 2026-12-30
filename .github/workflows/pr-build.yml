@@ -34,7 +34,7 @@ jobs:
         run: dotnet build All.slnx --configuration Release --no-restore -warnaserror
 
       # Integration tests run in the sqlserver-integration job; E2E tests need the whole compose stack and
-      # run in e2e.yml (push to main, manual runs, and pull requests that change the stack or those tests).
+      # run in e2e.yml (push to main, manual runs, and pull requests that change what it uses).
       - name: Unit tests (exclude Integration and E2E)
         run: >
           dotnet test All.slnx --configuration Release --no-build
