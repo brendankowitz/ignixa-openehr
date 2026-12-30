@@ -135,6 +135,22 @@ public sealed class ResponseBodyLimitTests
         body.BytesRead.ShouldBe(100);
     }
 
+    // A transport that already classified its failure keeps its own exception, whichever way the body is read.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GivenTheBodyFailsWithAClassifiedHttpRequestException_WhenReading_ThenItPropagatesUnchanged(bool stream)
+    {
+        var failure = new HttpRequestException(HttpRequestError.ConnectionError, "connection lost", new IOException("socket"));
+        var handler = new FakeHttpMessageHandler().RespondWith(_ => Task.FromResult(stream
+            ? Response(HttpStatusCode.OK, new GeneratedStream(1, (byte)'[', failAtEnd: failure))
+            : new HttpResponseMessage(HttpStatusCode.OK) { Content = new GeneratedContent([(byte)'['], failAtEnd: failure) }));
+
+        Exception? exception = await Record.ExceptionAsync(() => Client(handler).ListTemplatesAsync());
+
+        exception.ShouldBeSameAs(failure);
+    }
+
     [Fact]
     public async Task GivenBodyReadFailsBecauseCallerCancelled_WhenReading_ThenFailureIsNotReportedAsTransportError()
     {

@@ -1138,17 +1138,12 @@ public sealed class OpenEhrClient(
             // Only a StreamContent is known to hand out its stream. HttpContent gives any other content that has none a
             // buffer of its whole body, without a limit, so those are copied into the bounded body instead.
             await EndOrAbandonAsync(
-                content is StreamContent ? ReadStreamAsync(content, body, cancellationToken) : content.CopyToAsync(body, cancellationToken),
+                content is StreamContent ? ReadStreamAsync(content, body, cancellationToken) : CopyAsync(content, body, cancellationToken),
                 cancellationToken).ConfigureAwait(false);
         }
         catch (BodyLimitException)
         {
             return null;
-        }
-        catch (HttpRequestException exception) when (exception.InnerException is IOException failure)
-        {
-            // HttpContent wraps what a copy fails with; the stream path does not.
-            throw cancellationToken.IsCancellationRequested ? failure : Unreadable(failure);
         }
         catch (IOException exception) when (!cancellationToken.IsCancellationRequested)
         {
@@ -1160,8 +1155,24 @@ public sealed class OpenEhrClient(
 
     // A body that fails mid-read is a transport failure, reported as HttpClient reports it when it buffers. Cancellation
     // and timeout keep their own paths.
-    private static HttpRequestException Unreadable(IOException exception) => new(
-        exception is HttpIOException http ? http.HttpRequestError : HttpRequestError.Unknown, "The response body could not be read.", exception);
+    private static HttpRequestException Unreadable(IOException exception) => new(ErrorOf(exception), "The response body could not be read.", exception);
+
+    private static HttpRequestError ErrorOf(IOException exception) =>
+        exception is HttpIOException http ? http.HttpRequestError : HttpRequestError.Unknown;
+
+    // HttpContent wraps the IOException a copy fails with, so it is unwrapped to read as the stream path's does. An
+    // exception that says more than its inner one is the transport's own and is kept.
+    private static async Task CopyAsync(HttpContent content, BoundedBody body, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await content.CopyToAsync(body, cancellationToken).ConfigureAwait(false);
+        }
+        catch (HttpRequestException exception) when (exception.InnerException is IOException failure && exception.HttpRequestError == ErrorOf(failure))
+        {
+            throw failure;
+        }
+    }
 
     private static async Task ReadStreamAsync(HttpContent content, BoundedBody body, CancellationToken cancellationToken)
     {
