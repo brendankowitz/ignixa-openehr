@@ -17,12 +17,14 @@
 //   dotnet run probe/m2/ips.cs -- <package.tgz>
 // It validates every document Bundle among the package's examples, then changed copies of one of them, each with one defect:
 // once as published (only the Bundle declares its profile) and once with the IPS profile declared on each entry too.
+// A defect is caught, missed, or not checked because the validator says that it did not enforce a rule there.
 // "Missed" and errors on a published example are findings, not failures. Exit code other than 0: the package holds no
 // profile, or no document that every change applies to, or the package could not be read, or a validation threw.
 
 using System.Formats.Tar;
 using System.IO.Compression;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Ignixa.Abstractions;
 using Ignixa.PackageManagement.Infrastructure;
 using Ignixa.PackageManagement.Models;
@@ -42,21 +44,33 @@ if (args.Length != 1)
 
 const string Allergies = "48765-2";
 const string Medications = "10160-0";
+const string WrongTarget = "Inside a slice: allergies entry refers to a Condition";
 
-(string Name, Action<JsonNode> Change)[] defects =
+// Element: where the validator has to report the defect, as a node of the unchanged document.
+(string Name, Func<JsonNode, JsonNode> Element, Action<JsonNode> Change)[] defects =
 [
-    ("Base rule: Composition.status missing", d => Remove(Composition(d), "status")),
-    ("Profile minimum: Composition.subject missing", d => Remove(Composition(d), "subject")),
-    ("Pattern: Composition.type is not 60591-5", d => Composition(d)["type"]!["coding"]![0]!["code"] = "11503-0"),
-    ("Slice minimum: no allergies section", d => Sections(d).Remove(Section(d, Allergies))),
-    ("Slice minimum: no medications section", d => Sections(d).Remove(Section(d, Medications))),
-    ("Slice maximum: two allergies sections", d => Sections(d).Add(Section(d, Allergies).DeepClone())),
-    ("Inside a slice: allergies section without title", d => Remove(Section(d, Allergies), "title")),
-    ("Inside a slice: allergies entry refers to a Condition", d => Section(d, Allergies)["entry"]![0]!["reference"] = (string)Entry(d, "Condition")["fullUrl"]!),
-    ("Bundle slice minimum: no Patient entry", d => d["entry"]!.AsArray().Remove(Entry(d, "Patient"))),
-    ("Bundle: type is collection", d => d["type"] = "collection"),
-    ("Bundle: no identifier", d => Remove(d, "identifier")),
-    ("Entry: AllergyIntolerance without code", d => Remove(Entry(d, "AllergyIntolerance")["resource"]!, "code")),
+    ("Base rule: Composition.status missing", d => Composition(d)["status"]!, d => Remove(Composition(d), "status")),
+    ("Profile minimum: Composition.subject missing", d => Composition(d)["subject"]!, d => Remove(Composition(d), "subject")),
+    ("Pattern: Composition.type is not 60591-5", d => Composition(d)["type"]!, d => Composition(d)["type"]!["coding"]![0]!["code"] = "11503-0"),
+    ("Slice minimum: no allergies section", Sections, d => Sections(d).Remove(Section(d, Allergies))),
+    ("Slice minimum: no medications section", Sections, d => Sections(d).Remove(Section(d, Medications))),
+    ("Slice maximum: two allergies sections", Sections, d => Sections(d).Add(Section(d, Allergies).DeepClone())),
+    ("Inside a slice: allergies section without title", d => Section(d, Allergies)["title"]!, d => Remove(Section(d, Allergies), "title")),
+    (WrongTarget, d => Section(d, Allergies)["entry"]![0]!, d => Section(d, Allergies)["entry"]![0]!["reference"] = (string)Entry(d, "Condition")["fullUrl"]!),
+    ("Bundle slice minimum: no Patient entry", d => d["entry"]!, d => d["entry"]!.AsArray().Remove(Entry(d, "Patient"))),
+    ("Bundle: type is collection", d => d["type"]!, d => d["type"] = "collection"),
+    ("Bundle: no identifier", d => d["identifier"]!, d => Remove(d, "identifier")),
+    ("Entry: AllergyIntolerance without code", d => Entry(d, "AllergyIntolerance")["resource"]!["code"]!, d => Remove(Entry(d, "AllergyIntolerance")["resource"]!, "code")),
+];
+
+// The codes with which Ignixa.Validation 0.6.108 says that it did not check a rule. Without them a defect would read as missed
+// although the validator said that it did not look.
+HashSet<string> uncheckedCodes =
+[
+    "slicing-deferred", "profile-not-resolved", "unresolvable-profile", "invariant-not-evaluated", "invariant-not-parsed",
+    "validation-nesting-limit", "binding-not-checked", "terminology-unavailable", "terminology-validation-warning",
+    "reference-target-unchecked", "reference-target-undeterminable", "reference-target-profile-not-loaded", "reference-target-display-only",
+    "extension-definition-unchecked", "extension-definition-not-loaded", "extension-context-unchecked", "extension-slice-not-validated",
 ];
 
 IReadOnlyList<ExtractedResource> resources;
@@ -67,7 +81,7 @@ await using (FileStream package = File.OpenRead(args[0]))
 
 int profiles = resources.Count(resource => resource.ResourceType == "StructureDefinition");
 (string PackageName, List<(string Name, JsonNode Document)> examples) = ReadPackage(args[0]);
-JsonNode? subject = examples.Select(example => example.Document).FirstOrDefault(document => defects.All(defect => Applies(defect.Change, document)));
+(string subjectName, JsonNode? subject) = examples.FirstOrDefault(example => defects.All(defect => Applies(defect.Change, example.Document)));
 Console.WriteLine($"{PackageName}: {resources.Count} resources, {profiles} profiles, {examples.Count} example documents.\n");
 if (profiles == 0 || subject is null)
 {
@@ -84,44 +98,94 @@ var resolver = new ProfileAwareValidationSchemaResolver(
 Console.WriteLine("| Published example | Spec depth | Full depth |\n| --- | --- | --- |");
 foreach ((string name, JsonNode document) in examples)
 {
-    Console.WriteLine($"| {name} | {Accepted(Errors(document, ValidationDepth.Spec))} | {Accepted(Errors(document, ValidationDepth.Full))} |");
+    Console.WriteLine($"| {name} | {Accepted(Issues(document, ValidationDepth.Spec))} | {Accepted(Issues(document, ValidationDepth.Full))} |");
 }
 
 JsonNode declared = subject.DeepClone();
 DeclareProfiles(declared);
-string[] knownPublished = Errors(subject, ValidationDepth.Full);
-string[] knownDeclared = Errors(declared, ValidationDepth.Full);
-Console.WriteLine($"\nThe same document with IPS profiles declared on its entries, full depth: {Accepted(knownDeclared)}.");
+Issue[] knownPublished = Issues(subject, ValidationDepth.Full);
+Issue[] knownDeclared = Issues(declared, ValidationDepth.Full);
+Console.WriteLine($"\n{subjectName} with IPS profiles declared on its entries, full depth: {Accepted(knownDeclared)}.");
+
+JsonNode compositionProfile = Definitions().First(definition => (string?)definition["type"] == "Composition");
+JsonNode patterned = declared.DeepClone();
+Composition(patterned)["type"] = ProfileElement("Composition.type")["patternCodeableConcept"]!.DeepClone();
+Issue[] typeErrors = [.. Issues(patterned, ValidationDepth.Full).Where(issue => issue.IsError && issue.Path.StartsWith(PathOf(Composition(patterned)["type"]!), StringComparison.Ordinal))];
+Console.WriteLine($"The same with Composition.type replaced by an exact copy of the profile's own pattern: {(typeErrors.Length == 0 ? "accepted there" : "**rejected there**: " + typeErrors[0])}.");
+
+string[] targets = [.. ProfileElement("Composition.section:sectionAllergies.entry")["type"]!.AsArray()
+    .SelectMany(type => type!["targetProfile"]?.AsArray() ?? []).Select(target => ((string)target!).Split('/')[^1].Split('|')[0])];
+bool restricted = targets.Length > 0 && !targets.Any(target => target is "Resource" or "Condition");
+Console.WriteLine($"Targets the package allows for an allergies entry: {(targets.Length == 0 ? "any" : string.Join(", ", targets))}{(restricted ? string.Empty : "; so the defect with a Condition is left out")}.");
+
+Console.WriteLine($"\nThe defects are made in {subjectName}. Not checked: the validator said that it did not enforce a rule at or above the changed element.");
 Console.WriteLine("\n| Defect, full depth | As published | Profiles declared on the entries |\n| --- | --- | --- |");
-foreach ((string name, Action<JsonNode> change) in defects)
+foreach ((string name, Func<JsonNode, JsonNode> element, Action<JsonNode> change) in defects.Where(defect => restricted || defect.Name != WrongTarget))
 {
-    Console.WriteLine($"| {name} | {Caught(subject, change, knownPublished)} | {Caught(declared, change, knownDeclared)} |");
+    Console.WriteLine($"| {name} | {Result(subject, element, change, knownPublished)} | {Result(declared, element, change, knownDeclared)} |");
+}
+
+Console.WriteLine("\n| Not an error, unchanged document with profiles declared | Count | First |\n| --- | --- | --- |");
+foreach (IGrouping<string, Issue> group in knownDeclared.Where(issue => !issue.IsError).GroupBy(issue => issue.Code).OrderBy(group => group.Key, StringComparer.Ordinal))
+{
+    Console.WriteLine($"| {group.Key}{(uncheckedCodes.Contains(group.Key) ? " (a rule was not checked)" : string.Empty)} | {group.Count()} | {Cell($"{group.First().Path}: {group.First().Message}")} |");
 }
 
 return 0;
 
-string[] Errors(JsonNode document, ValidationDepth depth)
+Issue[] Issues(JsonNode document, ValidationDepth depth)
 {
     IElement element = JsonSourceNodeFactory.Parse(document.ToJsonString()).ToElement(provider);
     var schema = resolver.ResolveForElement(element) ?? throw new InvalidOperationException("no schema for the document");
     return [.. schema.Validate(element, new ValidationSettings { Depth = depth }).Issues
-        .Where(issue => issue.Severity is IssueSeverity.Error or IssueSeverity.Fatal)
-        .Select(issue => $"{issue.Code} at {issue.Path}: {issue.Message}").Distinct()];
+        .Select(issue => new Issue(issue.Severity is IssueSeverity.Error or IssueSeverity.Fatal, issue.Code, issue.Path ?? string.Empty, issue.Message ?? string.Empty)).Distinct()];
 }
 
-string Caught(JsonNode document, Action<JsonNode> change, string[] known)
+string Result(JsonNode document, Func<JsonNode, JsonNode> element, Action<JsonNode> change, Issue[] known)
 {
+    JsonNode node = element(document);
+    string path = PathOf(node);
+    if (known.FirstOrDefault(issue => issue.IsError && IsAt(issue.Path, path, node is JsonArray)) is { } before)
+    {
+        return $"not decidable: the unchanged document already fails here ({before.Code})";
+    }
+
     JsonNode changed = document.DeepClone();
     change(changed);
-    return Errors(changed, ValidationDepth.Full).Except(known).FirstOrDefault() is { } error ? "caught: " + Cell(error) : "**missed**";
+    Issue[] issues = Issues(changed, ValidationDepth.Full);
+
+    // Adding or removing an entry moves the ones after it, so old and new errors are matched without indexes, and by number.
+    Issue[] added = [.. issues.Where(issue => issue.IsError).GroupBy(issue => issue.WithoutIndexes)
+        .SelectMany(group => group.Skip(known.Count(issue => issue.IsError && issue.WithoutIndexes == group.Key)))];
+    if (added.FirstOrDefault(issue => IsAt(Issue.Unindexed(issue.Path), Issue.Unindexed(path), node is JsonArray)) is { } caught)
+    {
+        return "caught: " + Cell(caught.ToString());
+    }
+
+    if (added.Length > 0)
+    {
+        return "only reported elsewhere: " + Cell(added[0].ToString());
+    }
+
+    Issue? skipped = issues.Where(issue => uncheckedCodes.Contains(issue.Code) && IsAt(path, issue.Path, exact: false)).MaxBy(issue => issue.Path.Length);
+    return skipped is null ? "**missed**" : $"**not checked** ({skipped.Code} at {skipped.Path})";
 }
+
+// A rule on a list is reported at the list itself; an error inside one of its items is about something else.
+static bool IsAt(string path, string element, bool exact) =>
+    path == element || (!exact && (path.StartsWith(element + ".", StringComparison.Ordinal) || path.StartsWith(element + "[", StringComparison.Ordinal)));
+
+static string PathOf(JsonNode node) => "Bundle" + node.GetPath()[1..];
+
+IEnumerable<JsonNode> Definitions() => resources.Where(resource => resource.ResourceType == "StructureDefinition")
+    .Select(resource => JsonNode.Parse(resource.ResourceJson)!).Where(definition => (string?)definition["derivation"] == "constraint");
+
+JsonNode ProfileElement(string id) => compositionProfile["snapshot"]!["element"]!.AsArray().First(element => (string?)element!["id"] == id)!;
 
 // Only for the types with exactly one profile in the package: for the others (Observation) the right one depends on the content.
 void DeclareProfiles(JsonNode document)
 {
-    Dictionary<string, string> profileOf = resources.Where(resource => resource.ResourceType == "StructureDefinition")
-        .Select(resource => JsonNode.Parse(resource.ResourceJson)!)
-        .Where(definition => (string?)definition["derivation"] == "constraint")
+    Dictionary<string, string> profileOf = Definitions()
         .GroupBy(definition => (string)definition["type"]!, definition => (string)definition["url"]!)
         .Where(group => group.Count() == 1)
         .ToDictionary(group => group.Key, group => group.Single());
@@ -135,7 +199,13 @@ void DeclareProfiles(JsonNode document)
     }
 }
 
-static string Accepted(string[] errors) => errors.Length == 0 ? "accepted" : $"**errors: {errors.Length}**, first: {Cell(errors[0])}";
+string Accepted(Issue[] issues)
+{
+    Issue[] errors = [.. issues.Where(issue => issue.IsError)];
+    string[] skipped = [.. issues.Select(issue => issue.Code).Where(uncheckedCodes.Contains).Distinct().Order(StringComparer.Ordinal)];
+    return (errors.Length == 0 ? "accepted" : $"**errors: {errors.Length}**, first: {Cell(errors[0].ToString())}")
+        + (skipped.Length == 0 ? string.Empty : $"; not checked: {string.Join(", ", skipped)}");
+}
 
 static string Cell(string text) => text[..Math.Min(text.Length, 200)].Replace("|", "\\|", StringComparison.Ordinal).ReplaceLineEndings(" ");
 
@@ -194,4 +264,13 @@ static (string Name, List<(string Name, JsonNode Document)> Examples) ReadPackag
     }
 
     return (name, examples);
+}
+
+internal sealed record Issue(bool IsError, string Code, string Path, string Message)
+{
+    public string WithoutIndexes => Unindexed(ToString());
+
+    public static string Unindexed(string text) => Regex.Replace(text, @"\[\d+\]", string.Empty);
+
+    public override string ToString() => $"{Code} at {Path}: {Message}";
 }

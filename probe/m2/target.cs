@@ -32,8 +32,13 @@ const string Foreign = "https://foreign.example.org";
     {
         JsonNode capability = (await s.Get("metadata")).Json ?? throw new InvalidOperationException("no CapabilityStatement");
         JsonNode? basic = capability["rest"]?[0]?["resource"]?.AsArray().FirstOrDefault(r => (string?)r?["type"] == "Basic");
-        return $"{capability["software"]?["name"]} {capability["software"]?["version"]}, FHIR {capability["fhirVersion"]}; Basic: "
-            + $"versioning={basic?["versioning"]}, readHistory={basic?["readHistory"]}, updateCreate={basic?["updateCreate"]}";
+        if (basic is null || capability["software"]?["name"] is null || capability["fhirVersion"] is null)
+        {
+            throw new InvalidOperationException("the CapabilityStatement does not name the software, the FHIR version or Basic");
+        }
+
+        return $"{capability["software"]!["name"]} {Stated(capability["software"]!["version"])}, FHIR {capability["fhirVersion"]}; Basic: "
+            + $"versioning={Stated(basic["versioning"])}, readHistory={Stated(basic["readHistory"])}, updateCreate={Stated(basic["updateCreate"])}";
     }),
     ("Create with PUT: 63-character id with a dot", async s =>
     {
@@ -106,7 +111,7 @@ const string Foreign = "https://foreign.example.org";
     {
         string id = NewId();
         Answer first = await s.MustPut(Basic(id, "one", "a1"));
-        Answer current = await s.Put(Basic(id, "two", "a2"), ifMatch: first.IfMatch);
+        Answer current = await s.MustReplace(first, Basic(id, "two", "a2"), ifMatch: first.IfMatch);
         Answer stale = await s.Put(Basic(id, "late", "a3"), ifMatch: first.IfMatch);
         return $"current {current.Status}, stale {stale.Status}; {await s.State(id)}";
     }),
@@ -114,8 +119,10 @@ const string Foreign = "https://foreign.example.org";
     {
         string id = NewId();
         Answer absent = await s.Put(Basic(id, "one", "a1"), ifNoneMatch: "*");
-        Answer existing = await s.Put(Basic(id, "two", "a2"), ifNoneMatch: "*");
-        return $"absent {absent.Status}, existing {existing.Status}; {await s.State(id)}";
+        string existingId = NewId();
+        await s.MustPut(Basic(existingId, "one", "a1"));
+        Answer existing = await s.Put(Basic(existingId, "two", "a2"), ifNoneMatch: "*");
+        return $"absent {absent.Status}, {await s.State(id)}; existing {existing.Status}, {await s.State(existingId)}";
     }),
     ("PUT with If-Match on an id that never existed", async s =>
     {
@@ -127,7 +134,7 @@ const string Foreign = "https://foreign.example.org";
     {
         string id = NewId();
         Answer first = await s.MustPut(Basic(id, "one", "a1"));
-        await s.MustPut(Basic(id, "two", "a2"));
+        await s.MustReplace(first, Basic(id, "two", "a2"));
         Answer delete = await s.Delete("Basic/" + id, first.IfMatch);
         return $"DELETE {delete.Status}; {await s.State(id)}; history: {Entries(await s.History($"Basic/{id}/_history"))}";
     }),
@@ -181,7 +188,7 @@ const string Foreign = "https://foreign.example.org";
     {
         string id = NewId();
         Answer first = await s.MustPut(Basic(id, "one", "a1"));
-        await s.MustPut(Basic(id, "foreign", null));
+        await s.MustReplace(first, Basic(id, "foreign", null));
         Answer transaction = await s.Transaction(Request("DELETE", "Basic/" + id, null, "ifMatch", first.IfMatch));
         return $"{Outcome(transaction)}; {await s.State(id)}";
     }),
@@ -189,19 +196,20 @@ const string Foreign = "https://foreign.example.org";
     {
         (string id, string created) = (NewId(), NewId());
         Answer first = await s.MustPut(Basic(id, "one", "a1"));
-        await s.MustPut(Basic(id, "foreign", null));
+        await s.MustReplace(first, Basic(id, "foreign", null));
         Answer transaction = await s.Transaction(
             Request("PUT", "Basic/" + created, Basic(created, "new", "a2")),
             Request("PUT", "Basic/" + id, Basic(id, "late", "a2"), "ifMatch", first.IfMatch));
         return $"{Outcome(transaction)}; {await s.State(id)}; the create: {await s.State(created)}";
     }),
     ("Conditional DELETE by _id and identifier: after a foreign write, then without one", s => ConditionalDelete(s, _ => "identifier=" + Uri.EscapeDataString("urn:example:attempt|a1"))),
+    // HAPI keeps meta.source only when store_meta_source_information is set; m2-probe.yml sets it to SOURCE_URI.
     ("Conditional DELETE by _id and _source: after a foreign write, then without one", s => ConditionalDelete(s, _ => "_source=" + Uri.EscapeDataString(Own))),
     ("Conditional DELETE by _id and _lastUpdated: after a foreign write, then without one", s => ConditionalDelete(s, ByLastUpdated)),
     ("20 races: foreign PUT with If-Match against a conditional DELETE by _lastUpdated", async s =>
     {
         int kept = 0, refused = 0, lost = 0;
-        List<Answer> putErrors = [], deleteErrors = [];
+        List<Answer> puts = [], deletes = [];
         List<string> afterErrors = [];
         for (int i = 0; i < 20; i++)
         {
@@ -213,16 +221,16 @@ const string Foreign = "https://foreign.example.org";
             (Answer put, Answer delete) = (raced[0], raced[1]);
             string state = await s.State(id);
             _ = put.Status >= 300 ? refused++ : state.StartsWith("now", StringComparison.Ordinal) ? kept++ : lost++;
-            putErrors.AddRange(new[] { put }.Where(IsServerError));
-            deleteErrors.AddRange(new[] { delete }.Where(IsServerError));
+            puts.Add(put);
+            deletes.Add(delete);
             if (IsServerError(put) || IsServerError(delete))
             {
                 afterErrors.Add($"PUT {put.Status}, DELETE {delete.Status}: {state}");
             }
         }
 
-        return $"foreign write kept {kept}, not accepted {refused}, accepted and then deleted {lost}; "
-            + $"PUT: {ServerErrors(putErrors)}; DELETE: {ServerErrors(deleteErrors)}"
+        return $"foreign write accepted {kept + lost}, of these deleted {lost}; not accepted {refused}; "
+            + $"PUT: {Statuses(puts)}{FirstServerError(puts)}; DELETE: {Statuses(deletes)}{FirstServerError(deletes)}"
             + (afterErrors.Count == 0 ? string.Empty : $"; state after each: {string.Join(", ", afterErrors)}");
     }),
 
@@ -333,7 +341,7 @@ static async Task<string> ConditionalDelete(Server s, Func<JsonNode?, string> cr
         Answer first = await s.MustPut(Basic(id, "one", "a1"));
         if (foreignWrite)
         {
-            await s.MustPut(Basic(id, "foreign", null));
+            await s.MustReplace(first, Basic(id, "foreign", null));
         }
 
         Answer delete = await s.Delete($"Basic?_id={id}&{criterion(first.Json)}");
@@ -371,8 +379,8 @@ static string Outcome(Answer transaction) =>
 
 static bool IsServerError(Answer answer) => answer.Status >= 500;
 
-static string ServerErrors(List<Answer> errors) =>
-    errors.Count == 0 ? "server error 0" : $"server error {errors.Count} (first: {StatusAndReason(errors[0])})";
+static string FirstServerError(List<Answer> answers) =>
+    answers.Find(IsServerError) is { } error ? $", first server error: {StatusAndReason(error)}" : string.Empty;
 
 // A refusal is a result here, so its reason belongs in the table.
 static string StatusAndReason(Answer answer) => answer.Status < 400 ? $"{answer.Status}" : $"{answer.Status} ({answer.Start})";
@@ -383,11 +391,12 @@ static string Tags(JsonNode? r) => string.Join("+", Values(r?["meta"]?["tag"], "
 static string List(JsonNode? array, string property) => $"[{string.Join("+", Values(array, property))}]";
 static IEnumerable<string?> Values(JsonNode? array, string property) => (array?.AsArray() ?? []).Select(item => (string?)item?[property]);
 static string Source(JsonNode? r) => (string?)r?["meta"]?["source"] is { Length: > 0 } source ? $"'{source}'" : "none";
-static string Version(JsonNode? r) => (string?)r?["meta"]?["versionId"] ?? "?";
+static string Version(JsonNode? r) => (string?)r?["meta"]?["versionId"] ?? throw new InvalidOperationException("a resource has no meta.versionId");
+static string Stated(JsonNode? value) => value?.ToString() ?? "not stated";
 static string Text(JsonNode? r) => (string?)r?["code"]?["text"] ?? "-";
 static string YesNo(bool value) => value ? "yes" : "no";
 static string Statuses(IEnumerable<Answer> answers) => string.Join(", ", answers.CountBy(a => a.Status).OrderBy(g => g.Key).Select(g => $"{g.Value} x {g.Key}"));
-static string Entries(IEnumerable<JsonNode> entries) => string.Join(", ", entries.Select(e => $"{e["request"]?["method"]} v{(string?)e["resource"]?["meta"]?["versionId"] ?? (string?)e["response"]?["etag"] ?? "?"}"));
+static string Entries(IEnumerable<JsonNode> entries) => string.Join(", ", entries.Select(e => $"{e["request"]?["method"]} v{(string?)e["resource"]?["meta"]?["versionId"] ?? (string?)e["response"]?["etag"] ?? throw new InvalidOperationException("a history entry has no version")}"));
 
 internal sealed record Answer(int Status, string? ETag, JsonNode? Json, string Body)
 {
@@ -433,13 +442,27 @@ internal sealed class Server(string name, string baseUrl)
 
     public async Task<Answer> MustPut(JsonObject resource) => Must(await Put(resource), "preparing PUT");
 
+    /// <summary>A write that has to make a newer version, because a stale precondition is tested after it.</summary>
+    public async Task<Answer> MustReplace(Answer first, JsonObject resource, string? ifMatch = null)
+    {
+        Answer second = Must(await Put(resource, ifMatch), "preparing PUT");
+        return second.IfMatch != first.IfMatch ? second : throw new InvalidOperationException("the preparing PUT made no newer version");
+    }
+
     public async Task MustDelete(string path) => Must(await Delete(path), "preparing DELETE");
 
-    /// <summary>What a read returns now: whether a refused or accepted write really had that effect.</summary>
+    /// <summary>
+    /// What a read returns now: whether a refused or accepted write really had that effect. Only 404 and 410 show absence.
+    /// </summary>
     public async Task<string> State(string id)
     {
         Answer get = await Get("Basic/" + id);
-        return get.Status == 200 ? $"now '{get.Json?["code"]?["text"]}' v{get.Json?["meta"]?["versionId"]}" : $"GET {get.Status}";
+        return get.Status switch
+        {
+            200 when get.Json?["code"]?["text"] is { } text && get.Json["meta"]?["versionId"] is { } version => $"now '{text}' v{version}",
+            404 or 410 => $"GET {get.Status}",
+            _ => throw new InvalidOperationException($"a read to see the state answered {get.Status}: {get.Start}"),
+        };
     }
 
     public async Task<List<JsonNode>> History(string path)
