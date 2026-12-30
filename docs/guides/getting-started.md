@@ -292,7 +292,8 @@ JSON
 ```
 
 The answer is `201 Created` with an `ETag`, as before: the server stores one canonical composition, whatever format it
-arrived in. Read any composition as FLAT by its version uid, including the one committed as canonical JSON above:
+arrived in. Compositions can also be read as FLAT by version uid, including the one committed as canonical JSON above (406
+if one cannot be represented in that format):
 
 ```powershell
 curl.exe "$base/ehr/$ehrId/composition/$versionUid" -H "Accept: application/openehr.wt.flat+json"
@@ -325,19 +326,20 @@ curl -X POST "$BASE/query/aql" -H "Content-Type: application/json" \
   -d '{"q":"SELECT c/uid/value AS composition_uid, c/name/value AS name FROM EHR e CONTAINS COMPOSITION c WHERE e/ehr_id/value = $ehr_id","query_parameters":{"ehr_id":"'"$EHR_ID"'"}}'
 ```
 
-The answer is a RESULT_SET (abridged; if you did the update in step 6 the row shows `...::2`, the latest version, and the
-FLAT composition, if you committed it, is a second row):
+The answer is a RESULT_SET (abridged) with the latest version of each composition from step 6: the one you updated
+(`...::2`) and the one you committed in FLAT. The row order is not fixed without an `ORDER BY`:
 
 ```json
 {
-  "meta": { "_type": "RESULT_SET", "resultsize": 1, "_schema_version": "1.1.0", "...": "..." },
+  "meta": { "_type": "RESULT_SET", "resultsize": 2, "_schema_version": "1.1.0", "...": "..." },
   "q": "SELECT c/uid/value AS composition_uid, ...",
   "columns": [
     { "name": "composition_uid", "path": "/uid/value" },
     { "name": "name", "path": "/name/value" }
   ],
   "rows": [
-    ["d8c5d8ea-8825-4851-8ffa-c8c38f8d4451::ignixa-openehr::2", "Nesting"]
+    ["d8c5d8ea-8825-4851-8ffa-c8c38f8d4451::ignixa-openehr::2", "Nesting"],
+    ["dc2357c8-3d98-4481-b78c-470afc194b15::ignixa-openehr::1", "Nesting"]
   ]
 }
 ```
