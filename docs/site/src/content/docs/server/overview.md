@@ -136,8 +136,8 @@ Query strings carry patient and query data: `GET /ehr?subject_id=&subject_namesp
   `'[redacted]'`. No logging setting brings them back. Paths are not redacted, so route values such as `/ehr/{ehr_id}`
   stay in request logs.
 - **Traces.** ASP.NET Core instrumentation records `url.query` with every value replaced by `Redacted`, keeping
-  parameter names. The server refuses to start with a [setting](/ignixa-openehr/server/configuration/#host) that turns
-  that off.
+  parameter names. No [setting](/ignixa-openehr/server/configuration/#host) turns that off: the server overrides it or refuses
+  to start.
 - **Database failures.** A request that fails with a database exception is answered with the generic 500 and logged as
   one fixed line with the exception types and SQL Server error numbers, never the message, which can name the server,
   database or login. Schema deployment failures are logged the same way.

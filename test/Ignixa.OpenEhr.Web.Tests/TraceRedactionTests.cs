@@ -11,8 +11,7 @@ public sealed class TraceRedactionTests
     [Theory]
     [InlineData("OTEL_DOTNET_EXPERIMENTAL_ASPNETCORE_DISABLE_URL_QUERY_REDACTION", "true")]
     [InlineData("OTEL_DOTNET_EXPERIMENTAL_HTTPCLIENT_DISABLE_URL_QUERY_REDACTION", "True")]
-    [InlineData("DOTNET_SYSTEM_NET_HTTP_DISABLEURIREDACTION", "true")]
-    [InlineData("DOTNET_SYSTEM_NET_HTTP_DISABLEURIREDACTION", "1")]
+    [InlineData("OTEL_DOTNET_EXPERIMENTAL_ASPNETCORE_DISABLE_URL_QUERY_REDACTION", " true\0")]
     public async Task GivenASettingThatTurnsOffUrlRedaction_WhenTheHostStarts_ThenItRefusesAndNamesTheSetting(string key, string value)
     {
         await using WebFactory factory = new WebFactory().WithAppSetting(key, value);
@@ -23,7 +22,6 @@ public sealed class TraceRedactionTests
     [Theory]
     [InlineData("OTEL_DOTNET_EXPERIMENTAL_ASPNETCORE_DISABLE_URL_QUERY_REDACTION")]
     [InlineData("OTEL_DOTNET_EXPERIMENTAL_HTTPCLIENT_DISABLE_URL_QUERY_REDACTION")]
-    [InlineData("DOTNET_SYSTEM_NET_HTTP_DISABLEURIREDACTION")]
     public async Task GivenASettingThatKeepsUrlRedactionOn_WhenTheHostStarts_ThenItServes(string key)
     {
         await using WebFactory factory = new WebFactory().WithAppSetting(key, "false");
@@ -32,5 +30,16 @@ public sealed class TraceRedactionTests
         using HttpResponseMessage response = await client.GetAsync("/health/live");
 
         ((int)response.StatusCode).ShouldBe(200);
+    }
+
+    // .NET's HTTP client takes this switch before its environment variable, DOTNET_SYSTEM_NET_HTTP_DISABLEURIREDACTION.
+    [Fact]
+    public async Task GivenTheHost_WhenItStarts_ThenTheHttpClientsOwnRedactionIsForcedOn()
+    {
+        await using WebFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+
+        AppContext.TryGetSwitch("System.Net.Http.DisableUriRedaction", out bool disabled).ShouldBeTrue();
+        disabled.ShouldBeFalse();
     }
 }

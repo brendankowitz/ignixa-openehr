@@ -6,9 +6,9 @@
 namespace Ignixa.OpenEhr.Web.Logging;
 
 /// <summary>
-/// Keeps query values out of traces. The server and client instrumentation and .NET's own HTTP client redact them by
-/// default, and each has a setting that turns that off. Query strings here carry patient data, so the host refuses to
-/// start with one of them on.
+/// Keeps query values out of traces. OpenTelemetry's server and client instrumentation redact them by default, and each
+/// has a setting that turns that off. Query strings here carry patient data, so the host refuses to start with one of
+/// them on. Program.cs forces the redaction of .NET's own HTTP client, which does not read the configuration.
 /// </summary>
 internal static class TraceRedaction
 {
@@ -16,7 +16,6 @@ internal static class TraceRedaction
     [
         "OTEL_DOTNET_EXPERIMENTAL_ASPNETCORE_DISABLE_URL_QUERY_REDACTION",
         "OTEL_DOTNET_EXPERIMENTAL_HTTPCLIENT_DISABLE_URL_QUERY_REDACTION",
-        "DOTNET_SYSTEM_NET_HTTP_DISABLEURIREDACTION",
     ];
 
     /// <exception cref="InvalidOperationException">A setting turns the redaction off.</exception>
@@ -24,9 +23,8 @@ internal static class TraceRedaction
     {
         foreach (string setting in _disablingSettings)
         {
-            // .NET's HTTP client also takes 1 for true.
-            string? value = configuration[setting]?.Trim();
-            if (value == "1" || string.Equals(value, bool.TrueString, StringComparison.OrdinalIgnoreCase))
+            // Parsed as the instrumentation parses it: bool.TryParse also trims null characters, which Trim does not.
+            if (bool.TryParse(configuration[setting], out bool disabled) && disabled)
             {
                 throw new InvalidOperationException($"{setting} must not be set: it turns off the redaction of query values in traces, which carry patient data.");
             }

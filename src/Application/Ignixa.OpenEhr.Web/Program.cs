@@ -28,6 +28,10 @@ using OpenTelemetry.Trace;
 // stays their only writer. Set before the host is built.
 AppContext.SetSwitch("Microsoft.AspNetCore.Hosting.SuppressActivityOpenTelemetryData", true);
 
+// .NET's HTTP client redacts query values in its own activities and events unless this switch or the environment variable
+// DOTNET_SYSTEM_NET_HTTP_DISABLEURIREDACTION says otherwise. The switch wins, so the variable cannot turn it off.
+AppContext.SetSwitch("System.Net.Http.DisableUriRedaction", false);
+
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
 // The default host does not bind Kestrel:Limits to KestrelServerOptions (only endpoints and certificates are read from

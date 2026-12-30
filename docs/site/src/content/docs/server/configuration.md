@@ -233,5 +233,6 @@ rule, and the [Api reference](/ignixa-openehr/reference/api/#configuration) the 
 | --- | --- |
 | `Kestrel:Limits:*` | Bound whole to Kestrel. `appsettings.json` sets `MaxRequestBodySize` to 30,000,000 bytes; other limits keep Kestrel's defaults. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Enables the OTLP exporter for logs, metrics and traces. Unset, nothing is exported. |
-| `OTEL_DOTNET_EXPERIMENTAL_ASPNETCORE_DISABLE_URL_QUERY_REDACTION`, `OTEL_DOTNET_EXPERIMENTAL_HTTPCLIENT_DISABLE_URL_QUERY_REDACTION`, `DOTNET_SYSTEM_NET_HTTP_DISABLEURIREDACTION` | Would turn off the redaction of query values in traces. The server refuses to start with one set to `true`. |
+| `OTEL_DOTNET_EXPERIMENTAL_ASPNETCORE_DISABLE_URL_QUERY_REDACTION`, `OTEL_DOTNET_EXPERIMENTAL_HTTPCLIENT_DISABLE_URL_QUERY_REDACTION` | OpenTelemetry's settings to stop redacting query values in traces. The server refuses to start with one set to `true`. |
+| `DOTNET_SYSTEM_NET_HTTP_DISABLEURIREDACTION` | No effect: the server keeps the redaction of .NET's HTTP client on. |
 | `Logging:LogLevel:*` | Levels and providers only. No level brings redacted request data back; see [Logging and redaction](/ignixa-openehr/server/overview/#logging-and-redaction). |
