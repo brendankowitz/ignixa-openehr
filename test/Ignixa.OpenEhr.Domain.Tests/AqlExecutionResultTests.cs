@@ -93,6 +93,7 @@ public sealed class AqlExecutionResultTests
         var notSupported = new AqlExecutionResult.NotSupported("x") { Feature = Ignixa.OpenEhr.Aql.Ast.AqlFeature.OrderBy };
 
         notSupported.IsFeaturePublic.ShouldBeFalse();
+        notSupported.ReasonCode.ShouldBe(AqlUnsupportedReason.Unspecified);
         notSupported.IsResultLimit.ShouldBeFalse();
     }
 
@@ -107,7 +108,7 @@ public sealed class AqlExecutionResultTests
     }
 
     [Fact]
-    public void GivenTheResultHierarchy_WhenItsKindsAreListed_ThenThereAreExactlyRowsNotSupportedAndBusy()
+    public void GivenTheResultHierarchy_WhenItsKindsAreListed_ThenThereAreExactlyRowsNotSupportedBusyAndTimedOut()
     {
         // Pins the closed hierarchy so adding a kind is a deliberate contract change that callers' switches must handle.
         Type[] resultKinds = typeof(AqlExecutionResult)
@@ -118,7 +119,7 @@ public sealed class AqlExecutionResultTests
         resultKinds
             .Select(type => type.Name)
             .OrderBy(name => name, StringComparer.Ordinal)
-            .ShouldBe(["Busy", "NotSupported", "Rows"]);
+            .ShouldBe(["Busy", "NotSupported", "Rows", "TimedOut"]);
         resultKinds.ShouldAllBe(type => type.IsSealed);
     }
 
@@ -131,11 +132,13 @@ public sealed class AqlExecutionResultTests
                 AqlExecutionResult.Rows => "rows",
                 AqlExecutionResult.NotSupported => "not-supported",
                 AqlExecutionResult.Busy => "busy",
+                AqlExecutionResult.TimedOut => "timed-out",
                 _ => throw new UnreachableException(),
             };
 
         Describe(new AqlExecutionResult.Rows([], [])).ShouldBe("rows");
         Describe(new AqlExecutionResult.NotSupported("x")).ShouldBe("not-supported");
         Describe(new AqlExecutionResult.Busy()).ShouldBe("busy");
+        Describe(new AqlExecutionResult.TimedOut()).ShouldBe("timed-out");
     }
 }

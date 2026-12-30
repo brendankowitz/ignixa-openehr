@@ -94,11 +94,14 @@ public sealed class RequestFailureTracesTests
 
     // Query strings carry patient and query data. Hosting can tag the activity too (.NET 11, unless Program.cs's switch
     // stops it), so every tag is checked, whoever wrote it.
-    [Fact]
-    public async Task GivenPatientDataInTheQueryString_WhenTheRequestEnds_ThenNoTagOfTheActivityCarriesIt()
+    [Theory]
+    [InlineData("false")]
+    [InlineData("true")]
+    public async Task GivenPatientDataInTheQueryString_WhenTheRequestEnds_ThenNoTagOfTheActivityCarriesIt(string redactionDisabled)
     {
         using var activities = new ActivityRecorder();
         await using WebFactory factory = new WebFactory()
+            .WithAppSetting("OTEL_DOTNET_EXPERIMENTAL_ASPNETCORE_DISABLE_URL_QUERY_REDACTION", redactionDisabled)
             .WithServices(services => services.ConfigureOpenTelemetryTracerProvider(tracing => tracing.AddProcessor(activities)));
         using HttpClient client = factory.CreateClient();
         ActivityTraceId traceId = ActivityTraceId.CreateRandom();

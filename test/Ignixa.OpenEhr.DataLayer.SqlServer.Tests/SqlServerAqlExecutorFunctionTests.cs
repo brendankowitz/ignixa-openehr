@@ -86,21 +86,22 @@ public sealed class SqlServerAqlExecutorFunctionTests(SqlServerTestDatabases dat
     {
         string database = await SeedNamesAsync(Emoji);
 
-        foreach ((string expression, string reason) in new[]
+        foreach ((string expression, string reason, AqlUnsupportedReason code) in new[]
         {
-            ("MOD(1, 0)", "zero"),
-            ("MOD(LENGTH(c/name/value), 0)", "zero"),
-            ("CEIL(99999999999999999999.5)", "1e20"),
-            ("FLOOR(-99999999999999999999.5)", "1e20"),
-            ("ROUND(99999999999999999999.5)", "1e20"),
-            ("ROUND(-50000000000000000000.0, -20)", "1e20"),
-            ("SUBSTRING(c/name/value, 1, -1)", "SUBSTRING"),
-            ("SUBSTRING(c/name/value, 1.5)", "SUBSTRING"),
-            ("SUBSTRING(c/name/value, 1, 0.5)", "SUBSTRING"),
+            ("MOD(1, 0)", "zero", AqlUnsupportedReason.Calculation),
+            ("MOD(LENGTH(c/name/value), 0)", "zero", AqlUnsupportedReason.Calculation),
+            ("CEIL(99999999999999999999.5)", "1e20", AqlUnsupportedReason.Calculation),
+            ("FLOOR(-99999999999999999999.5)", "1e20", AqlUnsupportedReason.Calculation),
+            ("ROUND(99999999999999999999.5)", "1e20", AqlUnsupportedReason.Calculation),
+            ("ROUND(-50000000000000000000.0, -20)", "1e20", AqlUnsupportedReason.Calculation),
+            ("SUBSTRING(c/name/value, 1, -1)", "SUBSTRING", AqlUnsupportedReason.Function),
+            ("SUBSTRING(c/name/value, 1.5)", "SUBSTRING", AqlUnsupportedReason.Function),
+            ("SUBSTRING(c/name/value, 1, 0.5)", "SUBSTRING", AqlUnsupportedReason.Function),
         })
         {
-            (await QueryAsync(database, $"SELECT {expression}" + FromC))
-                .ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain(reason);
+            var refusal = (await QueryAsync(database, $"SELECT {expression}" + FromC)).ShouldBeOfType<AqlExecutionResult.NotSupported>();
+            refusal.Reason.ShouldContain(reason);
+            refusal.ReasonCode.ShouldBe(code, expression);
         }
 
         RowsOf(await QueryAsync(database, "SELECT ROUND(-49999999999999999999.0, -20), CEIL(99999999999999999999.0)" + FromC))
@@ -113,8 +114,9 @@ public sealed class SqlServerAqlExecutorFunctionTests(SqlServerTestDatabases dat
             .ShouldBe([[false, 0m]]);
         foreach (string expression in new[] { "CONTAINS(c/name/value, $n)", "POSITION($n, c/name/value)" })
         {
-            (await QueryAsync(database, $"SELECT {expression}" + FromC, tooLong))
-                .ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("4000");
+            var refusal = (await QueryAsync(database, $"SELECT {expression}" + FromC, tooLong)).ShouldBeOfType<AqlExecutionResult.NotSupported>();
+            refusal.Reason.ShouldContain("4000");
+            refusal.ReasonCode.ShouldBe(AqlUnsupportedReason.Function);
         }
     }
 

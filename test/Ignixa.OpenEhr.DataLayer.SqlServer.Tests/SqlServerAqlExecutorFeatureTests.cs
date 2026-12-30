@@ -26,7 +26,7 @@ public sealed class SqlServerAqlExecutorFeatureTests
         refused.Feature.ShouldBe(AqlFeature.PathComparison);
         refused.Scope.ShouldBe(AqlNotSupportedScope.Query);
         refused.Reason.ShouldBe("Unsupported SQL Server AQL features: PathComparison, TerminologyFunction.");
-        refused.IsFeaturePublic.ShouldBeFalse();
+        refused.IsFeaturePublic.ShouldBeTrue();
         refused.IsResultLimit.ShouldBeFalse();
     }
 
@@ -78,13 +78,13 @@ public sealed class SqlServerAqlExecutorFeatureTests
     [Theory]
     [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value = c/language/code_string", AqlFeature.PathComparison)]
     [InlineData("SELECT TERMINOLOGY('lookup', 'local', 'code=x') FROM COMPOSITION c", AqlFeature.TerminologyFunction)]
-    public async Task GivenAFeatureTheStoreDoesNotSupportAtAll_WhenExecuting_ThenItIsCarriedButNotPublic(string aql, AqlFeature feature)
+    public async Task GivenAFeatureTheStoreDoesNotSupportAtAll_WhenExecuting_ThenItIsPublic(string aql, AqlFeature feature)
     {
         AqlExecutionResult result = await Execute(aql);
 
         var refused = result.ShouldBeOfType<AqlExecutionResult.NotSupported>();
         refused.Feature.ShouldBe(feature);
-        refused.IsFeaturePublic.ShouldBeFalse();
+        refused.IsFeaturePublic.ShouldBeTrue();
     }
 
     // A repeated attribute was refused before whole objects were supported, by the same features. Its refusal stays private.
@@ -108,6 +108,47 @@ public sealed class SqlServerAqlExecutorFeatureTests
         var refused = result.ShouldBeOfType<AqlExecutionResult.NotSupported>();
         refused.Feature.ShouldBe(feature, refused.Reason);
         refused.IsFeaturePublic.ShouldBeFalse();
+    }
+
+    // At least one refusal per reason the compiler can give; the ones that need stored values are in the integration tests.
+    [Theory]
+    [InlineData("SELECT TERMINOLOGY('lookup', 'local', 'code=x') FROM COMPOSITION c", AqlUnsupportedReason.Feature)]
+    [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value = c/language/code_string", AqlUnsupportedReason.Feature)]
+    [InlineData("SELECT x/name/value FROM ZQSECRET x", AqlUnsupportedReason.Containment)]
+    [InlineData("SELECT c/name/value FROM OBSERVATION o CONTAINS COMPOSITION c", AqlUnsupportedReason.Containment)]
+    [InlineData("SELECT s/uid/value FROM EHR_STATUS s[openEHR-EHR-EHR_STATUS.zq.v1]", AqlUnsupportedReason.Predicate)]
+    [InlineData("SELECT c/zqsecret FROM COMPOSITION c", AqlUnsupportedReason.Path)]
+    [InlineData("SELECT o/name/value FROM COMPOSITION c CONTAINS (OBSERVATION o OR EVALUATION v)", AqlUnsupportedReason.Path)]
+    [InlineData("SELECT c/content FROM COMPOSITION c", AqlUnsupportedReason.RepeatedPath)]
+    [InlineData("SELECT LENGTH(c/content) FROM COMPOSITION c", AqlUnsupportedReason.RepeatedPath)]
+    [InlineData("SELECT AVG(c/content) FROM COMPOSITION c", AqlUnsupportedReason.RepeatedPath)]
+    [InlineData("SELECT c FROM COMPOSITION c ORDER BY c", AqlUnsupportedReason.StructuredValue)]
+    [InlineData("SELECT MAX(c) FROM COMPOSITION c", AqlUnsupportedReason.StructuredValue)]
+    [InlineData("SELECT e FROM EHR e", AqlUnsupportedReason.StructuredValue)]
+    [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value > true", AqlUnsupportedReason.Comparison)]
+    [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value = NULL", AqlUnsupportedReason.Value)]
+    [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value = $zqsecret", AqlUnsupportedReason.Value)]
+    [InlineData("SELECT e/ehr_id/value FROM EHR e WHERE e/ehr_id/value LIKE 'zq-secret*'", AqlUnsupportedReason.LikePattern)]
+    [InlineData("SELECT LENGTH(1) FROM COMPOSITION c", AqlUnsupportedReason.Function)]
+    [InlineData("SELECT COUNT(*), c/name/value FROM COMPOSITION c", AqlUnsupportedReason.Aggregate)]
+    [InlineData("SELECT DISTINCT c/name/value FROM COMPOSITION c ORDER BY c/uid/value", AqlUnsupportedReason.Ordering)]
+    [InlineData("SELECT TOP 5 BACKWARD c/name/value FROM COMPOSITION c", AqlUnsupportedReason.Ordering)]
+    public async Task GivenARefusedConstruct_WhenExecuting_ThenItsReasonCodeIsReported(string aql, AqlUnsupportedReason reason)
+    {
+        AqlExecutionResult result = await Execute(aql);
+
+        var refused = result.ShouldBeOfType<AqlExecutionResult.NotSupported>();
+        refused.ReasonCode.ShouldBe(reason, refused.Reason);
+    }
+
+    [Fact]
+    public async Task GivenMoreBoundValuesThanAStatementTakes_WhenExecuting_ThenTheReasonCodeIsComplexity()
+    {
+        string values = string.Join(", ", Enumerable.Range(0, 3000).Select(i => $"'v{i}'"));
+
+        AqlExecutionResult result = await Execute($"SELECT c/name/value FROM COMPOSITION c WHERE c/name/value matches {{{values}}}");
+
+        result.ShouldBeOfType<AqlExecutionResult.NotSupported>().ReasonCode.ShouldBe(AqlUnsupportedReason.Complexity);
     }
 
     private static Task<AqlExecutionResult> Execute(string aql) =>

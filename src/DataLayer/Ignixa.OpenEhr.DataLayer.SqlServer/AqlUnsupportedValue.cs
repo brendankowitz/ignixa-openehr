@@ -30,7 +30,7 @@ internal static class AqlUnsupportedValue
     /// <summary>A stored date-time without a complete instant (date, time with seconds, and an offset).</summary>
     public const string Instant = "instant";
 
-    /// <summary>A stored offset-bearing date-time with more than seven fractional-second digits.</summary>
+    /// <summary>A stored offset-bearing date-time with a nonzero digit past the seventh fractional-second one.</summary>
     public const string InstantPrecision = "instant_precision";
 
     /// <summary>A stored offset-bearing date-time whose seconds are 60 and whose next second is outside SQL's date-time range.</summary>
@@ -92,7 +92,7 @@ internal static class AqlUnsupportedValue
             Instant => "ORDER BY and MIN/MAX over DV_DATE_TIME need a complete instant: a date, a time with seconds and an offset "
                 + "such as Z or +01:00. A stored value without one has no chronological order the executor can apply exactly.",
             InstantPrecision => "A stored DV_DATE_TIME exceeds SQL's fractional-second precision. Chronological comparisons, "
-                + "ORDER BY and MIN/MAX support at most seven fractional-second digits.",
+                + "ORDER BY and MIN/MAX support at most seven fractional-second digits, not counting trailing zeros.",
             InstantRange => "A stored DV_DATE_TIME with a leap second (seconds 60) names a next second beyond SQL's date-time range, "
                 + "so it cannot be compared chronologically, ordered or aggregated exactly.",
             InstantInvalid => "A stored DV_DATE_TIME with an offset cannot be converted exactly by the SQL executor, "
@@ -113,9 +113,18 @@ internal static class AqlUnsupportedValue
         }
 
         // Only this code belongs to one feature: the others are raised by comparisons, sorts and functions alike.
+        AqlUnsupportedReason reasonCode = ReasonCodeOf(code);
         refusal = code == StructuredOrder
-            ? new AqlExecutionResult.NotSupported(reason) { Feature = AqlFeature.OrderBy, IsFeaturePublic = true }
-            : new AqlExecutionResult.NotSupported(reason);
+            ? new AqlExecutionResult.NotSupported(reason) { ReasonCode = reasonCode, Feature = AqlFeature.OrderBy, IsFeaturePublic = true }
+            : new AqlExecutionResult.NotSupported(reason) { ReasonCode = reasonCode };
         return true;
     }
+
+    private static AqlUnsupportedReason ReasonCodeOf(string code) => code switch
+    {
+        StructuredOrder => AqlUnsupportedReason.StructuredValue,
+        DivisionByZero or NumberRange => AqlUnsupportedReason.Calculation,
+        SubstringArgument or SearchLength => AqlUnsupportedReason.Function,
+        _ => AqlUnsupportedReason.StoredValue,
+    };
 }

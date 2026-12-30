@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Diagnostics;
+using Ignixa.OpenEhr.Domain.Aql;
 using Microsoft.Data.SqlClient;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
@@ -102,6 +103,13 @@ internal sealed class AqlBenchmarkSeries(string name, double targetMilliseconds,
             }
 
             double milliseconds = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            if (result is AqlExecutionResult.TimedOut)
+            {
+                // The executor answers its command timeout instead of throwing the -2 that direct SQL does.
+                Timeout = new TimeoutInfo(i + 1, isWarmup, milliseconds);
+                return;
+            }
+
             verify(i, result);
             if (after is not null)
             {

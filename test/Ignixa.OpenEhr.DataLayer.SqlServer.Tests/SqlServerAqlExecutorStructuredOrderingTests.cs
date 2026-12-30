@@ -359,6 +359,7 @@ public sealed class SqlServerAqlExecutorStructuredOrderingTests(SqlServerTestDat
         var refusal = (await QueryAsync(database, aql)).ShouldBeOfType<AqlExecutionResult.NotSupported>(aql);
         refusal.Feature.ShouldBe(feature);
         refusal.IsFeaturePublic.ShouldBeTrue();
+        refusal.ReasonCode.ShouldBe(AqlUnsupportedReason.StructuredValue);
         refusal.Reason.ShouldContain("scalar path");
         refusal.Reason.ShouldNotContain("zq-secret");
     }

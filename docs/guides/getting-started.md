@@ -142,7 +142,20 @@ curl "$BASE/definition/template/adl1.4"
 [{"template_id":"nested.en.v1","concept":"nested","archetype_id":"openEHR-EHR-COMPOSITION.nesting.v1","created_timestamp":"2026-12-15T08:55:23.504Z"}]
 ```
 
-`GET {base}/definition/template/adl1.4/nested.en.v1` returns the OPT XML itself.
+`GET {base}/definition/template/adl1.4/nested.en.v1` returns the OPT XML itself. Ask for the **Web Template** instead to
+get the template as a JSON tree, whose `id` values build the paths of the FLAT format (step 6):
+
+```powershell
+curl.exe "$base/definition/template/adl1.4/nested.en.v1" -H "Accept: application/openehr.wt+json"
+```
+
+```bash
+curl "$BASE/definition/template/adl1.4/nested.en.v1" -H "Accept: application/openehr.wt+json"
+```
+
+```json
+{"templateId":"nested.en.v1","version":"2.3","defaultLanguage":"en","languages":["en"],"tree":{"id":"nested.en.v1","rmType":"COMPOSITION","...":"..."}}
+```
 
 ## 5. Create an EHR
 
@@ -226,6 +239,74 @@ curl -i -X PUT "$BASE/ehr/$EHR_ID/composition/$OBJECT_UID" -H "Content-Type: app
 The answer is `204 No Content` with the new `ETag` (`...::2`). A missing `If-Match` is 400. A version that is no longer
 the latest is `412 Precondition Failed`, and its `ETag` header is the current version uid.
 
+### The same in FLAT
+
+The simplified FLAT format names each value by its path in the Web Template (step 4), so a form does not have to build
+canonical JSON. A FLAT write names its template in the `openehr-template-id` header; the `ctx/` fields fill in the
+language, territory, composer and time wherever the composition needs them:
+
+```powershell
+@'
+{
+  "ctx/language": "en",
+  "ctx/territory": "GB",
+  "ctx/composer_name": "Dr Example",
+  "ctx/time": "2026-01-15T10:30:00Z",
+  "nested.en.v1/category|code": "433",
+  "nested.en.v1/category|value": "event",
+  "nested.en.v1/category|terminology": "openehr",
+  "nested.en.v1/context/setting|code": "238",
+  "nested.en.v1/context/setting|value": "other care",
+  "nested.en.v1/context/setting|terminology": "openehr",
+  "nested.en.v1/nested:0/nested:0/narrative": "Example instruction",
+  "nested.en.v1/nested:0/nested:0/current_activity/timing": "P1D",
+  "nested.en.v1/nested:0/nested:0/current_activity/timing|formalism": "ISO8601",
+  "nested.en.v1/nested:0/nested:0/current_activity/action_archetype_id": "openEHR-EHR-ACTION.sample_action.v1",
+  "nested.en.v1/nested:0/nested:0/current_activity/nested:0/text": "Hello from FLAT",
+  "nested.en.v1/nested:0/nested:0/current_activity/nested:0/nested2:0/count": 3
+}
+'@ | curl.exe -i -X POST "$base/ehr/$ehrId/composition" -H "Content-Type: application/openehr.wt.flat+json" -H "openehr-template-id: nested.en.v1" -H "Prefer: return=minimal" --data-binary "@-"
+```
+
+```bash
+curl -i -X POST "$BASE/ehr/$EHR_ID/composition" -H "Content-Type: application/openehr.wt.flat+json" -H "openehr-template-id: nested.en.v1" -H "Prefer: return=minimal" --data-binary @- <<'JSON'
+{
+  "ctx/language": "en",
+  "ctx/territory": "GB",
+  "ctx/composer_name": "Dr Example",
+  "ctx/time": "2026-01-15T10:30:00Z",
+  "nested.en.v1/category|code": "433",
+  "nested.en.v1/category|value": "event",
+  "nested.en.v1/category|terminology": "openehr",
+  "nested.en.v1/context/setting|code": "238",
+  "nested.en.v1/context/setting|value": "other care",
+  "nested.en.v1/context/setting|terminology": "openehr",
+  "nested.en.v1/nested:0/nested:0/narrative": "Example instruction",
+  "nested.en.v1/nested:0/nested:0/current_activity/timing": "P1D",
+  "nested.en.v1/nested:0/nested:0/current_activity/timing|formalism": "ISO8601",
+  "nested.en.v1/nested:0/nested:0/current_activity/action_archetype_id": "openEHR-EHR-ACTION.sample_action.v1",
+  "nested.en.v1/nested:0/nested:0/current_activity/nested:0/text": "Hello from FLAT",
+  "nested.en.v1/nested:0/nested:0/current_activity/nested:0/nested2:0/count": 3
+}
+JSON
+```
+
+The answer is `201 Created` with an `ETag`, as before: the server stores one canonical composition, whatever format it
+arrived in. Compositions can also be read as FLAT by version uid, including the one committed as canonical JSON above (406
+if one cannot be represented in that format):
+
+```powershell
+curl.exe "$base/ehr/$ehrId/composition/$versionUid" -H "Accept: application/openehr.wt.flat+json"
+```
+
+```bash
+curl "$BASE/ehr/$EHR_ID/composition/$VERSION_UID" -H "Accept: application/openehr.wt.flat+json"
+```
+
+A value the template or its terminology cannot resolve is refused with 422, and nothing is stored. The nested
+STRUCTURED format (`application/openehr.wt.structured+json`) works the same way; the rules of both are in the
+[Api README](../../src/Application/Ignixa.OpenEhr.Api/README.md#simplified-formats).
+
 ## 7. Query with AQL
 
 `POST /query/aql` takes the query in `q` and its parameters in `query_parameters`. This query lists the compositions
@@ -245,18 +326,20 @@ curl -X POST "$BASE/query/aql" -H "Content-Type: application/json" \
   -d '{"q":"SELECT c/uid/value AS composition_uid, c/name/value AS name FROM EHR e CONTAINS COMPOSITION c WHERE e/ehr_id/value = $ehr_id","query_parameters":{"ehr_id":"'"$EHR_ID"'"}}'
 ```
 
-The answer is a RESULT_SET (abridged; if you did the update in step 6 the row shows `...::2`, the latest version):
+The answer is a RESULT_SET (abridged) with the latest version of each composition from step 6: the one you updated
+(`...::2`) and the one you committed in FLAT. The row order is not fixed without an `ORDER BY`:
 
 ```json
 {
-  "meta": { "_type": "RESULT_SET", "resultsize": 1, "_schema_version": "1.1.0", "...": "..." },
+  "meta": { "_type": "RESULT_SET", "resultsize": 2, "_schema_version": "1.1.0", "...": "..." },
   "q": "SELECT c/uid/value AS composition_uid, ...",
   "columns": [
     { "name": "composition_uid", "path": "/uid/value" },
     { "name": "name", "path": "/name/value" }
   ],
   "rows": [
-    ["d8c5d8ea-8825-4851-8ffa-c8c38f8d4451::ignixa-openehr::2", "Nesting"]
+    ["d8c5d8ea-8825-4851-8ffa-c8c38f8d4451::ignixa-openehr::2", "Nesting"],
+    ["dc2357c8-3d98-4481-b78c-470afc194b15::ignixa-openehr::1", "Nesting"]
   ]
 }
 ```

@@ -135,7 +135,9 @@ public sealed class SqlServerAqlExecutorCorrelationTests(SqlServerTestDatabases 
         {
             AqlExecutionResult result = await QueryAsync(database, "SELECT " + Name + FromBp + " WHERE " + where);
 
-            result.ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("ambiguous", Case.Insensitive, where);
+            var refusal = result.ShouldBeOfType<AqlExecutionResult.NotSupported>();
+            refusal.Reason.ShouldContain("ambiguous", Case.Insensitive, where);
+            refusal.ReasonCode.ShouldBe(AqlUnsupportedReason.Negation, where);
         }
     }
 }

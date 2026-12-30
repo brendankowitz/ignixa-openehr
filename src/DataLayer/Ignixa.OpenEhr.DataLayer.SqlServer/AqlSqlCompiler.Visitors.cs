@@ -7,6 +7,7 @@ using System.Collections.Immutable;
 using System.Data;
 using Ignixa.OpenEhr.Aql.Ast;
 using Ignixa.OpenEhr.Aql.Visitors;
+using Ignixa.OpenEhr.Domain.Aql;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 
@@ -22,7 +23,7 @@ internal sealed partial class AqlSqlCompiler
     private abstract class SqlVisitor<TContext, T> : DefaultAqlExpressionVisitor<TContext, Lowered<T>>
     {
         private static AqlNotSupportedException Unsupported(AqlNode node) =>
-            new($"The operand {node} is not supported.");
+            new(AqlUnsupportedReason.Comparison, $"The operand {node} is not supported.");
 
         public override Lowered<T> VisitQuery(AqlQuery node, TContext context) => throw Unsupported(node);
         public override Lowered<T> VisitSelect(AqlSelect node, TContext context) => throw Unsupported(node);
@@ -41,9 +42,9 @@ internal sealed partial class AqlSqlCompiler
         public override Lowered<T> VisitLike(AqlLike node, TContext context) => throw Unsupported(node);
         public override Lowered<T> VisitMatches(AqlMatches node, TContext context) => throw Unsupported(node);
         public override Lowered<T> VisitMatchesUri(AqlMatchesUri node, TContext context) =>
-            throw new AqlNotSupportedException($"The condition {node} is not supported.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Comparison, $"The condition {node} is not supported.");
         public override Lowered<T> VisitMatchesTerminology(AqlMatchesTerminology node, TContext context) =>
-            throw new AqlNotSupportedException($"The condition {node} is not supported.");
+            throw new AqlNotSupportedException(AqlUnsupportedReason.Comparison, $"The condition {node} is not supported.");
         public override Lowered<T> VisitIdentifiedPath(AqlIdentifiedPath node, TContext context) => throw Unsupported(node);
         public override Lowered<T> VisitFunctionCall(AqlFunctionCall node, TContext context) => throw Unsupported(node);
         public override Lowered<T> VisitAggregate(AqlAggregate node, TContext context) => throw Unsupported(node);
