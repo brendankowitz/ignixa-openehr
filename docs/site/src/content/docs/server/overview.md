@@ -46,7 +46,7 @@ case-insensitively; anything else fails startup.
 | `InMemory` (default) | `InMemoryOpenEhrStore`: not durable; everything is lost when the process stops. The host logs a warning at startup. | Executes none: a query that parses and passes the `ehr_id` checks is 501. | Development and tests. |
 | `SqlServer` | Durable `SqlServerOpenEhrStore`. | `SqlServerAqlExecutor`. | Durable deployments; see [SQL Server operations](/ignixa-openehr/server/sql-server-operations/). |
 
-| Capability | `InMemory` | `SqlServer` (schema `0008`) |
+| Capability | `InMemory` | `SqlServer` (schema `0009`) |
 | --- | --- | --- |
 | Stored query definitions | Yes | Yes |
 | AQL execution (ad hoc and stored; opt-in) | No | Yes, for [supported queries](/ignixa-openehr/core-sdk/aql/#execution) |

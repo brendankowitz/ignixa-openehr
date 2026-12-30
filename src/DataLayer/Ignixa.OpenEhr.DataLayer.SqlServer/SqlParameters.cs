@@ -58,6 +58,10 @@ internal static class SqlParameters
     public static SqlParameter TinyInt(string name, byte value) =>
         new(name, SqlDbType.TinyInt) { Value = value };
 
+    /// <summary>A <c>bit</c> parameter.</summary>
+    public static SqlParameter Bit(string name, bool value) =>
+        new(name, SqlDbType.Bit) { Value = value };
+
     /// <summary>An <c>nvarchar(64)</c> parameter holding the id of a purge key.</summary>
     public static SqlParameter PurgeKeyId(string name, string value) =>
         new(name, SqlDbType.NVarChar, 64) { Value = value };

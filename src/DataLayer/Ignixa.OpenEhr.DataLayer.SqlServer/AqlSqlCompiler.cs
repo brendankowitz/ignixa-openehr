@@ -1739,7 +1739,7 @@ internal sealed partial class AqlSqlCompiler
             string whereAggregate = string.Join(" AND ", state.Where);
             CompiledAqlQuery json = Finish(state,
                 $"SELECT {string.Join(", ", select)} FROM {FromClause()} WHERE {whereAggregate}", resultColumns, projections, isAggregate: true);
-            return numericCount is null ? json : NumericStatement(state, numericCount, json, QueryableEhrs());
+            return numericCount is null ? json : NumericStatement(state, numericCount, json);
         }
 
         bool distinct = _query.Select.Distinct;

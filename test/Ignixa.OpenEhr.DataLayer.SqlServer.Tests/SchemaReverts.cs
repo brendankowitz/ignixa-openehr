@@ -11,9 +11,27 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 /// </summary>
 internal static class SchemaReverts
 {
-    /// <summary>Undoes migration 8 of a database at the latest version.</summary>
+    /// <summary>Undoes migration 9 of a database at the latest version.</summary>
+    public static async Task ToVersionEightAsync(string database)
+    {
+        await TestSql.ExecuteAsync(
+            database,
+            """
+            DROP TRIGGER dbo.TR_ObjectVersion_IsQueryable;
+            DROP INDEX IX_ObjectVersion_NumericFactsUntrusted ON dbo.ObjectVersion;
+            ALTER TABLE dbo.ObjectVersion DROP CONSTRAINT DF_ObjectVersion_NumericFactsTrusted;
+            ALTER TABLE dbo.ObjectVersion DROP COLUMN NumericFactsTrusted;
+            ALTER TABLE dbo.Ehr DROP CONSTRAINT DF_Ehr_IsQueryable;
+            ALTER TABLE dbo.Ehr DROP COLUMN IsQueryable;
+            DELETE FROM dbo.SchemaVersion WHERE Version = 9;
+            """);
+        await ShouldBeAtAsync(database, 8);
+    }
+
+    /// <summary>Undoes migrations 9 and 8 of a database at the latest version.</summary>
     public static async Task ToVersionSevenAsync(string database)
     {
+        await ToVersionEightAsync(database);
         await TestSql.ExecuteAsync(
             database,
             """
@@ -28,7 +46,7 @@ internal static class SchemaReverts
         await ShouldBeAtAsync(database, 7);
     }
 
-    /// <summary>Undoes migrations 8 and 7 of a database at the latest version, which must hold no directory.</summary>
+    /// <summary>Undoes migrations 9 to 7 of a database at the latest version, which must hold no directory.</summary>
     public static async Task ToVersionSixAsync(string database)
     {
         await ToVersionSevenAsync(database);
@@ -43,7 +61,7 @@ internal static class SchemaReverts
         await ShouldBeAtAsync(database, 6);
     }
 
-    /// <summary>Undoes migrations 8 to 5 of a database at the latest version, which must hold no directory.</summary>
+    /// <summary>Undoes migrations 9 to 5 of a database at the latest version, which must hold no directory.</summary>
     public static async Task ToVersionFourAsync(string database)
     {
         await ToVersionSixAsync(database);

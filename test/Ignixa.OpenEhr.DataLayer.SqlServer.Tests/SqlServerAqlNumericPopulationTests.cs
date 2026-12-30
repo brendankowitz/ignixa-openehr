@@ -92,12 +92,299 @@ public sealed class SqlServerAqlNumericPopulationTests(SqlServerTestDatabases da
         (await QueryAsync(database, Query)).ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldBe(refusal);
     }
 
+    // Every state in which the facts may not, or need not, answer. The counts are literal for the first comparison and
+    // equal the JSON statement's for all of them; the route shows which statement answered.
+    [SqlServerTheory]
+    [InlineData("clean", true)]
+    [InlineData("superseded and broken", true)]
+    [InlineData("deleted and broken", true)]
+    [InlineData("other tenant broken", true)]
+    [InlineData("statuses of an earlier release", true)]
+    [InlineData("path listed twice", false)]
+    [InlineData("untrusted", false)]
+    [InlineData("unsupported number", false)]
+    [InlineData("root is not COMPOSITION", false)]
+    [InlineData("nested COMPOSITION", false)]
+    [InlineData("padded OBSERVATION", false)]
+    public async Task GivenAnyVisibilityOrStructure_WhenCounting_ThenTheAnswerIsTheJsonStatements(string state, bool fromFacts)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateAsync(snapshot: true);
+        Guid ehr = await NewEhrWithAsync(store, Tenant,
+            Composition("siblings", Reading(140, 151), Section("nested", Reading(139, 150), Reading(139))),
+            Composition("different path", Observation(BloodPressure, Event(null, Quantity("at0005", "other", 199)))));
+        var changed = Guid.NewGuid();
+        await CommitAsync(store, Tenant, ehr, changed, Composition("old", Reading(190)));
+        var deleted = Guid.NewGuid();
+        await CommitAsync(store, Tenant, ehr, deleted, Composition("deleted", Reading(170)));
+        var never = Guid.NewGuid();
+        await NewEhrAsync(store, Tenant, never, isQueryable: false);
+        await CommitAsync(store, Tenant, never, Guid.NewGuid(), Composition("hidden", Reading(150)));
+        await SetQueryableAsync(database, store, await NewEhrWithAsync(store, Tenant, Composition("hidden later", Reading(170))), 2, false);
+        Guid again = await NewEhrWithAsync(store, Tenant, Composition("back", Reading(145)));
+        await SetQueryableAsync(database, store, again, 2, false);
+        await SetQueryableAsync(database, store, again, 3, true);
+        var other = new TenantId(2);
+        await NewEhrAsync(store, other, ehr);
+        var foreign = Guid.NewGuid();
+        await CommitAsync(store, other, ehr, foreign, Composition("other tenant", Reading(180)));
+        var target = Guid.NewGuid();
+        await CommitAsync(store, Tenant, ehr, target, Composition("target", Section("s", Reading(160)), Reading(120)));
+
+        // The version is broken before it is superseded or deleted, as a stored one would be.
+        await (state switch
+        {
+            "clean" => Task.CompletedTask,
+            "superseded and broken" => BreakAsync(database, changed, "Ordinal = 0", "COM POSITION"),
+            "deleted and broken" => BreakAsync(database, deleted, "RmType = N'OBSERVATION'", "COMPOSITION"),
+            "other tenant broken" => BreakAsync(database, foreign, "Ordinal = 0", "COM POSITION"),
+            "statuses of an earlier release" => TestSql.ExecuteAsync(database, "UPDATE dbo.ObjectVersion SET NumericFactsTrusted = 0 WHERE NumericFactsComplete = 0;"),
+            "path listed twice" => TestSql.ExecuteAsync(
+                database,
+                """
+                INSERT INTO dbo.NumericPath (TenantId, Path, PathHash) SELECT TenantId, Path, PathHash FROM dbo.NumericPath WHERE TenantId = 1;
+                UPDATE f SET PathId = twin.PathId
+                FROM dbo.NumericFact AS f
+                JOIN dbo.NumericPath AS p ON p.TenantId = f.TenantId AND p.PathId = f.PathId
+                JOIN dbo.NumericPath AS twin ON twin.TenantId = p.TenantId AND twin.Path = p.Path AND twin.PathId > p.PathId
+                WHERE f.ObjectUid = @uid;
+                """,
+                ("@uid", target)),
+            "untrusted" => TestSql.ExecuteAsync(
+                database,
+                """
+                UPDATE dbo.ObjectVersion SET NumericFactsComplete = 0, NumericFactsTrusted = 0 WHERE ObjectUid = @uid;
+                DELETE dbo.NumericFact WHERE ObjectUid = @uid;
+                """,
+                ("@uid", target)),
+            "unsupported number" => CommitAsync(store, Tenant, ehr, Guid.NewGuid(), Composition("marker", Reading(1e30, 160))),
+            "root is not COMPOSITION" => BreakAsync(database, target, "Ordinal = 0", "COM POSITION"),
+            "nested COMPOSITION" => BreakAsync(database, target, "RmType = N'SECTION'", "COMPOSITION"),
+            "padded OBSERVATION" => BreakAsync(database, target, "RmType = N'OBSERVATION'", "OBSERVATION "),
+            _ => throw new ArgumentOutOfRangeException(nameof(state)),
+        });
+        await CommitAsync(store, Tenant, ehr, changed, Composition("new", Reading(130)), trunk: 2);
+        await store.CommitAsync(Tenant, TestWrites.DeleteComposition(ehr, deleted, 2, TestRm.At(3)), null, CancellationToken.None);
+
+        foreach (string comparison in new[] { ">= 140", "> 150", "< 140", "<= 139", "= 150", "!= 140", ">= 1000" })
+        {
+            string aql = Query.Replace(">= 140", comparison, StringComparison.Ordinal);
+            AqlExecutionResult json = await ControlAsync(database, aql);
+            AqlExecutionResult actual = await QueryAsync(database, aql);
+
+            long? counted = await FactCountAsync(database, aql);
+            counted.HasValue.ShouldBe(fromFacts, comparison);
+            if (json is AqlExecutionResult.NotSupported refusal)
+            {
+                state.ShouldBe("unsupported number");
+                actual.ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldBe(refusal.Reason);
+                continue;
+            }
+
+            RowsOf(actual).ShouldBe(RowsOf(json), comparison);
+            if (fromFacts)
+            {
+                RowsOf(actual).ShouldBe([[counted]], comparison);
+            }
+        }
+
+        if (fromFacts)
+        {
+            // Two siblings, one nested in them, the EHR that is queryable again, and the target.
+            RowsOf(await QueryAsync(database, Query)).ShouldBe([[4L]]);
+        }
+    }
+
+    // What the capability check allows: only READ COMMITTED with row versioning gives each statement one snapshot.
+    [SqlServerTheory]
+    [InlineData(true, "READ COMMITTED", true)]
+    [InlineData(true, "REPEATABLE READ", false)]
+    [InlineData(true, "SERIALIZABLE", false)]
+    [InlineData(true, "SNAPSHOT", false)]
+    [InlineData(true, "READ UNCOMMITTED", false)]
+    [InlineData(false, "READ COMMITTED", false)]
+    [InlineData(false, "SERIALIZABLE", false)]
+    public async Task GivenAnIsolationLevel_WhenRunningTheBatch_ThenOnlyRowVersionedReadCommittedCountsFacts(bool snapshot, string level, bool fromFacts)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateAsync(snapshot);
+        await TestSql.ExecuteAsync(database, "ALTER DATABASE CURRENT SET ALLOW_SNAPSHOT_ISOLATION ON;");
+        await NewEhrWithAsync(store, Tenant, Composition("a", Reading(140)), Composition("b", Reading(150)));
+
+        (await FactCountAsync(database, Query, level)).ShouldBe(fromFacts ? 2L : null);
+        (await BatchAsync(database, Compile(Query).Sql, level)).ShouldBe(2L);
+    }
+
+    // The batch is held between its statements while one contribution hides an EHR's match, another EHR gains two and an
+    // untrusted version arrives. The answer is the state before or after all of them, never a mixture.
+    [SqlServerTheory]
+    [InlineData(true, 1L)]
+    [InlineData(false, 3L)]
+    public async Task GivenACommitBetweenTheStatements_WhenCounting_ThenTheAnswerIsOneMomentsOwn(bool trusted, long expected)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateAsync(snapshot: true);
+        Guid first = await NewEhrWithAsync(store, Tenant, Composition("first", Reading(140)));
+        Guid second = await NewEhrWithAsync(store, Tenant, Composition("second", Reading(130)));
+        if (!trusted)
+        {
+            await TestSql.ExecuteAsync(database, "UPDATE dbo.ObjectVersion SET NumericFactsTrusted = 0;");
+        }
+
+        (await HoldBeforeAsync(database, "IF @count IS NOT NULL", async () =>
+        {
+            await SetQueryableAsync(database, store, first, 2, false);
+            await CommitAsync(store, Tenant, second, Guid.NewGuid(), Composition("more", Reading(150), Reading(160), Reading(170)));
+        })).ShouldBe(expected);
+        RowsOf(await ControlAsync(database, Query)).ShouldBe([[3L]]);
+    }
+
+    // The path's id is looked up before the counting statement, which must see that the id is no longer the whole answer.
+    [SqlServerTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenThePathIsListedBetweenTheStatements_WhenCounting_ThenTheAnswerIncludesItsMatch(bool listedBefore)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateAsync(snapshot: true);
+        Guid ehr = await NewEhrWithAsync(store, Tenant, Composition("no such path"));
+        if (listedBefore)
+        {
+            await CommitAsync(store, Tenant, ehr, Guid.NewGuid(), Composition("first", Reading(140)));
+        }
+
+        var added = Guid.NewGuid();
+        long? counted = await HoldBeforeAsync(database, "SELECT @count = CASE", async () =>
+        {
+            if (listedBefore)
+            {
+                // The twin has the greater id, so the least id alone would still look right.
+                await TestSql.ExecuteAsync(
+                    database, "INSERT INTO dbo.NumericPath (TenantId, Path, PathHash) SELECT TenantId, Path, PathHash FROM dbo.NumericPath;");
+            }
+
+            await CommitAsync(store, Tenant, ehr, added, Composition("added", Reading(150)));
+            if (listedBefore)
+            {
+                await TestSql.ExecuteAsync(database, "UPDATE dbo.NumericFact SET PathId = (SELECT MAX(PathId) FROM dbo.NumericPath) WHERE ObjectUid = @uid;", ("@uid", added));
+            }
+        });
+
+        counted.ShouldBe(listedBefore ? 2L : 1L);
+        RowsOf(await ControlAsync(database, Query)).ShouldBe([[counted]]);
+    }
+
     [SqlServerFact]
-    public async Task GivenIncompleteLiveCoverage_WhenCounting_ThenTheJsonBranchRuns()
+    public async Task GivenAPathNoVersionHas_WhenCounting_ThenTheFactsAnswerZero()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateAsync(snapshot: true);
+        (await FactCountAsync(database, Query)).ShouldBe(0L);
+        await NewEhrWithAsync(store, Tenant, Composition("no such path"));
+        await NewEhrWithAsync(store, new TenantId(2), Composition("other tenant", Reading(150)));
+
+        (await FactCountAsync(database, Query)).ShouldBe(0L);
+        RowsOf(await QueryAsync(database, Query)).ShouldBe([[0L]]);
+        RowsOf(await ControlAsync(database, Query)).ShouldBe([[0L]]);
+    }
+
+    /// <summary>Runs the batch, holding it before the statement that starts with <paramref name="statement"/> while <paramref name="meanwhile"/> commits.</summary>
+    private static async Task<long?> HoldBeforeAsync(string database, string statement, Func<Task> meanwhile)
+    {
+        string sql = Compile(Query).Sql;
+        sql.Split(statement).Length.ShouldBe(2);
+        sql = sql.Replace(statement, "EXEC sys.sp_getapplock N'gate', N'Shared', N'Session'; EXEC sys.sp_releaseapplock N'gate', N'Session'; " + statement, StringComparison.Ordinal);
+        await using var holder = new SqlConnection(new SqlConnectionStringBuilder(database) { Pooling = false }.ConnectionString);
+        await holder.OpenAsync();
+        await using var gate = new SqlCommand("EXEC sys.sp_getapplock N'gate', N'Exclusive', N'Session';", holder);
+        await gate.ExecuteNonQueryAsync();
+
+        Task<long?> running = BatchAsync(database, sql, "READ COMMITTED");
+        await TestSql.ExecuteAsync(
+            database,
+            """
+            DECLARE @tries int = 0;
+            WHILE NOT EXISTS (SELECT 1 FROM sys.dm_exec_requests WHERE blocking_session_id = @holder)
+            BEGIN
+                SET @tries += 1;
+                IF @tries > 200 THROW 50001, N'The batch did not reach the gate.', 1;
+                WAITFOR DELAY '00:00:00.050';
+            END;
+            """,
+            ("@holder", holder.ServerProcessId));
+        await meanwhile();
+        gate.CommandText = "EXEC sys.sp_releaseapplock N'gate', N'Session';";
+        await gate.ExecuteNonQueryAsync();
+
+        return await running;
+    }
+
+    // One contribution moves the match from one composition to the other, so every committed state holds exactly one.
+    [SqlServerFact]
+    public async Task GivenContributionsThatMoveAMatch_WhenCountingMeanwhile_ThenEveryAnswerIsOne()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateAsync(snapshot: true);
+        Guid ehr = await NewEhrWithAsync(store, Tenant);
+        Guid[] uids = [Guid.NewGuid(), Guid.NewGuid()];
+        await CommitAsync(store, Tenant, ehr, uids[0], Composition("a", Reading(150)));
+        await CommitAsync(store, Tenant, ehr, uids[1], Composition("b", Reading(130)));
+        using var stop = new CancellationTokenSource();
+        Task<int>[] readers = [.. Enumerable.Range(0, 3).Select(_ => Task.Run(async () =>
+        {
+            int read = 0;
+            for (; !stop.IsCancellationRequested; read++)
+            {
+                RowsOf(await QueryAsync(database, Query)).ShouldBe([[1L]]);
+            }
+
+            return read;
+        }))];
+
+        try
+        {
+            for (int trunk = 2; trunk <= 40; trunk++)
+            {
+                VersionWrite[] move = [.. uids.Select((uid, i) =>
+                {
+                    VersionWrite write = TestWrites.UpdateCompositionVersion(uid, trunk, TestRm.At(trunk));
+                    ((Composition)write.Data!).Content = [Reading(i == trunk % 2 ? 150 : 130)];
+                    return write;
+                })];
+                (await store.CommitAsync(Tenant, TestWrites.Contribution(ehr, TestRm.At(trunk), move), null, CancellationToken.None))
+                    .ShouldBeOfType<CommitResult.Committed>();
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync();
+        }
+
+        (await Task.WhenAll(readers)).ShouldAllBe(read => read > 0);
+        (await FactCountAsync(database, Query)).ShouldBe(1L);
+    }
+
+    // A divide by zero ends only its statement, so the server goes on to the fallback and sends an answer after the error.
+    // The request must still fail: the caller would otherwise never learn that the count is broken.
+    [SqlServerFact]
+    public async Task GivenTheCountStatementFails_WhenCounting_ThenTheErrorSurfacesAndNoAnswerDoes()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateAsync(snapshot: true);
+        await NewEhrWithAsync(store, Tenant, Composition("a", Reading(140)));
+        await TestSql.ExecuteAsync(
+            database,
+            """
+            EXEC sys.sp_rename N'dbo.NumericFact', N'StoredFact';
+            EXEC (N'CREATE VIEW dbo.NumericFact AS
+                SELECT TenantId, EhrId, ObjectUid, TrunkVersion, AnchorOrdinal, LeafOrdinal, PathId,
+                       CONVERT(decimal(38, 18), ExactValue / (ExactValue - ExactValue)) AS ExactValue FROM dbo.StoredFact;');
+            """);
+
+        RowsOf(await ControlAsync(database, Query)).ShouldBe([[1L]]);
+        SqlException failure = await Should.ThrowAsync<SqlException>(() => QueryAsync(database, Query));
+        failure.Number.ShouldBe(8134);
+    }
+
+    [SqlServerFact]
+    public async Task GivenUntrustedLiveCoverage_WhenCounting_ThenTheJsonBranchRuns()
     {
         (string database, SqlServerOpenEhrStore store) = await CreateAsync(snapshot: true);
         await NewEhrWithAsync(store, Tenant, Composition("gap", Reading(140)));
-        await TestSql.ExecuteAsync(database, "UPDATE dbo.ObjectVersion SET NumericFactsComplete = 0 WHERE TenantId = 1;");
+        await TestSql.ExecuteAsync(database, "UPDATE dbo.ObjectVersion SET NumericFactsTrusted = 0 WHERE TenantId = 1;");
         RowsOf(await ControlAsync(database)).ShouldBe([[1L]]);
         RowsOf(await QueryAsync(database, Query)).ShouldBe([[1L]]);
         await CheckPlanAsync(database, expectJson: true);
@@ -214,9 +501,63 @@ public sealed class SqlServerAqlNumericPopulationTests(SqlServerTestDatabases da
     private static Task<AqlExecutionResult> ExecuteAsync(string database, CancellationToken cancellationToken) =>
         new SqlServerAqlExecutor(_ => database).ExecuteAsync(Tenant, Parse(Query), new Dictionary<string, object?>(), null, null, cancellationToken);
 
-    private static Task<AqlExecutionResult> ControlAsync(string database) =>
+    private static Task<AqlExecutionResult> ControlAsync(string database) => ControlAsync(database, Query);
+
+    private static Task<AqlExecutionResult> ControlAsync(string database, string aql) =>
         new SqlServerAqlExecutor(_ => database, null, jsonOnly: true)
-            .ExecuteAsync(Tenant, Parse(Query), new Dictionary<string, object?>(), null, null, CancellationToken.None);
+            .ExecuteAsync(Tenant, Parse(aql), new Dictionary<string, object?>(), null, null, CancellationToken.None);
+
+    private static CompiledAqlQuery Compile(string aql) => AqlSqlCompiler.Compile(Parse(aql), new Dictionary<string, object?>(), 1, 0, 1001);
+
+    /// <summary>What the batch counted from the facts, or null when it would fall back: the batch without its JSON statement.</summary>
+    private static Task<long?> FactCountAsync(string database, string aql, string level = "READ COMMITTED")
+    {
+        CompiledAqlQuery compiled = Compile(aql);
+        string fallback = compiled.JsonControl.ShouldNotBeNull().Sql;
+        compiled.Sql.ShouldEndWith(" ELSE " + fallback + ";");
+        return BatchAsync(database, compiled.Sql.Replace(" ELSE " + fallback, " ELSE SELECT CONVERT(bigint, NULL)", StringComparison.Ordinal), level, aql);
+    }
+
+    [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Compiler-generated parameterized SQL and literals of this class.")]
+    private static async Task<long?> BatchAsync(string database, string sql, string level, string aql = Query)
+    {
+        await using var connection = new SqlConnection(new SqlConnectionStringBuilder(database) { Pooling = false }.ConnectionString);
+        await connection.OpenAsync();
+        await using (var isolation = new SqlCommand($"SET TRANSACTION ISOLATION LEVEL {level};", connection))
+        {
+            await isolation.ExecuteNonQueryAsync();
+        }
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddRange([.. Compile(aql).Parameters]);
+        await using SqlDataReader reader = await command.ExecuteReaderAsync();
+        (await reader.ReadAsync()).ShouldBeTrue();
+        long? answer = await reader.IsDBNullAsync(0) ? null : reader.GetInt64(0);
+        (await reader.ReadAsync()).ShouldBeFalse();
+        (await reader.NextResultAsync()).ShouldBeFalse();
+        return answer;
+    }
+
+    // Gives the nodes a type and the version the mark the writer would have given it for that shape, facts included.
+    private static Task BreakAsync(string database, Guid uid, string nodes, string type) =>
+        TestSql.ExecuteAsync(
+            database,
+            $"""
+            UPDATE dbo.Node SET RmType = @type WHERE ObjectUid = @uid AND {nodes};
+            UPDATE dbo.ObjectVersion SET NumericFactsTrusted = 0 WHERE ObjectUid = @uid;
+            IF @type = N'OBSERVATION' DELETE dbo.NumericFact WHERE ObjectUid = @uid;
+            """,
+            ("@uid", uid),
+            ("@type", type));
+
+    private static async Task SetQueryableAsync(string database, SqlServerOpenEhrStore store, Guid ehr, int trunk, bool isQueryable)
+    {
+        Guid status = await TestSql.ScalarAsync<Guid>(database, "SELECT EhrStatusUid FROM dbo.Ehr WHERE TenantId = 1 AND EhrId = @ehr;", ("@ehr", ehr));
+        VersionWrite change = TestWrites.UpdateEhrStatusVersion(status, trunk, null, TestRm.At(trunk));
+        ((EhrStatus)change.Data!).IsQueryable = isQueryable;
+        (await store.CommitAsync(Tenant, TestWrites.Contribution(ehr, TestRm.At(trunk), [change]), null, CancellationToken.None))
+            .ShouldBeOfType<CommitResult.Committed>();
+    }
 
     private static string Document(string magnitude) =>
         $$$"""
@@ -253,7 +594,7 @@ public sealed class SqlServerAqlNumericPopulationTests(SqlServerTestDatabases da
     [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Only compiler-generated parameterized SQL.")]
     private async Task CheckPlanAsync(string database, bool expectJson, bool repeatableRead = false)
     {
-        CompiledAqlQuery compiled = AqlSqlCompiler.Compile(Parse(Query), new Dictionary<string, object?>(), 1, 0, 1001);
+        CompiledAqlQuery compiled = Compile(Query);
         await using var connection = new SqlConnection(new SqlConnectionStringBuilder(database) { Pooling = false }.ConnectionString);
         await connection.OpenAsync();
         await using var statistics = new SqlCommand(repeatableRead
@@ -263,29 +604,36 @@ public sealed class SqlServerAqlNumericPopulationTests(SqlServerTestDatabases da
         await using var command = new SqlCommand(compiled.Sql, connection);
         command.Parameters.AddRange([.. compiled.Parameters]);
         await using SqlDataReader reader = await command.ExecuteReaderAsync();
-        (await reader.NextResultAsync()).ShouldBeTrue();
-        (await reader.ReadAsync()).ShouldBeTrue();
-        XDocument plan = XDocument.Parse(reader.GetString(0));
+        // One plan for each statement that ran, among the answer's own result.
+        List<XDocument> plans = [];
+        do
+        {
+            while (await reader.ReadAsync())
+            {
+                if (reader.GetFieldType(0) == typeof(string))
+                {
+                    plans.Add(XDocument.Parse(reader.GetString(0)));
+                }
+            }
+        }
+        while (await reader.NextResultAsync());
         XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
         long Executions(string name, Func<XElement, bool> matches)
         {
-            XElement[] ops = [.. plan.Descendants(ns + "Object").Where(matches).Select(o => o.Ancestors(ns + "RelOp").First())];
-            ops.ShouldNotBeEmpty(name);
+            XElement[] ops = [.. plans.SelectMany(p => p.Descendants(ns + "Object")).Where(matches).Select(o => o.Ancestors(ns + "RelOp").First())];
             XElement[] counters = [.. ops.SelectMany(op => op.Elements(ns + "RunTimeInformation").Elements(ns + "RunTimeCountersPerThread"))];
-            counters.Length.ShouldBeGreaterThanOrEqualTo(ops.Length);
             long executions = counters.Sum(c => (long)c.Attribute("ActualExecutions")!);
             long read = counters.Sum(c => (long?)c.Attribute("ActualRowsRead") ?? (long)c.Attribute("ActualRows")!);
             output.WriteLine($"{name}: {ops.Length} operators, {executions} executions, {read} rows read.");
             return executions;
         }
 
-        (Executions("JSON nodes", o => (string?)o.Attribute("Table") == "[Node]" && (string?)o.Attribute("Alias") != "[shape]") > 0)
-            .ShouldBe(expectJson);
+        bool Table(XElement o, string name) => (string?)o.Attribute("Table") == name;
+        (Executions("Nodes", o => Table(o, "[Node]")) > 0).ShouldBe(expectJson);
         (Executions("OPENJSON", o => ((string?)o.Attribute("Table"))?.Contains("OPENJSON", StringComparison.OrdinalIgnoreCase) == true) > 0)
             .ShouldBe(expectJson);
         if (!expectJson)
         {
-            Executions("Structural check", o => (string?)o.Attribute("Alias") == "[shape]").ShouldBeGreaterThan(0);
             Executions("Matching facts", o => (string?)o.Attribute("Alias") == "[f]").ShouldBeGreaterThan(0);
         }
     }
