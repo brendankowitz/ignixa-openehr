@@ -203,7 +203,7 @@ changing the JSON in place; version 0.5 returns a copy, so the request body stil
 | docker | 4.0.2 | 4.0.2 | none (`docker.from_env()` does not connect, so `dockerlib.py` imports without Docker) |
 | deepdiff | 4.3.2 | 4.3.2 | none (sdist only) |
 | pyjwt | 1.7.1 | 2.15.0 | Dependabot PR #54, accepted under the rule that a bump is taken when the runner stays green with the same counts (265 tests, 137 pass / 125 named exception / 3 skip / 0 fail, identical per-test outcomes). Caveat: the vendored `libraries/token_decoder.py` calls `jwt.decode(token, verify=False)`, which PyJWT 2.x rejects (`DecodeError: It is required that you pass in a value for the "algorithms" argument when calling decode().`). No vendored suite or resource calls `Decode Token`, so it is unused; `tests/test_vendored_decode_token.py` fails if one starts to. If that happens, pin PyJWT back to 1.7.1 (upstream's pin). |
-| setuptools | not pinned | 75.8.0 | Must stay below 81: RESTinstance's dependency `flex` imports `pkg_resources`, and the suites import `distutils.util`, which Python 3.12 only provides through setuptools' shim. Dependabot PR #55 (84.1.0) is rejected: `pkg_resources` is gone, so `import REST` fails with `ModuleNotFoundError: No module named 'pkg_resources'` and `tests/test_pinned_libraries.py` fails at collection. |
+| setuptools | not pinned | 80.10.2 | Must stay below 81, the limit setuptools itself names for users of `pkg_resources` (82.0.0 removes it): RESTinstance's dependency `flex` imports it. The suites also import `distutils.util`, which Python 3.12 only provides through setuptools' shim. 80.10.2 is the newest version below that limit and closes Dependabot alert 5 (high, fixed in 78.1.1); alerts 8 and 15 stay open, see "Open setuptools alerts". Dependabot PR #55 (84.1.0) is rejected: `pkg_resources` is gone, so `import REST` fails with `ModuleNotFoundError: No module named 'pkg_resources'` and `tests/test_pinned_libraries.py` fails at collection. |
 | jsonschema | not pinned (RESTinstance 1.1.0 predates it) | 3.2.0 (with pyrsistent 0.20.0) | RESTinstance 1.1.0 builds draft-04 style schemas where `items` is a list after a keyword addressed an element by index. jsonschema 4.x checks schemas against the 2020-12 metaschema and rejects that (`Array response body minItems=16 maxItems=16` failed with "... is not of type 'object', 'boolean'", although the server's list was right); 3.2.0 accepts it. Regression test: `tests/test_pinned_libraries.py`. |
 | python-benedict | not pinned | 0.41.0 | Imported by `composition_validation_lib.py`, which upstream does not declare. |
 
@@ -211,6 +211,19 @@ Sdist only: `requirements.txt` carries `--no-binary` for RESTinstance, python-be
 deepdiff and robotframework-requests. Some package feeds serve no wheel metadata for them (HTTP 404 on a wheel install);
 their sdists build fine, and the option is harmless on the public package index. All other packages in the file are
 the transitive dependencies those libraries (and pytest, for the runner's own tests) need.
+
+### Open setuptools alerts
+
+Two Dependabot alerts cannot be closed, because their fixes need a version without `pkg_resources`:
+
+| Alert | Fixed in | Affected code | Does the runner reach it? |
+| --- | --- | --- | --- |
+| 8 (medium, GHSA-h35f-9h28-mq5c) | 83.0.0 | `MANIFEST.in` exclusions when an sdist is built on macOS | No. Robot loads `distutils.filelist` with `distutils.util`, but never calls it. |
+| 15 (low, GHSA-xmj3-9gf7-h52w) | 84.1.0 | `setuptools.wheel`, the legacy installation of a wheel as an egg on Windows | No. The module is never loaded. |
+
+Checked on Linux by recording every setuptools function that a CORE run calls. The installation does not use the pinned
+version either: pip builds the sdists listed under "Sdist only" in an isolated environment, for which it downloads the
+newest setuptools (84.2.1 when this was checked), and it installs wheels itself.
 
 ## Outputs
 
