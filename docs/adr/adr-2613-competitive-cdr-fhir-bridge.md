@@ -645,7 +645,8 @@ The EHR attributes `e/ehr_id`, `e/system_id` and `e/ehr_status` follow the whole
 `e/ehr_status` is the current EHR_STATUS document, not the status reference in the REST EHR response.
 `e/time_created` is a selectable structured value that can be ordered chronologically.
 
-M3 retains implicit grouping, class predicates, AVG coercion, date-only comparison and DV_DURATION ordering.
+M3 retains implicit grouping, class predicates and AVG coercion.
+Comparisons over DV_DATE, DV_TIME and DV_DURATION are in M1 because they returned silently wrong rows; ORDER BY and MIN/MAX over them stay in M3.
 
 ## M2 contracts (coordinator-approved draft)
 

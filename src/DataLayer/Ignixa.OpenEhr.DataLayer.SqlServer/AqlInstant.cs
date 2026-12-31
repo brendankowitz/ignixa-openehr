@@ -8,10 +8,9 @@ using Ignixa.OpenEhr.Rm;
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 
 /// <summary>What a string operand is as a date-time.</summary>
-/// <param name="IsDateTime">Whether it is a valid ISO 8601 date with a time, though not always an exact instant.</param>
 /// <param name="Value">The exact instant SQL Server compares, at 100 ns, or null when the operand names none.</param>
 /// <param name="Refusal">Why there is no <paramref name="Value"/>; it never holds the operand, which may be patient data.</param>
-internal readonly record struct AqlInstant(bool IsDateTime, DateTimeOffset? Value, string? Refusal)
+internal readonly record struct AqlInstant(DateTimeOffset? Value, string? Refusal)
 {
     private const int TickDigits = 7;
 
@@ -23,7 +22,8 @@ internal readonly record struct AqlInstant(bool IsDateTime, DateTimeOffset? Valu
     {
         if (!Iso8601DateTime.TryParse(text, out Iso8601DateTime value) || value.Time is not { } time)
         {
-            return new(false, null, "A string compared with a DV_DATE_TIME is not a valid ISO 8601 date with a time.");
+            return new(null, "A string compared with a DV_DATE_TIME is not a valid ISO 8601 date with a time: "
+                + "a date has no instant to compare, and neither has a time of day; use a date-time with an offset.");
         }
 
         if (time is not { Second: not null, Offset: { } offset })
@@ -39,7 +39,7 @@ internal readonly record struct AqlInstant(bool IsDateTime, DateTimeOffset? Valu
 
         try
         {
-            return new(true, value.ToDateTimeOffset(offset), null);
+            return new(value.ToDateTimeOffset(offset), null);
         }
         catch (ArgumentOutOfRangeException)
         {
@@ -47,5 +47,5 @@ internal readonly record struct AqlInstant(bool IsDateTime, DateTimeOffset? Valu
         }
     }
 
-    private static AqlInstant Inexact(string refusal) => new(true, null, refusal);
+    private static AqlInstant Inexact(string refusal) => new(null, refusal);
 }

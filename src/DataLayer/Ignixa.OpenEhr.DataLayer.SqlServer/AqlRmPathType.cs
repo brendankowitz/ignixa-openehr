@@ -91,7 +91,9 @@ internal sealed class AqlRmPathType
             : _types.Where(t => t.FindAttribute(attribute) is not null).Aggregate(AqlTextOwners.None, (owners, t) => owners | t.RmName switch
             {
                 "DV_DATE_TIME" => AqlTextOwners.DateTime,
-                "DV_DATE" or "DV_TIME" or "DV_DURATION" => AqlTextOwners.Partial,
+                "DV_DATE" => AqlTextOwners.Date,
+                "DV_TIME" => AqlTextOwners.Time,
+                "DV_DURATION" => AqlTextOwners.Duration,
                 _ => AqlTextOwners.Text,
             });
     }

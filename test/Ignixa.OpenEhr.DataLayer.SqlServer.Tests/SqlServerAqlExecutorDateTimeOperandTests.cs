@@ -126,7 +126,7 @@ public sealed class SqlServerAqlExecutorDateTimeOperandTests(SqlServerTestDataba
         (string Where, string Operand, string[] Names)[] cases =
         [
             ("{1} = {0}", "word", ["word"]),
-            ("{1} != {0}", "word", ["date", "text"]),
+            ("{1} != {0}", "word", ["text"]),
             ("{1} > {0}", "2026-01-01T10:00:00", ["text", "word"]),
             ("{1} < {0}", "2026-01-01T10:00:00", []),
             ("NOT {1} = {0}", "word", ["date", "date-time", "number", "text"]),
@@ -166,8 +166,8 @@ public sealed class SqlServerAqlExecutorDateTimeOperandTests(SqlServerTestDataba
             }
         }
 
-        // Any other string still compares with them by its characters.
-        foreach ((string operand, string name) in new[] { ("20260101", "none"), ("2026-01", "none"), ("PT1H", "duration") })
+        // A string that names a value of their own type does compare.
+        foreach ((string operand, string name) in new[] { ("20260101", "date"), ("2026-01", "none"), ("PT60M", "duration"), ("12:00:00+02:00", "time") })
         {
             foreach ((string text, Dictionary<string, object?> parameters) in Forms("= {0}", operand))
             {
@@ -298,7 +298,7 @@ public sealed class SqlServerAqlExecutorDateTimeOperandTests(SqlServerTestDataba
     }
 
     [SqlServerFact]
-    public async Task GivenAPathThatOnlyHoldsADuration_WhenComparedWithADateTime_ThenNoComparisonIsTrue()
+    public async Task GivenAPathThatOnlyHoldsADuration_WhenComparedWithADateTime_ThenItIsRefused()
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
         Observation observation = Observation(Note);
@@ -319,10 +319,52 @@ public sealed class SqlServerAqlExecutorDateTimeOperandTests(SqlServerTestDataba
 
         foreach ((string text, Dictionary<string, object?> parameters) in Forms("!= {0}", "2026-01-01T10:00:00Z"))
         {
-            NamesOf(await QueryAsync(database, Query + text, parameters)).ShouldBeEmpty(text);
+            (await QueryAsync(database, Query + text, parameters)).ShouldBeOfType<AqlExecutionResult.NotSupported>(text)
+                .ReasonCode.ShouldBe(AqlUnsupportedReason.Value, text);
         }
 
         NamesOf(await QueryAsync(database, Query + "!= 'PT2H'")).ShouldBe(["interval"]);
+    }
+
+    /// <summary>
+    /// Text that looks like a date-time but is none names no value, as a valid date-time without an offset does, so it only
+    /// ever compares with text, by its characters. The stored values are those a lenient reading would match.
+    /// </summary>
+    [SqlServerTheory]
+    [InlineData("2026-02-30T10:00:00Z", "2026-03-02T10:00:00Z", "2026-03-02")]
+    [InlineData("2026-02-28T24:00:00Z", "2026-03-01T00:00:00Z", "2026-02-28")]
+    [InlineData("2026-02-28T10:00:00+15:00", "2026-02-27T19:00:00Z", "2026-02-28")]
+    [InlineData("2026-02-28T10:00:00", "2026-02-28T10:00:00Z", "2026-02-28")]
+    [InlineData("2026-02-28T10:00Z", "2026-02-28T10:00:00Z", "2026-02-28")]
+    public async Task GivenAnOperandThatNamesNoInstant_WhenComparedOnAPathOfSeveralTypes_ThenOnlyTextMatches(string operand, string dateTime, string date)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(
+            store,
+            new TenantId(1),
+            Holding("same text", new DvText { Value = operand }),
+            Holding("other text", new DvText { Value = dateTime }),
+            Holding("date-time", new DvDateTime { Value = dateTime }),
+            Holding("date", new DvDate { Value = date }),
+            Holding("time", new DvTime { Value = "10:00:00" }),
+            Holding("duration", new DvDuration { Value = "PT10H" }));
+
+        foreach ((string test, string[] names) in new (string, string[])[]
+        {
+            ("{1} = {0}", ["same text"]),
+            ("{1} matches {{{0}}}", ["same text"]),
+            ("{1} != {0}", ["other text"]),
+            ("NOT {1} = {0}", ["date", "date-time", "duration", "other text", "time"]),
+            ("NOT {1} != {0}", ["date", "date-time", "duration", "same text", "time"]),
+        })
+        {
+            foreach ((string condition, Dictionary<string, object?> parameters) in Forms(test, operand))
+            {
+                AqlExecutionResult result = await QueryAsync(
+                    database, $"SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o[{Note}] WHERE {condition}", parameters);
+                NamesOf(result).ShouldBe(names, condition);
+            }
+        }
     }
 
     /// <summary>The test with the operand as a literal and as a string parameter; {1} is the path of several types.</summary>
