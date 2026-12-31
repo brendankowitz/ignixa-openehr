@@ -190,6 +190,55 @@ public sealed class SqlServerAqlExecutorDateTimeOperandTests(SqlServerTestDataba
         }
     }
 
+    [SqlServerTheory]
+    [InlineData("{0} > NOW()")]
+    [InlineData("{0} < NOW()")]
+    [InlineData("{0} != NOW()")]
+    [InlineData("NOW() < {0}")]
+    [InlineData("NOW() > {0}")]
+    [InlineData("NOW() != {0}")]
+    [InlineData("{0} > CURRENT_DATE_TIME()")]
+    [InlineData("{0} != CURRENT_DATE_TIME()")]
+    [InlineData("CURRENT_DATE_TIME() > {0}")]
+    public async Task GivenATextPath_WhenComparedWithTheClock_ThenNoRowMatches(string test)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(store, new TenantId(1), Composition("vitals"), Composition("2000-01-01T10:00:00Z"));
+        string where = " FROM EHR e CONTAINS COMPOSITION c WHERE ";
+        string condition = string.Format(null, test, "c/name/value");
+
+        NamesOf(await QueryAsync(database, "SELECT c/name/value" + where + condition)).ShouldBeEmpty();
+        NamesOf(await QueryAsync(database, $"SELECT c/name/value{where}NOT ({condition})")).ShouldBe(["2000-01-01T10:00:00Z", "vitals"]);
+    }
+
+    [SqlServerTheory]
+    [InlineData("{0} < NOW()", "date-time")]
+    [InlineData("{0} != NOW()", "date-time")]
+    [InlineData("{0} > NOW()")]
+    [InlineData("{0} = NOW()")]
+    [InlineData("NOW() > {0}", "date-time")]
+    [InlineData("NOW() != {0}", "date-time")]
+    [InlineData("NOW() <= {0}")]
+    [InlineData("CURRENT_DATE_TIME() >= {0}", "date-time")]
+    [InlineData("NOT ({0} > NOW())", "date", "date-time", "number", "text", "word")]
+    [InlineData("NOT ({0} != NOW())", "date", "number", "text", "word")]
+    public async Task GivenAPathOfSeveralTypes_WhenComparedWithTheClock_ThenOnlyADateTimeCanMatch(string test, params string[] expected)
+    {
+        string database = await SeedNotesAsync();
+
+        NamesOf(await QueryAsync(database, $"SELECT c/name/value{FromNotes} WHERE {string.Format(null, test, Any)}")).ShouldBe(expected);
+    }
+
+    [SqlServerFact]
+    public async Task GivenTheEhrId_WhenComparedWithTheClock_ThenItIsRefused()
+    {
+        (string database, _) = await CreateStoreAsync(databases);
+
+        AqlExecutionResult result = await QueryAsync(database, "SELECT e/ehr_id/value FROM EHR e WHERE e/ehr_id/value = NOW()");
+
+        result.ShouldBeOfType<AqlExecutionResult.NotSupported>().ReasonCode.ShouldBe(AqlUnsupportedReason.Comparison);
+    }
+
     [SqlServerFact]
     public async Task GivenAnInstantParameter_WhenTheQueryAlsoOrdersByTheDateTime_ThenBothAreChronological()
     {

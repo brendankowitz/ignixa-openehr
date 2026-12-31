@@ -28,7 +28,7 @@ internal abstract record AqlScalar
     /// <summary>A boolean; only equality is defined.</summary>
     public sealed record BooleanValue(bool Value) : AqlScalar;
 
-    /// <summary>A typed parameter's instant, compared only against stored date-times that carry an offset.</summary>
+    /// <summary>The instant of a typed parameter, NOW() or CURRENT_DATE_TIME(), compared only against stored date-times that carry an offset.</summary>
     public sealed record InstantValue(DateTimeOffset Value) : AqlScalar;
 
     /// <summary>Converts a literal; date-only and time-only literals are rejected.</summary>

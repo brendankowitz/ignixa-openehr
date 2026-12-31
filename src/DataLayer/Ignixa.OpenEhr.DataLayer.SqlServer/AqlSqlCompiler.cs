@@ -1601,9 +1601,11 @@ internal sealed partial class AqlSqlCompiler
     {
         // The path first: a structured value is refused by name whatever it is compared with.
         ValueRef reference = Compared(ref state, left, feature);
-        AqlScalar scalar = Operand(right);
-        return IsEhrId(state, left) ? EhrIdComparison(ref state, scalar, op) : Compare(ref state, reference, op, scalar);
+        return Comparison(ref state, left, reference, op, Operand(right));
     }
+
+    private string Comparison(ref LoweringState state, AqlIdentifiedPath left, ValueRef reference, AqlComparisonOperator op, AqlScalar scalar) =>
+        IsEhrId(state, left) ? EhrIdComparison(ref state, scalar, op) : Compare(ref state, reference, op, scalar);
 
     private string Compare(ref LoweringState state, ValueRef reference, AqlComparisonOperator op, AqlScalar scalar)
     {

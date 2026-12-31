@@ -534,7 +534,8 @@ A string compared with a DV_DATE_TIME is compared as an instant, not as text, wh
 such as `+02` are accepted. In a `GET` query string, encode `+` as `%2B`.
 
 On a path that can hold several types, such as `value/value` of an ELEMENT, each row is compared by its own type: a
-DV_DATE_TIME by instant and a DV_TEXT by its characters. A date-time matches no DV_DATE, DV_TIME or DV_DURATION. On a path
+DV_DATE_TIME by instant and a DV_TEXT by its characters. A date-time matches no DV_DATE, DV_TIME or DV_DURATION.
+`NOW()` and `CURRENT_DATE_TIME()` are instants, so they match only a DV_DATE_TIME. On a path
 that can only hold a DV_DATE_TIME, a string that is not an exact instant (no offset, no seconds, an impossible date, or a
 nonzero digit past the seventh fractional one) is refused with 400.
 

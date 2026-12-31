@@ -60,6 +60,8 @@ A string operand (a literal, a string parameter or a `MATCHES` item) compares wi
 | Text, such as `DV_TEXT` | by characters | by characters | by characters |
 | `DV_DATE`, `DV_TIME`, `DV_DURATION` | no match | no match | by characters |
 
+`NOW()` and `CURRENT_DATE_TIME()` compared with a path are instants, not text: they compare with a `DV_DATE_TIME` and match no other value.
+
 An exact instant is a date, a time with seconds and an offset, in any openEHR ISO 8601 spelling: extended or compact, a dot or comma fraction, and `Z`, `±hh`, `±hhmm` or `±hh:mm`. Fractional digits and leap seconds follow the rules for stored values above. "No match" makes every operator false, `!=` included, so a `NOT` around the comparison is true. On a path that can only hold a `DV_DATE_TIME`, such as `c/context/start_time/value`, an operand that is not an exact instant returns `NotSupported` instead. The other spellings are accepted only in operands; a stored value in one of them is still refused. Date-only and time-only literals in extended form (`'2026-01-01'`, `'10:00:00'`) return `NotSupported` on every path, but the same text in a parameter compares by characters.
 
 Numeric comparisons use exact decimals with magnitude below `10^20` and no nonzero digits after the 18th fractional place; stored exponential notation is unsupported. Returned numeric scalars, including extrema, must also fit the materializer's 28-significant-digit limit. An unsupported scalar encountered during evaluation can fail the query as a whole with `NotSupported`.
