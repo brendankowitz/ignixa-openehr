@@ -43,8 +43,19 @@ internal sealed partial class AqlSqlCompiler
     /// <paramref name="reference"/> as missing in a row the query may not see. Every refusal is conditional on the type
     /// of the value, so SQL over the result cannot raise there. For the uses outside WHERE that can refuse a value.
     /// </summary>
-    private ValueRef GuardedValue(ref LoweringState state, AqlIdentifiedPath path, ValueRef reference) =>
-        reference with { T = $"(CASE WHEN {Visible(ref state, [path.Variable])} THEN {reference.T} END)" };
+    private ValueRef GuardedValue(ref LoweringState state, AqlIdentifiedPath path, ValueRef reference)
+    {
+        string type = $"(CASE WHEN {Visible(ref state, [path.Variable])} THEN {reference.T} END)";
+        if (!type.Contains("(SELECT ", StringComparison.Ordinal))
+        {
+            return reference with { T = type };
+        }
+
+        // SQL Server takes a column that a subquery computes in an aggregate or a grouping key, but not the subquery.
+        string alias = NewAlias(ref state, "g");
+        state = state with { Joins = state.Joins.Add($"CROSS APPLY (SELECT {type} AS t) AS {alias}") };
+        return reference with { T = $"{alias}.t" };
+    }
 
     /// <summary>The names of the variables whose rows <paramref name="node"/> reads.</summary>
     private static ImmutableHashSet<string> VariablesOf(AqlNode node)
@@ -73,6 +84,7 @@ internal sealed partial class AqlSqlCompiler
                 VariableKind.EhrStatus when variable.Alias == _status => $"{StatusOf(_status)} AND {_status}.IsLatest = 1",
                 VariableKind.Folder => FolderOf(ref state, variable.Alias),
                 VariableKind.EhrStatus => StatusOf(variable.Alias),
+                VariableKind.Version when variable.HasContents => HasData(variable.Alias),
                 _ => string.Empty,
             };
             foreach (string part in new[] { state.VisibleRows.GetValueOrDefault(variable.Alias, string.Empty), test })

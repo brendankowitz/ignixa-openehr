@@ -170,12 +170,13 @@ public sealed class SqlServerHiddenValueTests(SqlServerTestDatabases databases) 
     [InlineData("{1} >= 140 OR {0} >= 140")]
     [InlineData("NOT ({0} < 140 AND {1} < 140)")]
     [InlineData("{0} >= 140 AND {1} >= 140")]
+    [InlineData("({0} >= 140 OR {1} >= 140) AND {0} < 200")]
     public async Task GivenAHiddenValueInOneOfTwoCompositions_WhenOneConditionReadsBoth_ThenBothVersionsAreChecked(string condition)
     {
         const string From = "CONTAINS (COMPOSITION c CONTAINS OBSERVATION o[" + BloodPressure + "]) AND (COMPOSITION d CONTAINS OBSERVATION p[" + BloodPressure + "])";
         string where = string.Format(CultureInfo.InvariantCulture, condition, Magnitude, "p" + Magnitude[1..]);
 
-        // The plan alone can hide a missing version, so look at the guards: one for both, or one each for an AND.
+        // The plan alone can hide a missing version, so look at the guards: one for both, or one each for an AND of independent tests.
         string sql = AqlSqlCompiler.Compile(Parse($"SELECT c/name/value FROM EHR e {From} WHERE {where}"), new Dictionary<string, object?>(), Tenant.Value, 0, 10).Sql;
         MatchCollection guards = Regex.Matches(sql, @"CASE WHEN \w+\.IsQueryable = 1((?: AND (\w+)\.IsLatest = 1)+) THEN");
         guards.SelectMany(g => g.Groups[2].Captures.Select(c => c.Value)).Distinct().Count().ShouldBe(2, sql);
@@ -222,6 +223,74 @@ public sealed class SqlServerHiddenValueTests(SqlServerTestDatabases databases) 
 
         RowsOf(await QueryAsync(database, Aql("LATEST_VERSION"))).Count.ShouldBe(3);
         (await QueryAsync(database, Aql("ALL_VERSIONS"))).ShouldBeOfType<AqlExecutionResult.NotSupported>();
+    }
+
+    /// <summary>The sort key of a whole time reads a column the groups are built by, and is not guarded; the plan decides.</summary>
+    [SqlServerTheory]
+    [InlineData("SELECT DISTINCT")]
+    [InlineData("SELECT DISTINCT TOP 5 BACKWARD")]
+    public async Task GivenAHiddenTime_WhenSortingDistinctWholeTimes_ThenOnlyTheVisibleOnesAreRead(string select)
+    {
+        foreach (Hidden hidden in Enum.GetValues<Hidden>())
+        {
+            (string database, Guid ehrId) = await SeedAsync(hidden, Bad.DateTime);
+            foreach (Guid? scope in new Guid?[] { null, ehrId })
+            {
+                AqlExecutionResult result = await QueryAsync(database, $"{select} o/{EventPath}/time {From(scope)} ORDER BY o/{EventPath}/time");
+                RowsOf(result).ShouldHaveSingleItem($"{hidden}, scope {scope}");
+            }
+        }
+    }
+
+    /// <summary>A predicate that picks versions hides the others, a bad value in them included.</summary>
+    [SqlServerFact]
+    public async Task GivenASupersededBadValue_WhenQueryingOneVersionByItsUid_ThenOnlyThatVersionDecides()
+    {
+        (string database, Guid _) = await SeedAsync(Hidden.Superseded, Bad.Number);
+        string latest = await TestSql.ScalarAsync<string>(database, "SELECT VersionUid FROM dbo.ObjectVersion WHERE TrunkVersion = 2;");
+        string Aql(string uid) => $"SELECT c/name/value FROM EHR e CONTAINS VERSION v[uid/value='{uid}']{Containment}WHERE {Magnitude} >= 140";
+
+        RowsOf(await QueryAsync(database, Aql(latest))).ShouldHaveSingleItem();
+        (await QueryAsync(database, Aql(latest[..^1] + "1"))).ShouldBeOfType<AqlExecutionResult.NotSupported>();
+    }
+
+    /// <summary>SQL Server takes no subquery in an aggregate or a grouping key, and the guards of these rows hold one.</summary>
+    [SqlServerTheory]
+    [InlineData("SELECT MAX(f/name/value), MIN(f/name/value) FROM EHR e CONTAINS FOLDER f", "directory", "directory")]
+    [InlineData("SELECT COUNT(DISTINCT f/name/value) FROM EHR e CONTAINS FOLDER f", 1L)]
+    [InlineData("SELECT DISTINCT f/name/value FROM EHR e CONTAINS FOLDER f ORDER BY f/name/value", "directory")]
+    [InlineData("SELECT f/name/value FROM EHR e CONTAINS FOLDER f ORDER BY f/name/value", "directory")]
+    [InlineData("SELECT TOP 1 BACKWARD f/name/value FROM EHR e CONTAINS FOLDER f ORDER BY f/name/value", "directory")]
+    [InlineData("SELECT MAX({0}), SUM({0}) FROM EHR e CONTAINS VERSION v[commit_audit/change_type/value='modification']{1}", 150, 150)]
+    [InlineData("SELECT COUNT(DISTINCT {0}) FROM EHR e CONTAINS VERSION v[commit_audit/change_type/value='modification']{1}", 1L)]
+    [InlineData("SELECT DISTINCT {0} FROM EHR e CONTAINS VERSION v[commit_audit/change_type/value='modification']{1} ORDER BY {0}", 150)]
+    public async Task GivenAGuardWithASubquery_WhenAggregatingOrGrouping_ThenTheQueryRuns(string aql, params object[] expected)
+    {
+        (string database, Guid ehrId) = await SeedAsync(Hidden.Superseded, Bad.Number);
+        await new SqlServerOpenEhrStore(_ => database).CommitAsync(
+            Tenant, TestWrites.CreateFolder(ehrId, Guid.NewGuid(), TestRm.At(3), "directory"), null, CancellationToken.None);
+
+        AqlExecutionResult result = await QueryAsync(database, string.Format(CultureInfo.InvariantCulture, aql, Magnitude, Containment));
+
+        RowsOf(result).ShouldHaveSingleItem().Select(cell => Convert.ToString(cell, CultureInfo.InvariantCulture)).ShouldBe(expected.Select(e => Convert.ToString(e, CultureInfo.InvariantCulture)));
+    }
+
+    /// <summary>The audit of a deletion is not one of a version that holds a composition, but a query of the versions alone reads it.</summary>
+    [SqlServerFact]
+    public async Task GivenABadAuditOfADeletion_WhenQueryingVersions_ThenOnlyAQueryWithoutContentsIsRefused()
+    {
+        (string database, Guid _) = await SeedAsync(Hidden.Deleted, Bad.Number);
+        await TestSql.ExecuteAsync(
+            database,
+            """
+            UPDATE dbo.ObjectVersion
+            SET AuditJson = JSON_MODIFY(AuditJson, '$.description', JSON_QUERY(CONCAT(N'{"_type":"DV_TEXT","value":"', REPLICATE(CAST(N'n' AS nvarchar(max)), 4001), N'"}')))
+            WHERE DataJson IS NULL;
+            """);
+        const string Test = "WHERE CONTAINS('visible', v/commit_audit/description/value) = true OR v/commit_audit/change_type/value = 'creation'";
+
+        RowsOf(await QueryAsync(database, $"SELECT c/name/value FROM EHR e CONTAINS VERSION v CONTAINS COMPOSITION c {Test}")).Count.ShouldBe(3);
+        (await QueryAsync(database, $"SELECT v/uid/value FROM EHR e CONTAINS VERSION v {Test}")).ShouldBeOfType<AqlExecutionResult.NotSupported>();
     }
 
     /// <summary>

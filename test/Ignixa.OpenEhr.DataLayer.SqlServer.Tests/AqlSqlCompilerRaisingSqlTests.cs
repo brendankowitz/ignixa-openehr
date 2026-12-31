@@ -56,6 +56,10 @@ public sealed partial class AqlSqlCompilerRaisingSqlTests
         $"SELECT e/ehr_id/value, e/time_created/value, e/ehr_status/subject/external_ref/id/value {Pair}",
         "SELECT v/uid/value, v/commit_audit/time_committed/value, v/contribution/id/value, c/uid/value FROM EHR e CONTAINS VERSION v CONTAINS COMPOSITION c",
         "SELECT v/uid/value FROM EHR e CONTAINS VERSIONED_OBJECT v",
+        "SELECT c/uid/value FROM EHR e CONTAINS VERSION v[commit_audit/time_committed/value > '2025-01-01T00:00:00Z'] CONTAINS COMPOSITION c",
+        "SELECT c/uid/value FROM EHR e CONTAINS VERSION v[uid/value = 'x::y::2'] CONTAINS COMPOSITION c",
+        "SELECT c/uid/value FROM EHR e CONTAINS VERSION v[commit_audit/change_type/value = 'creation'] CONTAINS COMPOSITION c",
+        $"SELECT DISTINCT o/{EventPath}/time {Pair} ORDER BY o/{EventPath}/time",
         $"SELECT f/name/value FROM EHR e CONTAINS FOLDER f",
         "SELECT s/uid/value FROM EHR e CONTAINS EHR_STATUS s",
         .. Enum.GetValues<AqlAggregateFunction>().Select(f => $"SELECT {f.ToString().ToUpperInvariant()}({Number}) {Pair}"),
@@ -120,12 +124,47 @@ public sealed partial class AqlSqlCompilerRaisingSqlTests
         if (isGuarded && !compiled.Sql.Contains(".IsQueryable = 1", StringComparison.Ordinal))
         {
             // The keys of a DISTINCT sort may refuse outside its groups: they read what the groups aggregate, which SQL
-            // Server cannot compute before the joins and the WHERE inside.
+            // Server cannot compute before the joins and the WHERE inside. The key of a whole value reads a column they
+            // group by instead, which only the plan computes after them (F256).
             Match groups = Groups().Match(compiled.Sql);
             groups.Success.ShouldBeTrue($"Nothing guards the marker in: {compiled.Sql}");
             AqlUnsupportedValue.CanRaise(groups.Value).ShouldBeFalse();
         }
     }
+
+    /// <summary>The plan alone can keep these rows out, so look at the guard: it repeats what chooses the version.</summary>
+    [Theory]
+    [InlineData("FOLDER f WHERE CONTAINS('a', f/name/value) = true", @"(\w+)\.IsLatest = 1 AND \1\.DataJson IS NOT NULL AND EXISTS ")]
+    [InlineData("VERSION v[uid/value='x::y::2'] CONTAINS COMPOSITION c WHERE CONTAINS('a', c/name/value) = true", @"\(CASE WHEN CASE WHEN \w+\.VersionUid IS NOT NULL")]
+    [InlineData("VERSION v CONTAINS COMPOSITION c WHERE CONTAINS('a', v/commit_audit/description/value) = true", @"(\w+)\.IsLatest = 1 AND \1\.DataJson IS NOT NULL THEN")]
+    [InlineData("VERSION v[commit_audit/time_committed/value > '2025-01-01T00:00:00Z'] CONTAINS COMPOSITION c", @"[^@]*@tenantId[^@]*\.DataJson IS NOT NULL THEN")]
+    [InlineData("VERSIONED_OBJECT x[uid/value='y'] CONTAINS VERSION v[LATEST_VERSION] CONTAINS COMPOSITION c WHERE CONTAINS('a', c/name/value) = true", @"[^@]*\.ObjectUid[^@]*@p\d+.*\w+\.IsLatest = 1 THEN")]
+    public void GivenAVersionOrFolder_WhenItsValueCanRefuse_ThenTheGuardTestsItsRow(string from, string test)
+    {
+        string sql = Sql($"SELECT e/ehr_id/value FROM EHR e CONTAINS {from}");
+
+        Regex.IsMatch(sql, @"CASE WHEN \w+\.IsQueryable = 1 AND " + test).ShouldBeTrue(sql);
+    }
+
+    [Fact]
+    public void GivenAPredicateWithManyComparisonsThatCanRefuse_WhenCompiled_ThenEachIsGuardedAndTheSqlGrowsLinearly()
+    {
+        static string Query(int count) => "SELECT c/uid/value FROM EHR e CONTAINS VERSION v["
+            + string.Join(" and ", Enumerable.Repeat("commit_audit/time_committed/value > '2025-01-01T00:00:00Z'", count)) + "] CONTAINS COMPOSITION c";
+
+        int four = Sql(Query(4)).Length;
+        string eight = Sql(Query(8));
+
+        eight.Split(".IsQueryable = 1 AND ").Length.ShouldBe(9);
+        eight.Length.ShouldBeLessThan(2 * four);
+
+        // The guard of each condition must not repeat the comparisons either.
+        string conditions = " WHERE " + string.Join(" AND ", Enumerable.Repeat("c/name/value > '2025-01-01T00:00:00Z'", 8));
+        Sql(Query(8) + conditions).Length.ShouldBeLessThan(2 * Sql(Query(1) + conditions).Length + eight.Length);
+    }
+
+    private static string Sql(string aql) =>
+        AqlSqlCompiler.Compile(Parse(aql), new Dictionary<string, object?>(), tenantId: 7, skip: 0, take: 10).Sql;
 
     [GeneratedRegex("N?'(?:[^']|'')*'")]
     private static partial Regex Literal();

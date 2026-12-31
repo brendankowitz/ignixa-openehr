@@ -575,9 +575,14 @@ internal sealed partial class AqlSqlCompiler
         bool isVersion = x.RmType == "VERSION";
         string alias = x.Variable is { } name ? state.Variables[name].Alias : NewAlias(ref state, isVersion ? "v" : "o");
         state = state with { OrderNodes = state.OrderNodes.Add(isVersion ? $"{alias}.EhrId, {alias}.ObjectUid, {alias}.TrunkVersion" : $"{alias}.EhrId, {alias}.ObjectUid") };
-        string join = $"INNER JOIN {VersionTable(x)} AS {alias} ON {VersionRow(ref state, x, alias, owner)}";
-        state = state with { Joins = state.Joins.Add(join) };
-        AddVisibleRow(ref state, alias, isVersion && SelectsLatest(x) ? $"{alias}.IsLatest = 1" : string.Empty);
+        (string row, string visible) = VersionRow(ref state, x, alias, owner);
+        state = state with { Joins = state.Joins.Add($"INNER JOIN {VersionTable(x)} AS {alias} ON {row}") };
+        AddVisibleRow(ref state, alias, visible);
+        if (isVersion && x.Contains is not null && x.Variable is { } named)
+        {
+            state = state with { Variables = state.Variables.SetItem(named, state.Variables[named] with { HasContents = true }) };
+        }
+
         BindChildren(ref state, x.Contains, anchor: null, chain: [], owner: alias);
     }
 
@@ -598,6 +603,9 @@ internal sealed partial class AqlSqlCompiler
         state = state with { Joins = state.Joins.Add($"INNER JOIN dbo.ObjectVersion AS {alias} ON {SameVersionAs(state, alias, owner)} AND {StatusOf(alias)}") };
         AddVisibleRow(ref state, alias, state.VisibleRows[owner]);
     }
+
+    /// <summary>The version row <paramref name="version"/> is not a tombstone.</summary>
+    private static string HasData(string version) => $"{version}.DataJson IS NOT NULL";
 
     /// <summary>The version row <paramref name="version"/> is a version of the EHR's status, not a tombstone.</summary>
     private string StatusOf(string version) => $"{version}.ObjectUid = {_ehr}.EhrStatusUid AND {version}.DataJson IS NOT NULL";
@@ -639,11 +647,12 @@ internal sealed partial class AqlSqlCompiler
     /// <summary>
     /// The rows of one VERSION or VERSIONED_OBJECT: the tenant's, under the EHR or the containing object, and for a
     /// VERSION those its selector and own-metadata predicate choose. A tombstone is a version too; it only has no
-    /// data for a contained class to match.
+    /// data for a contained class to match. Also returns the part of it that makes the row visible, for the guard.
     /// </summary>
-    private string VersionRow(ref LoweringState state, AqlClassExpression x, string alias, string? owner)
+    private (string Row, string Visible) VersionRow(ref LoweringState state, AqlClassExpression x, string alias, string? owner)
     {
         List<string> parts = [InScope(state, alias)];
+        List<string> visible = owner is null ? [] : [state.VisibleRows.GetValueOrDefault(owner, string.Empty)];
         VariableKind kind;
         if (x.RmType == "VERSION")
         {
@@ -656,6 +665,7 @@ internal sealed partial class AqlSqlCompiler
             {
                 case AqlVersionSelector.LatestVersion or null when SelectsLatest(x):
                     parts.Add($"{alias}.IsLatest = 1");
+                    visible.Add($"{alias}.IsLatest = 1");
                     break;
                 case AqlVersionSelector.AllVersions:
                 case null:
@@ -674,17 +684,28 @@ internal sealed partial class AqlSqlCompiler
 
         if (x.StandardPredicate is { } predicate)
         {
+            // Without the predicate's other tests: a guard that repeated them would double the SQL with each one.
+            string chosen = $"{_ehr}.IsQueryable = 1 AND {string.Join(" AND ", parts)}"
+                + (kind == VariableKind.Version && x.Contains is not null ? $" AND {HasData(alias)}" : string.Empty);
             foreach (AqlPredicateComparison comparison in predicate.Comparisons)
             {
                 _cancellationToken.ThrowIfCancellationRequested();
                 string test = MetadataTest(ref state, kind, alias, comparison);
-                parts.Add(AqlUnsupportedValue.CanRaise(test)
-                    ? GuardedBy($"{_ehr}.IsQueryable = 1 AND {string.Join(" AND ", parts)}", test)
-                    : test);
+                if (AqlUnsupportedValue.CanRaise(test))
+                {
+                    // Too long to repeat in the guard of every condition, so there the plan alone keeps the versions it
+                    // rejects out (F256).
+                    parts.Add(GuardedBy(chosen, test));
+                }
+                else
+                {
+                    parts.Add(test);
+                    visible.Add(test);
+                }
             }
         }
 
-        return string.Join(" AND ", parts);
+        return (string.Join(" AND ", parts), string.Join(" AND ", visible.Where(test => test.Length > 0)));
     }
 
     private string WitnessChain(ref LoweringState state, IReadOnlyList<Witness> chain, int index, string? anchor, string final)
@@ -737,7 +758,7 @@ internal sealed partial class AqlSqlCompiler
     private string ExistsVersion(ref LoweringState state, AqlClassExpression x, string? owner)
     {
         string alias = NewAlias(ref state, x.RmType == "VERSION" ? "v" : "o");
-        List<string> parts = [VersionRow(ref state, x, alias, owner)];
+        List<string> parts = [VersionRow(ref state, x, alias, owner).Row];
         if (x.Contains is { } contained)
         {
             parts.Add(Subtree(ref state, contained, anchor: null, owner: alias));
@@ -1828,7 +1849,9 @@ internal sealed partial class AqlSqlCompiler
                     throw new AqlNotSupportedException(AqlUnsupportedReason.Ordering, $"With DISTINCT, ORDER BY {order.Path} must be one of the selected paths.");
                 }
 
-                // Needs no guard: whether it refuses depends on what the groups aggregate, so it runs after FROM and WHERE.
+                // Not guarded: the rows are out of scope here. Whether a key refuses depends on what the groups aggregate, so
+                // it runs after FROM and WHERE. Only for a whole value (DistinctKey) it depends on a column they group by, so
+                // there the plan alone keeps hidden values out (F256).
                 AddOrderKey(DistinctKey(index, order.Path), direction);
             }
             else
@@ -2283,7 +2306,11 @@ internal sealed partial class AqlSqlCompiler
     /// A declared variable. <paramref name="Type"/> is set for a node, and <paramref name="Version"/>, the version row its
     /// whole document is read from, for a COMPOSITION.
     /// </summary>
-    private sealed record Variable(string Alias, VariableKind Kind, bool InsideOr, AqlRmPathType? Type, string? Version = null);
+    private sealed record Variable(string Alias, VariableKind Kind, bool InsideOr, AqlRmPathType? Type, string? Version = null)
+    {
+        /// <summary>True for a VERSION that contains something, which a tombstone cannot.</summary>
+        public bool HasContents { get; init; }
+    }
 
     private sealed record ValueRef(string V, string T, string R, ValueShape Shape, string? NodeKey)
     {
