@@ -21,6 +21,7 @@ internal sealed class StallingSqlProxy : IAsyncDisposable
     private readonly TaskCompletionSource _stalled = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Task _running;
     private TcpClient? _client;
+    private long _received;
 
     public StallingSqlProxy(string database, int bytesBeforeStall)
     {
@@ -37,6 +38,9 @@ internal sealed class StallingSqlProxy : IAsyncDisposable
 
     /// <summary>The database's connection string through this proxy, for one unpooled connection.</summary>
     public string ConnectionString { get; }
+
+    /// <summary>The bytes that the server sent and the proxy passed on.</summary>
+    public long Received => Interlocked.Read(ref _received);
 
     /// <summary>Completes when the proxy has stopped passing on what the server sends.</summary>
     public Task Stalled => _stalled.Task;
@@ -83,6 +87,7 @@ internal sealed class StallingSqlProxy : IAsyncDisposable
             }
 
             await client.WriteAsync(buffer.AsMemory(0, read), _stop.Token);
+            Interlocked.Add(ref _received, read);
             remaining -= read;
         }
 
