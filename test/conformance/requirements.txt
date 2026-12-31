@@ -42,10 +42,12 @@ robotframework==6.1.1
 robotframework-databaselibrary==1.2.4
 robotframework-jsonlibrary==0.3.1
 robotframework-requests==0.9.1
-# Must stay below 81: RESTinstance's dependency flex imports pkg_resources, and the suite imports distutils.util,
-# which Python 3.12 only provides through setuptools' shim. Dependabot #55 (84.1.0) breaks `import REST`; see README.md,
-# "Python packages".
-setuptools==75.8.0
+# Must stay below 81, the limit setuptools itself names for users of pkg_resources (82.0.0 removes it): RESTinstance's
+# dependency flex imports it. The suite also imports distutils.util, which Python 3.12 only provides through setuptools'
+# shim. At least 78.1.1, which fixes Dependabot alert 5. Alerts 8 (fixed in 83.0.0) and 15 (fixed in 84.1.0) stay open,
+# because those versions have no pkg_resources; the runner does not reach the affected code. See README.md, "Python
+# packages".
+setuptools==80.10.2
 six==1.17.0
 strict-rfc3339==0.7
 text-unidecode==1.3
