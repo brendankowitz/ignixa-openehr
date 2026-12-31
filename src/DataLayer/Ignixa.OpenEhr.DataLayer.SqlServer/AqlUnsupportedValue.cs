@@ -42,7 +42,7 @@ internal static class AqlUnsupportedValue
     /// <summary>A stored DV_DATE that is no date.</summary>
     public const string Date = "date";
 
-    /// <summary>A stored DV_TIME that is no time, or is written with a comma, without colons or with a short offset.</summary>
+    /// <summary>A stored DV_TIME that is no time, or is written with a comma, in compact form or with an offset without a colon.</summary>
     public const string Time = "time";
 
     /// <summary>A stored DV_TIME with a nonzero digit past the seventh fractional-second one.</summary>
@@ -114,7 +114,7 @@ internal static class AqlUnsupportedValue
                 + "so it cannot be compared chronologically, ordered or aggregated exactly.",
             Date => "A stored DV_DATE is not a valid openEHR date, so it cannot be compared.",
             Time => "A stored DV_TIME cannot be compared: it is not a valid openEHR time, it is written with a decimal comma, "
-                + "without colons or with an offset other than Z or +01:00, or it is longer than 1,000 characters.",
+                + "in compact form such as 100000 or with an offset that is not Z or ±hh:mm, or it is longer than 1,000 characters.",
             TimePrecision => "A stored DV_TIME exceeds the precision of 100 nanoseconds that comparisons support: at most seven "
                 + "fractional-second digits, not counting trailing zeros.",
             Duration => "A stored DV_DURATION cannot be compared: it is not a valid openEHR duration, or it is longer than 1,000 characters.",

@@ -535,8 +535,9 @@ such as `+02` are accepted. In a `GET` query string, encode `+` as `%2B`.
 
 A DV_DATE, DV_TIME or DV_DURATION is compared by value too:
 
-- **Dates:** `2026-01-01` equals `20260101`. A partial date such as `2026-01` compares only with dates outside its month; it
-  neither equals nor precedes `2026-01-01`.
+- **Dates:** `2026-01-01` equals `20260101`, and `2026-01` equals `202601`. Against a more precise date, a partial date
+  compares only when that date lies outside its month or year: `2026-01` neither equals nor precedes `2026-01-01`, but is
+  after `2025-12-31`.
 - **Times:** two times with offsets compare as instants of the same day, so `12:00:00+02:00` equals `10:00:00Z`. A time with
   an offset does not match one without.
 - **Durations:** compared by their seconds, with the averages openEHR defines: 365.24 days a year and 30.42 days a month.
@@ -552,17 +553,18 @@ A string can name values of two types: `2026` is a year and the time 20:26, and 
 offset `-01`. On a path that holds both, it matches rows of both types. A time with a nonzero digit past the seventh
 fractional one names no value.
 
-`NOW()` and `CURRENT_DATE_TIME()` are instants, so they match only a DV_DATE_TIME. `CURRENT_DATE()` is the server's local
-date and compares with a DV_DATE. `CURRENT_TIME()` is the server's local time without an offset, so it matches only a
-DV_TIME without one.
+`NOW()` and `CURRENT_DATE_TIME()` are instants, so they match only a DV_DATE_TIME. `CURRENT_DATE()` and
+`CURRENT_TIME()` are the strings `YYYY-MM-DD` and `hh:mm:ss` of the server's local date and time. They compare as any such
+string does: with a DV_DATE or a DV_TIME by value, and with a DV_TEXT by characters. `CURRENT_TIME()` has no offset, so of
+the DV_TIME values it matches only those without one.
 
 The stored value matters too. A stored DV_DATE_TIME without an offset or without seconds matches no date-time, whatever
 the operator: the comparison leaves its row out without an error, and `NOT` around the comparison returns the row. A
-stored DV_DATE_TIME or DV_TIME with a comma fraction, in compact form or with a short offset (`+02`) refuses the whole
-query with 400 when a comparison reads it, because the server does not yet compare those stored spellings exactly. So does
-a DV_TIME or DV_DURATION longer than 1,000 characters. One in an EHR that is not queryable never affects the query. One
-in a version that has since been replaced or deleted does so only when the query reads earlier versions, as
-`VERSION v[ALL_VERSIONS]` does: then it is refused too.
+stored DV_DATE_TIME or DV_TIME with a comma fraction, in compact form or with an offset without a colon (`+02`,
+`+0200`) refuses the whole query with 400 when a comparison reads it, because the server does not yet compare those stored
+spellings exactly. So does a DV_TIME or DV_DURATION longer than 1,000 characters. One in an EHR that is not queryable never
+affects the query. One in a version that has since been replaced or deleted does so only when the query reads earlier
+versions, as `VERSION v[ALL_VERSIONS]` does: then it is refused too.
 
 Previously, a string parameter was compared with these values as text, which returned wrong rows when spellings, offsets
 or precisions differed (`P10D` came before `P9D`). A date-time literal never matched a DV_TEXT, and date-only and
