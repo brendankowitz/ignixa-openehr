@@ -108,10 +108,11 @@ internal sealed partial class AqlSqlCompiler
         string end = AddParameter(ref state, SqlDbType.BigInt, operand.Start + operand.Length);
         const string Minute = TwoDigits + ":" + TwoDigits;
         const string Second = Minute + ":" + TwoDigits;
+        // LIKE, because = and IN ignore trailing spaces. The zone starts at its sign or Z, so it is never only spaces.
         string valid = $"(x2.clock LIKE N'{TwoDigits}' OR x2.clock LIKE N'{Minute}' OR x2.clock LIKE N'{Second}' "
             + $"OR (x2.clock LIKE N'{Second}.[0-9]%' AND SUBSTRING(x2.clock, 10, DATALENGTH(x2.clock)) NOT LIKE {NotDigits})) "
             + "AND x3.h <= 23 AND x3.m <= 59 AND x3.s <= 60 "
-            + $"AND (x2.zone IN (N'', N'Z') OR (x2.zone LIKE N'{ColonOffset}' AND x3.om <= 59 AND x3.oh * 60 + x3.om <= 840))";
+            + $"AND (x2.zone = N'' OR x2.zone LIKE N'Z' OR (x2.zone LIKE N'{ColonOffset}' AND x3.om <= 59 AND x3.oh * 60 + x3.om <= 840))";
         return "SELECT CASE WHEN COUNT(x2.v) = 0 THEN NULL "
             + $"WHEN COUNT(x4.a) = 0 THEN CONVERT(int, {AqlUnsupportedValue.Raise(AqlUnsupportedValue.Time, Counted)}) "
             + $"WHEN MAX(x4.excess) = 1 THEN CONVERT(int, {AqlUnsupportedValue.Raise(AqlUnsupportedValue.TimePrecision, Counted)}) "
