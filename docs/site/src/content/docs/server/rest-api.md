@@ -539,8 +539,12 @@ DV_DATE_TIME by instant and a DV_TEXT by its characters. A date-time matches no 
 that can only hold a DV_DATE_TIME, a string that is not an exact instant (no offset, no seconds, an impossible date, or a
 nonzero digit past the seventh fractional one) is refused with 400.
 
+The stored value matters too. A stored DV_DATE_TIME without an offset or without seconds matches no date-time, so its row is
+left out without an error. One with a comma fraction, in compact form or with a short offset (`+02`) refuses the whole
+query with 400 when a comparison reads it, because the server does not yet compare those stored spellings exactly.
+
 Previously, a string parameter was compared with a DV_DATE_TIME as text, which returned wrong rows when offsets or
-fractions differed, and a date-time literal never matched a DV_TEXT. Clients that relied on either now get other rows.
+fractions differed, and a date-time literal never matched a DV_TEXT. Clients that relied on either now get other rows, or a 400 for the stored spellings above.
 
 ### AQL limits
 
