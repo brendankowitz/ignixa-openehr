@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Sockets;
@@ -117,6 +118,47 @@ public sealed class SqlServerAqlExecutorTimeoutTests(SqlServerTestDatabases data
         result.ShouldBeOfType<AqlExecutionResult.TimedOut>();
     }
 
+    // SqlClient fails the read a moment before it marks the connection as broken. A reader closed in between reads again
+    // and throws, because the first read is still pending. The test holds SqlClient at that moment.
+    [SqlServerTheory]
+    [InlineData(Names, false)]
+    [InlineData(WholeObjects, false)]
+    [InlineData(WholeObjects, true)]
+    [Trait("Category", "Integration")]
+    public async Task GivenAReaderThatCannotBeClosedAfterATimeout_WhenExecuting_ThenTheTimeoutDecides(string aql, bool callerCancels)
+    {
+        await using StallingSqlProxy proxy = await StallInsideAColumnAsync();
+        string pooled = new SqlConnectionStringBuilder(proxy.ConnectionString) { Pooling = true }.ConnectionString;
+        using var connections = new SqlConnectionObserver(pooled);
+        using var activity = new Activity("test");
+        activity.Start();
+        using var cancellation = new CancellationTokenSource();
+        var executor = new SqlServerAqlExecutor(_ => pooled);
+
+        Task<AqlExecutionResult> running = RunAsync(executor, aql, cancellation.Token);
+        await proxy.Stalled.WaitAsync(TimeSpan.FromSeconds(30));
+        await Task.Delay(200);
+        if (callerCancels)
+        {
+            await cancellation.CancelAsync();
+        }
+
+        connections.FailPendingRead(await TimeoutAsync());
+
+        if (callerCancels)
+        {
+            await Should.ThrowAsync<OperationCanceledException>(() => running);
+        }
+        else
+        {
+            (await running).ShouldBeOfType<AqlExecutionResult.TimedOut>();
+        }
+
+        connections.IsDiscarded.ShouldBeTrue();
+        ActivityEvent failure = activity.Events.ShouldHaveSingleItem();
+        failure.Tags.ShouldBe([new("exception.type", typeof(NotSupportedException).FullName)]);
+    }
+
     [SqlServerTheory]
     [InlineData(Names)]
     [InlineData(WholeObjects)]
@@ -189,6 +231,19 @@ public sealed class SqlServerAqlExecutorTimeoutTests(SqlServerTestDatabases data
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
         await NewEhrWithAsync(store, new TenantId(1), Composition(new string('n', 200_000)));
         return new StallingSqlProxy(database, bytesBeforeStall: 100_000);
+    }
+
+    /// <summary>A command timeout as SqlClient reports it.</summary>
+    private async Task<SqlException> TimeoutAsync()
+    {
+        await using var connection = new SqlConnection((await CreateStoreAsync(databases)).Item1);
+        await connection.OpenAsync();
+        await using SqlCommand command = connection.CreateCommand();
+        command.CommandTimeout = 1;
+        command.CommandText = "WAITFOR DELAY '00:00:20';";
+        SqlException timeout = await Should.ThrowAsync<SqlException>(() => command.ExecuteNonQueryAsync());
+        timeout.Number.ShouldBe(-2);
+        return timeout;
     }
 
     private static async Task KillTheSessionBlockedByAsync(SqlConnection blocker, string database)
