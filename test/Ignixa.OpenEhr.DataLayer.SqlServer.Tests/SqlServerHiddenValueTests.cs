@@ -25,12 +25,24 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 public sealed class SqlServerHiddenValueTests(SqlServerTestDatabases databases) : IClassFixture<SqlServerTestDatabases>
 {
     private const string Good = "2026-01-01T10:00:00Z";
+    private const string Early = "2001-01-01T10:00:00Z";
+    private const string Comma = "2001-01-01T10:00:00,5Z";
+    private const string Compact = "20010101T100000Z";
+    private const string ShortOffset = "2001-01-01T10:00:00+02";
+    private const string Time = "o/" + EventPath + "/time/value";
     private const string Containment = " CONTAINS COMPOSITION c CONTAINS OBSERVATION o[" + BloodPressure + "] ";
 
     private static readonly XNamespace Plan = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
     private static readonly TenantId Tenant = new(1);
     private static readonly string Value = "o/" + ItemPath("at0004") + "/value/value";
     private static readonly string Magnitude = "o/" + ItemPath("at0004") + "/value/magnitude";
+
+    // A path that only holds a date-time, and one of several types.
+    private static readonly string[] InstantConditions =
+    [
+        $"{Time} > $p", $"NOT {Time} <= $p", $"{Time} < NOW()", $"CURRENT_DATE_TIME() != {Time}",
+        $"{Value} > $p", $"{Value} matches {{'{Early}', $p}}", $"NOW() >= {Value}",
+    ];
 
     public enum Hidden
     {
@@ -97,6 +109,22 @@ public sealed class SqlServerHiddenValueTests(SqlServerTestDatabases databases) 
         { $"SELECT TOP 2 BACKWARD c/name/value", $"ORDER BY {Magnitude}" },
     };
 
+    public static TheoryData<Hidden, string> HiddenSpellings
+    {
+        get
+        {
+            var cases = new TheoryData<Hidden, string>();
+            foreach (Hidden hidden in Enum.GetValues<Hidden>())
+            {
+                cases.Add(hidden, Comma);
+                cases.Add(hidden, Compact);
+                cases.Add(hidden, ShortOffset);
+            }
+
+            return cases;
+        }
+    }
+
     [SqlServerTheory]
     [MemberData(nameof(Cases))]
     public async Task GivenABadValueThatNobodyCanSee_WhenQueryingItsPath_ThenOnlyTheVisibleRowsDecide(Hidden hidden, Bad bad, bool oneEhr)
@@ -162,6 +190,78 @@ public sealed class SqlServerHiddenValueTests(SqlServerTestDatabases databases) 
         {
             (await QueryAsync(database, $"SELECT c/name/value {From(scope)} {Test(bad)}")).ShouldBeOfType<AqlExecutionResult.NotSupported>();
         }
+    }
+
+    /// <summary>A string parameter and the clock compare by instant (F246), which refuses these stored spellings of one.</summary>
+    [SqlServerTheory]
+    [MemberData(nameof(HiddenSpellings))]
+    public async Task GivenAHiddenTimeInAnUnsupportedSpelling_WhenComparedWithAParameterOrTheClock_ThenOnlyTheVisibleRowsDecide(Hidden hidden, string spelling)
+    {
+        (string database, Guid ehrId) = await SeedAsync(hidden, Timed(Early), Timed(spelling));
+
+        foreach (Guid? scope in new Guid?[] { null, ehrId })
+        {
+            foreach ((string aql, object?[] cells) in InstantQueries(scope))
+            {
+                RowsOf(await QueryAsync(database, aql, InstantParameter())).Select(r => r[0]).ShouldBe(cells, aql);
+            }
+        }
+    }
+
+    [SqlServerTheory]
+    [InlineData(Comma)]
+    [InlineData(Compact)]
+    [InlineData(ShortOffset)]
+    public async Task GivenAVisibleTimeInAnUnsupportedSpelling_WhenComparedWithAParameterOrTheClock_ThenTheQueryIsRefused(string spelling)
+    {
+        (string database, Guid ehrId) = await SeedAsync(null, Timed(Early), Timed(Early));
+        await CommitAsync(new SqlServerOpenEhrStore(_ => database), Tenant, ehrId, Guid.NewGuid(), Timed(spelling));
+
+        foreach (Guid? scope in new Guid?[] { null, ehrId })
+        {
+            foreach ((string aql, _) in InstantQueries(scope))
+            {
+                (await QueryAsync(database, aql, InstantParameter())).ShouldBeOfType<AqlExecutionResult.NotSupported>(aql)
+                    .ReasonCode.ShouldBe(AqlUnsupportedReason.StoredValue, aql);
+            }
+        }
+    }
+
+    /// <summary>The optimizer may keep a hidden row out by luck, so look at where the plan evaluates the comparison.</summary>
+    [SqlServerFact]
+    public async Task GivenAComparisonWithAParameterOrTheClock_WhenPlanned_ThenItRunsOnlyForVisibleRows()
+    {
+        (string database, Guid ehrId) = await SeedAsync(Hidden.Superseded, Timed(Early), Timed(Comma));
+
+        foreach (Guid? scope in new Guid?[] { null, ehrId })
+        {
+            foreach (string condition in InstantConditions)
+            {
+                await ShouldRefuseOnlyVisibleRowsAsync(
+                    database, AqlSqlCompiler.Compile(Parse($"SELECT c/name/value {From(scope)} WHERE {condition}"), InstantParameter(), Tenant.Value, 0, 10));
+            }
+        }
+    }
+
+    /// <summary>The uid of a predicate hides the other versions from a comparison with a parameter too.</summary>
+    [SqlServerTheory]
+    [InlineData("uid/value='{0}' and commit_audit/time_committed/value > $p")]
+    [InlineData("commit_audit/time_committed/value > $p and uid/value='{0}'")]
+    public async Task GivenASupersededCommitTimeInAnUnsupportedSpelling_WhenThePredicateComparesItWithAParameter_ThenOnlyTheChosenVersionDecides(string predicate)
+    {
+        (string database, Guid _) = await SeedAsync(Hidden.Superseded, Bad.Number);
+        string latest = await TestSql.ScalarAsync<string>(database, "SELECT VersionUid FROM dbo.ObjectVersion WHERE TrunkVersion = 2;");
+        await TestSql.ExecuteAsync(
+            database,
+            "UPDATE dbo.ObjectVersion SET AuditJson = JSON_MODIFY(AuditJson, '$.time_committed.value', '2026-01-01T10:00:00+02') WHERE IsLatest = 0;");
+        string Aql(string uid) =>
+            $"SELECT c/name/value FROM EHR e CONTAINS VERSION v[{string.Format(CultureInfo.InvariantCulture, predicate, uid)}] CONTAINS COMPOSITION c";
+
+        RowsOf(await QueryAsync(database, Aql(latest), InstantParameter())).ShouldHaveSingleItem();
+        CompiledAqlQuery compiled = AqlSqlCompiler.Compile(Parse(Aql(latest)), InstantParameter(), Tenant.Value, 0, 10);
+        await PlanAsync(database, compiled with { Sql = compiled.Sql + " OPTION (FORCE ORDER, LOOP JOIN, MAXDOP 1)" });
+
+        (await QueryAsync(database, Aql(latest[..^1] + "1"), InstantParameter())).ShouldBeOfType<AqlExecutionResult.NotSupported>();
     }
 
     /// <summary>One condition over two compositions of the EHR: the version of each must be visible, whichever holds the value.</summary>
@@ -376,12 +476,17 @@ public sealed class SqlServerHiddenValueTests(SqlServerTestDatabases databases) 
         {
             CompiledAqlQuery compiled = AqlSqlCompiler.Compile(
                 Parse($"SELECT c/name/value {From(scope)} {Test(bad)}"), new Dictionary<string, object?>(), Tenant.Value, 0, 10);
-            XDocument plan = await PlanAsync(database, compiled);
-            XElement[] refusing = [.. plan.Descendants(Plan + "RelOp").Where(o => ScalarsOf(o).Any(s => s.Contains("AQL_UNSUPPORTED", StringComparison.Ordinal)))];
-
-            refusing.ShouldNotBeEmpty();
-            refusing.ShouldAllBe(o => IsGuarded(o), compiled.Sql);
+            await ShouldRefuseOnlyVisibleRowsAsync(database, compiled);
         }
+    }
+
+    private static async Task ShouldRefuseOnlyVisibleRowsAsync(string database, CompiledAqlQuery compiled)
+    {
+        XDocument plan = await PlanAsync(database, compiled);
+        XElement[] refusing = [.. plan.Descendants(Plan + "RelOp").Where(o => ScalarsOf(o).Any(s => s.Contains("AQL_UNSUPPORTED", StringComparison.Ordinal)))];
+
+        refusing.ShouldNotBeEmpty();
+        refusing.ShouldAllBe(o => IsGuarded(o), compiled.Sql);
     }
 
     private static bool IsGuarded(XElement refusing) =>
@@ -435,26 +540,52 @@ public sealed class SqlServerHiddenValueTests(SqlServerTestDatabases databases) 
         _ => Bp(new string('n', 4_001), Good, 150),
     };
 
+    /// <summary>A composition with <paramref name="time"/> as the time of its event and as the value of its element.</summary>
+    private static Composition Timed(string time) =>
+        Composition("visible", Observation(BloodPressure, Event(time, ElementOf("at0004", "Item", new DvDateTime { Value = time }))));
+
+    private static Dictionary<string, object?> InstantParameter() => new() { ["p"] = "2000-01-01T12:00:00+02:00" };
+
+    /// <summary>Queries with an operand that compares by instant, and the cells that three compositions of <see cref="Early"/> give.</summary>
+    private static IEnumerable<(string Aql, object?[] Cells)> InstantQueries(Guid? scope)
+    {
+        object?[] three = ["visible", "visible", "visible"];
+        foreach (string condition in InstantConditions)
+        {
+            yield return ($"SELECT c/name/value {From(scope)} WHERE {condition}", three);
+        }
+
+        string from = $"{From(scope)} WHERE {Time} > $p";
+        yield return ($"SELECT c/name/value {from} ORDER BY {Time} DESC", three);
+        yield return ($"SELECT DISTINCT c/name/value {from}", ["visible"]);
+        yield return ($"SELECT COUNT(*) {from}", [3L]);
+        yield return ($"SELECT MAX({Time}) {from}", [Early]);
+        yield return ($"SELECT LENGTH({Time}) {from}", [20m, 20m, 20m]);
+    }
+
     /// <summary>One EHR with three visible compositions, and one bad value hidden as <paramref name="hidden"/> says.</summary>
-    private async Task<(string Database, Guid EhrId)> SeedAsync(Hidden? hidden, Bad bad)
+    private Task<(string Database, Guid EhrId)> SeedAsync(Hidden? hidden, Bad bad) =>
+        SeedAsync(hidden, Composition(bad, isBad: false), Composition(bad, isBad: true));
+
+    private async Task<(string Database, Guid EhrId)> SeedAsync(Hidden? hidden, Composition good, Composition bad)
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
-        Guid ehrId = await NewEhrWithAsync(store, Tenant, [.. Enumerable.Range(0, hidden == Hidden.Superseded ? 2 : 3).Select(_ => Composition(bad, isBad: false))]);
+        Guid ehrId = await NewEhrWithAsync(store, Tenant, [.. Enumerable.Range(0, hidden == Hidden.Superseded ? 2 : 3).Select(_ => good)]);
         var hiddenUid = Guid.NewGuid();
         switch (hidden)
         {
             case Hidden.Superseded:
-                await CommitAsync(store, Tenant, ehrId, hiddenUid, Composition(bad, isBad: true));
-                await CommitAsync(store, Tenant, ehrId, hiddenUid, Composition(bad, isBad: false), trunk: 2);
+                await CommitAsync(store, Tenant, ehrId, hiddenUid, bad);
+                await CommitAsync(store, Tenant, ehrId, hiddenUid, good, trunk: 2);
                 break;
             case Hidden.Deleted:
-                await CommitAsync(store, Tenant, ehrId, hiddenUid, Composition(bad, isBad: true));
+                await CommitAsync(store, Tenant, ehrId, hiddenUid, bad);
                 await store.CommitAsync(Tenant, TestWrites.DeleteComposition(ehrId, hiddenUid, 2, TestRm.At(2)), null, CancellationToken.None);
                 break;
             case Hidden.NotQueryable:
                 var closed = Guid.NewGuid();
                 await NewEhrAsync(store, Tenant, closed, isQueryable: false);
-                await CommitAsync(store, Tenant, closed, hiddenUid, Composition(bad, isBad: true));
+                await CommitAsync(store, Tenant, closed, hiddenUid, bad);
                 break;
         }
 
