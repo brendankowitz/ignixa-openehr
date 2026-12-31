@@ -47,7 +47,7 @@ robotframework-requests==0.9.1
 # shim. At least 78.1.1, which fixes Dependabot alert 5. Alerts 8 (fixed in 83.0.0) and 15 (fixed in 84.1.0) stay open,
 # because those versions have no pkg_resources; the runner does not reach the affected code. See README.md, "Python
 # packages".
-setuptools==80.10.2
+setuptools==84.1.0
 six==1.17.0
 strict-rfc3339==0.7
 text-unidecode==1.3
