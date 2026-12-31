@@ -57,6 +57,7 @@ public sealed class SqlServerAqlExecutorDateTimeDurationTests(SqlServerTestDatab
         { "10:00:00Z", "? ? ? ? ? ? ? ? ? ? = = > < >" },
         { "10:00:00+00", "? ? ? ? ? ? ? ? ? ? = = > < >" },
         { "120000+0200", "? ? ? ? ? ? ? ? ? ? = = > < >" },
+        { "12:00:00+0200", "? ? ? ? ? ? ? ? ? ? = = > < >" },
         { "10:00Z", "? ? ? ? ? ? ? ? ? = ? ? ? < >" },
         { "10:00:00.12345678", "? ? ? ? ? ? ? ? ? ? ? ? ? ? ?" },
         { "24:00:00", "? ? ? ? ? ? ? ? ? ? ? ? ? ? ?" },
@@ -107,6 +108,7 @@ public sealed class SqlServerAqlExecutorDateTimeDurationTests(SqlServerTestDatab
     [InlineData("time", "10:00:00,5")]
     [InlineData("time", "10:00:00.12345678")]
     [InlineData("time", "10:00:00+02")]
+    [InlineData("time", "10:00:00+0200")]
     [InlineData("time", "24:00:00")]
     [InlineData("time", "10:60")]
     [InlineData("date", "2026-02-30")]

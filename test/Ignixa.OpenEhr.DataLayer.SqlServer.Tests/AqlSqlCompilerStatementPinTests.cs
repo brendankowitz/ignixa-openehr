@@ -26,8 +26,8 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 /// The 82 that compare, order or take the extreme of a possible date-time were retaken because its conversion now drops
 /// zeros past the seventh fractional digit (F103). With that one fragment mapped back, every earlier digest still matched.
 /// where-duration-string-compare, where-text-equals and where-text-no-match were retaken because a string on a path of several
-/// types no longer compares with a DV_DATE_TIME as text (F246). They were
-/// retaken again because such a path compares a DV_DATE, DV_TIME or DV_DURATION by value and never as text (F247).
+/// types no longer compares with a DV_DATE_TIME as text (F246), and again because it compares a DV_DATE, DV_TIME or DV_DURATION
+/// by value and never as text (F247).
 /// The 94 that can refuse a value were retaken because the refusal now runs only for rows the query may see (F255); without
 /// that guard every earlier digest still matched.
 /// Ordering by a whole data value of unknown type and comparing a whole object were pinned here and are now refused; see
@@ -200,7 +200,7 @@ public sealed partial class AqlSqlCompilerStatementPinTests
         ["oracle: where-boolean-false"] = "3A7D5E9271D72929",
         ["oracle: where-boolean"] = "6367BD977D41C80E",
         ["oracle: where-datetime-same-offset"] = "E30C345315454C10",
-        ["oracle: where-duration-string-compare"] = "A94764D466DE1712",
+        ["oracle: where-duration-string-compare"] = "25946440FC784136",
         ["oracle: where-exists-and-probe"] = "012A2682098B908A",
         ["oracle: where-exists-probe"] = "17FC4BD70AF5038A",
         ["oracle: where-integer-ordinal-distinct"] = "C5150A7B1A8203C9",

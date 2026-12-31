@@ -125,6 +125,32 @@ public sealed class SqlServerHiddenValueTests(SqlServerTestDatabases databases) 
         }
     }
 
+    /// <summary>A value that is greater than the operand, one of its type that no comparison can read, and the operand.</summary>
+    public static TheoryData<string, string, string> Temporals => new()
+    {
+        { "2026-01-02", "2026-02-30", "2026-01-01" },
+        { "10:00:00", "10:00:00,5", "09:00:00" },
+        { "10:00:00Z", "10:00:00.12345678Z", "09:00:00Z" },
+        { "PT2H", "P1D1Y", "PT1H" },
+    };
+
+    public static TheoryData<Hidden, string, string, string> HiddenTemporals
+    {
+        get
+        {
+            var cases = new TheoryData<Hidden, string, string, string>();
+            foreach (Hidden hidden in Enum.GetValues<Hidden>())
+            {
+                foreach (object[] values in Temporals)
+                {
+                    cases.Add(hidden, (string)values[0], (string)values[1], (string)values[2]);
+                }
+            }
+
+            return cases;
+        }
+    }
+
     [SqlServerTheory]
     [MemberData(nameof(Cases))]
     public async Task GivenABadValueThatNobodyCanSee_WhenQueryingItsPath_ThenOnlyTheVisibleRowsDecide(Hidden hidden, Bad bad, bool oneEhr)
@@ -222,6 +248,43 @@ public sealed class SqlServerHiddenValueTests(SqlServerTestDatabases databases) 
             foreach ((string aql, _) in InstantQueries(scope))
             {
                 (await QueryAsync(database, aql, InstantParameter())).ShouldBeOfType<AqlExecutionResult.NotSupported>(aql)
+                    .ReasonCode.ShouldBe(AqlUnsupportedReason.StoredValue, aql);
+            }
+        }
+    }
+
+    /// <summary>A DV_DATE, DV_TIME or DV_DURATION compares by value (F247), which refuses one that cannot be read exactly.</summary>
+    [SqlServerTheory]
+    [MemberData(nameof(HiddenTemporals))]
+    public async Task GivenAHiddenDateTimeOrDurationThatCannotBeRead_WhenCompared_ThenOnlyTheVisibleRowsDecide(Hidden hidden, string good, string bad, string operand)
+    {
+        (string database, Guid ehrId) = await SeedAsync(hidden, Holding(good, good), Holding(good, bad));
+
+        foreach (Guid? scope in new Guid?[] { null, ehrId })
+        {
+            foreach ((string aql, object?[] cells) in TemporalQueries(scope, good))
+            {
+                RowsOf(await QueryAsync(database, aql, new Dictionary<string, object?> { ["p"] = operand })).Select(r => r[0]).ShouldBe(cells, aql);
+            }
+
+            await ShouldRefuseOnlyVisibleRowsAsync(
+                database,
+                AqlSqlCompiler.Compile(Parse($"SELECT c/name/value {From(scope)} WHERE NOT {Value} <= '{operand}'"), new Dictionary<string, object?>(), Tenant.Value, 0, 10));
+        }
+    }
+
+    [SqlServerTheory]
+    [MemberData(nameof(Temporals))]
+    public async Task GivenAVisibleDateTimeOrDurationThatCannotBeRead_WhenCompared_ThenTheQueryIsRefused(string good, string bad, string operand)
+    {
+        (string database, Guid ehrId) = await SeedAsync(null, Holding(good, good), Holding(good, good));
+        await CommitAsync(new SqlServerOpenEhrStore(_ => database), Tenant, ehrId, Guid.NewGuid(), Holding(good, bad));
+
+        foreach (Guid? scope in new Guid?[] { null, ehrId })
+        {
+            foreach ((string aql, _) in TemporalQueries(scope, good))
+            {
+                (await QueryAsync(database, aql, new Dictionary<string, object?> { ["p"] = operand })).ShouldBeOfType<AqlExecutionResult.NotSupported>(aql)
                     .ReasonCode.ShouldBe(AqlUnsupportedReason.StoredValue, aql);
             }
         }
@@ -543,6 +606,31 @@ public sealed class SqlServerHiddenValueTests(SqlServerTestDatabases databases) 
     /// <summary>A composition with <paramref name="time"/> as the time of its event and as the value of its element.</summary>
     private static Composition Timed(string time) =>
         Composition("visible", Observation(BloodPressure, Event(time, ElementOf("at0004", "Item", new DvDateTime { Value = time }))));
+
+    /// <summary>A composition whose element holds <paramref name="value"/>, in the type that <paramref name="good"/> is written in.</summary>
+    private static Composition Holding(string good, string value)
+    {
+        DataValue stored = good[0] == 'P' ? new DvDuration { Value = value } : good.Contains(':', StringComparison.Ordinal) ? new DvTime { Value = value } : new DvDate { Value = value };
+        return Composition("visible", Observation(BloodPressure, Event(Good, ElementOf("at0004", "Item", stored))));
+    }
+
+    /// <summary>Queries that compare with $p, and the cells that three compositions holding <paramref name="good"/> give.</summary>
+    private static IEnumerable<(string Aql, object?[] Cells)> TemporalQueries(Guid? scope, string good)
+    {
+        object?[] three = ["visible", "visible", "visible"];
+        foreach (string condition in new[]
+        {
+            $"{Value} > $p", $"NOT {Value} <= $p", $"{Value} matches {{'{good}', $p}}", $"EXISTS {Value} AND {Value} != $p", $"NOT ({Value} < $p OR {Value} = $p)",
+        })
+        {
+            yield return ($"SELECT c/name/value {From(scope)} WHERE {condition}", three);
+        }
+
+        string from = $"{From(scope)} WHERE {Value} > $p";
+        yield return ($"SELECT c/name/value {from} ORDER BY c/name/value", three);
+        yield return ($"SELECT DISTINCT {Value} {from}", [good]);
+        yield return ($"SELECT COUNT(DISTINCT {Value}) {from}", [1L]);
+    }
 
     private static Dictionary<string, object?> InstantParameter() => new() { ["p"] = "2000-01-01T12:00:00+02:00" };
 

@@ -27,7 +27,7 @@ public sealed partial class AqlSqlCompilerRaisingSqlTests
     /// <summary>Functions and keywords before a parenthesis that no argument can make fail.</summary>
     private static readonly HashSet<string> Total = new(StringComparer.OrdinalIgnoreCase)
     {
-        "AND", "APPLY", "AS", "BY", "ELSE", "EXISTS", "FROM", "IN", "NOT", "ON", "OR", "OVER", "SELECT", "THEN", "TOP", "WHEN", "WHERE", "CASE",
+        "AND", "APPLY", "AS", "BY", "ELSE", "EXISTS", "FROM", "IN", "NOT", "ON", "OR", "OVER", "SELECT", "THEN", "TOP", "VALUES", "WHEN", "WHERE", "CASE",
         "CHARINDEX", "COALESCE", "CONCAT", "COUNT", "COUNT_BIG", "DATALENGTH", "DATEPART", "ISNULL", "LEN", "LOWER", "LTRIM", "MAX", "MIN", "NULLIF",
         "PATINDEX", "REPLACE", "REVERSE", "RIGHT", "ROW_NUMBER", "RTRIM", "STUFF", "TRY_CONVERT", "UPPER",
 
@@ -75,6 +75,7 @@ public sealed partial class AqlSqlCompilerRaisingSqlTests
             $"{Any} = true", "e/time_created/value > '2025-01-01T00:00:00Z'", $"{Any} LIKE 'a*'", $"{Number} matches {{1, 2.5}}", $"{Any} matches {{'a', 'b'}}",
             $"EXISTS {Any}", $"NOT EXISTS {Any}", "c/uid/value = 'x'", "e/ehr_id/value != 'x'",
             $"{Any} = '20260101T100000,5+02'", $"{Any} matches {{'a', '2025-01-01T00:00:00Z'}}", $"{Any} != NOW()", $"NOW() > {Any}",
+            $"{Any} > '2026-01-01'", $"NOT {Any} <= '10:00:00'", $"{Any} = 'PT1H'", $"{Any} matches {{'P1D', '2026', '10:00Z'}}",
             "c/context/start_time/value <= CURRENT_DATE_TIME()", "c/name/value != NOW()",
         }.Select(w => $"SELECT c/uid/value {Pair} WHERE {w}"),
         .. Calls.SelectMany(c => new[] { $"SELECT {c.Sql} {Pair}", $"SELECT c/uid/value {Pair} WHERE {c.Sql} = {c.Other}" }),
@@ -167,6 +168,9 @@ public sealed partial class AqlSqlCompilerRaisingSqlTests
     [InlineData("SELECT c/uid/value FROM EHR e CONTAINS VERSION v[commit_audit/time_committed/value > '2025-01-01T00:00:00Z'] CONTAINS COMPOSITION c WHERE {0}", "c/context/start_time/value > '2025-01-01T00:00:00Z'", " AND ")]
     [InlineData("SELECT c/uid/value FROM EHR e CONTAINS COMPOSITION c WHERE {0}", "NOT c/context/start_time/value > '2025-01-01T00:00:00Z'", " OR ")]
     [InlineData("SELECT c/uid/value FROM EHR e CONTAINS COMPOSITION c WHERE {0}", "c/context/start_time/value > '2025-01-01T00:00:00Z'", " AND ")]
+    [InlineData("SELECT c/uid/value FROM EHR e CONTAINS COMPOSITION c CONTAINS INTERVAL_EVENT i WHERE {0}", "i/width/value > 'PT1H'", " AND ")]
+    [InlineData("SELECT c/uid/value FROM EHR e CONTAINS COMPOSITION c CONTAINS ELEMENT i WHERE {0}", "NOT i/value/value > '2026-01-01'", " OR ")]
+    [InlineData("SELECT c/uid/value FROM EHR e CONTAINS COMPOSITION c CONTAINS ELEMENT i WHERE {0}", "i/value/value != '10:00:00'", " OR ")]
     [InlineData("SELECT {0} FROM EHR e CONTAINS FOLDER f", "CONTAINS('a', f/name/value)", ", ")]
     [InlineData("SELECT {0} FROM EHR e CONTAINS FOLDER f", "MAX(f/name/value)", ", ")]
     public void GivenManyTestsThatCanRefuse_WhenCompiled_ThenTheSqlGrowsLinearly(string aql, string test, string separator)
@@ -213,7 +217,8 @@ public sealed partial class AqlSqlCompilerRaisingSqlTests
     [GeneratedRegex("N?'(?:[^']|'')*'")]
     private static partial Regex Literal();
 
-    [GeneratedRegex(@"([A-Za-z_][A-Za-z_0-9]*)\s*\(")]
+    // Not the names of columns: AS x(a, b).
+    [GeneratedRegex(@"(?<!\bAS )\b([A-Za-z_][A-Za-z_0-9]*)\s*\(")]
     private static partial Regex Call();
 
     // Not COUNT(*) or SELECT *.

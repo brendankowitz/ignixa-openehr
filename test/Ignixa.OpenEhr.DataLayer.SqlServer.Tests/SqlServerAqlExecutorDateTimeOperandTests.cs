@@ -298,7 +298,7 @@ public sealed class SqlServerAqlExecutorDateTimeOperandTests(SqlServerTestDataba
     }
 
     [SqlServerFact]
-    public async Task GivenAPathThatOnlyHoldsADuration_WhenComparedWithADateTime_ThenNoComparisonIsTrue()
+    public async Task GivenAPathThatOnlyHoldsADuration_WhenComparedWithADateTime_ThenItIsRefused()
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
         Observation observation = Observation(Note);
@@ -319,7 +319,8 @@ public sealed class SqlServerAqlExecutorDateTimeOperandTests(SqlServerTestDataba
 
         foreach ((string text, Dictionary<string, object?> parameters) in Forms("!= {0}", "2026-01-01T10:00:00Z"))
         {
-            NamesOf(await QueryAsync(database, Query + text, parameters)).ShouldBeEmpty(text);
+            (await QueryAsync(database, Query + text, parameters)).ShouldBeOfType<AqlExecutionResult.NotSupported>(text)
+                .ReasonCode.ShouldBe(AqlUnsupportedReason.Value, text);
         }
 
         NamesOf(await QueryAsync(database, Query + "!= 'PT2H'")).ShouldBe(["interval"]);
