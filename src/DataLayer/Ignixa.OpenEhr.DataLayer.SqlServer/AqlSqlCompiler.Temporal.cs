@@ -157,7 +157,7 @@ internal sealed partial class AqlSqlCompiler
         // The designators and the digits right before them cover the whole text once and in order, or it is no duration. A
         // separator is one of the designators here, so it must not be the last.
         const string Ordered = "MAX(x2.v) NOT LIKE N'%[T.,]' AND MAX(x2.v) NOT LIKE N'%[.,]S' AND MAX(x2.d) NOT LIKE N'%[MWD]%Y%' AND MAX(x2.d) NOT LIKE N'%[WD]%M%' AND MAX(x2.d) NOT LIKE N'%D%W%' "
-            + "AND MAX(x2.c) NOT LIKE N'%[M.S]%H%' AND MAX(x2.c) NOT LIKE N'%[.S]%M%' AND MAX(x2.c) NOT LIKE N'%S%.%'";
+            + "AND MAX(x2.c) NOT LIKE N'%[M.S]%H%' AND MAX(x2.c) NOT LIKE N'%[.S]%M%'";
         return "SELECT CASE WHEN COUNT(x2.v) = 0 THEN NULL "
             + "WHEN COUNT(*) = 1 OR COUNT(*) <> COUNT(x6.w) + COUNT(x6.f) OR SUM(DATALENGTH(x5.n) + 2) <> 2 + MAX(DATALENGTH(x2.d) + DATALENGTH(x2.c)) "
             + $"OR NOT ({Ordered}) "

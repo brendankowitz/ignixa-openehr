@@ -29,10 +29,10 @@ public sealed class SqlServerAqlExecutorDateTimeDurationTests(SqlServerTestDatab
         ["2025", "2025-12-31", "2026", "2026-01", "202601", "2026-01-01", "20260101", "2026-01-02", "2026-02", "2027", "0000-02-29"];
 
     private static readonly string[] Times =
-        ["09", "10", "10:00", "10:00:00", "10:00:00.5", "10:00:00.50000000000", "10:01", "23:59:60", "10Z", "10:00Z", "10:00:00Z", "12:00:00+02:00", "10:00:00.5Z", "01:00:00+02:00", "23:00:00Z"];
+        ["09", "10", "10:00", "10:00:00", "10:00:00.5", "10:00:00.50000000000", "10:01", "23:59:60", "10Z", "10:00Z", "10:00:00Z", "12:00:00+02:00", "10:00:00.5Z", "01:00:00+02:00", "23:00:00Z", "08:00:00-02:00"];
 
     private static readonly string[] Durations =
-        ["-P1D", "PT0S", "-PT0S", "PT45M", "PT60M", "PT1H", "PT3600,0S", "PT1H0.0000000000000000000000000001S", "P7D", "P1W", "P10D", "P30D", "P1M", "P31D", "P12M", "P1Y", "P1Y2M1W3DT4H5M6.5S", "P2147483647Y2147483647M2147483647W2147483647DT2147483647H2147483647M79228162514264337593543950335S"];
+        ["-P1D", "-PT1.5S", "-PT0.5S", "PT0S", "-PT0S", "PT45M", "PT60M", "PT1H", "PT3600,0S", "PT1H0.0000000000000000000000000001S", "P7D", "P1W", "P10D", "P30D", "P1M", "P31D", "P12M", "P1Y", "P1Y2M1W3DT4H5M6.5S", "P2147483647Y2147483647M2147483647W2147483647DT2147483647H2147483647M79228162514264337593543950335S"];
 
     // One relation of the stored value to the operand per stored value above: < = > or ? where nothing matches.
     public static TheoryData<string, string> DateRelations => new()
@@ -52,43 +52,47 @@ public sealed class SqlServerAqlExecutorDateTimeDurationTests(SqlServerTestDatab
 
     public static TheoryData<string, string> TimeRelations => new()
     {
-        { "10:00:00", "< ? ? = > > > > ? ? ? ? ? ? ?" },
-        { "100000", "< ? ? = > > > > ? ? ? ? ? ? ?" },
-        { "10:00:00,5", "< ? ? < = = > > ? ? ? ? ? ? ?" },
-        { "10:00", "< ? = ? ? ? > > ? ? ? ? ? ? ?" },
-        { "10", "< = ? ? ? ? ? > ? ? ? ? ? ? ?" },
-        { "10:00:00Z", "? ? ? ? ? ? ? ? ? ? = = > < >" },
-        { "10:00:00+00", "? ? ? ? ? ? ? ? ? ? = = > < >" },
-        { "120000+0200", "? ? ? ? ? ? ? ? ? ? = = > < >" },
-        { "12:00:00+0200", "? ? ? ? ? ? ? ? ? ? = = > < >" },
-        { "10:00Z", "? ? ? ? ? ? ? ? ? = ? ? ? < >" },
-        { "10:00:00.12345678", "? ? ? ? ? ? ? ? ? ? ? ? ? ? ?" },
-        { "24:00:00", "? ? ? ? ? ? ? ? ? ? ? ? ? ? ?" },
-        { "2026-01-01", "? ? ? ? ? ? ? ? ? ? ? ? ? ? ?" },
-        { "word", "? ? ? ? ? ? ? ? ? ? ? ? ? ? ?" },
+        { "10:00:00", "< ? ? = > > > > ? ? ? ? ? ? ? ?" },
+        { "100000", "< ? ? = > > > > ? ? ? ? ? ? ? ?" },
+        { "10:00:00,5", "< ? ? < = = > > ? ? ? ? ? ? ? ?" },
+        { "10:00", "< ? = ? ? ? > > ? ? ? ? ? ? ? ?" },
+        { "10", "< = ? ? ? ? ? > ? ? ? ? ? ? ? ?" },
+        { "10:00:00Z", "? ? ? ? ? ? ? ? ? ? = = > < > =" },
+        { "10:00:00+00", "? ? ? ? ? ? ? ? ? ? = = > < > =" },
+        { "120000+0200", "? ? ? ? ? ? ? ? ? ? = = > < > =" },
+        { "12:00:00+0200", "? ? ? ? ? ? ? ? ? ? = = > < > =" },
+        { "08:00:00-0200", "? ? ? ? ? ? ? ? ? ? = = > < > =" },
+        { "10:00Z", "? ? ? ? ? ? ? ? ? = ? ? ? < > ?" },
+        { "10:00:00.12345678", "? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ?" },
+        { "24:00:00", "? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ?" },
+        { "2026-01-01", "? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ?" },
+        { "word", "? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ?" },
     };
 
     // P1M is 30.42 days and P1Y 365.24, the averages of the openEHR to_seconds, so P12M (365.04 days) is shorter than P1Y.
     public static TheoryData<string, string> DurationRelations => new()
     {
-        { "PT1H", "< < < < = = = > > > > > > > > > > >" },
-        { "PT45M", "< < < = > > > > > > > > > > > > > >" },
-        { "P1W", "< < < < < < < < = = > > > > > > > >" },
-        { "P9D", "< < < < < < < < < < > > > > > > > >" },
-        { "P30D", "< < < < < < < < < < < = > > > > > >" },
-        { "P1M", "< < < < < < < < < < < < = > > > > >" },
-        { "P12M", "< < < < < < < < < < < < < < = > > >" },
-        { "P1Y", "< < < < < < < < < < < < < < < = > >" },
-        { "PT31556736S", "< < < < < < < < < < < < < < < = > >" },
-        { "-PT0S", "< = = > > > > > > > > > > > > > > >" },
-        { "-PT24H", "= > > > > > > > > > > > > > > > > >" },
-        { "-PT24H0.5S", "> > > > > > > > > > > > > > > > > >" },
-        { "PT1H0.0000000000000000000000000001S", "< < < < < < < = > > > > > > > > > >" },
-        { "P2147483647Y2147483647M2147483647W2147483647DT2147483647H2147483647M79228162514264337593543950335S", "< < < < < < < < < < < < < < < < < =" },
-        { "-P2147483647Y2147483647M2147483647W2147483647DT2147483647H2147483647M79228162514264337593543950335S", "> > > > > > > > > > > > > > > > > >" },
-        { "2026-01-01", "? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ?" },
-        { "P", "? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ?" },
-        { "word", "? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ?" },
+        { "PT1H", "< < < < < < = = = > > > > > > > > > > >" },
+        { "PT45M", "< < < < < = > > > > > > > > > > > > > >" },
+        { "P1W", "< < < < < < < < < < = = > > > > > > > >" },
+        { "P9D", "< < < < < < < < < < < < > > > > > > > >" },
+        { "P30D", "< < < < < < < < < < < < < = > > > > > >" },
+        { "P1M", "< < < < < < < < < < < < < < = > > > > >" },
+        { "P12M", "< < < < < < < < < < < < < < < < = > > >" },
+        { "P1Y", "< < < < < < < < < < < < < < < < < = > >" },
+        { "PT31556736S", "< < < < < < < < < < < < < < < < < = > >" },
+        { "-PT0S", "< < < = = > > > > > > > > > > > > > > >" },
+        { "PT0S", "< < < = = > > > > > > > > > > > > > > >" },
+        { "-PT0.5S", "< < = > > > > > > > > > > > > > > > > >" },
+        { "-PT1S", "< < > > > > > > > > > > > > > > > > > >" },
+        { "-PT24H", "= > > > > > > > > > > > > > > > > > > >" },
+        { "-PT24H0.5S", "> > > > > > > > > > > > > > > > > > > >" },
+        { "PT1H0.0000000000000000000000000001S", "< < < < < < < < < = > > > > > > > > > >" },
+        { "P2147483647Y2147483647M2147483647W2147483647DT2147483647H2147483647M79228162514264337593543950335S", "< < < < < < < < < < < < < < < < < < < =" },
+        { "-P2147483647Y2147483647M2147483647W2147483647DT2147483647H2147483647M79228162514264337593543950335S", "> > > > > > > > > > > > > > > > > > > >" },
+        { "2026-01-01", "? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ?" },
+        { "P", "? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ?" },
+        { "word", "? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ?" },
     };
 
     [SqlServerTheory]
@@ -114,6 +118,10 @@ public sealed class SqlServerAqlExecutorDateTimeDurationTests(SqlServerTestDatab
     [InlineData("time", "10:00:00+0200")]
     [InlineData("time", "24:00:00")]
     [InlineData("time", "10:60")]
+    [InlineData("time", "10:00:00+14:01")]
+    [InlineData("time", "10:00:00+02:60")]
+    [InlineData("time", "10:00:61")]
+    [InlineData("time", "10:00:00.5      ")]
     [InlineData("date", "2026-02-30")]
     [InlineData("date", "2026-1-1")]
     [InlineData("duration", "P")]
@@ -125,6 +133,16 @@ public sealed class SqlServerAqlExecutorDateTimeDurationTests(SqlServerTestDatab
     [InlineData("duration", "PT1.S")]
     [InlineData("duration", "PT1H1.")]
     [InlineData("duration", "PT1.5")]
+    [InlineData("duration", "-P0.00M")]
+    [InlineData("duration", "PT5,S")]
+    [InlineData("duration", "P1W1M")]
+    [InlineData("duration", "P1D1W")]
+    [InlineData("duration", "PT1M1H")]
+    [InlineData("duration", "PT1S1M")]
+    [InlineData("duration", "PT1S1.5S")]
+    [InlineData("duration", "-PT000,")]
+    [InlineData("duration", "PT10H2,")]
+    [InlineData("duration", "P36M30DT10.")]
     [InlineData("duration", "P2147483648Y")]
     [InlineData("duration", "PT9999999999999999999999999999999S")]
     [InlineData("duration", "PT0.00000000000000000000000000001S")]
@@ -252,6 +270,26 @@ public sealed class SqlServerAqlExecutorDateTimeDurationTests(SqlServerTestDatab
 
         Compile("CURRENT_DATE()").Parameters.ShouldContain(p => Equals(p.Value, "20250403"));
         Compile("CURRENT_TIME()").Parameters.ShouldContain(p => Equals(p.Value, new TimeSpan(2, 1, 0).Ticks));
+    }
+
+    /// <summary>A compact time looks like a year, or like a year and month when it has an offset; such a string names both.</summary>
+    [SqlServerTheory]
+    [InlineData("2026", "year", "20:26")]
+    [InlineData("2026-01", "month", "20:26-01:00")]
+    public async Task GivenAStringThatNamesADateAndATime_WhenComparedOnAPathOfBoth_ThenEachRowComparesByItsOwnType(string operand, string date, string time)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(
+            store,
+            new TenantId(1),
+            Holding("year", new DvDate { Value = "2026" }),
+            Holding("month", new DvDate { Value = "2026-01" }),
+            Holding("20:26", new DvTime { Value = "20:26" }),
+            Holding("20:26-01:00", new DvTime { Value = "20:26-01:00" }));
+
+        AqlExecutionResult result = await QueryAsync(database, $"SELECT c/name/value{FromNotes} WHERE {Any} = '{operand}'");
+
+        RowsOf(result).Select(row => (string)row[0]!).ShouldBe([date, time], ignoreOrder: true);
     }
 
     [SqlServerFact]
