@@ -326,6 +326,47 @@ public sealed class SqlServerAqlExecutorDateTimeOperandTests(SqlServerTestDataba
         NamesOf(await QueryAsync(database, Query + "!= 'PT2H'")).ShouldBe(["interval"]);
     }
 
+    /// <summary>
+    /// Text that looks like a date-time but is none names no value, as a valid date-time without an offset does, so it only
+    /// ever compares with text, by its characters. The stored values are those a lenient reading would match.
+    /// </summary>
+    [SqlServerTheory]
+    [InlineData("2026-02-30T10:00:00Z", "2026-03-02T10:00:00Z", "2026-03-02")]
+    [InlineData("2026-02-28T24:00:00Z", "2026-03-01T00:00:00Z", "2026-02-28")]
+    [InlineData("2026-02-28T10:00:00+15:00", "2026-02-27T19:00:00Z", "2026-02-28")]
+    [InlineData("2026-02-28T10:00:00", "2026-02-28T10:00:00Z", "2026-02-28")]
+    [InlineData("2026-02-28T10:00Z", "2026-02-28T10:00:00Z", "2026-02-28")]
+    public async Task GivenAnOperandThatNamesNoInstant_WhenComparedOnAPathOfSeveralTypes_ThenOnlyTextMatches(string operand, string dateTime, string date)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(
+            store,
+            new TenantId(1),
+            Holding("same text", new DvText { Value = operand }),
+            Holding("other text", new DvText { Value = dateTime }),
+            Holding("date-time", new DvDateTime { Value = dateTime }),
+            Holding("date", new DvDate { Value = date }),
+            Holding("time", new DvTime { Value = "10:00:00" }),
+            Holding("duration", new DvDuration { Value = "PT10H" }));
+
+        foreach ((string test, string[] names) in new (string, string[])[]
+        {
+            ("{1} = {0}", ["same text"]),
+            ("{1} matches {{{0}}}", ["same text"]),
+            ("{1} != {0}", ["other text"]),
+            ("NOT {1} = {0}", ["date", "date-time", "duration", "other text", "time"]),
+            ("NOT {1} != {0}", ["date", "date-time", "duration", "same text", "time"]),
+        })
+        {
+            foreach ((string condition, Dictionary<string, object?> parameters) in Forms(test, operand))
+            {
+                AqlExecutionResult result = await QueryAsync(
+                    database, $"SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o[{Note}] WHERE {condition}", parameters);
+                NamesOf(result).ShouldBe(names, condition);
+            }
+        }
+    }
+
     /// <summary>The test with the operand as a literal and as a string parameter; {1} is the path of several types.</summary>
     private static IEnumerable<(string Text, Dictionary<string, object?> Parameters)> Forms(string test, string operand) =>
     [
