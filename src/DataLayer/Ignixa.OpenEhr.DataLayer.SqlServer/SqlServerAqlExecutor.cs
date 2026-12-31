@@ -79,7 +79,7 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
     }
 
     /// <inheritdoc />
-    [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "The statement is assembled by AqlSqlCompiler from fixed fragments and generated aliases only; every query-derived value is a bound parameter.")]
+    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "FirstFailure.UseAsync disposes the connection on every path.")]
     public async Task<AqlExecutionResult> ExecuteAsync(
         TenantId tenantId,
         AqlQuery query,
@@ -150,46 +150,14 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
         bool connected = false;
         try
         {
-            await using var connection = new SqlConnection(_connectionStringResolver(tenantId));
-            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-            connected = true;
-            await using SqlCommand command = connection.CreateCommand();
-            command.CommandTimeout = _options.CommandTimeoutSeconds;
-            if (compiled.JsonControl is { } json)
+            var connection = new SqlConnection(_connectionStringResolver(tenantId));
+            List<IReadOnlyList<object?>> rows = await FirstFailure.UseAsync(connection, async () =>
             {
-                // This is only a routing hint. Recheck in the statement in case of a reconnect or setting
-                // change; do not read any patient data, path ids, markers or coverage before that statement.
-                command.CommandText = AqlSqlCompiler.SnapshotCapability;
-                if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not 1)
-                {
-                    compiled = json;
-                }
-            }
-
-            command.CommandText = compiled.Sql;
-            command.Parameters.AddRange([.. compiled.Parameters]);
-            await using SqlDataReader reader = await command
-                .ExecuteReaderAsync(CommandBehavior.SequentialAccess, cancellationToken)
-                .ConfigureAwait(false);
-            try
-            {
-                List<IReadOnlyList<object?>> rows = await AqlResultMaterializer
-                    .ReadAsync(reader, compiled, _options.MaxRows, _options.MaxResultBytes, take is null, cancellationToken)
-                    .ConfigureAwait(false);
-                return new AqlExecutionResult.Rows(compiled.Columns, rows);
-            }
-            catch (Exception ex)
-            {
-                // Closing a reader drains what is left of the result; an abandoned read must not pull it all in.
-                command.Cancel();
-                if (ex is IOException { InnerException: SqlException columnFailure })
-                {
-                    // A column's text reader wraps the SQL error that ends it; the handlers below must see the error itself.
-                    ExceptionDispatchInfo.Throw(columnFailure);
-                }
-
-                throw;
-            }
+                await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+                connected = true;
+                return await ReadRowsAsync(connection, compiled, take is null, cancellationToken).ConfigureAwait(false);
+            }).ConfigureAwait(false);
+            return new AqlExecutionResult.Rows(compiled.Columns, rows);
         }
         catch (AqlNotSupportedException ex)
         {
@@ -209,6 +177,54 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
             cancellationToken.ThrowIfCancellationRequested();
             return new AqlExecutionResult.TimedOut();
         }
+    }
+
+    [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "The statement is assembled by AqlSqlCompiler from fixed fragments and generated aliases only; every query-derived value is a bound parameter.")]
+    private async Task<List<IReadOnlyList<object?>>> ReadRowsAsync(
+        SqlConnection connection, CompiledAqlQuery compiled, bool unlimited, CancellationToken cancellationToken)
+    {
+        await using SqlCommand command = connection.CreateCommand();
+        command.CommandTimeout = _options.CommandTimeoutSeconds;
+        if (compiled.JsonControl is { } json)
+        {
+            // This is only a routing hint. Recheck in the statement in case of a reconnect or setting
+            // change; do not read any patient data, path ids, markers or coverage before that statement.
+            command.CommandText = AqlSqlCompiler.SnapshotCapability;
+            if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not 1)
+            {
+                compiled = json;
+            }
+        }
+
+        command.CommandText = compiled.Sql;
+        command.Parameters.AddRange([.. compiled.Parameters]);
+        SqlDataReader reader = await command
+            .ExecuteReaderAsync(CommandBehavior.SequentialAccess, cancellationToken)
+            .ConfigureAwait(false);
+
+        // After a timeout SqlClient can fail to close the reader, because the read that timed out is still pending. It
+        // then discards the connection instead of returning it to the pool.
+        return await FirstFailure.UseAsync(reader, async () =>
+        {
+            try
+            {
+                return await AqlResultMaterializer
+                    .ReadAsync(reader, compiled, _options.MaxRows, _options.MaxResultBytes, unlimited, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                // Closing a reader drains what is left of the result; an abandoned read must not pull it all in.
+                FirstFailure.Attempt(command.Cancel);
+                if (ex is IOException { InnerException: SqlException columnFailure })
+                {
+                    // A column's text reader wraps the SQL error that ends it; the handlers of ExecuteAsync must see the error itself.
+                    ExceptionDispatchInfo.Throw(columnFailure);
+                }
+
+                throw;
+            }
+        }).ConfigureAwait(false);
     }
 
     /// <summary>
