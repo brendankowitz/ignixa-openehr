@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "generatedAt": "2026-12-28T17:43:50Z",
+  "generatedAt": "2026-12-31T10:42:55Z",
   "cnf": {
     "repository": "https://github.com/openEHR/specifications-CNF",
     "commit": "239dfb4ed2c634ca713aee95df074604a6f5ab56",
@@ -8,7 +8,7 @@
     "profile": "CORE"
   },
   "server": {
-    "commit": "3a0412d34ea139bbf17c9472990f213d622085a1d36486790e9d8e5e1c48bbc8",
+    "commit": "c2d533b597505aec39dca14e2815d1732f7ef639307ad59a05fd246d0b00a6bc",
     "storage": "SqlServer",
     "tenancyMode": "MultiTenant",
     "baseUrlTemplate": "/tenant/{tenantId}/openehr/v1",
@@ -20,7 +20,7 @@
     }
   },
   "runner": {
-    "python": "3.12.10",
+    "python": "3.12.3",
     "robotFramework": "6.1.1",
     "adaptations": [
       {
@@ -36,7 +36,7 @@
         "id": "RA-3",
         "description": "Tenant per leaf suite file: each .robot file with tests runs against its own tenant (consecutive ids in sorted staged path order, starting at firstTenantId: 1 for the in-memory store, unique per run for SQL Server so no run sees an earlier run's data; defined in the file's own variable table by the pre-run modifier ignixa_tenants.py before any import, so libraries imported with ${BASE_URL} get it too), so the state left by one leaf cannot affect another. Upstream expects a fresh SUT per top-level run. Tests within a leaf still share its tenant; the shipped TemplateUpload:Reupload default (Reject) returns the 409 Conflict required by ITS-REST 1.1.0 for an existing ADL 1.4 template_id (see NE-010 and NE-013). The runner verifies from output.xml that no file sent a request to another tenant (check tenant-isolation).",
         "leafFiles": 103,
-        "firstTenantId": 314359115
+        "firstTenantId": 996059033
       },
       {
         "id": "RA-4",
@@ -3862,7 +3862,7 @@
       "id": "NE-002",
       "title": "Upstream not-ready tests for open upstream bug 295",
       "category": "upstream-not-ready",
-      "reason": "Upstream tags these tests `295` and `not-ready` (I_EHR_SERVICE.create_ehr-main.robot lines 452, 479 and 640) and ends each with `TRACE GITHUB ISSUE  295  bug` (lines 475, 499 and 645), an open upstream issue about invalid subject variants, marking them as not ready for conformance use (specifications-CNF 239dfb4).",
+      "reason": "Upstream tags these tests `295` and `not-ready` (I_EHR_SERVICE.create_ehr-main.robot lines 452, 479 and 640) and ends each with `TRACE GITHUB ISSUE  295  bug` (lines 475, 499 and 645), an open upstream issue about invalid subject variants, marking them as not ready for conformance use (specifications-CNF 239dfb4). The server answers 201 only where `subject` is present without `external_ref` and both flags are given, which is valid because RM 1.1.0 makes `external_ref` optional (PARTY_PROXY in the BMM and Common.xsd); it refuses every other variant with 400.",
       "reference": "https://github.com/openEHR/specifications-CNF/blob/239dfb4ed2c634ca713aee95df074604a6f5ab56/tests/platform/robot/I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot#L446-L499; https://github.com/openEHR/specifications-CNF/blob/239dfb4ed2c634ca713aee95df074604a6f5ab56/tests/platform/robot/I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot#L638-L645",
       "approval": "approved",
       "tests": [
@@ -4043,7 +4043,7 @@
       "id": "NE-017",
       "title": "Upstream future/not-ready tests",
       "category": "upstream-not-ready",
-      "reason": "Upstream tags these files `future` (create_composition-same_opt_twice also `125`; commit_contribution-two_commits_second_invalid also `not-ready`, `bug`, `71`; list_contributions-empty also `future` and calls GET /ehr/{ehr_id}/contributions, which ITS-REST 1.1 does not define).",
+      "reason": "Upstream tags these files `future` (create_composition-same_opt_twice also `125`; commit_contribution-two_commits_second_invalid also `not-ready`, `bug`, `71`; list_contributions-empty also `future` and calls GET /ehr/{ehr_id}/contributions, which ITS-REST 1.1 does not define). Where these tests assert something: a second persistent COMPOSITION from the same template is stored (201) in the CANONICAL_JSON and CANONICAL_XML variants, which no invariant in the RM 1.1.0 BMM forbids; the second CONTRIBUTION is stored (201) because its content is valid and it only sets the lifecycle state 553 (incomplete); and GET /ehr/{ehr_id}/contributions answers 404. The other three variants stop at the first commit: FLAT is sent to the EHRbase ECIS address and does not reach the server; TDD is answered 406 (see NE-015); STRUCTURED is answered 422 because of its fixture (see NE-026).",
       "reference": "https://github.com/openEHR/specifications-CNF/blob/239dfb4ed2c634ca713aee95df074604a6f5ab56/tests/platform/robot/I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-same_opt_twice.robot#L30; https://github.com/openEHR/specifications-CNF/blob/239dfb4ed2c634ca713aee95df074604a6f5ab56/tests/platform/robot/I_EHR_CONTRIBUTION/commit_contribution/I_EHR_CONTRIBUTION.commit_contribution-two_commits_second_invalid.robot#L45-L59; https://github.com/openEHR/specifications-CNF/blob/239dfb4ed2c634ca713aee95df074604a6f5ab56/tests/platform/robot/I_EHR_CONTRIBUTION/list_contributions/I_EHR_CONTRIBUTION.list_contributions-empty.robot#L43",
       "approval": "approved",
       "tests": [
@@ -4147,7 +4147,7 @@
       "title": "STRUCTURED fixture contains relative link targets and needs participation terminology",
       "category": "upstream-defect",
       "reason": "The fixture supplies target1 and target2 as LINK.target values. RM requires DV_EHR_URI, whose Scheme_valid invariant is scheme.is_equal (Ehr_scheme). Without terminology the input first returns 422 unresolved-term for four bare participation mode displays. With only the English participation mode rows 217 signing (face-to-face), 203 teleconference, 196 recorded video and 215 interactive written note, the same request returns 422 for the two non-absolute target values. With those same rows and only those targets corrected to absolute ehr:// URIs in a supplementary copy, POST returns 201 and canonical GET returns 200 with all four code/display pairs.",
-      "reference": "https://specifications.openehr.org/releases/RM/Release-1.1.0/common.html#_link_class; https://specifications.openehr.org/releases/RM/Release-1.1.0/data_types.html#_dv_ehr_uri_class; https://specifications.openehr.org/releases/TERM/latest/SupportTerminology.html",
+      "reference": "https://specifications.openehr.org/releases/RM/Release-1.1.0/common.html#_link_class; https://specifications.openehr.org/releases/RM/Release-1.1.0/data_types.html#_dv_ehr_uri_class; https://specifications.openehr.org/releases/TERM/Release-2.4.0/SupportTerminology.html#_vocabularies",
       "approval": "approved",
       "tests": [
         "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-persistent.robot::Alternative flow 1 create new persistent COMPOSITION STRUCTURED"
@@ -4158,12 +4158,12 @@
     {
       "id": "tenant-zero-unreachable",
       "status": "PASS",
-      "detail": "OPTIONS /tenant/0/openehr/v1/ -> 404; GET /tenant/0/openehr/v1/ehr/7d44b88c-4199-4bad-97dc-d78268e01398 -> 404; POST /tenant/0/openehr/v1/ehr -> 404; GET /tenant/00/openehr/v1/ehr/7d44b88c-4199-4bad-97dc-d78268e01398 -> 404; OPTIONS /tenant/314359115/openehr/v1/ -> 200 (positive control)"
+      "detail": "OPTIONS /tenant/0/openehr/v1/ -> 404; GET /tenant/0/openehr/v1/ehr/7d44b88c-4199-4bad-97dc-d78268e01398 -> 404; POST /tenant/0/openehr/v1/ehr -> 404; GET /tenant/00/openehr/v1/ehr/7d44b88c-4199-4bad-97dc-d78268e01398 -> 404; OPTIONS /tenant/996059033/openehr/v1/ -> 200 (positive control)"
     },
     {
       "id": "tenant-isolation",
       "status": "PASS",
-      "detail": "Tenant ids 314359115..314359217: 93 of 103 leaf suite files sent requests; foreign-host requests: 0. Ran tests without any request and without a pass: I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_existing.robot, I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_latest_version.robot, I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_non_existing.robot, I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_specific_version.robot, I_DEFINITION_ADL14/get_opt/I_DEFINITION_ADL14.get_opt-retrieve_latest_version.robot, I_DEFINITION_ADL14/get_opt/I_DEFINITION_ADL14.get_opt-retrieve_specific_version.robot, I_DEFINITION_ADL14/upload_opt/I_DEFINITION_ADL14.upload_opt-valid_opt_twice_no_conflict.robot, I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-existing_subject_id.robot, I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-non_existing_ehr_id.robot, I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-non_existing_subject_id.robot"
+      "detail": "Tenant ids 996059033..996059135: 93 of 103 leaf suite files sent requests; foreign-host requests: 0. Ran tests without any request and without a pass: I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_existing.robot, I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_latest_version.robot, I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_non_existing.robot, I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_specific_version.robot, I_DEFINITION_ADL14/get_opt/I_DEFINITION_ADL14.get_opt-retrieve_latest_version.robot, I_DEFINITION_ADL14/get_opt/I_DEFINITION_ADL14.get_opt-retrieve_specific_version.robot, I_DEFINITION_ADL14/upload_opt/I_DEFINITION_ADL14.upload_opt-valid_opt_twice_no_conflict.robot, I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-existing_subject_id.robot, I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-non_existing_ehr_id.robot, I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-non_existing_subject_id.robot"
     }
   ]
 }

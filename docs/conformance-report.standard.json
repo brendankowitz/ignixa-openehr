@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "generatedAt": "2026-12-28T17:47:58Z",
+  "generatedAt": "2026-12-31T10:43:46Z",
   "cnf": {
     "repository": "https://github.com/openEHR/specifications-CNF",
     "commit": "239dfb4ed2c634ca713aee95df074604a6f5ab56",
@@ -8,7 +8,7 @@
     "profile": "STANDARD"
   },
   "server": {
-    "commit": "3a0412d34ea139bbf17c9472990f213d622085a1d36486790e9d8e5e1c48bbc8",
+    "commit": "c2d533b597505aec39dca14e2815d1732f7ef639307ad59a05fd246d0b00a6bc",
     "storage": "SqlServer",
     "tenancyMode": "MultiTenant",
     "baseUrlTemplate": "/tenant/{tenantId}/openehr/v1",
@@ -20,7 +20,7 @@
     }
   },
   "runner": {
-    "python": "3.12.10",
+    "python": "3.12.3",
     "robotFramework": "6.1.1",
     "adaptations": [
       {
@@ -36,7 +36,7 @@
         "id": "RA-3",
         "description": "Tenant per leaf suite file: each .robot file with tests runs against its own tenant (consecutive ids in sorted staged path order, starting at firstTenantId: 1 for the in-memory store, unique per run for SQL Server so no run sees an earlier run's data; defined in the file's own variable table by the pre-run modifier ignixa_tenants.py before any import, so libraries imported with ${BASE_URL} get it too), so the state left by one leaf cannot affect another. Upstream expects a fresh SUT per top-level run. Tests within a leaf still share its tenant; the shipped TemplateUpload:Reupload default (Reject) returns the 409 Conflict required by ITS-REST 1.1.0 for an existing ADL 1.4 template_id (see NE-010 and NE-013). The runner verifies from output.xml that no file sent a request to another tenant (check tenant-isolation).",
         "leafFiles": 47,
-        "firstTenantId": 872839889
+        "firstTenantId": 478877108
       },
       {
         "id": "RA-4",
@@ -2642,7 +2642,7 @@
       "title": "Empty DIRECTORY version_at_time is not an ISO 8601 value",
       "category": "upstream-defect",
       "reason": "CNF supplies version_at_time= and expects the same behavior as omitting it. ITS-REST specifies an ISO 8601 value when supplied; the supplied empty string is not one, and Ignixa rejects it with 400.",
-      "reference": "https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/ehr.html#tag/DIRECTORY/operation/directory_get",
+      "reference": "https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/ehr.html#tag/DIRECTORY/operation/directory_get_at_time",
       "approval": "approved",
       "tests": [
         "I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-ehr_with_directory_empty_time.robot::Alternative flow 3: get directory at time on EHR with directory with empty time",
@@ -2742,7 +2742,7 @@
       "title": "Loaded DB and smoke seeds violate their OPT date precision",
       "category": "upstream-defect",
       "reason": "Loaded-DB setup POSTs all_types_v2.composition.json and smoke preconditions POST all_types.composition.json. The instruction at /content/2/items/0/items/0/items/0/activities/0/description/items/0/value/value contains 2021-10-20 and 2021-10-18 respectively, but both OPTs constrain it to yyyy-??-XX (optional month, no day). Ignixa and the pinned EHRbase oracle both return 422. Replacing only those fixture values with 2021-10 is a supplementary diagnostic, not a conformance assertion.",
-      "reference": "https://specifications.openehr.org/releases/AM/latest/ADL1.4.html#date_time_constraint_patterns",
+      "reference": "https://specifications.openehr.org/releases/AM/Release-2.3.0/ADL1.4.html#date_time_constraint_patterns",
       "approval": "approved",
       "tests": [
         "I_QUERY_SERVICE/I_QUERY_SERVICE.smoke_test.robot::AQL LOADED DB SMOKE TEST - Preconditions",
@@ -2814,12 +2814,12 @@
     {
       "id": "tenant-zero-unreachable",
       "status": "PASS",
-      "detail": "OPTIONS /tenant/0/openehr/v1/ -> 404; GET /tenant/0/openehr/v1/ehr/7d44b88c-4199-4bad-97dc-d78268e01398 -> 404; POST /tenant/0/openehr/v1/ehr -> 404; GET /tenant/00/openehr/v1/ehr/7d44b88c-4199-4bad-97dc-d78268e01398 -> 404; OPTIONS /tenant/872839889/openehr/v1/ -> 200 (positive control)"
+      "detail": "OPTIONS /tenant/0/openehr/v1/ -> 404; GET /tenant/0/openehr/v1/ehr/7d44b88c-4199-4bad-97dc-d78268e01398 -> 404; POST /tenant/0/openehr/v1/ehr -> 404; GET /tenant/00/openehr/v1/ehr/7d44b88c-4199-4bad-97dc-d78268e01398 -> 404; OPTIONS /tenant/478877108/openehr/v1/ -> 200 (positive control)"
     },
     {
       "id": "tenant-isolation",
       "status": "PASS",
-      "detail": "Tenant ids 872839889..872839935: 40 of 47 leaf suite files sent requests; foreign-host requests: 0. Ran tests without any request and without a pass: I_DEFINITION_QUERY/list_queries/I_DEFINITION_QUERY.list_queries-empty.robot, I_DEFINITION_QUERY/list_queries/I_DEFINITION_QUERY.list_queries-non_empty.robot, I_DEFINITION_QUERY/list_queries/I_DEFINITION_QUERY.list_queries-select_items.robot, I_DEFINITION_QUERY/store_query/I_DEFINITION_QUERY.valid_query-bad_formalism.robot, I_DEFINITION_QUERY/store_query/I_DEFINITION_QUERY.valid_query-invalid.robot, I_DEFINITION_QUERY/store_query/I_DEFINITION_QUERY.valid_query-valid.robot, I_QUERY_SERVICE/execute_stored_query/I_QUERY_SERVICE.execute_stored_query-loaded_db.robot"
+      "detail": "Tenant ids 478877108..478877154: 40 of 47 leaf suite files sent requests; foreign-host requests: 0. Ran tests without any request and without a pass: I_DEFINITION_QUERY/list_queries/I_DEFINITION_QUERY.list_queries-empty.robot, I_DEFINITION_QUERY/list_queries/I_DEFINITION_QUERY.list_queries-non_empty.robot, I_DEFINITION_QUERY/list_queries/I_DEFINITION_QUERY.list_queries-select_items.robot, I_DEFINITION_QUERY/store_query/I_DEFINITION_QUERY.valid_query-bad_formalism.robot, I_DEFINITION_QUERY/store_query/I_DEFINITION_QUERY.valid_query-invalid.robot, I_DEFINITION_QUERY/store_query/I_DEFINITION_QUERY.valid_query-valid.robot, I_QUERY_SERVICE/execute_stored_query/I_QUERY_SERVICE.execute_stored_query-loaded_db.robot"
     }
   ]
 }
