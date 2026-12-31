@@ -271,7 +271,7 @@ public sealed class SqlServerAqlExecutorDateTimeOperandTests(SqlServerTestDataba
     }
 
     [SqlServerFact]
-    public async Task GivenAStoredCommaFraction_WhenComparedWithAnyInstant_ThenItIsStillRefused()
+    public async Task GivenAStoredCommaFraction_WhenComparedWithAnyInstant_ThenItIsRefused()
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
         await NewEhrWithAsync(store, new TenantId(1), Composition("comma", BloodPressureObservation(("2026-01-01T10:00:00,5Z", 150, null))));
@@ -281,6 +281,48 @@ public sealed class SqlServerAqlExecutorDateTimeOperandTests(SqlServerTestDataba
             AqlExecutionResult result = await QueryAsync(database, $"SELECT c/name/value{FromEvents} WHERE {Time} {text}", parameters);
             result.ShouldBeOfType<AqlExecutionResult.NotSupported>().ReasonCode.ShouldBe(AqlUnsupportedReason.StoredValue, text);
         }
+    }
+
+    [SqlServerTheory]
+    [InlineData("SELECT f/name/value FROM EHR e CONTAINS FOLDER f WHERE f/feeder_audit/originating_system_audit/time/value = {0}")]
+    [InlineData("SELECT v/uid/value FROM EHR e CONTAINS VERSION v[commit_audit/time_committed/value = {0}]")]
+    public async Task GivenADateTimeOutsideTheCompositionTree_WhenComparedWithOtherText_ThenItIsRefusedAsAValue(string aql)
+    {
+        (string database, _) = await CreateStoreAsync(databases);
+
+        foreach ((string text, Dictionary<string, object?> parameters) in Forms(aql, "word"))
+        {
+            AqlExecutionResult result = await QueryAsync(database, text, parameters);
+            result.ShouldBeOfType<AqlExecutionResult.NotSupported>(text).ReasonCode.ShouldBe(AqlUnsupportedReason.Value, text);
+        }
+    }
+
+    [SqlServerFact]
+    public async Task GivenAPathThatOnlyHoldsADuration_WhenComparedWithADateTime_ThenNoComparisonIsTrue()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        Observation observation = Observation(Note);
+        observation.Data!.Events =
+        [
+            new IntervalEvent<ItemStructure>
+            {
+                Name = new DvText { Value = "Interval" },
+                ArchetypeNodeId = "at0006",
+                Time = new DvDateTime { Value = "2026-01-01T10:00:00Z" },
+                Width = new DvDuration { Value = "PT1H" },
+                MathFunction = new DvCodedText { Value = "mean", DefiningCode = new CodePhrase { TerminologyId = new TerminologyId { Value = "openehr" }, CodeString = "146" } },
+                Data = new ItemTree { Name = new DvText { Value = "Tree" }, ArchetypeNodeId = "at0003" },
+            },
+        ];
+        await NewEhrWithAsync(store, new TenantId(1), Composition("interval", observation));
+        const string Query = "SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c CONTAINS INTERVAL_EVENT x WHERE x/width/value ";
+
+        foreach ((string text, Dictionary<string, object?> parameters) in Forms("!= {0}", "2026-01-01T10:00:00Z"))
+        {
+            NamesOf(await QueryAsync(database, Query + text, parameters)).ShouldBeEmpty(text);
+        }
+
+        NamesOf(await QueryAsync(database, Query + "!= 'PT2H'")).ShouldBe(["interval"]);
     }
 
     /// <summary>The test with the operand as a literal and as a string parameter; {1} is the path of several types.</summary>
