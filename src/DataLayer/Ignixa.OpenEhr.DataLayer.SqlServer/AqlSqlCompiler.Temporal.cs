@@ -22,6 +22,9 @@ internal sealed partial class AqlSqlCompiler
 {
     private const string NotDigits = "N'%[^0-9]%'";
 
+    /// <summary>The most characters of a stored DV_DATE, DV_TIME or DV_DURATION that a comparison reads.</summary>
+    private const int MaxStoredLength = 1000;
+
     // What a refusal over an aggregate names in place of the stored value, which it could not read there.
     private const string Counted = "CONVERT(nvarchar(10), COUNT(x2.v))";
 
@@ -57,10 +60,12 @@ internal sealed partial class AqlSqlCompiler
         _ => "A string compared with a DV_DURATION is not a valid openEHR duration.",
     };
 
-    // Bounded because SQL Server's string functions are many times slower on nvarchar(max). Longer text is no value.
+    // Bounded because SQL Server's string functions are many times slower on nvarchar(max). Longer text is refused. The
+    // steps below at most double the text and add a few characters, so what they build stays within nvarchar(4000), past
+    // which SQL Server would cut it without an error.
     private static string StoredText(ValueRef reference, string rmType) =>
         $"(VALUES (CASE WHEN {reference.T} = {JsonString} AND {reference.R} = N'{rmType}' "
-        + $"THEN CASE WHEN DATALENGTH({reference.V}) <= 8000 THEN CONVERT(nvarchar(4000), {reference.V}) ELSE N'?' END END COLLATE {Bin2})) AS x0(v)";
+        + $"THEN CASE WHEN DATALENGTH({reference.V}) <= {2 * MaxStoredLength} THEN CONVERT(nvarchar(4000), {reference.V}) ELSE N'?' END END COLLATE {Bin2})) AS x0(v)";
 
     /// <summary>
     /// Dates of one precision compare by value. Of two precisions, the longer digits either differ within the shorter ones,

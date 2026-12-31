@@ -200,7 +200,7 @@ public sealed partial class AqlSqlCompilerStatementPinTests
         ["oracle: where-boolean-false"] = "3A7D5E9271D72929",
         ["oracle: where-boolean"] = "6367BD977D41C80E",
         ["oracle: where-datetime-same-offset"] = "E30C345315454C10",
-        ["oracle: where-duration-string-compare"] = "25946440FC784136",
+        ["oracle: where-duration-string-compare"] = "739965F1C8585E61",
         ["oracle: where-exists-and-probe"] = "012A2682098B908A",
         ["oracle: where-exists-probe"] = "17FC4BD70AF5038A",
         ["oracle: where-integer-ordinal-distinct"] = "C5150A7B1A8203C9",

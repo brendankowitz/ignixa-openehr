@@ -113,11 +113,11 @@ internal static class AqlUnsupportedValue
             InstantInvalid => "A stored DV_DATE_TIME with an offset cannot be converted exactly by the SQL executor, "
                 + "so it cannot be compared chronologically, ordered or aggregated exactly.",
             Date => "A stored DV_DATE is not a valid openEHR date, so it cannot be compared.",
-            Time => "A stored DV_TIME cannot be compared: it is not a valid openEHR time, or it is written with a decimal comma, "
-                + "without colons or with an offset other than Z or +01:00.",
+            Time => "A stored DV_TIME cannot be compared: it is not a valid openEHR time, it is written with a decimal comma, "
+                + "without colons or with an offset other than Z or +01:00, or it is longer than 1,000 characters.",
             TimePrecision => "A stored DV_TIME exceeds the precision of 100 nanoseconds that comparisons support: at most seven "
                 + "fractional-second digits, not counting trailing zeros.",
-            Duration => "A stored DV_DURATION is not a valid openEHR duration, so it cannot be compared.",
+            Duration => "A stored DV_DURATION cannot be compared: it is not a valid openEHR duration, or it is longer than 1,000 characters.",
             Partial => "ORDER BY and MIN/MAX over DV_DATE, DV_TIME and DV_DURATION values are not supported: "
                 + "a partial or relative value has no chronological order the executor can apply exactly.",
             StructuredOrder => "ORDER BY matched a structured value, which has no order among the other values of its path; "

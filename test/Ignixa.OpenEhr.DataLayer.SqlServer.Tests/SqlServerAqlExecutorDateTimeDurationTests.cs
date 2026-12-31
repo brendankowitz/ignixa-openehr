@@ -3,11 +3,14 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Globalization;
 using System.Text.Json;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Aql;
 using Ignixa.OpenEhr.Rm;
 using static Ignixa.OpenEhr.DataLayer.SqlServer.Tests.AqlTestData;
+using TestRm = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestRm;
+using TestWrites = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestWrites;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 
@@ -134,6 +137,73 @@ public sealed class SqlServerAqlExecutorDateTimeDurationTests(SqlServerTestDatab
         result.ShouldBeOfType<AqlExecutionResult.NotSupported>().ReasonCode.ShouldBe(AqlUnsupportedReason.StoredValue);
         // An operand of another type never reads the value.
         RowsOf(await QueryAsync(database, $"SELECT c/name/value{FromNotes} WHERE {Any} != 'word'")).ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// A commit accepts a time or a duration of any length. SQL Server cuts text that grows past 4,000 characters while it
+    /// is taken apart, so lengths around that and around the limit must give the answer or the refusal, never a SQL error.
+    /// </summary>
+    [SqlServerTheory]
+    [InlineData("10:00:00.{0}", "10:00:00")]
+    [InlineData("10:00:00.{0}Z", "10:00:00Z")]
+    [InlineData("PT1.{0}S", "PT1S")]
+    [InlineData("PT{0}1S", "PT1S")]
+    [InlineData("P{0}1D", "PT24H")]
+    [InlineData("-PT{0}1,0S", "-PT1S")]
+    public async Task GivenALongStoredValue_WhenCompared_ThenItIsReadUpToTheLimitAndRefusedBeyondIt(string form, string operand)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        Guid ehrId = await NewEhrWithAsync(store, new TenantId(1), Holding("other", new DvText { Value = "word" }));
+        foreach (int length in new[] { 999, 1000, 1001, 3998, 3999, 4000, 4001, 8000, 9000 })
+        {
+            string stored = string.Format(null, form, new string('0', length - form.Length + 3));
+            stored.Length.ShouldBe(length);
+            DataValue value = form.Contains('P', StringComparison.Ordinal) ? new DvDuration { Value = stored } : new DvTime { Value = stored };
+            (value is DvDuration duration ? duration.TryParseValue(out _) : ((DvTime)value).TryParseValue(out _)).ShouldBeTrue($"a commit accepts {length} characters");
+            var uid = Guid.NewGuid();
+            await CommitAsync(store, new TenantId(1), ehrId, uid, Holding("long", value));
+
+            AqlExecutionResult result = await QueryAsync(database, $"SELECT c/name/value{FromNotes} WHERE {Any} = '{operand}'");
+
+            if (length <= 1000)
+            {
+                RowsOf(result).ShouldHaveSingleItem(length.ToString(CultureInfo.InvariantCulture)).ShouldBe(["long"]);
+            }
+            else
+            {
+                result.ShouldBeOfType<AqlExecutionResult.NotSupported>(length.ToString(CultureInfo.InvariantCulture)).ReasonCode.ShouldBe(AqlUnsupportedReason.StoredValue);
+            }
+
+            await store.CommitAsync(new TenantId(1), TestWrites.DeleteComposition(ehrId, uid, 2, TestRm.At(2)), null, CancellationToken.None);
+        }
+    }
+
+    /// <summary>No commit accepts these, so only damaged data holds them. Every step of the reading must survive them all the same.</summary>
+    [SqlServerTheory]
+    [InlineData("S")]
+    [InlineData(",")]
+    [InlineData("-")]
+    [InlineData("P")]
+    [InlineData("T")]
+    [InlineData("Z")]
+    [InlineData("9")]
+    public async Task GivenLongDamagedValues_WhenCompared_ThenTheyAreRefused(string character)
+    {
+        foreach (int length in new[] { 1000, 4000 })
+        {
+            foreach ((string start, string operand) in new[] { ("2026-01-01", "2026-01-01"), ("10:00:00", "10:00:00"), ("PT1", "PT1S") })
+            {
+                string stored = start.PadRight(length, character[0]);
+                (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+                await NewEhrWithAsync(
+                    store,
+                    new TenantId(1),
+                    Holding("x", start[0] == 'P' ? new DvDuration { Value = stored } : start.Contains(':', StringComparison.Ordinal) ? new DvTime { Value = stored } : new DvDate { Value = stored }));
+
+                (await QueryAsync(database, $"SELECT c/name/value{FromNotes} WHERE {Any} != '{operand}'")).ShouldBeOfType<AqlExecutionResult.NotSupported>($"{start}, {length}")
+                    .ReasonCode.ShouldBe(AqlUnsupportedReason.StoredValue);
+            }
+        }
     }
 
     [SqlServerFact]
