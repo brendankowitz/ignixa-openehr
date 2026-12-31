@@ -254,6 +254,27 @@ public sealed class SqlServerHiddenValueTests(SqlServerTestDatabases databases) 
         (await QueryAsync(database, Aql(latest[..^1] + "1"))).ShouldBeOfType<AqlExecutionResult.NotSupported>();
     }
 
+    /// <summary>The uid of a predicate hides the other versions from the rest of it, on whichever side it stands.</summary>
+    [SqlServerTheory]
+    [InlineData("uid/value='{0}' and commit_audit/time_committed/value > '2000-01-01T00:00:00Z'")]
+    [InlineData("commit_audit/time_committed/value > '2000-01-01T00:00:00Z' and uid/value='{0}'")]
+    public async Task GivenASupersededBadCommitTime_WhenThePredicateAlsoHasAUid_ThenOnlyThatVersionDecides(string predicate)
+    {
+        (string database, Guid _) = await SeedAsync(Hidden.Superseded, Bad.Number);
+        string latest = await TestSql.ScalarAsync<string>(database, "SELECT VersionUid FROM dbo.ObjectVersion WHERE TrunkVersion = 2;");
+        await TestSql.ExecuteAsync(
+            database,
+            "UPDATE dbo.ObjectVersion SET AuditJson = JSON_MODIFY(AuditJson, '$.time_committed.value', '2026-01-01T10:00:00+02') WHERE IsLatest = 0;");
+        string Aql(string uid) =>
+            $"SELECT c/name/value FROM EHR e CONTAINS VERSION v[{string.Format(CultureInfo.InvariantCulture, predicate, uid)}] CONTAINS COMPOSITION c";
+
+        RowsOf(await QueryAsync(database, Aql(latest))).ShouldHaveSingleItem();
+        CompiledAqlQuery compiled = AqlSqlCompiler.Compile(Parse(Aql(latest)), new Dictionary<string, object?>(), Tenant.Value, 0, 10);
+        await PlanAsync(database, compiled with { Sql = compiled.Sql + " OPTION (FORCE ORDER, LOOP JOIN, MAXDOP 1)" });
+
+        (await QueryAsync(database, Aql(latest[..^1] + "1"))).ShouldBeOfType<AqlExecutionResult.NotSupported>();
+    }
+
     /// <summary>SQL Server takes no subquery in an aggregate or a grouping key, and the guards of these rows hold one.</summary>
     [SqlServerTheory]
     [InlineData("SELECT MAX(f/name/value), MIN(f/name/value) FROM EHR e CONTAINS FOLDER f", "directory", "directory")]

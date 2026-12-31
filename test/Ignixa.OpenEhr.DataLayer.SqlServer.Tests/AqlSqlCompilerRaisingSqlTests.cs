@@ -147,9 +147,21 @@ public sealed partial class AqlSqlCompilerRaisingSqlTests
         Regex.IsMatch(sql, @"CASE WHEN \w+\.IsQueryable = 1 AND " + test).ShouldBeTrue(sql);
     }
 
+    [Theory]
+    [InlineData("uid/value='x::y::2' and commit_audit/time_committed/value > '2025-01-01T00:00:00Z'")]
+    [InlineData("commit_audit/time_committed/value > '2025-01-01T00:00:00Z' and uid/value='x::y::2'")]
+    public void GivenAVersionPredicateWithAUid_WhenCompiled_ThenTheGuardOfItsOtherTestsHoldsTheUidInAnyOrder(string predicate)
+    {
+        string sql = Sql($"SELECT c/uid/value FROM EHR e CONTAINS VERSION v[{predicate}] CONTAINS COMPOSITION c");
+
+        const string Uid = @"\(CASE WHEN CASE WHEN \1\.VersionUid IS NOT NULL THEN 1 END = 1 AND [^()]+\([^()]+\) = DATALENGTH\(@p\d+\) THEN 1 ELSE 0 END = 1\)";
+        Regex.IsMatch(sql, @"\(CASE WHEN \w+\.IsQueryable = 1 AND (\w+)\.TenantId = @tenantId AND \1\.EhrId = \w+\.EhrId AND " + Uid + @" AND \1\.DataJson IS NOT NULL THEN").ShouldBeTrue(sql);
+    }
+
     /// <summary>A guard repeats what makes a row visible, never another guarded test, so n uses take n times the SQL of one.</summary>
     [Theory]
     [InlineData("SELECT c/uid/value FROM EHR e CONTAINS VERSION v[{0}] CONTAINS COMPOSITION c", "commit_audit/time_committed/value > '2025-01-01T00:00:00Z'", " and ")]
+    [InlineData("SELECT c/uid/value FROM EHR e CONTAINS VERSION v[uid/value='x::y::2' and {0}] CONTAINS COMPOSITION c", "commit_audit/time_committed/value > '2025-01-01T00:00:00Z'", " and ")]
     [InlineData("SELECT c/uid/value FROM EHR e CONTAINS VERSION v[commit_audit/time_committed/value > '2025-01-01T00:00:00Z'] CONTAINS COMPOSITION c WHERE {0}", "c/name/value > '2025-01-01T00:00:00Z'", " AND ")]
     [InlineData("SELECT c/uid/value FROM EHR e CONTAINS COMPOSITION c WHERE {0}", "NOT c/name/value > '2025-01-01T00:00:00Z'", " OR ")]
     [InlineData("SELECT c/uid/value FROM EHR e CONTAINS COMPOSITION c WHERE {0}", "c/name/value > '2025-01-01T00:00:00Z'", " AND ")]

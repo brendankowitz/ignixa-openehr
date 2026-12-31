@@ -684,24 +684,21 @@ internal sealed partial class AqlSqlCompiler
 
         if (x.StandardPredicate is { } predicate)
         {
-            // Without the predicate's other tests: a guard that repeated them would double the SQL with each one.
-            string chosen = $"{_ehr}.IsQueryable = 1 AND {string.Join(" AND ", parts)}"
-                + (kind == VariableKind.Version && x.Contains is not null ? $" AND {HasData(alias)}" : string.Empty);
+            var tests = new List<string>(predicate.Comparisons.Length);
             foreach (AqlPredicateComparison comparison in predicate.Comparisons)
             {
                 _cancellationToken.ThrowIfCancellationRequested();
-                string test = MetadataTest(ref state, kind, alias, comparison);
-                bool canRaise = AqlUnsupportedValue.CanRaise(test);
-                parts.Add(canRaise ? GuardedBy(chosen, test) : test);
-
-                // The guard of every condition, sort key and aggregate repeats what is visible, so only a short test of a
-                // stored column, such as the uid, belongs there. For the others the plan alone keeps the versions that
-                // they reject out (F256).
-                if (!canRaise && !HasSubquery(test))
-                {
-                    visible.Add(test);
-                }
+                tests.Add(MetadataTest(ref state, kind, alias, comparison));
             }
+
+            // A guard is repeated, by every condition, sort key and aggregate too, so it holds only the short tests of a
+            // stored column, such as the uid, wherever they stand in the predicate. For the others the plan alone keeps
+            // the versions that they reject out (F256).
+            string[] picks = [.. tests.Where(test => !AqlUnsupportedValue.CanRaise(test) && !HasSubquery(test))];
+            visible.AddRange(picks);
+            string chosen = string.Join(" AND ", [$"{_ehr}.IsQueryable = 1", .. parts, .. picks])
+                + (kind == VariableKind.Version && x.Contains is not null ? $" AND {HasData(alias)}" : string.Empty);
+            parts.AddRange(tests.Select(test => AqlUnsupportedValue.CanRaise(test) ? GuardedBy(chosen, test) : test));
         }
 
         return (string.Join(" AND ", parts), string.Join(" AND ", visible.Where(test => test.Length > 0)));
