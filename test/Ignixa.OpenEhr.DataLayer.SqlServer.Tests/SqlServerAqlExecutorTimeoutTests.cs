@@ -129,7 +129,9 @@ public sealed class SqlServerAqlExecutorTimeoutTests(SqlServerTestDatabases data
     public async Task GivenAReaderThatCannotBeClosedAfterATimeout_WhenExecuting_ThenTheTimeoutDecides(string aql, bool callerCancels, bool commandCannotBeCancelled)
     {
         await using StallingSqlProxy proxy = await StallInsideAColumnAsync();
-        string pooled = new SqlConnectionStringBuilder(proxy.ConnectionString) { Pooling = true }.ConnectionString;
+
+        // Unencrypted, closing the reader does not throw but waits for one more command timeout (F248).
+        string pooled = new SqlConnectionStringBuilder(proxy.ConnectionString) { Pooling = true, Encrypt = true }.ConnectionString;
         using var connections = new SqlConnectionObserver(pooled);
         using var activity = new Activity("test");
         activity.Start();
