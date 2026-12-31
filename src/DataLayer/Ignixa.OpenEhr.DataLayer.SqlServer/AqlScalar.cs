@@ -5,22 +5,21 @@
 
 using System.Globalization;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Ignixa.OpenEhr.Aql.Ast;
 using Ignixa.OpenEhr.Domain.Aql;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 
 /// <summary>
-/// A query literal or parameter value normalised to the four types the SQL executor compares: the value's type, not
-/// the stored value's, decides how a comparison runs.
+/// A query literal or parameter value normalised to the four types the SQL executor compares. The value's type decides
+/// how a comparison runs, except that a string compares by instant with a stored DV_DATE_TIME.
 /// </summary>
-internal abstract partial record AqlScalar
+internal abstract record AqlScalar
 {
     private const int MaxDecimalScale = 18;
     private const decimal MaxMagnitude = 1e20m;
 
-    /// <summary>A string compared exactly, code unit by code unit.</summary>
+    /// <summary>A string, whether a literal or a parameter: compared code unit by code unit, or as the instant it names with a DV_DATE_TIME.</summary>
     public sealed record TextValue(string Value) : AqlScalar;
 
     /// <summary>A number compared as <c>decimal(38,18)</c>.</summary>
@@ -29,14 +28,13 @@ internal abstract partial record AqlScalar
     /// <summary>A boolean; only equality is defined.</summary>
     public sealed record BooleanValue(bool Value) : AqlScalar;
 
-    /// <summary>An instant compared against stored date-times that carry an offset.</summary>
+    /// <summary>The instant of a typed parameter, NOW() or CURRENT_DATE_TIME(), compared only against stored date-times that carry an offset.</summary>
     public sealed record InstantValue(DateTimeOffset Value) : AqlScalar;
 
-    /// <summary>Converts a literal; date-only, time-only and offset-less date-time literals are rejected.</summary>
+    /// <summary>Converts a literal; date-only and time-only literals are rejected.</summary>
     public static AqlScalar FromLiteral(AqlLiteral literal) => literal switch
     {
-        AqlStringLiteral { Temporal: AqlTemporalKind.None } text => new TextValue(text.Value),
-        AqlStringLiteral { Temporal: AqlTemporalKind.DateTime } text => Instant(text.Value, "literal " + text),
+        AqlStringLiteral { Temporal: AqlTemporalKind.None or AqlTemporalKind.DateTime } text => new TextValue(text.Value),
         AqlStringLiteral { Temporal: AqlTemporalKind.Date } text => throw new AqlNotSupportedException(
             AqlUnsupportedReason.Value,
             $"The date literal {text} is not supported: a date has no instant to compare; use a date-time with an offset."),
@@ -110,30 +108,4 @@ internal abstract partial record AqlScalar
 
         return new NumberValue(normalized);
     }
-
-    private static InstantValue Instant(string text, string origin)
-    {
-        if (!OffsetSuffix().IsMatch(text))
-        {
-            throw new AqlNotSupportedException(AqlUnsupportedReason.Value, $"The date-time {origin} has no offset; add Z or an offset such as +01:00 so it names an instant.");
-        }
-
-        if (SubTickPrecision().IsMatch(text))
-        {
-            throw new AqlNotSupportedException(AqlUnsupportedReason.Value, "The date-time literal exceeds SQL's fractional-second precision; use an instant representable in 100-nanosecond ticks.");
-        }
-
-        if (!DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTimeOffset instant))
-        {
-            throw new AqlNotSupportedException(AqlUnsupportedReason.Value, $"The date-time {origin} is not a valid ISO 8601 instant.");
-        }
-
-        return new InstantValue(instant);
-    }
-
-    [GeneratedRegex(@"(Z|[+-]\d{2}:\d{2})$")]
-    private static partial Regex OffsetSuffix();
-
-    [GeneratedRegex(@"\.[0-9]{7}0*[1-9]")]
-    private static partial Regex SubTickPrecision();
 }

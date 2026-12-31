@@ -74,6 +74,8 @@ public sealed partial class AqlSqlCompilerRaisingSqlTests
             $"{Number} >= 140", $"{Number} != 1.5", $"{Any} >= 'x'", $"{Any} = 'x'", $"{Any} >= '2025-01-01T00:00:00Z'",
             $"{Any} = true", "e/time_created/value > '2025-01-01T00:00:00Z'", $"{Any} LIKE 'a*'", $"{Number} matches {{1, 2.5}}", $"{Any} matches {{'a', 'b'}}",
             $"EXISTS {Any}", $"NOT EXISTS {Any}", "c/uid/value = 'x'", "e/ehr_id/value != 'x'",
+            $"{Any} = '20260101T100000,5+02'", $"{Any} matches {{'a', '2025-01-01T00:00:00Z'}}", $"{Any} != NOW()", $"NOW() > {Any}",
+            "c/context/start_time/value <= CURRENT_DATE_TIME()", "c/name/value != NOW()",
         }.Select(w => $"SELECT c/uid/value {Pair} WHERE {w}"),
         .. Calls.SelectMany(c => new[] { $"SELECT {c.Sql} {Pair}", $"SELECT c/uid/value {Pair} WHERE {c.Sql} = {c.Other}" }),
     ];
@@ -163,14 +165,17 @@ public sealed partial class AqlSqlCompilerRaisingSqlTests
     [Theory]
     [InlineData("SELECT c/uid/value FROM EHR e CONTAINS VERSION v[{0}] CONTAINS COMPOSITION c", "commit_audit/time_committed/value > '2025-01-01T00:00:00Z'", " and ")]
     [InlineData("SELECT c/uid/value FROM EHR e CONTAINS VERSION v[uid/value='x::y::2' and {0}] CONTAINS COMPOSITION c", "commit_audit/time_committed/value > '2025-01-01T00:00:00Z'", " and ")]
-    [InlineData("SELECT c/uid/value FROM EHR e CONTAINS VERSION v[commit_audit/time_committed/value > '2025-01-01T00:00:00Z'] CONTAINS COMPOSITION c WHERE {0}", "c/name/value > '2025-01-01T00:00:00Z'", " AND ")]
-    [InlineData("SELECT c/uid/value FROM EHR e CONTAINS COMPOSITION c WHERE {0}", "NOT c/name/value > '2025-01-01T00:00:00Z'", " OR ")]
-    [InlineData("SELECT c/uid/value FROM EHR e CONTAINS COMPOSITION c WHERE {0}", "c/name/value > '2025-01-01T00:00:00Z'", " AND ")]
+    [InlineData("SELECT c/uid/value FROM EHR e CONTAINS VERSION v[commit_audit/time_committed/value > '2025-01-01T00:00:00Z'] CONTAINS COMPOSITION c WHERE {0}", "c/context/start_time/value > '2025-01-01T00:00:00Z'", " AND ")]
+    [InlineData("SELECT c/uid/value FROM EHR e CONTAINS COMPOSITION c WHERE {0}", "NOT c/context/start_time/value > '2025-01-01T00:00:00Z'", " OR ")]
+    [InlineData("SELECT c/uid/value FROM EHR e CONTAINS COMPOSITION c WHERE {0}", "c/context/start_time/value > '2025-01-01T00:00:00Z'", " AND ")]
     [InlineData("SELECT {0} FROM EHR e CONTAINS FOLDER f", "CONTAINS('a', f/name/value)", ", ")]
     [InlineData("SELECT {0} FROM EHR e CONTAINS FOLDER f", "MAX(f/name/value)", ", ")]
     public void GivenManyTestsThatCanRefuse_WhenCompiled_ThenTheSqlGrowsLinearly(string aql, string test, string separator)
     {
         string Query(int count) => string.Format(CultureInfo.InvariantCulture, aql, string.Join(separator, Enumerable.Repeat(test, count)));
+
+        // A test that nothing guards says nothing about the guards.
+        AqlUnsupportedValue.CanRaise(Sql(Query(1))).ShouldBeTrue();
 
         // Few enough that SQL which doubles with each test still fits in memory and fails here.
         Sql(Query(8)).Length.ShouldBeLessThan(2 * Sql(Query(4)).Length + 100);
@@ -185,7 +190,7 @@ public sealed partial class AqlSqlCompilerRaisingSqlTests
         // Without the numbers of aliases and parameters, which get longer.
         int Length(int comparisons, int conditions) => Regex.Replace(Sql(
             $"SELECT c/uid/value FROM EHR e CONTAINS VERSION v[{string.Join(" and ", Enumerable.Repeat(comparison, comparisons))}] CONTAINS COMPOSITION c "
-            + $"WHERE {string.Join(" AND ", Enumerable.Repeat("c/name/value > '2025-01-01T00:00:00Z'", conditions))} ORDER BY c/name/value"), @"\d+", string.Empty).Length;
+            + $"WHERE {string.Join(" AND ", Enumerable.Repeat("c/context/start_time/value > '2025-01-01T00:00:00Z'", conditions))} ORDER BY c/name/value"), @"\d+", string.Empty).Length;
 
         (Length(4, 8) - Length(1, 8)).ShouldBe(Length(4, 1) - Length(1, 1));
     }

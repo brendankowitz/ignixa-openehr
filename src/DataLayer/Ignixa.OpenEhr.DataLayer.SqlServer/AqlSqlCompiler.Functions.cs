@@ -32,10 +32,11 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// <see cref="AqlUnsupportedValue"/>, so the whole query is not supported rather than rounded or truncated.
 /// </para>
 /// <para>
-/// The clock is read once per compilation (<see cref="_now"/>) and bound as text, so every temporal call in one
-/// query sees the same instant. A temporal call compared with a path is folded into that path's comparison with the
-/// equivalent literal, so a DV_DATE_TIME compares chronologically; NOW and CURRENT_DATE_TIME compared with anything
-/// else are refused, as text order is not instant order.
+/// The clock is read once per compilation (<see cref="_now"/>), so every temporal call in one query sees the same
+/// instant. A temporal call compared with a path is that path's own comparison: with an instant for NOW and
+/// CURRENT_DATE_TIME, which only a DV_DATE_TIME can match, and with the equivalent literal for the others. NOW and
+/// CURRENT_DATE_TIME compared with anything else are refused, as text order is not instant order. Selected or passed
+/// to a function, every temporal call is text.
 /// </para>
 /// </remarks>
 internal sealed partial class AqlSqlCompiler
@@ -115,7 +116,7 @@ internal sealed partial class AqlSqlCompiler
 
     /// <summary>
     /// A WHERE comparison with a call on at least one side, as "both sides are present, of the call's type, and
-    /// compare". A path compared with a temporal call is the path's own comparison with the clock's literal.
+    /// compare". A path compared with a temporal call is the path's own comparison with the clock's instant or literal.
     /// </summary>
     private string FunctionComparison(ref LoweringState state, AqlFunctionComparison comparison)
     {
@@ -127,8 +128,11 @@ internal sealed partial class AqlSqlCompiler
 
         if (call.Arguments.IsEmpty && right is AqlIdentifiedPath path)
         {
-            var literal = new AqlStringLiteral(Clock(call.Function), call.Position);
-            return Comparison(ref state, path, Mirror(op), literal, AqlFeature.FunctionComparison);
+            ValueRef reference = Compared(ref state, path, AqlFeature.FunctionComparison);
+            AqlScalar clock = IsInstantClock(call)
+                ? new AqlScalar.InstantValue(_now)
+                : AqlScalar.FromLiteral(new AqlStringLiteral(Clock(call.Function), call.Position));
+            return Comparison(ref state, path, reference, Mirror(op), clock);
         }
 
         if (IsInstantClock(call) || right is AqlFunctionCall other && IsInstantClock(other))

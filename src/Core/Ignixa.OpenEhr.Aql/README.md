@@ -200,7 +200,8 @@ This package does not execute queries. `SqlServerAqlExecutor` answers `NotSuppor
 - Independent repeated projection branches, and multivalued traversal without a predicate
 - Class predicates on `EHR_STATUS`, scalar paths inside its `other_details`, and predicates on `FOLDER` or `CONTAINS` below it
 - `ORDER BY`, `MIN` and `MAX` over `DV_DATE`, `DV_TIME`, `DV_DURATION` and partial `DV_DATE_TIME` values
-- Date-only (`'2026-01-01'`), time-only (`'10:00:00'`) and offset-less date-time (`'2026-01-01T10:00:00'`) literals compared with a path or listed in `MATCHES`, whatever the path, `DV_DATE` included. A compact literal such as `'20260101'` is not recognised as a date and is compared as text
+- Date-only (`'2026-01-01'`) and time-only (`'10:00:00'`) literals compared with a path or listed in `MATCHES`, whatever the path, `DV_DATE` included. Other string literals are compared by the stored value's type
+- A string that is not an exact instant, such as an offset-less date-time (`'2026-01-01T10:00:00'`) or a compact date (`'20260101'`), compared with a path that can only hold a `DV_DATE_TIME`
 - Numbers in comparisons with a magnitude of `10^20` or more, or with nonzero digits after the 18th decimal place, stored numbers in exponent notation (`1e2`), and an `AVG` whose exact mean needs more than 18 decimal places
 - `DISTINCT`, `ORDER BY`, comparisons and value aggregates over whole objects
 
