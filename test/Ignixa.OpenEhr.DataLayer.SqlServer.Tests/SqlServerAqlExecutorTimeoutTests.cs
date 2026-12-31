@@ -121,14 +121,23 @@ public sealed class SqlServerAqlExecutorTimeoutTests(SqlServerTestDatabases data
     // SqlClient fails the read a moment before it marks the connection as broken. A reader closed in between reads again
     // and throws, because the first read is still pending. The test holds SqlClient at that moment.
     [SqlServerTheory]
-    [InlineData(Names, false)]
-    [InlineData(WholeObjects, false)]
-    [InlineData(WholeObjects, true)]
+    [InlineData(Names, false, false)]
+    [InlineData(WholeObjects, false, false)]
+    [InlineData(WholeObjects, false, true)]
+    [InlineData(WholeObjects, true, false)]
     [Trait("Category", "Integration")]
-    public async Task GivenAReaderThatCannotBeClosedAfterATimeout_WhenExecuting_ThenTheTimeoutDecides(string aql, bool callerCancels)
+    public async Task GivenAReaderThatCannotBeClosedAfterATimeout_WhenExecuting_ThenTheTimeoutDecides(string aql, bool callerCancels, bool commandCannotBeCancelled)
     {
         await using StallingSqlProxy proxy = await StallInsideAColumnAsync();
-        string pooled = new SqlConnectionStringBuilder(proxy.ConnectionString) { Pooling = true }.ConnectionString;
+
+        // Unencrypted, closing the reader does not throw but waits for one more command timeout (F248). A test server's
+        // certificate is usually self-signed.
+        string pooled = new SqlConnectionStringBuilder(proxy.ConnectionString)
+        {
+            Pooling = true,
+            Encrypt = true,
+            TrustServerCertificate = true,
+        }.ConnectionString;
         using var connections = new SqlConnectionObserver(pooled);
         using var activity = new Activity("test");
         activity.Start();
@@ -137,10 +146,15 @@ public sealed class SqlServerAqlExecutorTimeoutTests(SqlServerTestDatabases data
 
         Task<AqlExecutionResult> running = RunAsync(executor, aql, cancellation.Token);
         await proxy.Stalled.WaitAsync(TimeSpan.FromSeconds(30));
-        await Task.Delay(200);
+        await connections.WaitForPendingReadAsync();
         if (callerCancels)
         {
             await cancellation.CancelAsync();
+        }
+
+        if (commandCannotBeCancelled)
+        {
+            connections.FailNextWrite(new InvalidOperationException());
         }
 
         connections.FailPendingRead(await TimeoutAsync());
@@ -155,8 +169,9 @@ public sealed class SqlServerAqlExecutorTimeoutTests(SqlServerTestDatabases data
         }
 
         connections.IsDiscarded.ShouldBeTrue();
-        ActivityEvent failure = activity.Events.ShouldHaveSingleItem();
-        failure.Tags.ShouldBe([new("exception.type", typeof(NotSupportedException).FullName)]);
+        activity.Events.Select(failure => failure.Tags.ShouldHaveSingleItem().Value).ShouldBe(commandCannotBeCancelled
+            ? [typeof(InvalidOperationException).FullName, typeof(NotSupportedException).FullName]
+            : [typeof(NotSupportedException).FullName]);
     }
 
     [SqlServerTheory]
