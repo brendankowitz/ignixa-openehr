@@ -548,6 +548,10 @@ DV_TEXT by its characters. A string that names no value of the row's type does n
 refused with 400: for a DV_DATE_TIME, that includes one with no offset or no seconds, an impossible date, and a nonzero
 digit past the seventh fractional one.
 
+A string can name values of two types: `2026` is a year and the time 20:26, and `2026-01` is a month and the time 20:26 at
+offset `-01`. On a path that holds both, it matches rows of both types. A time with a nonzero digit past the seventh
+fractional one names no value.
+
 `NOW()` and `CURRENT_DATE_TIME()` are instants, so they match only a DV_DATE_TIME. `CURRENT_DATE()` is the server's local
 date and compares with a DV_DATE. `CURRENT_TIME()` is the server's local time without an offset, so it matches only a
 DV_TIME without one.
@@ -555,15 +559,15 @@ DV_TIME without one.
 The stored value matters too. A stored DV_DATE_TIME without an offset or without seconds matches no date-time, whatever
 the operator: the comparison leaves its row out without an error, and `NOT` around the comparison returns the row. A
 stored DV_DATE_TIME or DV_TIME with a comma fraction, in compact form or with a short offset (`+02`) refuses the whole
-query with 400 when a comparison reads it, because the server does not yet compare those stored spellings exactly. So does a
-DV_TIME or DV_DURATION longer than 1,000 characters. One in
-an EHR that is not queryable never affects the query. One in a version that has since been replaced or deleted does so
-only when the query reads earlier versions, as `VERSION v[ALL_VERSIONS]` does: then it is refused too.
+query with 400 when a comparison reads it, because the server does not yet compare those stored spellings exactly. So does
+a DV_TIME or DV_DURATION longer than 1,000 characters. One in an EHR that is not queryable never affects the query. One
+in a version that has since been replaced or deleted does so only when the query reads earlier versions, as
+`VERSION v[ALL_VERSIONS]` does: then it is refused too.
 
 Previously, a string parameter was compared with these values as text, which returned wrong rows when spellings, offsets
 or precisions differed (`P10D` came before `P9D`). A date-time literal never matched a DV_TEXT, and date-only and
-time-only literals were refused. Clients that relied on any of this now get other rows, or a 400 for the stored spellings
-above.
+time-only literals, `CURRENT_DATE()` and `CURRENT_TIME()` were refused in a comparison with a path. Clients that
+relied on any of this now get other rows, or a 400 for the stored spellings above.
 
 ### AQL limits
 
