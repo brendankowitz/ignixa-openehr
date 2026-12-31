@@ -387,6 +387,11 @@ supplies its implementations.
 Every check is observed at the integrated main head of its milestone.
 
 ### M1
+
+All criteria were checked on 2026-12-31 at main `c2d533b5`, under the errata below. The
+[conformance reports](../conformance-report.md) come from that run. The latency targets belong to M3
+and are not part of it.
+
 1. **Web templates.** Every CNF `valid_templates` OPT produces a web template. Generator output
    matches the EHRbase-oracle fixtures for a committed sample of at least 10 templates, using
    semantic JSON equality on the specified fields. Differences are documented per field.
@@ -471,10 +476,31 @@ Every check is observed at the integrated main head of its milestone.
      - template lifecycle;
      - AQL guardrails.
    - Physical delete is shown to remove the data and to write an audit record.
+
+   **Erratum (2026-12-31), recommended wording adopted on the project owner's instruction.** A
+   feature whose answer does not depend on storage needs no InMemory or SQL test of its own. This
+   applies to two features:
+   - The `OPTIONS` conformance statement is covered by `SystemInfoEndpointTests` and
+     `AnonymousOptionsTests` (Api), `SystemAndTemplateEndpointTests` (Client SDK) and `WebHostTests`.
+   - The AQL guardrails run before the store is called and are server settings, so the Client SDK
+     has nothing of its own to test. They are covered by `AqlGuardrailsTests` and
+     `ExecuteAqlQueryGuardrailsTests` (Application), `ApplicationFeatureOptionsTests` (Web
+     configuration) and `AqlGuardrailsHttpTests` (HTTP), which was added after the
+     acceptance run.
+
 7. **Docs.** The site and getting-started guide cover web templates, FLAT and AQL. There are no
    agent names in published pages (the F211 guard, extended to the new names).
 8. **Ignixa alignment**, added by [Amendment 1](#amendment-1-ignixa-alignment). Alignment items A1
    to A4 are merged, each with the existing test suites passing unchanged.
+
+   **Erratum (2026-12-31), recommended wording adopted on the project owner's instruction.** Two
+   existing tests changed what they expect, both on purpose:
+   - [#91](https://github.com/brendankowitz/ignixa-openehr/pull/91) (A3): writing the Narrative path
+     `text.div` is still refused and nothing is written, but now because `div` is a reserved FHIRPath
+     word, so the issue has another code (`FhirPrimitiveLexicalTests`).
+   - [#104](https://github.com/brendankowitz/ignixa-openehr/pull/104) (A2): a failed RCSI startup
+     probe is logged as Warning instead of Debug (`SqlServerRcsiDiagnosticServiceTests`). This is
+     not part of the AQL compiler.
 
 ### M2
 1. Forward and reverse sync E2E against both Ignixa and HAPI, in compose:

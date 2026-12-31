@@ -468,7 +468,7 @@ a parameter name or a value; a 400's reason is an item in `errors`, under the me
 | Status | When |
 | --- | --- |
 | 200 | The RESULT_SET (below). |
-| 400 | The request is malformed or over a bound; the query does not parse (`The AQL query is not valid (line L, column C).`); `ehr_id` is given for a query it does not apply to; or the executor refuses the query or result (see below). |
+| 400 | The request is malformed or over a bound; its `fetch` or the query's `LIMIT` is above the [configured maximum](/ignixa-openehr/server/configuration/#application-guardrails-and-template-reupload); the query does not parse (`The AQL query is not valid (line L, column C).`); `ehr_id` is given for a query it does not apply to; or the executor refuses the query or result (see below). |
 | 404 | The `ehr_id` EHR does not exist in the tenant. |
 | 406 | `Accept` excludes JSON. |
 | 413 | The `POST` body is over `OpenEhr:Api:MaxJsonBodyBytes`. |
