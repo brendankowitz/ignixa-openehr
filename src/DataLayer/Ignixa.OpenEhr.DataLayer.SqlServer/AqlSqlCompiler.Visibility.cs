@@ -46,7 +46,7 @@ internal sealed partial class AqlSqlCompiler
     private ValueRef GuardedValue(ref LoweringState state, AqlIdentifiedPath path, ValueRef reference)
     {
         string type = $"(CASE WHEN {Visible(ref state, [path.Variable])} THEN {reference.T} END)";
-        if (!type.Contains("(SELECT ", StringComparison.Ordinal))
+        if (!HasSubquery(type))
         {
             return reference with { T = type };
         }
@@ -56,6 +56,9 @@ internal sealed partial class AqlSqlCompiler
         state = state with { Joins = state.Joins.Add($"CROSS APPLY (SELECT {type} AS t) AS {alias}") };
         return reference with { T = $"{alias}.t" };
     }
+
+    /// <summary>True when <paramref name="sql"/> holds a subquery. Text of the query cannot look like one: it is in parameters.</summary>
+    private static bool HasSubquery(string sql) => sql.Contains("(SELECT ", StringComparison.Ordinal);
 
     /// <summary>The names of the variables whose rows <paramref name="node"/> reads.</summary>
     private static ImmutableHashSet<string> VariablesOf(AqlNode node)

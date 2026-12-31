@@ -691,15 +691,14 @@ internal sealed partial class AqlSqlCompiler
             {
                 _cancellationToken.ThrowIfCancellationRequested();
                 string test = MetadataTest(ref state, kind, alias, comparison);
-                if (AqlUnsupportedValue.CanRaise(test))
+                bool canRaise = AqlUnsupportedValue.CanRaise(test);
+                parts.Add(canRaise ? GuardedBy(chosen, test) : test);
+
+                // The guard of every condition, sort key and aggregate repeats what is visible, so only a short test of a
+                // stored column, such as the uid, belongs there. For the others the plan alone keeps the versions that
+                // they reject out (F256).
+                if (!canRaise && !HasSubquery(test))
                 {
-                    // Too long to repeat in the guard of every condition, so there the plan alone keeps the versions it
-                    // rejects out (F256).
-                    parts.Add(GuardedBy(chosen, test));
-                }
-                else
-                {
-                    parts.Add(test);
                     visible.Add(test);
                 }
             }

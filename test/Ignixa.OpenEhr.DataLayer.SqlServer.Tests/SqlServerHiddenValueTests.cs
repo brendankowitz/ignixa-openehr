@@ -275,6 +275,42 @@ public sealed class SqlServerHiddenValueTests(SqlServerTestDatabases databases) 
         RowsOf(result).ShouldHaveSingleItem().Select(cell => Convert.ToString(cell, CultureInfo.InvariantCulture)).ShouldBe(expected.Select(e => Convert.ToString(e, CultureInfo.InvariantCulture)));
     }
 
+    /// <summary>Every aggregate, DISTINCT and sort over a value of every kind of variable is SQL that SQL Server accepts.</summary>
+    [SqlServerTheory]
+    [InlineData("e", "time_created/value", "")]
+    [InlineData("e", "ehr_status/uid/value", "")]
+    [InlineData("s", "uid/value", " CONTAINS EHR_STATUS s")]
+    [InlineData("s", "uid/value", " CONTAINS VERSION v CONTAINS EHR_STATUS s")]
+    [InlineData("f", "name/value", " CONTAINS FOLDER f")]
+    [InlineData("f", "uid/value", " CONTAINS VERSION v CONTAINS FOLDER f")]
+    [InlineData("v", "uid/value", " CONTAINS VERSION v")]
+    [InlineData("v", "commit_audit/time_committed/value", " CONTAINS VERSION v[commit_audit/time_committed/value>'2000-01-01T00:00:00Z'] CONTAINS COMPOSITION c")]
+    [InlineData("v", "commit_audit/change_type/value", " CONTAINS VERSION v[commit_audit/change_type/value='creation'] CONTAINS COMPOSITION c")]
+    [InlineData("x", "uid/value", " CONTAINS VERSIONED_OBJECT x")]
+    [InlineData("x", "uid/value", " CONTAINS VERSIONED_OBJECT x CONTAINS VERSION v[ALL_VERSIONS] CONTAINS FOLDER f")]
+    [InlineData("c", "name/value", " CONTAINS COMPOSITION c")]
+    [InlineData("c", "uid/value", " CONTAINS VERSION v[LATEST_VERSION] CONTAINS COMPOSITION c")]
+    [InlineData("o", "data[at0001]/events[at0006]/data[at0003]/items[at0004]/value/magnitude", Containment)]
+    public async Task GivenAValueOfAnyVariable_WhenAggregatingGroupingOrSorting_ThenSqlServerRunsTheQuery(string variable, string path, string containment)
+    {
+        (string database, Guid ehrId) = await SeedAsync(null, Bad.Number);
+        await new SqlServerOpenEhrStore(_ => database).CommitAsync(
+            Tenant, TestWrites.CreateFolder(ehrId, Guid.NewGuid(), TestRm.At(3), "directory"), null, CancellationToken.None);
+        string value = variable + "/" + path;
+
+        foreach (string select in new[] { $"MAX({value})", $"MIN({value})", $"SUM({value})", $"AVG({value})", $"COUNT({value})", $"COUNT(DISTINCT {value})", $"DISTINCT {value}", $"LENGTH({value})", $"DISTINCT LENGTH({value})" })
+        {
+            bool sumsText = select[0] is 'S' or 'A' && !path.EndsWith("magnitude", StringComparison.Ordinal);
+            AqlExecutionResult result = await QueryAsync(database, $"SELECT {select} FROM EHR e{containment}");
+            (result is AqlExecutionResult.NotSupported).ShouldBe(sumsText, select);
+        }
+
+        foreach (string select in new[] { value, "DISTINCT " + value, "TOP 1 BACKWARD " + value, "DISTINCT TOP 1 BACKWARD " + value })
+        {
+            RowsOf(await QueryAsync(database, $"SELECT {select} FROM EHR e{containment} ORDER BY {value} DESC")).ShouldNotBeEmpty(select);
+        }
+    }
+
     /// <summary>The audit of a deletion is not one of a version that holds a composition, but a query of the versions alone reads it.</summary>
     [SqlServerFact]
     public async Task GivenABadAuditOfADeletion_WhenQueryingVersions_ThenOnlyAQueryWithoutContentsIsRefused()
@@ -289,7 +325,13 @@ public sealed class SqlServerHiddenValueTests(SqlServerTestDatabases databases) 
             """);
         const string Test = "WHERE CONTAINS('visible', v/commit_audit/description/value) = true OR v/commit_audit/change_type/value = 'creation'";
 
-        RowsOf(await QueryAsync(database, $"SELECT c/name/value FROM EHR e CONTAINS VERSION v CONTAINS COMPOSITION c {Test}")).Count.ShouldBe(3);
+        string contents = $"SELECT c/name/value FROM EHR e CONTAINS VERSION v CONTAINS COMPOSITION c {Test}";
+        RowsOf(await QueryAsync(database, contents)).Count.ShouldBe(3);
+
+        // The version before its contents, and the test as early as SQL Server can run it.
+        CompiledAqlQuery compiled = AqlSqlCompiler.Compile(Parse(contents), new Dictionary<string, object?>(), Tenant.Value, 0, 10);
+        await PlanAsync(database, compiled with { Sql = compiled.Sql + " OPTION (FORCE ORDER, LOOP JOIN, MAXDOP 1)" });
+
         (await QueryAsync(database, $"SELECT v/uid/value FROM EHR e CONTAINS VERSION v {Test}")).ShouldBeOfType<AqlExecutionResult.NotSupported>();
     }
 

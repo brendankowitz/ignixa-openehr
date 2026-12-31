@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Ignixa.OpenEhr.Aql.Ast;
 using static Ignixa.OpenEhr.DataLayer.SqlServer.Tests.AqlTestData;
@@ -146,21 +147,47 @@ public sealed partial class AqlSqlCompilerRaisingSqlTests
         Regex.IsMatch(sql, @"CASE WHEN \w+\.IsQueryable = 1 AND " + test).ShouldBeTrue(sql);
     }
 
-    [Fact]
-    public void GivenAPredicateWithManyComparisonsThatCanRefuse_WhenCompiled_ThenEachIsGuardedAndTheSqlGrowsLinearly()
+    /// <summary>A guard repeats what makes a row visible, never another guarded test, so n uses take n times the SQL of one.</summary>
+    [Theory]
+    [InlineData("SELECT c/uid/value FROM EHR e CONTAINS VERSION v[{0}] CONTAINS COMPOSITION c", "commit_audit/time_committed/value > '2025-01-01T00:00:00Z'", " and ")]
+    [InlineData("SELECT c/uid/value FROM EHR e CONTAINS VERSION v[commit_audit/time_committed/value > '2025-01-01T00:00:00Z'] CONTAINS COMPOSITION c WHERE {0}", "c/name/value > '2025-01-01T00:00:00Z'", " AND ")]
+    [InlineData("SELECT c/uid/value FROM EHR e CONTAINS COMPOSITION c WHERE {0}", "NOT c/name/value > '2025-01-01T00:00:00Z'", " OR ")]
+    [InlineData("SELECT c/uid/value FROM EHR e CONTAINS COMPOSITION c WHERE {0}", "c/name/value > '2025-01-01T00:00:00Z'", " AND ")]
+    [InlineData("SELECT {0} FROM EHR e CONTAINS FOLDER f", "CONTAINS('a', f/name/value)", ", ")]
+    [InlineData("SELECT {0} FROM EHR e CONTAINS FOLDER f", "MAX(f/name/value)", ", ")]
+    public void GivenManyTestsThatCanRefuse_WhenCompiled_ThenTheSqlGrowsLinearly(string aql, string test, string separator)
     {
-        static string Query(int count) => "SELECT c/uid/value FROM EHR e CONTAINS VERSION v["
-            + string.Join(" and ", Enumerable.Repeat("commit_audit/time_committed/value > '2025-01-01T00:00:00Z'", count)) + "] CONTAINS COMPOSITION c";
+        string Query(int count) => string.Format(CultureInfo.InvariantCulture, aql, string.Join(separator, Enumerable.Repeat(test, count)));
 
-        int four = Sql(Query(4)).Length;
-        string eight = Sql(Query(8));
+        // Few enough that SQL which doubles with each test still fits in memory and fails here.
+        Sql(Query(8)).Length.ShouldBeLessThan(2 * Sql(Query(4)).Length + 100);
+    }
 
-        eight.Split(".IsQueryable = 1 AND ").Length.ShouldBe(9);
-        eight.Length.ShouldBeLessThan(2 * four);
+    /// <summary>The comparisons of a VERSION predicate are long, so no guard outside the predicate holds a copy of them.</summary>
+    [Theory]
+    [InlineData("commit_audit/time_committed/value > '2025-01-01T00:00:00Z'")]
+    [InlineData("commit_audit/change_type/value = 'creation'")]
+    public void GivenAVersionPredicate_WhenManyConditionsAreGuarded_ThenNoneRepeatsIt(string comparison)
+    {
+        // Without the numbers of aliases and parameters, which get longer.
+        int Length(int comparisons, int conditions) => Regex.Replace(Sql(
+            $"SELECT c/uid/value FROM EHR e CONTAINS VERSION v[{string.Join(" and ", Enumerable.Repeat(comparison, comparisons))}] CONTAINS COMPOSITION c "
+            + $"WHERE {string.Join(" AND ", Enumerable.Repeat("c/name/value > '2025-01-01T00:00:00Z'", conditions))} ORDER BY c/name/value"), @"\d+", string.Empty).Length;
 
-        // The guard of each condition must not repeat the comparisons either.
-        string conditions = " WHERE " + string.Join(" AND ", Enumerable.Repeat("c/name/value > '2025-01-01T00:00:00Z'", 8));
-        Sql(Query(8) + conditions).Length.ShouldBeLessThan(2 * Sql(Query(1) + conditions).Length + eight.Length);
+        (Length(4, 8) - Length(1, 8)).ShouldBe(Length(4, 1) - Length(1, 1));
+    }
+
+    [Fact]
+    public void GivenManySortKeysThatCanRefuse_WhenCompiled_ThenTheSqlGrowsLinearly()
+    {
+        string[] keys =
+        [
+            "c/name/value", "c/uid/value", "v/uid/value", "v/commit_audit/time_committed/value", "v/commit_audit/change_type/value",
+            "v/commit_audit/description/value", "e/time_created/value", "e/ehr_status/uid/value",
+        ];
+        static string Query(string orderBy) => $"SELECT c/uid/value FROM EHR e CONTAINS VERSION v CONTAINS COMPOSITION c ORDER BY {orderBy}";
+
+        Sql(Query(string.Join(", ", keys))).Length.ShouldBeLessThan(keys.Sum(key => Sql(Query(key)).Length));
     }
 
     private static string Sql(string aql) =>
