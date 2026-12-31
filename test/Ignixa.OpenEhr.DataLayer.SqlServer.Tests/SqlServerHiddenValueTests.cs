@@ -208,6 +208,24 @@ public sealed class SqlServerHiddenValueTests(SqlServerTestDatabases databases) 
         }
     }
 
+    /// <summary>Every row of an EHR that is not queryable is hidden, so a query of that EHR alone has nothing to refuse.</summary>
+    [SqlServerTheory]
+    [InlineData(Comma)]
+    [InlineData(Compact)]
+    [InlineData(ShortOffset)]
+    public async Task GivenAnEhrThatIsNotQueryable_WhenItsUnsupportedTimeIsComparedWithAParameterOrTheClock_ThenTheAnswerIsEmpty(string spelling)
+    {
+        (string database, _) = await SeedAsync(Hidden.NotQueryable, Timed(Early), Timed(spelling));
+        string from = From(await HiddenEhrAsync(database));
+
+        foreach (string condition in InstantConditions)
+        {
+            RowsOf(await QueryAsync(database, $"SELECT c/name/value {from} WHERE {condition}", InstantParameter())).ShouldBeEmpty(condition);
+            RowsOf(await QueryAsync(database, $"SELECT COUNT(*), MAX({Time}) {from} WHERE {condition}", InstantParameter()))
+                .ShouldHaveSingleItem(condition).ShouldBe([0L, null], condition);
+        }
+    }
+
     [SqlServerTheory]
     [InlineData(Comma)]
     [InlineData(Compact)]
