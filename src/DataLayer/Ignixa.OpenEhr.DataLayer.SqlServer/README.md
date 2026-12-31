@@ -22,6 +22,8 @@ uniquely named test databases. Stop the container after the run with
 
 Use an encrypted connection: `Encrypt=True`, which is SqlClient's default, or `Encrypt=Strict`. Do not set `Encrypt=False`: patient data would cross the network in the clear. There is a second, smaller reason: when a query times out while a value has stopped arriving, closing an unencrypted connection can, rarely, wait for one more full command timeout and hold the query slot that long (F248 in the [follow-ups](../../../docs/roadmap/v0.1-follow-ups.md)).
 
+The local test container above has a self-signed certificate, so its connection string also needs `TrustServerCertificate=True`. Use that only there: a deployed server needs a certificate that the client can validate, or the encryption does not prove which server answers.
+
 ## Commit preconditions
 
 The store checks optional subject and source-association expectations under the tenant write lock, before applying any changes. For an existing EHR, the latest stored EHR_STATUS determines the subject; for a new EHR, the initial status does. A committed receipt takes precedence over an association conflict, so replaying a receipt remains idempotent. A FOLDER creation is refused under the same lock when the EHR already has a directory, including one that was logically deleted.

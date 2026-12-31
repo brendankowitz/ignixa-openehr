@@ -130,8 +130,14 @@ public sealed class SqlServerAqlExecutorTimeoutTests(SqlServerTestDatabases data
     {
         await using StallingSqlProxy proxy = await StallInsideAColumnAsync();
 
-        // Unencrypted, closing the reader does not throw but waits for one more command timeout (F248).
-        string pooled = new SqlConnectionStringBuilder(proxy.ConnectionString) { Pooling = true, Encrypt = true }.ConnectionString;
+        // Unencrypted, closing the reader does not throw but waits for one more command timeout (F248). A test server's
+        // certificate is usually self-signed.
+        string pooled = new SqlConnectionStringBuilder(proxy.ConnectionString)
+        {
+            Pooling = true,
+            Encrypt = true,
+            TrustServerCertificate = true,
+        }.ConnectionString;
         using var connections = new SqlConnectionObserver(pooled);
         using var activity = new Activity("test");
         activity.Start();
