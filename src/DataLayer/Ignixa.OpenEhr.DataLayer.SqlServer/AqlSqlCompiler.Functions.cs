@@ -95,6 +95,9 @@ internal sealed partial class AqlSqlCompiler
     private ValueRef FunctionColumn(ref LoweringState state, AqlFunctionCall call)
     {
         Typed typed = Call(ref state, call);
+        string value = AqlUnsupportedValue.CanRaise(typed.Sql)
+            ? $"CASE WHEN {Visible(ref state, VariablesOf(call))} THEN {typed.Sql} END"
+            : typed.Sql;
         string inner = NewAlias(ref state, "y");
         string text = typed.Type switch
         {
@@ -105,7 +108,7 @@ internal sealed partial class AqlSqlCompiler
         string alias = NewAlias(ref state, "f");
         string code = ((int)typed.Type).ToString(CultureInfo.InvariantCulture);
         string join = $"OUTER APPLY (SELECT {text} AS v, CASE WHEN {inner}.e IS NULL THEN NULL ELSE {code} END AS t, {NoOwnerType} AS r "
-            + $"FROM (SELECT {typed.Sql} AS e) AS {inner}) AS {alias}";
+            + $"FROM (SELECT {value} AS e) AS {inner}) AS {alias}";
         state = state with { Joins = state.Joins.Add(join) };
         return new ValueRef($"{alias}.v", $"{alias}.t", $"{alias}.r", ValueShape.Scalar, null);
     }

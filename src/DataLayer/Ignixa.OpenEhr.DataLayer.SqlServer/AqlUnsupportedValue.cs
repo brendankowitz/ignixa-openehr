@@ -65,6 +65,9 @@ internal static class AqlUnsupportedValue
     public static string Raise(string code, string valueSql) =>
         $"CONVERT(nvarchar(max), CONVERT(int, N'{Marker}{code}:' + ISNULL(LEFT({valueSql}, 0), N'')))";
 
+    /// <summary>Whether <paramref name="sql"/> holds an expression that <see cref="Raise"/> made.</summary>
+    public static bool CanRaise(string sql) => sql.Contains(Marker, StringComparison.Ordinal);
+
     /// <summary>
     /// Maps a SQL exception raised by <see cref="Raise"/> to the refusal reported to the caller, whose text is fixed per
     /// code and never holds the stored value.

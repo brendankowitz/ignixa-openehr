@@ -33,7 +33,10 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// </remarks>
 internal sealed partial class AqlSqlCompiler
 {
-    private string Conjunction(ref LoweringState state, AqlAnd and)
+    /// <param name="state">The lowering state.</param>
+    /// <param name="and">The conjunction.</param>
+    /// <param name="guard">Whether it is the whole WHERE, whose parts are each guarded; see <see cref="Guarded"/>.</param>
+    private string Conjunction(ref LoweringState state, AqlAnd and, bool guard = false)
     {
         var scope = new LeafScope();
         List<(string Text, OperandTrace Trace)> positive = [];
@@ -44,6 +47,7 @@ internal sealed partial class AqlSqlCompiler
             bool independent = ContainsNot(operand);
             LoweringState nested = state with { Leaf = independent ? null : scope, Trace = new OperandTrace() };
             string text = Condition(ref nested, operand);
+            nested = nested with { Trace = nested.Trace with { Variables = VariablesOf(operand) } };
             if (independent)
             {
                 negated.Add((text, nested.Trace));
@@ -75,24 +79,30 @@ internal sealed partial class AqlSqlCompiler
 
         state = state with { Trace = state.Trace.Claim(claimed) };
         List<string> parts = [];
-        foreach (var (aliases, texts) in Components(state, positive))
+        foreach (var (aliases, variables, texts) in Components(state, positive))
         {
-            parts.Add(Witnessed(ref state, scope, aliases, string.Join(" AND ", texts)));
+            string part = Witnessed(ref state, scope, aliases, string.Join(" AND ", texts));
+            parts.Add(guard ? Guarded(ref state, variables, part) : part);
         }
 
-        parts.AddRange(negated.Select(n => n.Text));
+        foreach ((string text, OperandTrace trace) in negated)
+        {
+            parts.Add(guard ? Guarded(ref state, trace.Variables, text) : text);
+        }
+
         return "(" + string.Join(" AND ", parts) + ")";
     }
 
     /// <summary>Groups operands that share a repeated chain; an operand that shares none is a component of its own.</summary>
-    private List<(HashSet<string> Aliases, List<string> Texts)> Components(LoweringState state, List<(string Text, OperandTrace Trace)> operands)
+    private List<(HashSet<string> Aliases, ImmutableHashSet<string> Variables, List<string> Texts)> Components(LoweringState state, List<(string Text, OperandTrace Trace)> operands)
     {
-        List<(HashSet<string> Aliases, HashSet<string> Repeated, List<string> Texts)> components = [];
+        List<(HashSet<string> Aliases, HashSet<string> Repeated, ImmutableHashSet<string> Variables, List<string> Texts)> components = [];
         foreach ((string text, OperandTrace trace) in operands)
         {
             _cancellationToken.ThrowIfCancellationRequested();
             var aliases = new HashSet<string>(trace.Aliases, StringComparer.Ordinal);
             var repeated = new HashSet<string>(trace.Aliases.Where(state.Repeated.Contains), StringComparer.Ordinal);
+            ImmutableHashSet<string> variables = trace.Variables;
             List<string> texts = [text];
             for (int i = components.Count - 1; i >= 0; i--)
             {
@@ -101,15 +111,16 @@ internal sealed partial class AqlSqlCompiler
                 {
                     aliases.UnionWith(components[i].Aliases);
                     repeated.UnionWith(components[i].Repeated);
+                    variables = variables.Union(components[i].Variables);
                     texts.InsertRange(0, components[i].Texts);
                     components.RemoveAt(i);
                 }
             }
 
-            components.Add((aliases, repeated, texts));
+            components.Add((aliases, repeated, variables, texts));
         }
 
-        return [.. components.Select(c => (c.Aliases, c.Texts))];
+        return [.. components.Select(c => (c.Aliases, c.Variables, c.Texts))];
     }
 
     private List<string> Conditions(ref LoweringState state, ImmutableArray<AqlCondition> operands)
