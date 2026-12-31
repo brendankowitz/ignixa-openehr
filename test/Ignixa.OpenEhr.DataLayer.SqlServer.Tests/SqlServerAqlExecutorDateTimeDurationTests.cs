@@ -213,6 +213,47 @@ public sealed class SqlServerAqlExecutorDateTimeDurationTests(SqlServerTestDatab
         }
     }
 
+    /// <summary>CURRENT_DATE() and CURRENT_TIME() are the server's local date and time without an offset, so a time with one never matches.</summary>
+    [SqlServerTheory]
+    [InlineData("{0} < CURRENT_DATE()", "past")]
+    [InlineData("CURRENT_DATE() < {0}", "future", "word")]
+    [InlineData("{0} != CURRENT_DATE()", "future", "past", "word")]
+    [InlineData("{0} = CURRENT_DATE()")]
+    [InlineData("{0} >= CURRENT_TIME()", "last", "word")]
+    [InlineData("CURRENT_TIME() >= {0}", "first")]
+    [InlineData("NOT {0} <= CURRENT_TIME()", "date-time", "first+", "future", "last", "last+", "past", "word")]
+    public async Task GivenTheCurrentDateOrTime_WhenComparedOnAPathOfSeveralTypes_ThenOnlyValuesOfItsTypeMatch(string condition, params string[] names)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(
+            store,
+            new TenantId(1),
+            Holding("past", new DvDate { Value = "2000-01-01" }),
+            Holding("future", new DvDate { Value = "2999-01" }),
+            Holding("first", new DvTime { Value = "00:00:00" }),
+            Holding("last", new DvTime { Value = "23:59:60" }),
+            Holding("first+", new DvTime { Value = "00:00:00Z" }),
+            Holding("last+", new DvTime { Value = "23:59:60Z" }),
+            Holding("date-time", new DvDateTime { Value = "2000-01-01T00:00:00Z" }),
+            Holding("word", new DvText { Value = "word" }));
+
+        AqlExecutionResult result = await QueryAsync(database, $"SELECT c/name/value{FromNotes} WHERE {string.Format(null, condition, Any)}");
+
+        RowsOf(result).Select(row => (string)row[0]!).Order(StringComparer.Ordinal).ShouldBe(names);
+    }
+
+    [SqlServerFact]
+    public void GivenAServerInAnotherZone_WhenComparingWithTheClock_ThenItsLocalDateAndTimeAreBound()
+    {
+        // 14:01 UTC of the day before.
+        var now = new DateTimeOffset(2025, 4, 3, 2, 1, 0, 123, TimeSpan.FromHours(12));
+        CompiledAqlQuery Compile(string clock) => AqlSqlCompiler.CompileAt(
+            Parse($"SELECT c/name/value{FromNotes} WHERE {Any} < {clock}"), new Dictionary<string, object?>(), 1, 0, 10, jsonOnly: true, now);
+
+        Compile("CURRENT_DATE()").Parameters.ShouldContain(p => Equals(p.Value, "20250403"));
+        Compile("CURRENT_TIME()").Parameters.ShouldContain(p => Equals(p.Value, new TimeSpan(2, 1, 0).Ticks));
+    }
+
     [SqlServerFact]
     public async Task GivenTextRows_WhenComparedWithADateTimeOrDuration_ThenOnlyTheCharactersCount()
     {

@@ -62,7 +62,7 @@ A string operand (a literal, a string parameter or a `MATCHES` item) compares wi
 | `DV_DURATION` | by its seconds | no match |
 | Text, such as `DV_TEXT` | by characters | by characters |
 
-`NOW()` and `CURRENT_DATE_TIME()` compared with a path are instants, not text: they compare with a `DV_DATE_TIME` and match no other value.
+`NOW()` and `CURRENT_DATE_TIME()` compared with a path are instants, not text: they compare with a `DV_DATE_TIME` and match no other value. `CURRENT_DATE()` and `CURRENT_TIME()` are compared as the strings they return, the server's local date and its local time in whole seconds without an offset, so `CURRENT_TIME()` matches only a `DV_TIME` without one.
 
 "No match" makes every operator false, `!=` included, so a `NOT` around the comparison is true. On a path that can only hold one of the four types, such as `c/context/start_time/value` or `INTERVAL_EVENT.width/value`, an operand that names no value of that type returns `NotSupported` instead.
 

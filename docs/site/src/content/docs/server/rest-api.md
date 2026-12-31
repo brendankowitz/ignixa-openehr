@@ -548,7 +548,9 @@ DV_TEXT by its characters. A string that names no value of the row's type does n
 refused with 400: for a DV_DATE_TIME, that includes one with no offset or no seconds, an impossible date, and a nonzero
 digit past the seventh fractional one.
 
-`NOW()` and `CURRENT_DATE_TIME()` are instants, so they match only a DV_DATE_TIME.
+`NOW()` and `CURRENT_DATE_TIME()` are instants, so they match only a DV_DATE_TIME. `CURRENT_DATE()` is the server's local
+date and compares with a DV_DATE. `CURRENT_TIME()` is the server's local time without an offset, so it matches only a
+DV_TIME without one.
 
 The stored value matters too. A stored DV_DATE_TIME without an offset or without seconds matches no date-time, whatever
 the operator: the comparison leaves its row out without an error, and `NOT` around the comparison returns the row. A
