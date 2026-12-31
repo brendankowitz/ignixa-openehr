@@ -136,6 +136,7 @@ public sealed partial class AqlSqlCompilerRaisingSqlTests
     /// <summary>The plan alone can keep these rows out, so look at the guard: it repeats what chooses the version.</summary>
     [Theory]
     [InlineData("FOLDER f WHERE CONTAINS('a', f/name/value) = true", @"(\w+)\.IsLatest = 1 AND \1\.DataJson IS NOT NULL AND EXISTS ")]
+    [InlineData("VERSION v CONTAINS EHR_STATUS s WHERE CONTAINS('a', s/name/value) = true", @"\w+\.IsLatest = 1 AND (\w+)\.ObjectUid = \w+\.EhrStatusUid AND \1\.DataJson IS NOT NULL THEN")]
     [InlineData("VERSION v[uid/value='x::y::2'] CONTAINS COMPOSITION c WHERE CONTAINS('a', c/name/value) = true", @"\(CASE WHEN CASE WHEN \w+\.VersionUid IS NOT NULL")]
     [InlineData("VERSION v CONTAINS COMPOSITION c WHERE CONTAINS('a', v/commit_audit/description/value) = true", @"(\w+)\.IsLatest = 1 AND \1\.DataJson IS NOT NULL THEN")]
     [InlineData("VERSION v[commit_audit/time_committed/value > '2025-01-01T00:00:00Z'] CONTAINS COMPOSITION c", @"[^@]*@tenantId[^@]*\.DataJson IS NOT NULL THEN")]
