@@ -279,6 +279,8 @@ ignored, even when invalid.
 - The connection string is a secret. It is never logged or echoed; supply it from a secret store or an environment
   variable (`OpenEhr__Storage__SqlServer__ConnectionString`), not from a committed appsettings file. Prefer Managed
   Identity (`Authentication=Active Directory Managed Identity`) over a password.
+- Keep the connection encrypted: `Encrypt=True` (the default) or `Encrypt=Strict`, never `Encrypt=False`. Patient data
+  crosses it.
 - Every tenant uses the one configured database; the store binds the tenant into every statement, so tenants share it
   safely. Per-tenant connection strings (the store and executor already resolve one per tenant) are future work.
 

@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Diagnostics;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Aql;
 using static Ignixa.OpenEhr.DataLayer.SqlServer.Tests.AqlTestData;
@@ -45,10 +46,15 @@ public sealed class SqlServerAqlExecutorCleanupTests(SqlServerTestDatabases data
         await using var proxy = new StallingSqlProxy(database, int.MaxValue);
         using var connections = new SqlConnectionObserver(proxy.ConnectionString);
         connections.FailNextClose(new InvalidOperationException());
+        using var activity = new Activity("test");
+        activity.Start();
 
         AqlExecutionResult result = await RunAsync(proxy.ConnectionString);
 
         result.ShouldBeOfType<AqlExecutionResult.NotSupported>().IsResultLimit.ShouldBeTrue();
+        ActivityEvent failure = activity.Events.ShouldHaveSingleItem();
+        failure.Name.ShouldBe("ignixa.openehr.sql.cleanup_failed");
+        failure.Tags.ShouldBe([new("exception.type", typeof(InvalidOperationException).FullName)]);
         await connections.Connection.DisposeAsync();
     }
 
