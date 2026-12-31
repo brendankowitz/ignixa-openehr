@@ -123,6 +123,8 @@ public sealed class SqlServerAqlExecutorDateTimeDurationTests(SqlServerTestDatab
     [InlineData("time", "10:00:61")]
     [InlineData("time", "10:00:00.5      ")]
     [InlineData("time", "10:00:00Z ")]
+    [InlineData("time", "10Z ")]
+    [InlineData("time", "10:00:00.5Z  ")]
     [InlineData("time", "10:00:00+02:00 ")]
     [InlineData("time", "10:00:00 ")]
     [InlineData("time", "10:00 ")]
