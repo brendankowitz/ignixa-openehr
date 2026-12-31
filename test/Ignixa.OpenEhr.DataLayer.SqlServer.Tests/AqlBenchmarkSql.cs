@@ -47,7 +47,7 @@ internal static class AqlBenchmarkSql
 
     public const string TemplateFacts = """
         SELECT (
-            SELECT f.AnchorOrdinal, f.LeafOrdinal, p.Path, n.ArchetypePath
+            SELECT f.AnchorOrdinal, f.LeafOrdinal, p.Path, n.ArchetypePath, f.ExactValue
             FROM dbo.NumericFact f
             JOIN dbo.NumericPath p ON p.TenantId = f.TenantId AND p.PathId = f.PathId
             JOIN dbo.Node n ON n.TenantId = f.TenantId AND n.EhrId = f.EhrId AND n.ObjectUid = f.ObjectUid
@@ -123,6 +123,15 @@ internal static class AqlBenchmarkSql
             JsonFragment    nvarchar(max) COLLATE Latin1_General_100_BIN2 NOT NULL
         );
 
+        CREATE TABLE #FactTemplate
+        (
+            AnchorOrdinal int            NOT NULL,
+            LeafOrdinal   int            NOT NULL PRIMARY KEY,
+            Path          nvarchar(max)  COLLATE Latin1_General_100_BIN2 NOT NULL,
+            ExactValue    decimal(38,18) NOT NULL,
+            PathId        int            NULL
+        );
+
         CREATE TABLE #Batch
         (
             N                         bigint           NOT NULL PRIMARY KEY,
@@ -169,7 +178,74 @@ internal static class AqlBenchmarkSql
     /// Inserts compositions <c>[@fromN, @toN)</c>, which must start and end on an EHR boundary (a multiple of 10), with
     /// their EHRs, EHR_STATUS versions, contributions and nodes. The formulas repeat <c>AqlBenchmarkModel</c>.
     /// </summary>
-    public static readonly string InsertBatch = $$"""
+    public static readonly string InsertBatch = BuildInsertBatch(currentSchema: false);
+
+    /// <summary>The progress row of a resumable current-schema load: the first composition not yet loaded, and the load time so far.</summary>
+    public const string PrepareCurrentLoad = """
+        IF OBJECT_ID(N'dbo.BenchmarkLoad', N'U') IS NULL
+            CREATE TABLE dbo.BenchmarkLoad (Id tinyint NOT NULL PRIMARY KEY CHECK (Id = 1), NextN bigint NOT NULL, ElapsedMs bigint NOT NULL);
+        -- Apart from the table, so a load that was interrupted between the two statements still resumes.
+        IF NOT EXISTS (SELECT 1 FROM dbo.BenchmarkLoad)
+            INSERT dbo.BenchmarkLoad VALUES (1, 0, 0);
+        """;
+
+    public const string LoadProgress = "SELECT NextN, ElapsedMs FROM dbo.BenchmarkLoad;";
+
+    /// <summary>
+    /// Registers the template's numeric paths in this database's dictionary, as the store does on a first commit, and resolves
+    /// each template fact to its path id. The sentinel magnitude of a fact says which per-composition value replaces it.
+    /// </summary>
+    public const string LoadFactTemplate = """
+        INSERT #FactTemplate (AnchorOrdinal, LeafOrdinal, Path, ExactValue)
+        SELECT AnchorOrdinal, LeafOrdinal, Path, ExactValue
+        FROM OPENJSON(@templateFacts) WITH (AnchorOrdinal int, LeafOrdinal int, Path nvarchar(max), ExactValue decimal(38, 18));
+
+        INSERT dbo.NumericPath (TenantId, Path, PathHash)
+        SELECT DISTINCT @tenantId, t.Path, HASHBYTES('SHA2_256', t.Path) FROM #FactTemplate AS t
+        WHERE NOT EXISTS (
+            SELECT 1 FROM dbo.NumericPath AS p
+            WHERE p.TenantId = @tenantId AND p.PathHash = HASHBYTES('SHA2_256', t.Path) AND p.Path = t.Path AND DATALENGTH(p.Path) = DATALENGTH(t.Path));
+
+        UPDATE t SET PathId = p.PathId
+        FROM #FactTemplate AS t
+        JOIN dbo.NumericPath AS p ON p.TenantId = @tenantId AND p.PathHash = HASHBYTES('SHA2_256', t.Path)
+            AND p.Path = t.Path AND DATALENGTH(p.Path) = DATALENGTH(t.Path);
+        IF (SELECT COUNT(PathId) FROM #FactTemplate) <> 4 THROW 50003, N'Expected four template facts with resolved paths', 1;
+        """;
+
+    /// <summary>
+    /// <see cref="InsertBatch"/> for the current schema, with the facts, coverage and template references the store writes.
+    /// The batch and its progress commit together, so an interrupted load resumes at the first missing batch.
+    /// </summary>
+    public static readonly string InsertCurrentBatch = $$"""
+        SET XACT_ABORT ON;
+        DECLARE @started datetime2(7) = SYSUTCDATETIME();
+        BEGIN TRANSACTION;
+        UPDATE dbo.BenchmarkLoad SET NextN = @toN WHERE NextN = @fromN;
+        IF @@ROWCOUNT <> 1 THROW 50004, N'The load progress does not match this batch', 1;
+
+        {{BuildInsertBatch(currentSchema: true)}}
+
+        INSERT INTO dbo.CompositionTemplateReference (TenantId, EhrId, ObjectUid, TrunkVersion, TemplateId)
+        SELECT @tenantId, b.EhrId, b.CompositionUid, 1, JSON_VALUE(tp.CompositionDataJson, 'strict $.archetype_details.template_id.value')
+        FROM #Batch AS b CROSS JOIN #Template AS tp
+        ORDER BY b.EhrId, b.CompositionUid;
+
+        INSERT INTO dbo.NumericFact (TenantId, EhrId, ObjectUid, TrunkVersion, AnchorOrdinal, LeafOrdinal, PathId, ExactValue)
+        SELECT @tenantId, b.EhrId, b.CompositionUid, 1, f.AnchorOrdinal, f.LeafOrdinal, f.PathId,
+            CASE f.ExactValue
+                WHEN CAST(@sentinelSystolic1 AS decimal(38, 18)) THEN b.S1
+                WHEN CAST(@sentinelDiastolic1 AS decimal(38, 18)) THEN b.D1
+                WHEN CAST(@sentinelSystolic2 AS decimal(38, 18)) THEN b.S2
+                WHEN CAST(@sentinelDiastolic2 AS decimal(38, 18)) THEN b.D2 END
+        FROM #Batch AS b CROSS JOIN #FactTemplate AS f
+        ORDER BY b.EhrId, b.CompositionUid, f.AnchorOrdinal, f.LeafOrdinal, f.PathId;
+
+        UPDATE dbo.BenchmarkLoad SET ElapsedMs += DATEDIFF_BIG(millisecond, @started, SYSUTCDATETIME());
+        COMMIT TRANSACTION;
+        """;
+
+    private static string BuildInsertBatch(bool currentSchema) => $$"""
         TRUNCATE TABLE #Batch;
 
         INSERT INTO #Batch
@@ -219,20 +295,20 @@ internal static class AqlBenchmarkSql
 
         INSERT INTO dbo.ObjectVersion
             (TenantId, EhrId, ObjectUid, TrunkVersion, VersionUid, PrecedingVersionUid, ContributionUid, ContributionOrdinal,
-             AuditJson, LifecycleState, TimeCommitted, DataJson, IsLatest)
+             AuditJson, LifecycleState, TimeCommitted, DataJson, IsLatest{{(currentSchema ? ", NumericFactsComplete, NumericFactsTrusted" : string.Empty)}})
         SELECT @tenantId, v.EhrId, v.ObjectUid, 1, v.VersionUid, NULL, v.ContributionUid, 0,
-               v.AuditJson, v.LifecycleState, @baseTime, v.DataJson, 1
+               v.AuditJson, v.LifecycleState, @baseTime, v.DataJson, 1{{(currentSchema ? ", v.IsComposition, 1" : string.Empty)}}
         FROM (
             SELECT b.EhrId, b.StatusUid AS ObjectUid, b.StatusContributionUid AS ContributionUid,
                    REPLACE(tp.StatusVersionUid, tp.StatusUidText, b.StatusUidText) AS VersionUid,
                    tp.StatusAuditJson AS AuditJson, tp.StatusLifecycle AS LifecycleState,
-                   REPLACE(tp.StatusDataJson, tp.StatusUidText, b.StatusUidText) AS DataJson
+                   REPLACE(tp.StatusDataJson, tp.StatusUidText, b.StatusUidText) AS DataJson, CAST(0 AS bit) AS IsComposition
             FROM #Batch AS b CROSS JOIN #Template AS tp WHERE b.Pos = 0
             UNION ALL
             SELECT b.EhrId, b.CompositionUid, b.CompositionContributionUid,
                    REPLACE(tp.CompositionVersionUid, tp.CompositionUidText, b.CompositionUidText),
                    tp.CompositionAuditJson, tp.CompositionLifecycle,
-                   {{Substitute("tp.CompositionDataJson")}}
+                   {{Substitute("tp.CompositionDataJson")}}, CAST(1 AS bit)
             FROM #Batch AS b CROSS JOIN #Template AS tp) AS v
         ORDER BY v.EhrId, v.ObjectUid;
 
@@ -252,6 +328,19 @@ internal static class AqlBenchmarkSql
         UPDATE STATISTICS dbo.ObjectVersion;
         UPDATE STATISTICS dbo.Node;
         CHECKPOINT;
+        """;
+
+    /// <summary>
+    /// Statistics of the tables schema 5 and later add, and per-query last plans. Clearing this database's plans restarts the
+    /// execution counts that prove each indexed sample, for a database an earlier attempt already queried.
+    /// </summary>
+    public const string FinishCurrent = """
+        UPDATE STATISTICS dbo.NumericPath;
+        UPDATE STATISTICS dbo.NumericFact;
+        UPDATE STATISTICS dbo.CompositionTemplateReference;
+        CHECKPOINT;
+        ALTER DATABASE SCOPED CONFIGURATION SET LAST_QUERY_PLAN_STATS = ON;
+        ALTER DATABASE SCOPED CONFIGURATION CLEAR PROCEDURE_CACHE;
         """;
 
     /// <summary>Row counts of the loaded tenant: EHRs, live compositions, queryable EHRs and nodes.</summary>

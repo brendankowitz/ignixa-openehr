@@ -97,6 +97,44 @@ internal sealed record AqlBenchmarkDataset(string Database, string TemplateFacts
         return dataset;
     }
 
+    /// <summary>
+    /// Opens the database <paramref name="database"/> targets and loads it at the current schema, so no upgrade backfills it. Each
+    /// batch commits with its progress, so a later call continues an interrupted load. The caller owns the database.
+    /// </summary>
+    public static async Task<AqlBenchmarkDataset> ResumeCurrentAsync(SqlServerTestDatabases databases, string database, Action<string> log,
+        CancellationToken cancellationToken, int ehrs = AqlBenchmarkModel.Ehrs)
+    {
+        (SqlParameter[] templateParameters, string templateFacts) = await ReadTemplateAsync(databases, cancellationToken);
+        await TestSql.ExecuteAsync(database, "IF (SELECT is_read_committed_snapshot_on FROM sys.databases WHERE database_id = DB_ID()) = 0 ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT ON;");
+        await SchemaDeployer.DeployAsync(database, cancellationToken);
+
+        await using var connection = new SqlConnection(database);
+        await connection.OpenAsync(cancellationToken);
+        await ExecuteAsync(connection, AqlBenchmarkSql.SetRecoverySimple, [], cancellationToken);
+        await ExecuteAsync(connection, AqlBenchmarkSql.PrepareCurrentLoad, [], cancellationToken);
+        long total = (long)ehrs * AqlBenchmarkModel.CompositionsPerEhr;
+        (long next, long elapsed) = await ProgressAsync();
+        log(FormattableString.Invariant($"current-schema load: schema={SchemaDeployer.LatestVersion} tenant={AqlBenchmarkModel.TenantId} EHRs={ehrs} compositions/EHR={AqlBenchmarkModel.CompositionsPerEhr} batch EHRs={BatchEhrs}; {next} of {total} compositions already loaded in {TimeSpan.FromMilliseconds(elapsed)}"));
+        if (next < total)
+        {
+            await ExecuteAsync(connection, AqlBenchmarkSql.CreateTemporaryTables, [], cancellationToken);
+            await ExecuteAsync(connection, AqlBenchmarkSql.LoadTemplate, templateParameters, cancellationToken);
+            await ExecuteAsync(connection, AqlBenchmarkSql.LoadFactTemplate,
+                [Text("@templateFacts", templateFacts), Parameter("@tenantId", SqlDbType.Int, AqlBenchmarkModel.TenantId)], cancellationToken);
+            await InsertBatchesAsync(connection, AqlBenchmarkSql.InsertCurrentBatch, next, total, log, cancellationToken);
+            var statistics = Stopwatch.StartNew();
+            await ExecuteAsync(connection, AqlBenchmarkSql.Finish, [], cancellationToken);
+            (_, elapsed) = await ProgressAsync();
+            log(FormattableString.Invariant($"current-schema load: {total} compositions in {TimeSpan.FromMilliseconds(elapsed)} of batch time over every attempt, then statistics in {statistics.Elapsed}"));
+        }
+
+        await ExecuteAsync(connection, AqlBenchmarkSql.FinishCurrent, [], cancellationToken);
+        return new AqlBenchmarkDataset(database, templateFacts);
+
+        async Task<(long Next, long Elapsed)> ProgressAsync() =>
+            (await QueryAsync(database, AqlBenchmarkSql.LoadProgress, r => (r.GetInt64(0), r.GetInt64(1)), cancellationToken)).Single();
+    }
+
     private async Task VerifySeedAsync(int ehrs, Action<string> log, CancellationToken cancellationToken)
     {
         await AqlBenchmarkSeed.VerifySchemaAsync(Database);
@@ -125,14 +163,23 @@ internal sealed record AqlBenchmarkDataset(string Database, string TemplateFacts
         await ExecuteAsync(connection, AqlBenchmarkSql.LoadTemplate, templateParameters, cancellationToken);
 
         var timer = Stopwatch.StartNew();
-        const int BatchCompositions = BatchEhrs * AqlBenchmarkModel.CompositionsPerEhr;
         long total = (long)ehrs * AqlBenchmarkModel.CompositionsPerEhr;
-        for (long first = 0; first < total; first += BatchCompositions)
+        await InsertBatchesAsync(connection, AqlBenchmarkSql.InsertBatch, 0, total, log, cancellationToken);
+        await ExecuteAsync(connection, AqlBenchmarkSql.Finish, [], cancellationToken);
+        timer.Stop();
+        log(FormattableString.Invariant($"v4 bulk load and statistics: {total} compositions in {timer.Elapsed}"));
+    }
+
+    private static async Task InsertBatchesAsync(SqlConnection connection, string insertBatch, long from, long total, Action<string> log, CancellationToken cancellationToken)
+    {
+        var timer = Stopwatch.StartNew();
+        const int BatchCompositions = BatchEhrs * AqlBenchmarkModel.CompositionsPerEhr;
+        for (long first = from; first < total; first += BatchCompositions)
         {
             long loaded = Math.Min(first + BatchCompositions, total);
             await ExecuteAsync(
                 connection,
-                AqlBenchmarkSql.InsertBatch,
+                insertBatch,
                 [
                     Parameter("@tenantId", SqlDbType.Int, AqlBenchmarkModel.TenantId),
                     Parameter("@fromN", SqlDbType.BigInt, first),
@@ -151,10 +198,6 @@ internal sealed record AqlBenchmarkDataset(string Database, string TemplateFacts
                 log(string.Create(CultureInfo.InvariantCulture, $"loaded {loaded:N0} of {total:N0} compositions after {timer.Elapsed:hh\\:mm\\:ss}"));
             }
         }
-
-        await ExecuteAsync(connection, AqlBenchmarkSql.Finish, [], cancellationToken);
-        timer.Stop();
-        log(FormattableString.Invariant($"v4 bulk load and statistics: {total} compositions in {timer.Elapsed}"));
     }
 
     private static async Task UpgradeAsync(string database, Action<string> log, CancellationToken cancellationToken)
@@ -186,6 +229,11 @@ internal sealed record AqlBenchmarkDataset(string Database, string TemplateFacts
                 log(FormattableString.Invariant($"allocated log bytes after={after}; growth={after - before}"));
             }
         }
+
+        // The store and the compiler need the current schema, whatever is measured next.
+        var rest = Stopwatch.StartNew();
+        await SchemaDeployer.DeployAsync(database, cancellationToken);
+        log(FormattableString.Invariant($"deployment from v5 to v{SchemaDeployer.LatestVersion}; wall={rest.Elapsed}"));
     }
 
     private static async Task<long?> ReadLogSizeAsync(string database, Action<string> log)

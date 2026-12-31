@@ -86,6 +86,18 @@ public class CnfCanonicalXmlFixtureTests
         errors.ShouldBeEmpty(path);
     }
 
+    [Theory]
+    [MemberData(nameof(Compositions))]
+    public void GivenCompositionFixture_WhenReadAndWritten_ThenItsContentIsKept(string path)
+    {
+        var bytes = CnfXmlFixtures.ReadBytes(path);
+        using var input = new MemoryStream(bytes);
+
+        var xml = OpenEhrXml.Serialize(OpenEhrXml.Deserialize<Composition>(input), OpenEhrXmlNamespace.V1);
+
+        XmlContentComparer.FirstDifference(bytes, xml).ShouldBeNull(path);
+    }
+
     [Fact]
     public void GivenThePinnedSchemaDiagnostics_WhenComparedWithTheFixtures_ThenEachNamesAPositiveFixture()
     {

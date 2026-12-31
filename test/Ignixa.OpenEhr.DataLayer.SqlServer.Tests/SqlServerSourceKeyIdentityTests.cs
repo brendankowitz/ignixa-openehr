@@ -232,7 +232,7 @@ public sealed class SqlServerSourceKeyIdentityTests(SqlServerTestDatabases datab
         [
             ("SELECT ReceiptKey,", 2, "IX_IngestionReceipt_Key", [.. resourceHashes, "VersionIdHash"]),
             ("SELECT EhrId, VersionedObjectUid", 1, "IX_IngestionAssociation_Key", resourceHashes),
-            ("UPDATE dbo.IngestionAssociation", 1, "IX_IngestionAssociation_Key", resourceHashes),
+            ("UPDATE a", 1, "IX_IngestionAssociation_Key", resourceHashes),
             ("SELECT TOP (@limit)", 2, "IX_IngestionReceipt_StateEndpoint", ["TenantId", "State", "SourceEndpointHash"]),
         ];
         foreach ((string statement, int expected, string index, string[] columns) in lookups)

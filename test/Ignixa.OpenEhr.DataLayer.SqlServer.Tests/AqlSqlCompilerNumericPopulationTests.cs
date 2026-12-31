@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Data;
+using System.Text.RegularExpressions;
 using Ignixa.OpenEhr.Aql.Ast;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Aql;
@@ -35,6 +36,28 @@ public sealed class AqlSqlCompilerNumericPopulationTests
         query.Sql.ShouldContain(control.Sql);
         query.Parameters.Count.ShouldBe(control.Parameters.Count + 1);
         query.Parameters.Take(control.Parameters.Count).ShouldBe(control.Parameters);
+    }
+
+    // The answer is one snapshot's only while every check of the stored data is made by the statement that counts.
+    [Fact]
+    public void GivenAnEligibleCount_WhenCompiling_ThenOneStatementHoldsEveryCheckAndTheCount()
+    {
+        string sql = Compile(Count + From + Where).Sql;
+        int start = sql.IndexOf("SELECT @count = ", StringComparison.Ordinal);
+        string count = sql[start..sql.IndexOf(";", start, StringComparison.Ordinal)];
+
+        count.ShouldStartWith("SELECT @count = CASE WHEN @snapshot = 1");
+        count.ShouldContain("listed.First = @path AND listed.Last = @path");
+        count.ShouldContain("v.NumericFactsTrusted = 0");
+        count.ShouldContain("m.ExactValue IS NULL");
+        count.ShouldContain("f.ExactValue >= ");
+        count.ShouldContain("IsQueryable = 1");
+        count.ShouldEndWith("END OPTION (RECOMPILE)");
+        count.ShouldContain("FROM dbo.ObjectVersion AS live WITH (INDEX(IX_ObjectVersion_LatestLive))");
+        Regex.Count(sql, @"WITH \(INDEX\(").ShouldBe(1);
+        Regex.Count(sql, "RECOMPILE").ShouldBe(1);
+        Regex.Matches(sql[..start], @"dbo\.\w+").Select(m => m.Value).ShouldBe(["dbo.NumericPath"]);
+        sql[(start + count.Length)..].TrimStart(';', '\r', '\n').ShouldStartWith("IF @count IS NOT NULL SELECT @count ELSE SELECT COUNT_BIG(*)");
     }
 
     [Fact]

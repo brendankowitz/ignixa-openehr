@@ -24,6 +24,8 @@ codegen/             Ignixa.OpenEhr.Rm.Generator (BMM -> C# into Generated/, com
 test/                Ignixa.OpenEhr.<Project>.Tests, Ignixa.OpenEhr.E2ETests, the repo guards, and
                      test/conformance (the non-.NET openEHR CNF Robot runner; it has no csproj)
 vendor/<source>/     third-party specs, schemas and fixtures (see "Vendored sources")
+probe/m2/            file-based C# programs that observe FHIR servers and the IPS validator for M2 (m2-probe.yml runs them;
+                     not in All.slnx, not product code)
 deploy/              docker compose reference deployment: Ignixa FHIR, SQL Server, Ignixa openEHR server
 docs/adr, docs/guides
 ```
@@ -126,4 +128,4 @@ Carried over from ignixa-fhir:
 
 ## Pull Requests
 
-Use `.github/pull_request_template.md`: intent, acceptance-criteria evidence, invariants, seams, trusted-not-verified, and risks/tests run. CI (`pr-build.yml` on pull requests, `ci.yml` on push to `main`) restores, builds with `-warnaserror`, and runs unit tests excluding `Category=Integration` and `Category=E2E`. Both also call the reusable `sqlserver-integration.yml` workflow (`Category=Integration` tests of the SqlServer data layer against a SQL Server service container, skipped with a notice until that test project exists); E2E tests have no CI job yet.
+Use `.github/pull_request_template.md`: intent, acceptance-criteria evidence, invariants, seams, trusted-not-verified, and risks/tests run. CI (`pr-build.yml` on pull requests, `ci.yml` on push to `main`) restores, builds with `-warnaserror`, and runs unit tests excluding `Category=Integration` and `Category=E2E`. Both also call the reusable `sqlserver-integration.yml` workflow (`Category=Integration` tests of the SqlServer data layer against a SQL Server service container, skipped with a notice until that test project exists). `Category=E2E` tests run in `e2e.yml` against the compose stack, on push to `main`, on manual start, and on pull requests that change what the job uses (`src/`, `deploy/`, the E2E tests, the build files and fixtures in its `paths` filter); there a skipped test fails the job.

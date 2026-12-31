@@ -119,7 +119,7 @@
       "title": "Empty DIRECTORY version_at_time is not an ISO 8601 value",
       "category": "upstream-defect",
       "reason": "CNF supplies version_at_time= and expects the same behavior as omitting it. ITS-REST specifies an ISO 8601 value when supplied; the supplied empty string is not one, and Ignixa rejects it with 400.",
-      "reference": "https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/ehr.html#tag/DIRECTORY/operation/directory_get",
+      "reference": "https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/ehr.html#tag/DIRECTORY/operation/directory_get_at_time",
       "approval": "approved",
       "tests": [
         "I_EHR_DIRECTORY/get_directory_at_time/I_EHR_DIRECTORY.get_directory_at_time-ehr_with_directory_empty_time.robot::Alternative flow 3: get directory at time on EHR with directory with empty time",

@@ -155,7 +155,8 @@ and each closes with integrated acceptance at the main head.
 6. **Conformance.** CNF server-side named exceptions go to zero, except those kept with a
    primary-spec citation, and the CNF suites beyond CORE
    that cover what M1 adds are added (STANDARD profile: AQL, DIRECTORY, simplified formats) where
-   upstream provides them.
+   upstream provides them. For tests that upstream marks as unfinished, see the erratum of 2026-12-30
+   under [M1 acceptance](#m1) item 4.
 
 ### M2 (v0.3): a comprehensive FHIR bridge
 
@@ -399,10 +400,35 @@ Every check is observed at the integrated main head of its milestone.
      a single canonical header or deprecated alias works; under the C-API@2 Ignixa admission
      policy above, missing or duplicate values return a fixed `400`. No ECIS query parameter
      is needed.
+
+   **Erratum (2026-12-30), recommended wording adopted on the project owner's instruction of
+   2026-12-30.** A CNF composition is valid here if it is valid against its own template.
+   `clinical_content_validation__full.json` is not: its INSTRUCTION, ACTION and OBSERVATION entries
+   have archetype ids that its OPT does not contain, and one ELEMENT has another node id, among
+   other mismatches. It is refused, and the refusal is pinned by a test. The first reason reported
+   for it is not a fixture defect but our own limit: FLAT and STRUCTURED cannot keep root content
+   whose order differs from the template order. That limit stays open as F257 and is refused, never
+   reordered silently.
+
 3. **Canonical XML.**
    - Every CNF XML fixture parses and validates against the ITS-XML XSDs.
    - JSON ↔ XML round-trips are semantically equal.
    - XML is accepted and returned on every endpoint that serves RM.
+
+   **Erratum (2026-12-30), recommended wording adopted on the project owner's instruction of
+   2026-12-30.** The samples in scope are the canonical XML in the CNF Robot test data (20 files) and
+   beside the CNF templates (63 files); TDD is out of M1 scope. Each valid sample must validate
+   against the ITS-XML XSDs once its v1 namespace URI is mapped to the v2 URI of those XSDs and its
+   elements are in schema order. A sample that breaks the schema for any other reason is not valid.
+   63 files are valid (18 and 45). Two Robot files are deliberately malformed. The other 18, all
+   beside the templates, are named in a test list with the reason and the pinned result: 5 are
+   refused by the reader, and 13 are read and written back with their defect unchanged. 54 files, not
+   one, write `archetype_details` before `name`; the reader accepts that order and the server always
+   writes schema order. The server accepts the mixed form with a basic offset
+   (`2019-04-16T21:08:14,127+0000`) on commit and keeps it unchanged, although BASE 1.2.0 defines no
+   such form; XML output with such a value does not validate. This is kept for compatibility and
+   tracked as F258.
+
 4. **CNF.**
    - Resolve NE-003, NE-008, NE-010, NE-013, NE-014 and NE-023, plus the FLAT, STRUCTURED and
      canonical XML parts of NE-015. NE-015's RAW_XML, TDD and EHRbase ECIS cases remain cited
@@ -414,6 +440,18 @@ Every check is observed at the integrated main head of its milestone.
      NE-013 as cited upstream CNF defects, not server exceptions (see the erratum under M1 goal 3).
      Under this classification, NE-010 covers the different, unreferenced OPT and its two precondition
      tests move to NE-013.
+
+     **Erratum (2026-12-30), recommended wording adopted on the project owner's instruction of
+     2026-12-30.** Tests that upstream itself marks as unfinished (tagged `not-ready`, `future` or
+     `TODO`) or that are placeholders are not finished conformance checks. Their exceptions may cite
+     the CNF source at the pinned commit instead of a primary specification, and are listed in the
+     category `upstream-not-ready`. In CORE the exceptions that use this rule are NE-001, NE-002,
+     NE-012 and NE-017 (20 tests). An exception for any other CORE test still needs a primary-spec
+     citation. The STANDARD rule below is unchanged. If such a test does make an assertion, its
+     exception also states what the server does in that case. Under the STANDARD rule, the
+     placeholders in NS-001 and the database dump in NS-003, which asserts nothing about the server,
+     count as upstream defects.
+
    - The re-run shows 0 failures, with pass counts going up by the resolved tests.
    - STANDARD-profile suites that cover M1 features are added and pass, or carry named exceptions
      that are upstream or fixture defects only.

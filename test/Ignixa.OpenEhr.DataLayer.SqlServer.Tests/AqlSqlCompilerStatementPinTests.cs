@@ -242,7 +242,7 @@ public sealed partial class AqlSqlCompilerStatementPinTests
         ["unscoped: WHERE-local optional chain"] = "5F8A14DA82352B9A",
         ["unscoped: NOT EXISTS optional chain"] = "51A062868A4C104C",
         ["unscoped: correlated AND"] = "BBC2498A4610D767",
-        ["unscoped: COUNT"] = "D0209F481FDB91F7",
+        ["unscoped: COUNT"] = "6831C4AC83DD727B",
         ["unscoped: DISTINCT"] = "7A69F7FEF1ED0B5D",
         ["unscoped: all versions"] = "BAC05BC4A27546B3",
         ["unscoped: versioned object"] = "D536FB52F2811AC0",

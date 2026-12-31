@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Sockets;
 using Ignixa.OpenEhr.Domain;
@@ -54,6 +55,35 @@ public sealed class SqlServerAqlExecutorTimeoutTests(SqlServerTestDatabases data
         SqlException failure = await Should.ThrowAsync<SqlException>(() => RunAsync(executor, Names, cancellation.Token));
 
         failure.Number.ShouldNotBe(-2);
+    }
+
+    // A population count is a batch. A lock on the facts stops its count; with an untrusted version, a lock on the nodes
+    // stops the JSON statement after the count statement has run. The first run caches the plan, so neither stops the compile.
+    [SqlServerTheory]
+    [InlineData(true, "NumericFact")]
+    [InlineData(false, "Node")]
+    [Trait("Category", "Integration")]
+    public async Task GivenEitherStatementOfAPopulationCountBlocked_WhenTimingOutOrCancelling_ThenItIsReportedAsForOneStatement(bool trusted, string table)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await TestSql.ExecuteAsync(database, "ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;");
+        await NewEhrWithAsync(store, new TenantId(1), Composition("a", BloodPressureObservation(("2026-01-01T10:00:00Z", 150, null))));
+        await TestSql.ExecuteAsync(database, "UPDATE dbo.ObjectVersion SET NumericFactsTrusted = @trusted;", ("@trusted", trusted));
+        var executor = new SqlServerAqlExecutor(_ => database, new SqlServerAqlOptions { CommandTimeout = TimeSpan.FromSeconds(2), MaxConcurrentQueries = 1, MaxConcurrentQueriesPerTenant = 1 });
+        RowsOf(await RunAsync(executor, Population, CancellationToken.None)).ShouldBe([[1L]]);
+
+        await using (SqlConnection blocker = await BlockAsync(database, table))
+        {
+            Task<AqlExecutionResult> timedOut = RunAsync(executor, Population, CancellationToken.None);
+            (await BlockedStatementAsync(database, blocker)).ShouldContain(trusted ? "SELECT @count = CASE" : "OPENJSON");
+            (await timedOut).ShouldBeOfType<AqlExecutionResult.TimedOut>();
+
+            using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+            SqlException failure = await Should.ThrowAsync<SqlException>(() => RunAsync(executor, Population, cancellation.Token));
+            failure.Number.ShouldNotBe(-2);
+        }
+
+        RowsOf(await RunAsync(executor, Population, CancellationToken.None)).ShouldBe([[1L]]);
     }
 
     [SqlServerFact]
@@ -182,14 +212,33 @@ public sealed class SqlServerAqlExecutorTimeoutTests(SqlServerTestDatabases data
         await kill.ExecuteNonQueryAsync();
     }
 
-    /// <summary>Holds a schema modification lock on the EHR table, which blocks readers whatever their isolation, until disposed.</summary>
-    private static async Task<SqlConnection> BlockAsync(string database)
+    private static Task<string> BlockedStatementAsync(string database, SqlConnection blocker) =>
+        TestSql.ScalarAsync<string>(
+            database,
+            """
+            DECLARE @statement nvarchar(max), @tries int = 0;
+            WHILE @statement IS NULL AND @tries < 100
+            BEGIN
+                SELECT @statement = SUBSTRING(t.text, r.statement_start_offset / 2 + 1,
+                    (CASE r.statement_end_offset WHEN -1 THEN DATALENGTH(t.text) ELSE r.statement_end_offset END - r.statement_start_offset) / 2 + 1)
+                FROM sys.dm_exec_requests AS r CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) AS t
+                WHERE r.blocking_session_id = @blocker;
+                SET @tries += 1;
+                IF @statement IS NULL WAITFOR DELAY '00:00:00.010';
+            END;
+            SELECT ISNULL(@statement, N'nothing is blocked');
+            """,
+            ("@blocker", blocker.ServerProcessId));
+
+    /// <summary>Holds a schema modification lock on a table, which blocks readers whatever their isolation, until disposed.</summary>
+    [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "The table name is a literal of this class.")]
+    private static async Task<SqlConnection> BlockAsync(string database, string table = "Ehr")
     {
         // Unpooled, so disposing it ends the session and rolls the transaction back at once.
         var connection = new SqlConnection(new SqlConnectionStringBuilder(database) { Pooling = false }.ConnectionString);
         await connection.OpenAsync();
         await using SqlCommand command = connection.CreateCommand();
-        command.CommandText = "BEGIN TRANSACTION; ALTER TABLE dbo.Ehr SET (LOCK_ESCALATION = TABLE);";
+        command.CommandText = $"BEGIN TRANSACTION; ALTER TABLE dbo.{table} SET (LOCK_ESCALATION = TABLE);";
         await command.ExecuteNonQueryAsync();
         return connection;
     }

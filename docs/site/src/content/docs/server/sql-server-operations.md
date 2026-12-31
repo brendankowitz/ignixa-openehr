@@ -60,6 +60,40 @@ It rewrites no existing rows.
    source without a version ID or refuse erased IDs or sources.
 4. Check `/health/ready` before restoring traffic.
 
+## Upgrade to schema 0009
+
+Migration `0009` adds what fast population counts read: `dbo.ObjectVersion.NumericFactsTrusted`, `dbo.Ehr.IsQueryable`,
+an index and a trigger. It needs no new grants.
+
+1. Schedule a maintenance window, stop every pre-`0009` binary, and take a verified backup. Apply the schema before
+   starting the new binaries; their commits write the new columns. The migration reads all stored nodes and
+   blocks every read and write of `dbo.Ehr` and `dbo.ObjectVersion` until the deployment commits.
+2. If it fails with error 50103, the latest EHR_STATUS of an EHR is not valid JSON. The message gives the number of such
+   documents and names the tenant, EHR, object and version of the first; with more than one, another may be the one that
+   stopped the migration. The deployment has rolled back; repair every such document and deploy again.
+3. Check `/health/ready` before restoring traffic.
+4. If a pre-`0009` binary ran on the upgraded database, as in a rolling upgrade, stop the last one and then run the
+   [repair statement](/ignixa-openehr/reference/sqlserver/#schema-first-upgrade-and-rollback) as the last step. The new
+   service can run meanwhile: if the two deadlock, SQL Server ends the statement's current batch, which it then repeats,
+   and not a commit.
+
+:::caution[One composition from an old binary slows a whole tenant]
+Until the repair, answers stay correct, but a single live composition that a pre-`0009` binary wrote moves every numeric
+population count of its tenant from about 1 s to about 100 s, at 1,000,000 compositions. The default `CommandTimeout` of
+30 s stops such a query first, and the client gets a 408. To see which tenants are affected, and whether the repair
+helped, count their untrusted compositions; the result is normally empty:
+
+```sql
+SET QUOTED_IDENTIFIER ON; -- sqlcmd turns it off, and the filtered index needs it
+SELECT v.TenantId, COUNT_BIG(*) AS UntrustedCompositions
+FROM dbo.ObjectVersion AS v
+JOIN dbo.VersionedObject AS o ON o.TenantId = v.TenantId AND o.EhrId = v.EhrId AND o.ObjectUid = v.ObjectUid
+WHERE v.IsLatest = 1 AND v.DataJson IS NOT NULL AND v.NumericFactsTrusted = 0 AND o.Kind = 1
+GROUP BY v.TenantId
+ORDER BY v.TenantId;
+```
+:::
+
 ## Operate purge keys
 
 Configure `OpenEhr:PurgeKeys` before enabling purges. Follow [Purge keys](/ignixa-openehr/server/configuration/#purge-keys)
@@ -117,6 +151,6 @@ by running pre-`0008` binaries against a database on which purges have run.
 ## Population AQL
 
 Eligible numeric population counts can use the numeric path index when `READ_COMMITTED_SNAPSHOT` is on and the
-session is at `READ COMMITTED`; otherwise they use the JSON evaluator. Large-scale population-query performance has
-not been measured. See [numeric population counts](/ignixa-openehr/reference/sqlserver/#numeric-population-counts-schema-5)
+session is at `READ COMMITTED`; otherwise they use the JSON evaluator, which is much slower on a large database.
+See [numeric population counts](/ignixa-openehr/reference/sqlserver/#numeric-population-counts-schemas-5-and-9)
 for the qualifying query shape and conditions for fallback.
