@@ -234,6 +234,24 @@ public sealed class SqlServerHiddenValueTests(SqlServerTestDatabases databases) 
         }
     }
 
+    /// <summary>Every row of an EHR that is not queryable is hidden, so a query of that EHR alone has nothing to refuse.</summary>
+    [SqlServerTheory]
+    [InlineData(Comma)]
+    [InlineData(Compact)]
+    [InlineData(ShortOffset)]
+    public async Task GivenAnEhrThatIsNotQueryable_WhenItsUnsupportedTimeIsComparedWithAParameterOrTheClock_ThenTheAnswerIsEmpty(string spelling)
+    {
+        (string database, _) = await SeedAsync(Hidden.NotQueryable, Timed(Early), Timed(spelling));
+        string from = From(await HiddenEhrAsync(database));
+
+        foreach (string condition in InstantConditions)
+        {
+            RowsOf(await QueryAsync(database, $"SELECT c/name/value {from} WHERE {condition}", InstantParameter())).ShouldBeEmpty(condition);
+            RowsOf(await QueryAsync(database, $"SELECT COUNT(*), MAX({Time}) {from} WHERE {condition}", InstantParameter()))
+                .ShouldHaveSingleItem(condition).ShouldBe([0L, null], condition);
+        }
+    }
+
     [SqlServerTheory]
     [InlineData(Comma)]
     [InlineData(Compact)]
@@ -515,13 +533,39 @@ public sealed class SqlServerHiddenValueTests(SqlServerTestDatabases databases) 
         {
             bool sumsText = select[0] is 'S' or 'A' && !path.EndsWith("magnitude", StringComparison.Ordinal);
             AqlExecutionResult result = await QueryAsync(database, $"SELECT {select} FROM EHR e{containment}");
-            (result is AqlExecutionResult.NotSupported).ShouldBe(sumsText, select);
+            result.ShouldBeOfType(sumsText ? typeof(AqlExecutionResult.NotSupported) : typeof(AqlExecutionResult.Rows), select);
         }
 
         foreach (string select in new[] { value, "DISTINCT " + value, "TOP 1 BACKWARD " + value, "DISTINCT TOP 1 BACKWARD " + value })
         {
             RowsOf(await QueryAsync(database, $"SELECT {select} FROM EHR e{containment} ORDER BY {value} DESC")).ShouldNotBeEmpty(select);
         }
+    }
+
+    /// <summary>A deletion is a version too, so only a query for versions of something leaves it out.</summary>
+    [SqlServerTheory]
+    [InlineData("", 6L)]
+    [InlineData(" CONTAINS COMPOSITION c", 4L)]
+    public async Task GivenADeletion_WhenCountingVersionsByCommitTime_ThenItCountsUnlessTheyMustContainSomething(string contents, long expected)
+    {
+        // Three compositions and the first version of a fourth, its deletion, and the status of the EHR.
+        (string database, Guid _) = await SeedAsync(Hidden.Deleted, Bad.Number);
+        string aql = $"SELECT COUNT(*) FROM EHR e CONTAINS VERSION v[commit_audit/time_committed/value > '2000-01-01T00:00:00Z']{contents}";
+
+        RowsOf(await QueryAsync(database, aql)).ShouldBe([[expected]]);
+    }
+
+    /// <summary>A composition is no EHR_STATUS, so what it holds at the same path cannot refuse a query for the statuses.</summary>
+    [SqlServerFact]
+    public async Task GivenACompositionWithALongName_WhenSearchingTheNamesOfStatusVersions_ThenItIsNotRead()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(store, Tenant, AqlTestData.Composition(new string('n', 4001)));
+        const string Aql = "SELECT s/uid/value FROM EHR e CONTAINS VERSION v CONTAINS EHR_STATUS s WHERE CONTAINS('zz', s/name/value) = false";
+
+        RowsOf(await QueryAsync(database, Aql)).ShouldHaveSingleItem();
+        CompiledAqlQuery compiled = AqlSqlCompiler.Compile(Parse(Aql), new Dictionary<string, object?>(), Tenant.Value, 0, 10);
+        await PlanAsync(database, compiled with { Sql = compiled.Sql + " OPTION (FORCE ORDER, LOOP JOIN, MAXDOP 1)" });
     }
 
     /// <summary>The audit of a deletion is not one of a version that holds a composition, but a query of the versions alone reads it.</summary>
