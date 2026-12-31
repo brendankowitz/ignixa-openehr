@@ -543,20 +543,24 @@ A DV_DATE, DV_TIME or DV_DURATION is compared by value too:
   `PT60M` equals `PT1H`, but `P12M` (365.04 days) is shorter than `P1Y`. Use one unit, such as months, where that matters.
 
 On a path that can hold several types, such as `value/value` of an ELEMENT, each row is compared by its own type, and a
-DV_TEXT by its characters. A string that names no value of the row's type does not match it, whatever the operator. On a path
-that can only hold one of these types, such a string is refused with 400: for a DV_DATE_TIME, that includes one with no
-offset or no seconds, an impossible date, and a nonzero digit past the seventh fractional one.
+DV_TEXT by its characters. A string that names no value of the row's type does not match it, whatever the operator, and
+`NOT` around such a comparison is true. Only on a path that can hold nothing but one of these types is such a string
+refused with 400: for a DV_DATE_TIME, that includes one with no offset or no seconds, an impossible date, and a nonzero
+digit past the seventh fractional one.
+
 `NOW()` and `CURRENT_DATE_TIME()` are instants, so they match only a DV_DATE_TIME.
 
-The stored value matters too. A stored DV_DATE_TIME without an offset or without seconds matches no date-time, so its row is
-left out without an error. A stored DV_DATE_TIME or DV_TIME with a comma fraction, in compact form or with a short offset
-(`+02`) refuses the whole query with 400 when a comparison reads it, because the server does not yet compare those stored
-spellings exactly. One in a superseded or deleted version, or in an EHR that is not queryable, does not affect the query.
+The stored value matters too. A stored DV_DATE_TIME without an offset or without seconds matches no date-time, whatever
+the operator: the comparison leaves its row out without an error, and `NOT` around the comparison returns the row. A
+stored DV_DATE_TIME or DV_TIME with a comma fraction, in compact form or with a short offset (`+02`) refuses the whole
+query with 400 when a comparison reads it, because the server does not yet compare those stored spellings exactly. One in
+an EHR that is not queryable never affects the query. One in a version that has since been replaced or deleted does so
+only when the query reads earlier versions, as `VERSION v[ALL_VERSIONS]` does: then it is refused too.
 
-Previously, a string parameter was compared with these values as text, which returned wrong rows when spellings, offsets or
-precisions differed (`P10D` came before `P9D`). A date-time literal never matched a DV_TEXT, and date-only and time-only
-literals were refused. Clients that relied on any of this now get other rows, or a 400
-for the stored spellings above.
+Previously, a string parameter was compared with these values as text, which returned wrong rows when spellings, offsets
+or precisions differed (`P10D` came before `P9D`). A date-time literal never matched a DV_TEXT, and date-only and
+time-only literals were refused. Clients that relied on any of this now get other rows, or a 400 for the stored spellings
+above.
 
 ### AQL limits
 

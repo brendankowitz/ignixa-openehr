@@ -290,6 +290,35 @@ public sealed class SqlServerHiddenValueTests(SqlServerTestDatabases databases) 
         }
     }
 
+    /// <summary>A changed or deleted composition keeps its earlier version, which only a query over all versions reads.</summary>
+    [SqlServerTheory]
+    [InlineData(Hidden.Superseded)]
+    [InlineData(Hidden.Deleted)]
+    public async Task GivenAnEarlierVersionWithAnUnsupportedTime_WhenQueryingVersions_ThenOnlyAQueryOverAllOfThemIsRefused(Hidden hidden)
+    {
+        (string database, _) = await SeedAsync(hidden, Timed(Early), Timed(ShortOffset));
+        string Aql(string selector) => $"SELECT c/name/value FROM EHR e CONTAINS VERSION v[{selector}]{Containment}WHERE {Time} > $p";
+
+        RowsOf(await QueryAsync(database, Aql("LATEST_VERSION"), InstantParameter())).Count.ShouldBe(3);
+        (await QueryAsync(database, Aql("ALL_VERSIONS"), InstantParameter())).ShouldBeOfType<AqlExecutionResult.NotSupported>()
+            .ReasonCode.ShouldBe(AqlUnsupportedReason.StoredValue);
+    }
+
+    /// <summary>A time that names no instant makes every comparison false, so NOT around one returns its row.</summary>
+    [SqlServerTheory]
+    [InlineData("2001-01-01T10:00:00")]
+    [InlineData("2001-01-01T10:00Z")]
+    public async Task GivenATimeThatNamesNoInstant_WhenItsComparisonIsNegated_ThenTheRowIsReturned(string stored)
+    {
+        (string database, _) = await SeedAsync(null, Timed(stored), Timed(stored));
+
+        foreach (string test in new[] { $"{Time} > $p", $"{Time} <= $p", $"{Time} != $p", $"{Time} = NOW()" })
+        {
+            RowsOf(await QueryAsync(database, $"SELECT c/name/value {From(null)} WHERE {test}", InstantParameter())).ShouldBeEmpty(test);
+            RowsOf(await QueryAsync(database, $"SELECT c/name/value {From(null)} WHERE NOT {test}", InstantParameter())).Count.ShouldBe(3, test);
+        }
+    }
+
     /// <summary>The optimizer may keep a hidden row out by luck, so look at where the plan evaluates the comparison.</summary>
     [SqlServerFact]
     public async Task GivenAComparisonWithAParameterOrTheClock_WhenPlanned_ThenItRunsOnlyForVisibleRows()
