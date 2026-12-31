@@ -154,8 +154,9 @@ internal sealed partial class AqlSqlCompiler
         // Negated, not multiplied: a product with the sign would lose the last decimal places.
         const string SignedFraction = "ISNULL(MAX(CASE WHEN x2.n < 0 THEN -x6.f ELSE x6.f END), 0)";
 
-        // The designators and the digits right before them cover the whole text once and in order, or it is no duration.
-        const string Ordered = "MAX(x2.v) NOT LIKE N'%T' AND MAX(x2.v) NOT LIKE N'%[.,]S' AND MAX(x2.d) NOT LIKE N'%[MWD]%Y%' AND MAX(x2.d) NOT LIKE N'%[WD]%M%' AND MAX(x2.d) NOT LIKE N'%D%W%' "
+        // The designators and the digits right before them cover the whole text once and in order, or it is no duration. A
+        // separator is one of the designators here, so it must not be the last.
+        const string Ordered = "MAX(x2.v) NOT LIKE N'%[T.,]' AND MAX(x2.v) NOT LIKE N'%[.,]S' AND MAX(x2.d) NOT LIKE N'%[MWD]%Y%' AND MAX(x2.d) NOT LIKE N'%[WD]%M%' AND MAX(x2.d) NOT LIKE N'%D%W%' "
             + "AND MAX(x2.c) NOT LIKE N'%[M.S]%H%' AND MAX(x2.c) NOT LIKE N'%[.S]%M%' AND MAX(x2.c) NOT LIKE N'%S%.%'";
         return "SELECT CASE WHEN COUNT(x2.v) = 0 THEN NULL "
             + "WHEN COUNT(*) = 1 OR COUNT(*) <> COUNT(x6.w) + COUNT(x6.f) OR SUM(DATALENGTH(x5.n) + 2) <> 2 + MAX(DATALENGTH(x2.d) + DATALENGTH(x2.c)) "

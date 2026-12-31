@@ -120,6 +120,13 @@ public sealed class SqlServerAqlExecutorDateTimeDurationTests(SqlServerTestDatab
     [InlineData("duration", "P1D1Y")]
     [InlineData("duration", "P1DT")]
     [InlineData("duration", "PT.5S")]
+    [InlineData("duration", "PT1.")]
+    [InlineData("duration", "PT1,")]
+    [InlineData("duration", "PT1.S")]
+    [InlineData("duration", "PT1H1.")]
+    [InlineData("duration", "PT1.5")]
+    [InlineData("duration", "P2147483648Y")]
+    [InlineData("duration", "PT9999999999999999999999999999999S")]
     [InlineData("duration", "PT0.00000000000000000000000000001S")]
     public async Task GivenAStoredValueThatCannotBeReadExactly_WhenCompared_ThenTheQueryIsRefused(string type, string stored)
     {
